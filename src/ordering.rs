@@ -1,11 +1,13 @@
 //! Ordering rules: Dwyer property-specification patterns over a linear trace.
 //!
-//! Every rule the engine runs today asks a *point-in-time* question: is this
-//! title too long, does this link resolve. Neither can express a constraint on
-//! *order*, that one thing must appear **before** or **after** another. That is
-//! the whole of a large, well-studied rule family. "An acronym must be expanded
-//! before its first bare use" and "a term must be defined before it is used" are
-//! the same shape as the oldest property in temporal reasoning: *S precedes P*.
+//! Most rules ask a *point-in-time* question: is this title too long, does this
+//! link resolve. Neither can express a constraint on *order*, that one thing
+//! must appear **before** or **after** another. That is the whole of a large,
+//! well-studied rule family. "An acronym must be expanded before its first bare
+//! use" and "a term must be defined before it is used" are the same shape as the
+//! oldest property in temporal reasoning: *S precedes P*. The
+//! `omnicaliber/acronym-expansion` rule in `rules-standard` checks the first of
+//! these with [`Check::precedence`] and [`Check::bounded_existence`].
 //!
 //! The temporal/ordering research
 //! argues the engine should borrow Dwyer, Avrunin, and Corbett's **property

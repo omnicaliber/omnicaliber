@@ -184,7 +184,9 @@ including when parallel supersession edges lead to the current ADR.
 [Implementation](../../src/relationships.rs) and
 [behavior tests](../../tests/relationships.rs) cover repeated edges with identical
 and distinct anchors, neighbor multiplicity, multi-hop chains, forks, cycles,
-self-loops, and preserved reference occurrences. The overlay follows
+self-loops, and preserved reference occurrences. The
+[relationship-graph example](../../examples/relationship-graph.rs) runs both
+worked rules over synthetic documents. The overlay follows
 [ADR 0016](../decisions/0016-relationship-overlay.md) and
 [ADR 0022](../decisions/0022-relationship-check-contract.md).
 

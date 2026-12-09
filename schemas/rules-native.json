@@ -1,5 +1,40 @@
 [
   {
+    "analysis": "prose",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Write the long form followed by the acronym in parentheses at its first use, and use the acronym alone afterward. List acronyms that need no expansion in the known option.",
+    "fix_safety": null,
+    "id": "omnicaliber/acronym-expansion",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "Acronyms that need no expansion in this scope.",
+      "properties": {
+        "known": {
+          "default": [],
+          "description": "Acronyms readers know without an expansion, such as `API` or `URL`.\nEach entry is two or more ASCII capital letters. Their bare uses are not\nchecked; a repeated expansion still is.",
+          "items": {
+            "pattern": "^[A-Z]{2,}$",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A reader who meets an unexplained acronym must guess or search for its meaning. A second expansion suggests the first was missed or the passage was copied.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "An acronym is used before its expansion, is never expanded, or is expanded more than once.",
+    "supports_confidence_threshold": false
+  },
+  {
     "analysis": "structured",
     "asynchronous": false,
     "availability": {

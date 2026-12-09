@@ -201,14 +201,14 @@ and evidence navigation without downloading these models.
 
 ## Hosting
 
-The deployed site is public; the source repository remains private. Visitors can
-download the built HTML, JavaScript, and Wasm without repository access.
+The public repository hosts the playground. Visitors can download the built
+HTML, JavaScript, and Wasm.
 
-The Browser playground and docs workflow builds the assets on pull requests. Browser
-interaction tests run on main and on PRs labeled `run-tests`. The repository
-policy reserves that label for changes to CI. On main, the workflow deploys to
-GitHub Pages together with the [documentation site](../docs-site/README.md)
-at `/omnicaliber/docs/` and runs a hosted smoke test that checks an actual rule.
+Its Documentation and browser demo workflow builds the assets and runs the
+browser interaction tests on pull requests and `main`. On `main` pushes in the
+public repository, it deploys to GitHub Pages together with the
+[documentation site](../docs-site/README.md) at `/omnicaliber/docs/` and
+runs a hosted smoke test that checks an actual rule. Forks skip deployment.
 
 GitHub Pages must be enabled with GitHub Actions as its build source. The
 workflow uses the `github-pages` environment and needs `pages: write` and

@@ -355,6 +355,35 @@
           }
         }
       }
+    },
+    {
+      "files": [
+        "UBIQUITOUS_LANGUAGE.md"
+      ],
+      "rules": {
+        "omnicaliber/acronym-expansion": {
+          "enabled": true,
+          "severity": "error",
+          "options": {
+            "known": [
+              "AI",
+              "API",
+              "CI",
+              "CLI",
+              "CSV",
+              "HTML",
+              "HTTP",
+              "ID",
+              "JSON",
+              "PDF",
+              "PR",
+              "URL",
+              "UTF",
+              "YAML"
+            ]
+          }
+        }
+      }
     }
   ]
 }

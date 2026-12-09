@@ -2,6 +2,24 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "omnicaliber/acronym-expansion": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "Acronyms that need no expansion in this scope.",
+      "properties": {
+        "known": {
+          "default": [],
+          "description": "Acronyms readers know without an expansion, such as `API` or `URL`.\nEach entry is two or more ASCII capital letters. Their bare uses are not\nchecked; a repeated expansion still is.",
+          "items": {
+            "pattern": "^[A-Z]{2,}$",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
     "omnicaliber/date-interval": {
       "$defs": {
         "AbsentPolicy": {

@@ -1,6 +1,35 @@
 import type { Assumptions, Config, Settings } from './types';
+// Acronyms most readers know, so the default check reports only unfamiliar ones.
+export const commonAcronyms = [
+  'AI',
+  'API',
+  'CI',
+  'CLI',
+  'CSS',
+  'CSV',
+  'DOCX',
+  'HTML',
+  'HTTP',
+  'ID',
+  'JSON',
+  'PDF',
+  'PNG',
+  'PR',
+  'SQL',
+  'SVG',
+  'URL',
+  'UTF',
+  'XML',
+  'YAML',
+];
+export const defaultAcronymOptions = JSON.stringify(
+  { known: commonAcronyms },
+  null,
+  2,
+);
 export const initialSettings: Settings = {
   enabled: [
+    'omnicaliber/acronym-expansion',
     'omnicaliber/em-dash-frequency',
     'omnicaliber/preferred-terms',
     'omnicaliber/prose-placeholder',
@@ -11,7 +40,7 @@ export const initialSettings: Settings = {
     'omnicaliber/repeated-sentence',
     'omnicaliber/unused-suppression',
   ],
-  options: {},
+  options: { 'omnicaliber/acronym-expansion': defaultAcronymOptions },
   policies: {},
   model: 'typesafe/jev-1.14',
   budget: 0.01,
@@ -76,5 +105,20 @@ export const examples = {
     source:
       '# A deliberate exception\n\n<!-- omnicaliber-disable omnicaliber/no-em-dash -->\nThis wording — is intentional.\n<!-- omnicaliber-enable omnicaliber/no-em-dash -->\n\nThis wording — still needs review.\n',
   },
+  acronyms: {
+    label: 'Markdown · Acronyms used before they are expanded',
+    source:
+      '# Release notes\n\nThe linter now writes SARIF.\n\nIt uses the Static Analysis Results Interchange Format (SARIF), so CI services can show its results.\n\nA later section describes the Static Analysis Results Interchange Format (SARIF) again.\n',
+  },
+  'acronyms-known': {
+    label: 'Markdown · Acronyms with a known list',
+    source:
+      '# Release notes\n\nThe linter now writes the **Static Analysis Results Interchange Format** (SARIF), so CI services can show its results.\n\nSet `SARIF_PATH` to choose where the SARIF file goes.\n',
+  },
+};
+// The first acronym example clears the known list so `CI` is reported too.
+export const acronymOptions: Partial<Record<ExampleId, string>> = {
+  acronyms: '{}',
+  'acronyms-known': JSON.stringify({ known: ['CI'] }, null, 2),
 };
 export type ExampleId = keyof typeof examples;

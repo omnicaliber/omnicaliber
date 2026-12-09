@@ -50,10 +50,11 @@ cooldown; direct npm updates require checking release age during lockfile review
 
 ## Deploy
 
-The Browser playground and docs workflow builds both applications and copies
-`docs-site/dist/` into `playground/dist/docs/` before uploading a single Pages
-artifact. The playground remains at `/omnicaliber/`. Documentation lives at
+The public repository hosts the site. Its Documentation and browser demo
+workflow builds both applications and copies `docs-site/dist/` into
+`playground/dist/docs/` before uploading a single Pages artifact. The playground
+remains at `/omnicaliber/`. Documentation lives at
 `/omnicaliber/docs/`, including its scripts, styles, and search index.
 
-Only main deploys. PRs build the site without publishing it. GitHub Pages must
-use GitHub Actions as its build source, as required by the existing playground.
+Only `main` pushes in the public repository deploy. PRs and forks build the site
+without publishing it. GitHub Pages must use GitHub Actions as its build source.

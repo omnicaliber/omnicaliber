@@ -1,6 +1,6 @@
 import docxSample from '../../examples/docx/sample.docx?url&no-inline';
 import chartSample from '../../examples/embedded-images/pie-chart.png?no-inline';
-import { examples, initialSettings } from './config';
+import { acronymOptions, examples, initialSettings } from './config';
 import { sampleImage } from './live/extract';
 import { walkthroughs } from './showcase';
 import type { Settings, SourceFile } from './types';
@@ -24,7 +24,7 @@ export async function loadExample(
   const settings: Settings = {
     ...initialSettings,
     enabled: [...initialSettings.enabled],
-    options: {},
+    options: { ...initialSettings.options },
     policies: {},
   };
   if (Object.hasOwn(examples, id)) {
@@ -37,6 +37,10 @@ export async function loadExample(
         'omnicaliber/no-em-dash',
       ];
     }
+    const acronyms = acronymOptions[id as keyof typeof examples];
+    if (acronyms !== undefined) {
+      settings.options['omnicaliber/acronym-expansion'] = acronyms;
+    }
     return {
       file: { name: `${id}.md`, kind: 'text', source: sample.source },
       settings,
@@ -47,12 +51,15 @@ export async function loadExample(
       rules: Record<string, { options: unknown }>;
     };
 
-    settings.options = Object.fromEntries(
-      Object.entries(policy.rules).map(([key, value]) => [
-        key,
-        JSON.stringify(value.options, null, 2),
-      ]),
-    );
+    settings.options = {
+      ...settings.options,
+      ...Object.fromEntries(
+        Object.entries(policy.rules).map(([key, value]) => [
+          key,
+          JSON.stringify(value.options, null, 2),
+        ]),
+      ),
+    };
     return {
       file: {
         kind: 'records',

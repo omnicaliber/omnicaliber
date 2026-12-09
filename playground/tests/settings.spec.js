@@ -237,6 +237,22 @@ test('example settings enable complementary local rules and preselect unavailabl
 });
 
 
+test('acronym examples enable the ordering rule with their own known list',async({page})=>{
+  await page.goto('./');
+  await page.locator('#examples').selectOption('acronyms');
+  await page.locator('.check-picker > summary').click();
+  await expect(row(page,'acronym-expansion').locator('input[type=checkbox]')).toBeChecked();
+  await page.locator('.check-picker > summary').click();
+  await page.locator('#run-checks').click();
+  await expect(page.locator('.finding')).toHaveCount(3);
+  await expect(page.locator('.finding')).toContainText(['SARIF is used before its expansion','CI is never expanded','SARIF is expanded again'].map(text=>new RegExp(text)));
+  await page.locator('#examples').selectOption('acronyms-known');
+  await page.locator('#run-checks').click();
+  await expect(page.locator('.finding')).toHaveCount(0);
+  await expect(page.locator('#errors')).toBeEmpty();
+});
+
+
 test('document review separates the original file, extracted text, and run details',async({page})=>{
   await page.goto('./');
   await page.locator('#examples').selectOption('pdf');

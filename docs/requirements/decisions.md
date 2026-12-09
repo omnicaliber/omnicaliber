@@ -539,5 +539,7 @@ unchanged selected evidence and questions, including its existing TTL policy.
 
 Evidence: [review implementation](../../src/document_review.rs),
 [execution tests](../../tests/document_review.rs),
-[corpus tests](../../tests/retrieval.rs), and the
-live-document command.
+[corpus tests](../../tests/retrieval.rs), the
+live-document command, and the
+synthetic [retrieval](../../examples/retrieval.rs) and
+[review](../../examples/approved-document-review.rs) examples.

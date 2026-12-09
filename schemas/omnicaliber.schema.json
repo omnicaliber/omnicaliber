@@ -147,6 +147,24 @@
       "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.{1,2}(?:/|$)).+$",
       "type": "string"
     },
+    "options:omnicaliber/acronym-expansion": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "Acronyms that need no expansion in this scope.",
+      "properties": {
+        "known": {
+          "default": [],
+          "description": "Acronyms readers know without an expansion, such as `API` or `URL`.\nEach entry is two or more ASCII capital letters. Their bare uses are not\nchecked; a repeated expansion still is.",
+          "items": {
+            "pattern": "^[A-Z]{2,}$",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
     "options:omnicaliber/date-interval": {
       "$defs": {
         "AbsentPolicy": {
@@ -1481,6 +1499,44 @@
     "rulePatches": {
       "additionalProperties": false,
       "properties": {
+        "omnicaliber/acronym-expansion": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1acronym-expansion"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/date-interval": {
           "additionalProperties": false,
           "properties": {
@@ -3273,6 +3329,35 @@
     "rules": {
       "additionalProperties": false,
       "properties": {
+        "omnicaliber/acronym-expansion": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1acronym-expansion"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/date-interval": {
           "additionalProperties": false,
           "properties": {

@@ -502,6 +502,7 @@ impl OpenRouter {
     /// Attach a record/replay cassette for tests (ADR 0013). Replay serves
     /// recorded answers offline and errors on a miss; record fetches a miss once
     /// and appends it. Planning still bypasses it. Takes precedence over a cache.
+    /// See [`crate::decision_cassette`] for a record-then-replay example.
     #[must_use]
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_cassette(mut self, cassette: crate::decision_cassette::Cassette) -> Self {

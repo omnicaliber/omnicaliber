@@ -6,6 +6,85 @@
 //! replays it thereafter. It reuses the `decision-cache-v1` key the persistent
 //! [`crate::decision_cache`] uses, so a recording made by the host replays
 //! identically and survives a future move to a host-mediated provider callback.
+//!
+//! # Example: record once, then replay in a rule test
+//!
+//! Record against the provider once and commit the tape beside the test. Later
+//! runs replay it offline: a recorded request never reaches the transport, and an
+//! unrecorded one fails instead of calling the provider. Here a stub transport
+//! stands in for the provider while recording.
+//!
+//! ```
+//! use std::{collections::BTreeMap, sync::Arc};
+//!
+//! use omnicaliber_core::decision_cassette::Cassette;
+//! use omnicaliber_core::decisions::{
+//!     DecisionOutcome, NoulQuestion, OpenRouter, OpenRouterConfig,
+//!     transport::{DecisionResponse, DecisionTransport, TransportFuture},
+//! };
+//!
+//! /// Answers every question with 0.9, as a live provider would while recording.
+//! struct Provider;
+//! impl DecisionTransport for Provider {
+//!     fn post(&self, _body: serde_json::Value) -> TransportFuture<'_> {
+//!         Box::pin(async {
+//!             let body = br#"{"answers":{"hedged":{"type":"noul","noul":0.9}}}"#.to_vec();
+//!             Ok(DecisionResponse {
+//!                 status: 200,
+//!                 retry_after: None,
+//!                 body: Box::pin(async { Some(body) }),
+//!             })
+//!         })
+//!     }
+//! }
+//!
+//! /// Fails every request, so a replayed answer cannot have come from it.
+//! struct Offline;
+//! impl DecisionTransport for Offline {
+//!     fn post(&self, _body: serde_json::Value) -> TransportFuture<'_> {
+//!         Box::pin(async { Err("offline".to_owned()) })
+//!     }
+//! }
+//!
+//! /// Recording and replay keys include this identity, so both clients share it.
+//! fn client(transport: Arc<dyn DecisionTransport>, cassette: Cassette) -> Result<OpenRouter, String> {
+//!     Ok(OpenRouter::with_transport(OpenRouterConfig::default(), transport, "example-provider")?
+//!         .with_cassette(cassette))
+//! }
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let directory = tempfile::tempdir()?;
+//! let tape = directory.path().join("hedging.json");
+//! let questions = BTreeMap::from([(
+//!     "hedged".to_owned(),
+//!     NoulQuestion::new("Does the sentence hedge its claim?"),
+//! )]);
+//! let sentence = serde_json::json!({ "sentence": "This might possibly work." });
+//!
+//! // Record: the miss goes to the provider and the answer is saved to the tape.
+//! // The namespace is the model alias, so changing the model forces a re-record.
+//! let namespace = OpenRouterConfig::default().model;
+//! let recorder = client(Arc::new(Provider), Cassette::record(&tape, &namespace)?)?;
+//! let DecisionOutcome::Evaluated(recorded) = recorder.decide(sentence.clone(), &questions).await?
+//! else {
+//!     return Err("a recording client does not plan".into());
+//! };
+//!
+//! // Replay: the same request is answered from the tape.
+//! let replayer = client(Arc::new(Offline), Cassette::replay(&tape)?)?;
+//! let DecisionOutcome::Evaluated(replayed) = replayer.decide(sentence, &questions).await? else {
+//!     return Err("a replaying client does not plan".into());
+//! };
+//! assert_eq!(replayed, recorded);
+//!
+//! // A request the tape does not hold fails loudly.
+//! let other = serde_json::json!({ "sentence": "This works." });
+//! let miss = replayer.decide(other, &questions).await.unwrap_err();
+//! assert!(miss.contains("cassette miss"));
+//! # Ok(())
+//! # }
+//! ```
 use crate::decision_cache::decision_key;
 use crate::decisions::Grounded;
 use serde::{Deserialize, Serialize};

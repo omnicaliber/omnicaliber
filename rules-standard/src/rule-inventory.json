@@ -1,6 +1,11 @@
 [
   {
     "definition": "Definition",
+    "module": "acronym_expansion",
+    "source": "rules-standard/src/acronym_expansion.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "date_interval",
     "source": "rules-standard/src/date_interval.rs"
   },

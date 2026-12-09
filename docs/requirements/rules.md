@@ -860,6 +860,59 @@ minimum is an editorial heuristic to skip short labels, not a validated quality
 threshold. Tests cover mapping, near misses, exclusions, suppression, and
 relational evidence in [slop tests](../../tests/slop.rs).
 
+## Acronym expansion
+
+The opt-in `omnicaliber/acronym-expansion` rule checks the order of acronyms in
+eligible prose. An expansion takes one of two forms:
+
+- One to six words followed by two or more capital letters in parentheses,
+  optionally with a plural `s`, as in "Static Analysis Results Interchange
+  Format (SARIF)".
+- The acronym followed by two to six words in parentheses whose first word
+  starts with the acronym's first letter, as in "SARIF (Static Analysis Results
+  Interchange Format)". "API (see below)" is not an expansion.
+
+Any other whole word of two or more capitals, optionally plural, is a bare use,
+including capitals inside or just before a long form. A capitalized word that
+directly follows `[!`, as in a GitHub alert marker such as `[!WARNING]`, is not
+an acronym. Emphasis, links, and line breaks around the long form do not matter,
+because the rule reads decoded prose. Code is excluded according to the
+adapter's prose scope.
+
+The rule evaluates two ordering patterns over the document's prose:
+
+- `expand-before-use`: a bare use with no earlier expansion of the same acronym.
+  The message says whether the acronym is expanded later or never.
+- `expand-once`: a second or later expansion of the same acronym.
+
+Each acronym receives at most one finding per check, anchored at its first
+unsuppressed occurrence. An expansion is anchored at its acronym, not at the
+long form. `Finding::related` retains the other occurrences and any further
+source fragments of the first. Suppressed occurrences are omitted. A span that
+cannot be mapped to source is reported as an error alongside the other
+findings.
+
+The prose view holds the whole document, so the trace is complete and a missing
+expansion is a definite finding. An inconclusive ordering result is reported as
+an error, not dropped. The rule does not support comment bodies, because each
+comment is checked as a separate document and an expansion in one comment
+would not count for the next. Locality is `Document`.
+
+The heuristics have known limits. The rule does not check that the words spell
+the acronym, so a parenthesized acronym after any words, as in "5pm (UTC)",
+counts as an expansion. Emphatic capitals such as `NOTE` or `IMPORTANT`, Roman
+numerals, and words such as `OK` are reported as bare uses. List these in the
+`known` option.
+
+The `known` option lists acronyms that need no expansion, such as `API`. Each
+entry must be two or more ASCII capital letters, and the configuration schema
+enforces the same pattern. Bare uses of a known acronym are not checked, but a
+repeated expansion is. The project enables the rule for its glossary with a
+known list in `omnicaliber.json`. The rule is available in the browser. The
+playground enables it by default with a known list of common acronyms, such as
+`PDF` and `JSON`. Its two acronym examples replace that list to show reported
+and clean cases. Tests are in [acronym tests](../../tests/acronym_expansion.rs).
+
 ## Email validation rules
 
 The eleven rules in [Email snapshots](email.md#core-rules) shall be registered

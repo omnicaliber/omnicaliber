@@ -51,3 +51,49 @@ jobs:
       - run: npm --prefix obsidian run build
       - run: npm --prefix obsidian run check
       - run: npm --prefix obsidian test
+      - name: Assemble documentation and playground
+        run: cp -R docs-site/dist playground/dist/docs
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          path: playground/dist
+
+  # The public repository is the only Pages host: the site is built from the
+  # exported tree that passed the publication checks. Forks and the repository
+  # while it is still private skip deployment.
+  deploy:
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'omnicaliber/omnicaliber' &&
+      !github.event.repository.private
+    needs: docs-demo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy static assets
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.12.0"
+      - run: npm --prefix playground ci
+      - run: cd playground && npx playwright install --with-deps chromium
+      - name: Smoke-test deployed Wasm
+        run: cd playground && npx playwright test tests/demo.spec.js -g 'runs the actual Wasm rule'
+        env:
+          DEMO_URL: ${{ steps.deployment.outputs.page_url }}
+      - name: Smoke-test deployed documentation
+        run: npm --prefix playground run test:docs
+        env:
+          DOCS_URL: ${{ steps.deployment.outputs.page_url }}docs/

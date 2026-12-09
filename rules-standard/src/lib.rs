@@ -1,4 +1,5 @@
 //! First-party structured, document, image, and semantic rule definitions.
+mod acronym_expansion;
 mod date_interval;
 mod documentation;
 mod documentation_jev;
@@ -44,6 +45,7 @@ mod ubiquitous_language_jev;
 mod unique_values;
 mod url_reachability;
 
+pub use acronym_expansion::build as acronym_expansion;
 pub use date_interval::build as date_interval;
 pub use documentation::build as documentation;
 pub use documentation_jev::build as documentation_jev;

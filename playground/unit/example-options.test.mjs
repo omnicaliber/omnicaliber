@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import init, {listRules, validateRuleOptions} from '../generated/engine.js';
 import {defaultOptions} from '../src/checks.ts';
-import {initialSettings} from '../src/config.ts';
+import {acronymOptions, initialSettings} from '../src/config.ts';
 
 await init({module_or_path: await readFile(new URL('../generated/engine_bg.wasm', import.meta.url))});
 const catalog = listRules();
@@ -19,4 +19,14 @@ test('defaults select supported local checks with frequency instead of the em-da
     !rule.requires_async_service && !rule.requires_decision_model &&
     rule.id !== 'omnicaliber/no-em-dash').map(rule => rule.id);
   assert.deepEqual([...initialSettings.enabled].sort(), expected.sort());
+});
+
+test('default and example settings options pass their rule validators', () => {
+  const settings = [
+    ...Object.entries(initialSettings.options),
+    ...Object.values(acronymOptions).map(options => ['omnicaliber/acronym-expansion', options]),
+  ];
+  for (const [id, options] of settings) {
+    assert.doesNotThrow(() => validateRuleOptions(id, options), id);
+  }
 });

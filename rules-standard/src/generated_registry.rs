@@ -3,6 +3,7 @@ use omnicaliber_core::rule_definition::Descriptor;
 
 pub(super) fn suite() -> Vec<Descriptor> {
     vec![
+        Descriptor::of::<super::acronym_expansion::Definition>(),
         Descriptor::of::<super::date_interval::Definition>(),
         Descriptor::of::<super::documentation::Definition>(),
         Descriptor::of::<super::documentation_jev::Definition>(),

@@ -304,7 +304,7 @@ fn shipped_suites_have_unique_complete_metadata_and_direct_terminology_options()
             .chain(rules_unslop::suite()),
     )
     .unwrap();
-    assert_eq!(registry.definitions().count(), 47);
+    assert_eq!(registry.definitions().count(), 48);
     for descriptor in registry.definitions() {
         assert!(descriptor.metadata().id().starts_with("omnicaliber/"));
         assert!(!descriptor.metadata().docs().summary.is_empty());

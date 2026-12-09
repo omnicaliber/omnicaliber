@@ -2,6 +2,16 @@
 
 Generated from rule definitions by `bash tools/rule-codegen/generate.sh`.
 
+## `omnicaliber/acronym-expansion`
+
+An acronym is used before its expansion, is never expanded, or is expanded more than once.
+
+A reader who meets an unexplained acronym must guess or search for its meaning. A second expansion suggests the first was missed or the passage was copied.
+
+Write the long form followed by the acronym in parentheses at its first use, and use the acronym alone afterward. List acronyms that need no expansion in the known option.
+
+Default severity: `warning`. Required analysis: `prose`.
+
 ## `omnicaliber/date-interval`
 
 A selected YYYY-MM-DD interval starts after its end, or on an exclusive end date.
