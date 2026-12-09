@@ -85,7 +85,7 @@ test('real Wasm preserves failed and suppressed claims and evaluates gated verdi
     let calls=0;
     const response = status => body => {
       calls++;
-      return {cancel:()=>{},response:Promise.resolve({head:{status,retry_after:null},body:async()=>JSON.stringify({answers:Object.fromEntries(Object.entries(body.questions).map(([id,q])=>[id,q.type==='score'?{type:'score',score:0.9}:{type:'noul',noul:id==='contradicted'?0.02:0.98}]))})})};
+      return {cancel:()=>{},response:Promise.resolve({head:{status,retry_after:null},body:async()=>JSON.stringify({answers:Object.fromEntries(Object.entries(body.questions).map(([id,q])=>[id,q.type==='score'?{type:'score',score:0.9}:{type:'noul',noul:id==='contradicted'||id==='prior_contradicted'?0.02:0.98}]))})})};
     };
     const run = new engine.BrowserRun();
     const success=await run.execute('The **café** is in Paris.',config,assumptions,false,response(200));
@@ -98,6 +98,34 @@ test('real Wasm preserves failed and suppressed claims and evaluates gated verdi
   expect(result.failed.findings).toHaveLength(0);
   expect(result.failed.overlay.captures[0]).toMatchObject({extraction:'present',concepts:[{status:'failed',verification:'not_requested'}]});
   expect(result.suppressed.overlay.captures[0]).toMatchObject({extraction:'present',suppressed_candidates:1,concepts:[]});
+});
+
+test('real Wasm reports a strong false prior without calling the verifier', async ({page}) => {
+  await page.goto('./');
+  const result = await page.evaluate(async () => {
+    const engine = await import('./engine/engine.js'); await engine.default();
+    const assumptions = {source:'test',budget_usd:1,models:{'typesafe/jev-1.14':{per_request:0.001,input_per_million:0,output_per_million:0,bytes_per_token:4,output_tokens:0}}};
+    const answers = {open_world_suitable:0.98,prior_contradicted:0.97,supported:0.98,contradicted:0.02};
+    let calls=0;
+    const respond = body => {
+      calls++;
+      return {cancel:()=>{},response:Promise.resolve({head:{status:200,retry_after:null},body:async()=>JSON.stringify({answers:Object.fromEntries(Object.entries(body.questions).map(([id,q])=>[id,q.type==='score'?{type:'score',score:0.9}:{type:'noul',noul:answers[id]}]))})})};
+    };
+    const run = new engine.BrowserRun();
+    try {
+      const gated=await run.execute('The sky is green.',{rules:{'omnicaliber/fact-check':{}},decisions:{max_retries:0}},assumptions,false,respond);
+      const gatedCalls=calls;
+      const verified=await run.execute('The sky is green.',{rules:{'omnicaliber/fact-check':{options:{fact_check:{prior_contradiction_threshold:null}}}},decisions:{max_retries:0}},assumptions,false,respond);
+      return {gated,gatedCalls,verified,verifiedCalls:calls-gatedCalls};
+    } finally {run.free();}
+  });
+  expect(result.gatedCalls).toBe(1);
+  expect(result.gated.overlay.captures[0].concepts[0]).toMatchObject({verification:'prior_contradicted',properties:{prior_contradicted:{value:0.97}}});
+  expect(result.gated.findings).toHaveLength(1);
+  expect(result.gated.findings[0]).toMatchObject({rule_id:'omnicaliber/fact-check'});
+  expect(result.gated.findings[0].message).toContain('The verifier was not called');
+  expect(result.verifiedCalls).toBe(2);
+  expect(result.verified.overlay.captures[0].concepts[0]).toMatchObject({verification:'supported'});
 });
 
 test('editing invalidates an in-flight overlay and rejects its late result', async ({page, context}) => {
@@ -282,7 +310,7 @@ test('remote extracted claims use literal prose and preserve failed evaluations'
     const assumptions = {source:'test',budget_usd:1,models:{'typesafe/jev-1.14':{per_request:0.001,input_per_million:0,output_per_million:0,bytes_per_token:4,output_tokens:0}}};
     const run = new engine.BrowserRun();
     const source = '`Paris is in France.`';
-    const respond = status => body => ({cancel:()=>{},response:Promise.resolve({head:{status,retry_after:null},body:async()=>JSON.stringify({answers:Object.fromEntries(Object.entries(body.questions).map(([id,q])=>[id,q.type==='score'?{type:'score',score:0.9}:{type:'noul',noul:id==='contradicted'?0.02:0.98}]))})})});
+    const respond = status => body => ({cancel:()=>{},response:Promise.resolve({head:{status,retry_after:null},body:async()=>JSON.stringify({answers:Object.fromEntries(Object.entries(body.questions).map(([id,q])=>[id,q.type==='score'?{type:'score',score:0.9}:{type:'noul',noul:id==='contradicted'||id==='prior_contradicted'?0.02:0.98}]))})})});
     try {
       const success = await run.execute(source,config,assumptions,false,respond(200),{extracted_text:true});
       const failed = await run.execute(source,config,assumptions,false,respond(401),{extracted_text:true});
@@ -327,9 +355,9 @@ test('audio claim selection retains transcript intervals and seeks the recording
 test('PDF checks send extracted claims to the enabled remote verifier', async ({page,context}) => {
   let calls = 0;
   await context.route('https://openrouter.ai/**', async route => {
-    calls++;
     const body = route.request().postDataJSON();
-    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({answers:Object.fromEntries(Object.entries(body.questions).map(([id,q])=>[id,q.type==='score'?{type:'score',score:0.9}:{type:'noul',noul:id==='contradicted'?0.02:0.98}]))})});
+    if ('supported' in body.questions) calls++;
+    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({answers:Object.fromEntries(Object.entries(body.questions).map(([id,q])=>[id,q.type==='score'?{type:'score',score:0.9}:{type:'noul',noul:id==='contradicted'||id==='prior_contradicted'?0.02:0.98}]))})});
   });
   await page.goto('./');
   await page.locator('#examples').selectOption('pdf');

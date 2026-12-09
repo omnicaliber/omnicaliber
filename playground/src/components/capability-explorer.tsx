@@ -62,10 +62,7 @@ export function CapabilityWalkthrough({
           <pre class="example-command">
             <code>{item.command}</code>
           </pre>
-          <p class="hint">
-            Commands use a repository checkout. Example sources require
-            repository access.
-          </p>
+          <p class="hint">Commands use a repository checkout.</p>
           <a href={`${repository}${item.path}`}>Read the example source</a>
           {' · '}
           <a href={`${documentation}how-to/check-local-files/`}>

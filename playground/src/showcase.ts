@@ -8,10 +8,10 @@ import boundsFile from '../../examples/structured/bounds.jsonl?url&no-inline';
 import boundsPolicy from '../../examples/structured-bounds.json?raw';
 
 export const documentation = './docs/';
-export const sourceRepository =
-  'https://github.com/omnicaliber/omnicaliber';
-export const repository =
-  'https://github.com/omnicaliber/omnicaliber/blob/main/';
+// Keep on one line: export rewrites the URL, and the formatter must accept
+// both spellings.
+export const githubUrl = 'https://github.com/omnicaliber/omnicaliber';
+export const repository = `${githubUrl}/blob/main/`;
 
 export const walkthroughs = {
   records: {

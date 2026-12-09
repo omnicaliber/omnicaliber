@@ -7,7 +7,7 @@ import { InspectionPanel } from './components/inspection-panel';
 import { MediaPanel } from './components/media-panel';
 import { ExportSettings } from './components/settings';
 import { samples } from './samples';
-import { documentation, sourceRepository } from './showcase';
+import { documentation, githubUrl } from './showcase';
 import type { FileResult } from './types';
 import { usePlayground } from './use-playground';
 import '../style.css';
@@ -30,7 +30,7 @@ function App() {
         </a>
         <nav class="header-links" aria-label="Project">
           <a href={documentation}>Documentation</a>
-          <a class="github-link" href={sourceRepository}>
+          <a class="github-link" href={githubUrl}>
             <span class="sr-only">GitHub</span>
             <svg viewBox="0 0 16 16" width="22" height="22" aria-hidden="true">
               <path
