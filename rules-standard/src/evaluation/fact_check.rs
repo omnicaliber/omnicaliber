@@ -9,11 +9,17 @@
 //!    references internal information is **withheld**, never sent to an external
 //!    API. It fails closed: a missing or low-confidence suitability judgment is
 //!    treated as not suitable.
+//!    The same request asks `prior_contradicted` (a `noul`): whether the gate
+//!    model's background knowledge alone says the claim is false.
 //! 2. **Salience floor.** The configured [`FactCheckPolicy::salience_floor`]
 //!    (default `0.0`, so nothing is filtered) decides how much salience is worth
 //!    paying to check. A claim below the floor is *skipped*, a state distinct
 //!    from withheld and from any verdict.
-//! 3. **Verification.** Each cleared, salient claim is verified one claim per
+//! 3. **Prior short-circuit.** A cleared, salient claim whose prior is at or
+//!    above [`FactCheckPolicy::prior_contradiction_threshold`] is reported
+//!    `prior-contradicted` from background knowledge, without a verifier call. The
+//!    finding says it carries no retrieved evidence.
+//! 4. **Verification.** Each remaining cleared, salient claim is verified one claim per
 //!    request against the configured verifier dialect: ungrounded Jev (a
 //!    reaction from training data) or web-grounded Parallel Decisions (a verdict
 //!    with citations). Two `noul` questions (`supported`, `contradicted`) yield
@@ -41,6 +47,7 @@ const ID: &str = "omnicaliber/fact-check";
 
 const SUITABLE: &str = "open_world_suitable";
 const SALIENCE: &str = "salience";
+const PRIOR_CONTRADICTED: &str = "prior_contradicted";
 const SUPPORTED: &str = "supported";
 const CONTRADICTED: &str = "contradicted";
 
@@ -83,6 +90,10 @@ pub struct FactCheckPolicy {
     /// Inclusive probability at or above which a `supported`/`contradicted`
     /// judgment counts toward the verdict quadrant.
     pub verdict_threshold: f64,
+    /// Inclusive probability at or above which the gate model's background
+    /// knowledge alone reports a cleared, salient claim `contradicted` without
+    /// calling the verifier. `null` always calls the verifier.
+    pub prior_contradiction_threshold: Option<f64>,
 }
 
 impl Default for FactCheckPolicy {
@@ -92,6 +103,7 @@ impl Default for FactCheckPolicy {
             verifier: Verifier::Jev,
             suitability_threshold: 0.5,
             verdict_threshold: 0.5,
+            prior_contradiction_threshold: Some(0.9),
         }
     }
 }
@@ -105,10 +117,13 @@ impl FactCheckPolicy {
         if !self.salience_floor.is_finite() || !(0.0..=1.0).contains(&self.salience_floor) {
             return Err("salience_floor must be finite and in [0, 1]");
         }
-        for threshold in [self.suitability_threshold, self.verdict_threshold] {
+        for threshold in [self.suitability_threshold, self.verdict_threshold]
+            .into_iter()
+            .chain(self.prior_contradiction_threshold)
+        {
             if !threshold.is_finite() || threshold <= 0.0 || threshold > 1.0 {
                 return Err(
-                    "suitability_threshold and verdict_threshold must be finite and in (0, 1]",
+                    "suitability_threshold, verdict_threshold, and prior_contradiction_threshold must be finite and in (0, 1]",
                 );
             }
         }
@@ -174,7 +189,14 @@ pub(crate) async fn resolve_overlay(
                     model.clone(),
                     1.0 - (suitable - 0.5).abs() * 2.0,
                 ));
-                claim.salience = Some(Feature::new(answers[SALIENCE], ID, model, 0.0));
+                claim.salience = Some(Feature::new(answers[SALIENCE], ID, model.clone(), 0.0));
+                let prior = answers[PRIOR_CONTRADICTED];
+                claim.prior_contradicted = Some(Feature::new(
+                    prior,
+                    ID,
+                    model,
+                    1.0 - (prior - 0.5).abs() * 2.0,
+                ));
                 FeatureStatus::Completed
             }
             // Planning never evaluates; leave features unset (fail closed).
@@ -380,6 +402,15 @@ fn eligible_claims<'a>(
             report.findings.push(skipped(claim, policy.salience_floor));
             continue;
         }
+        if let (Some(threshold), Some(prior)) = (
+            policy.prior_contradiction_threshold,
+            claim.prior_contradicted.as_ref(),
+        ) && prior.value >= threshold
+        {
+            evaluations[claim.id.0].verification = VerificationStatus::PriorContradicted;
+            report.findings.push(prior_contradicted(claim, prior));
+            continue;
+        }
         to_verify.push(claim);
     }
 
@@ -431,6 +462,23 @@ fn skipped(claim: &Claim, floor: f64) -> Finding {
         related: supporting_locations(claim),
         frequency: None,
         confidence: None,
+        fix: None,
+    }
+}
+
+fn prior_contradicted(claim: &Claim, prior: &Feature<f64>) -> Finding {
+    Finding {
+        rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
+        check_id: Some("prior-contradicted"),
+        structured: None,
+        message: format!(
+            "Fact-check prior contradicted for {:?} (background knowledge of {}, no retrieved evidence; prior contradicted {:.3}). The verifier was not called.",
+            claim.text, prior.model, prior.value
+        ),
+        span: claim.span.clone(),
+        related: supporting_locations(claim),
+        frequency: None,
+        confidence: Some(prior.value),
         fix: None,
     }
 }

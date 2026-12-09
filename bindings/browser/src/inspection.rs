@@ -53,12 +53,13 @@ fn claim_captures(source: &str, analyses: &[ClaimAnalysis]) -> Vec<Value> {
                 VerificationStatus::Planned => "planned",
                 VerificationStatus::Failed => "failed",
                 VerificationStatus::Verdict(verdict) => verdict.check_id(),
+                VerificationStatus::PriorContradicted => "prior_contradicted",
             };
             json!({
                 "id": format!("{index}:{}", claim.id.0), "kind": claim.kind.as_str(), "label": claim.text,
                 "origin": "Claim extraction",
                 "status": features, "verification": verification, "error": error,
-                "properties": {"verifiable": claim.verifiable, "open_world_suitable": feature(claim.open_world_suitable.as_ref()), "salience": feature(claim.salience.as_ref())},
+                "properties": {"verifiable": claim.verifiable, "open_world_suitable": feature(claim.open_world_suitable.as_ref()), "salience": feature(claim.salience.as_ref()), "prior_contradicted": feature(claim.prior_contradicted.as_ref())},
                 "spans": spans, "utf16": utf16, "evidence": evaluation.evidence,
             })
         }).collect();

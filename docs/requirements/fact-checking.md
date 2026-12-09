@@ -27,7 +27,9 @@ decoded verifiable assertion as its text and have a snapshot-local identity stab
 within one build. Suppression shall continue to use the primary anchor.
 
 A claim shall record a `verifiable` flag targeting objective, decidable assertions,
-and two model-derived features a downstream rule reads: `open_world_suitable` (the egress judgment) and `salience`. Each derived
+and three model-derived features a downstream rule reads: `open_world_suitable`
+(the egress judgment), `salience`, and `prior_contradicted` (the probability,
+from the gate model's background knowledge alone, that the claim is false). Each derived
 feature shall carry its producer, the decision-model identity behind it, and an
 uncertainty in `[0, 1]`. A feature shall be absent until a resolver fills it.
 
@@ -73,14 +75,16 @@ It shall not infer suitability, salience, or truth from sentence extraction.
 ## Extraction and the local egress gate
 
 Extraction shall identify claim candidates from decoded prose using the shared
-sentence splitter, including its abbreviation and decimal limitations;
+sentence splitter, including its abbreviation and decimal limitations. A
+candidate shall not span a block break or a blank line, so a heading and the
+paragraph after it are separate candidates;
 [suppressed](finding-management.md) candidates shall make no request. The claim
 detector described in the ADR is deferred, so extraction is candidate-level for
 now.
 
 For each candidate the resolver shall make one local decision request carrying an
-`open_world_suitable` `noul` question and a `salience` `score` question, reusing
-the decision cache. The gate shall be a hard precondition and shall fail closed:
+`open_world_suitable` `noul` question, a `salience` `score` question, and a
+`prior_contradicted` `noul` question, reusing the decision cache. The gate shall be a hard precondition and shall fail closed:
 a claim shall be cleared to reach the verifier only when it is verifiable and its
 suitability probability is at or above the configured `suitability_threshold`
 (default `0.5`). A missing suitability judgment shall leave the claim uncleared,
@@ -101,9 +105,25 @@ rule shall carry a configurable `salience_floor` in `[0, 1]`, defaulting to
 a state distinct from withheld and from any verdict, so a cost-capped run is not
 read as clean. The floor is model-specific and needs calibration.
 
+## Background-knowledge prior
+
+When a claim clears the gate and the salience floor, and its
+`prior_contradicted` probability is at or above the inclusive
+`prior_contradiction_threshold` (default `0.9`), the rule shall report a
+`prior-contradicted` finding without calling the verifier, whichever verifier
+is configured. The finding's confidence shall be the prior probability. Its
+message shall say the conclusion comes from the gate model's background
+knowledge and has no retrieved evidence. Its verification status shall be
+`prior_contradicted`. The distinct `check_id` and status keep it apart from a
+verifier's `contradicted` verdict in every output. A `null` threshold sends every cleared, salient claim to the verifier.
+A strong prior that a claim is true shall not skip verification; only the
+verifier reports `supported`. The threshold is model-specific and needs
+calibration.
+
 ## Verification and verdicts
 
-A claim that is verifiable, suitable, and at or above the floor shall be verified
+A claim that is verifiable, suitable, at or above the floor, and not settled by
+the prior shall be verified
 one claim per request, so a request-level citation attaches to that claim. The
 verifier dialect shall be ungrounded Jev (a reaction from training data, no
 citations) or web-grounded Parallel Decisions (a verdict grounded in retrieved

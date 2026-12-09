@@ -58,6 +58,8 @@ pub struct Occurrence {
 pub struct ProseView {
     text: String,
     segments: Vec<Segment>,
+    /// Ascending text offsets where a new block starts, excluding offset zero.
+    breaks: Vec<usize>,
     words: usize,
     scalar_offsets: OnceLock<Vec<usize>>,
     utf16_offsets: OnceLock<Vec<usize>>,
@@ -78,6 +80,7 @@ impl<'a> ProseBuilder<'a> {
             view: ProseView {
                 text: String::new(),
                 segments: Vec::new(),
+                breaks: Vec::new(),
                 words: 0,
                 scalar_offsets: OnceLock::new(),
                 utf16_offsets: OnceLock::new(),
@@ -124,10 +127,21 @@ impl<'a> ProseBuilder<'a> {
         self.view
     }
 
-    /// Separate blocks or excluded content without introducing source evidence.
+    /// Separate excluded or inline-broken content without introducing source
+    /// evidence. Text on either side may still belong to one sentence.
     pub fn separator(&mut self) {
         if !self.view.text.is_empty() && !self.view.text.ends_with(' ') {
             self.view.text.push(' ');
+        }
+    }
+
+    /// Separate structural blocks, such as a heading and the paragraph after it.
+    /// Sentence-level consumers never join text across a block break.
+    pub fn block_break(&mut self) {
+        self.separator();
+        let at = self.view.text.len();
+        if at > 0 && self.view.breaks.last() != Some(&at) {
+            self.view.breaks.push(at);
         }
     }
 }
@@ -150,6 +164,17 @@ impl ProseView {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Text ranges of the adapter's structural blocks, in order. Ranges may
+    /// carry separator whitespace at their edges. A view without block breaks
+    /// is one block.
+    pub fn blocks(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        std::iter::once(0)
+            .chain(self.breaks.iter().copied())
+            .zip(self.breaks.iter().copied().chain([self.text.len()]))
+            .map(|(start, end)| start..end)
+            .filter(|range| !range.is_empty())
     }
 
     /// Cached count of letter/number runs, including combining marks and internal

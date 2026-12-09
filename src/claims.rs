@@ -12,7 +12,8 @@
 //! semantic-overlay survey.
 //!
 //! This module is **data only**: it holds the overlay and answers queries. The
-//! features [`Feature`] carries ([`Claim::open_world_suitable`], [`Claim::salience`])
+//! features [`Feature`] carries ([`Claim::open_world_suitable`], [`Claim::salience`],
+//! [`Claim::prior_contradicted`])
 //! are produced by a resolver in the execution layer that calls a decision
 //! model; this module never calls one, exactly as [`crate::relationships`] holds
 //! a graph the host assembles. A `pup.ron` boundary keeps it that way.
@@ -156,6 +157,9 @@ pub struct Claim {
     pub open_world_suitable: Option<Feature<bool>>,
     /// How much the claim is worth checking, or `None` before it is assessed.
     pub salience: Option<Feature<f64>>,
+    /// Probability, from the gate model's background knowledge alone, that the
+    /// claim is false, or `None` when not assessed. It carries no citations.
+    pub prior_contradicted: Option<Feature<f64>>,
 }
 
 impl Claim {
@@ -171,6 +175,7 @@ impl Claim {
             verifiable: true,
             open_world_suitable: None,
             salience: None,
+            prior_contradicted: None,
         }
     }
 
@@ -317,7 +322,7 @@ pub struct ClaimReference {
     pub claim: ClaimId,
 }
 
-/// Recorded execution of the suitability and salience request.
+/// Recorded execution of the suitability, salience, and prior request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FeatureStatus {
     /// Extraction ran without requesting model-derived features.
@@ -343,6 +348,9 @@ pub enum VerificationStatus {
     Planned,
     /// Verification produced a verdict.
     Verdict(Verdict),
+    /// The gate model's background knowledge alone judged the claim false, so
+    /// the verifier was not called. This conclusion has no retrieved evidence.
+    PriorContradicted,
     /// Verification failed to establish evidence.
     Failed,
 }
@@ -350,7 +358,7 @@ pub enum VerificationStatus {
 /// Execution and source evidence for one materialized claim.
 #[derive(Clone, Debug)]
 pub struct ClaimEvaluation {
-    /// Suitability and salience are evaluated together.
+    /// Suitability, salience, and the background-knowledge prior are evaluated together.
     pub features: FeatureStatus,
     /// Recorded verification outcome.
     pub verification: VerificationStatus,
@@ -466,16 +474,9 @@ fn extract_candidates(
     include: &impl Fn(usize) -> bool,
     analysis: &mut ClaimAnalysis,
 ) -> Vec<crate::artifacts::prose::Occurrence> {
-    let mut offset = 0;
     let mut candidates = Vec::new();
-    for chunk in prose.text().split_inclusive(['.', '!', '?']) {
-        let start = offset + chunk.len() - chunk.trim_start().len();
-        offset += chunk.len();
-        let end = offset - (chunk.len() - chunk.trim_end().len());
-        if start >= end {
-            continue;
-        }
-        match prose.occurrence(start..end) {
+    for range in sentences(prose) {
+        match prose.occurrence(range) {
             Ok(occurrence) => {
                 if include(occurrence.spans[0].start) {
                     candidates.push(occurrence);
@@ -490,4 +491,35 @@ fn extract_candidates(
     }
 
     candidates
+}
+
+/// Trimmed sentence ranges. A sentence never spans an adapter block break (a
+/// heading and its paragraph) or a blank line in plain-text and transcript prose.
+fn sentences(prose: &crate::artifacts::prose::ProseView) -> Vec<Range<usize>> {
+    static BLANK_LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\n[^\S\n]*\n\s*")
+            .unwrap_or_else(|error| panic!("invalid built-in blank-line pattern: {error}"))
+    });
+    let text = prose.text();
+    let mut ranges = Vec::new();
+    for block in prose.blocks() {
+        let mut paragraph_start = block.start;
+        let paragraph_ends = BLANK_LINE
+            .find_iter(&text[block.clone()])
+            .map(|blank| (block.start + blank.start(), block.start + blank.end()))
+            .chain([(block.end, block.end)]);
+        for (paragraph_end, next) in paragraph_ends {
+            let mut offset = paragraph_start;
+            for chunk in text[paragraph_start..paragraph_end].split_inclusive(['.', '!', '?']) {
+                let start = offset + chunk.len() - chunk.trim_start().len();
+                offset += chunk.len();
+                let end = offset - (chunk.len() - chunk.trim_end().len());
+                if start < end {
+                    ranges.push(start..end);
+                }
+            }
+            paragraph_start = next;
+        }
+    }
+    ranges
 }

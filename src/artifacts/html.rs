@@ -210,16 +210,27 @@ fn extract(
     for child in children {
         match child {
             Child::Element(element) => {
+                let block = block(&element.tag_name);
                 if excluded(element) {
-                    prose.separator();
+                    if block {
+                        prose.block_break();
+                    } else {
+                        prose.separator();
+                    }
                     continue;
                 }
+                // Unlisted elements, such as `br` and `img`, separate words
+                // without ending a sentence.
                 let boundary = !inline(&element.tag_name);
-                if boundary {
+                if block {
+                    prose.block_break();
+                } else if boundary {
                     prose.separator();
                 }
                 extract(&element.children, characters, prose, comments)?;
-                if boundary {
+                if block {
+                    prose.block_break();
+                } else if boundary {
                     prose.separator();
                 }
             }
@@ -273,6 +284,51 @@ fn excluded(element: &Element) -> bool {
         .attributes
         .iter()
         .any(|attribute| attribute.name == "hidden")
+}
+
+fn block(name: &str) -> bool {
+    matches!(
+        name,
+        "address"
+            | "article"
+            | "aside"
+            | "blockquote"
+            | "body"
+            | "caption"
+            | "dd"
+            | "details"
+            | "dialog"
+            | "div"
+            | "dl"
+            | "dt"
+            | "fieldset"
+            | "figcaption"
+            | "figure"
+            | "footer"
+            | "form"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "header"
+            | "hr"
+            | "legend"
+            | "li"
+            | "main"
+            | "nav"
+            | "ol"
+            | "p"
+            | "pre"
+            | "section"
+            | "summary"
+            | "table"
+            | "td"
+            | "th"
+            | "tr"
+            | "ul"
+    )
 }
 
 fn inline(name: &str) -> bool {

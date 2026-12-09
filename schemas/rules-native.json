@@ -980,6 +980,15 @@
           "additionalProperties": false,
           "description": "Fact-check policy: how much salience is worth paying for, which verifier\nbacks the call, and the probability thresholds the judgments map through.",
           "properties": {
+            "prior_contradiction_threshold": {
+              "default": 0.9,
+              "description": "Inclusive probability at or above which the gate model's background\nknowledge alone reports a cleared, salient claim `contradicted` without\ncalling the verifier. `null` always calls the verifier.",
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
             "salience_floor": {
               "default": 0.0,
               "description": "Minimum salience a claim must score to reach the paid verifier, in\n`0.0..=1.0`. `0.0` (the default) filters nothing; raising it trades\ncoverage for cost. Model-specific, like every decision threshold.",
@@ -1028,6 +1037,7 @@
         "fact_check": {
           "$ref": "#/$defs/FactCheckPolicy",
           "default": {
+            "prior_contradiction_threshold": 0.9,
             "salience_floor": 0.0,
             "suitability_threshold": 0.5,
             "verdict_threshold": 0.5,

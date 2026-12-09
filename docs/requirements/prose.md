@@ -96,6 +96,11 @@ fragment shall reject empty decoded text, empty source spans, invalid bounds,
 and split UTF-8 boundaries. Literal fragments shall map byte-for-byte;
 transformed fragments shall map as a whole. Finishing the builder shall compute
 the word count and return an immutable view. Separators shall carry no evidence.
+A block break is a separator that also records a structural boundary, such as
+between a heading and the following paragraph. The view shall expose its blocks
+in order; a view without block breaks is one block. Markdown, HTML, SVG text,
+email fields, and extracted comments shall record block breaks. Line breaks
+and excluded inline content shall use plain separators.
 Source fragments shall preserve reading order even when recovery changes tree
 order; merging fragments shall not discard an earlier source range.
 

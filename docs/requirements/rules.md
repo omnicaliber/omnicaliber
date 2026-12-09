@@ -570,7 +570,8 @@ surface.
 
 Its `fact_check` option shall carry a `salience_floor` in `[0, 1]` (default
 `0.0`), a `verifier` of `jev` (default) or `parallel`, and inclusive
-`suitability_threshold` and `verdict_threshold` in `(0, 1]` (default `0.5`).
+`suitability_threshold` and `verdict_threshold` in `(0, 1]` (default `0.5`), and
+a nullable `prior_contradiction_threshold` in `(0, 1]` (default `0.9`).
 Validation shall apply to disabled rules, and other rules shall reject the
 option. A path override shall replace the whole `fact_check` object. The rule
 shall reject schema, length, and frequency settings.
@@ -580,11 +581,14 @@ The rule shall report, per claim: a verdict of `supported`, `contradicted`,
 judged unverifiable against the open web, which shall never be sent to the
 verifier; `skipped-low-salience` for a claim below the floor; and
 `retrieval-failure` when the verifier call fails or a grounded verifier returns
-no evidence, which shall remain distinct from any verdict. A verdict shall carry
+no evidence, which shall remain distinct from any verdict. When a claim's
+background-knowledge prior meets `prior_contradiction_threshold`, the rule
+shall report `prior-contradicted` without a verifier call and say the finding
+has no retrieved evidence. A verdict shall carry
 the model probability behind its direction as confidence; the non-verdict states
 shall carry none. Severity is a single `Info` default applied to every finding by
-policy and overridable per rule. With `verifier: parallel`, the verdict shall
-ground in web evidence and carry its citations; selecting `parallel` without a
+policy and overridable per rule. With `verifier: parallel`, a verifier verdict
+shall ground in web evidence and carry its citations; selecting `parallel` without a
 web-grounded provider shall fail fast.
 
 ## SVG policies

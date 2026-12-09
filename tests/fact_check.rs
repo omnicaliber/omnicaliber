@@ -111,8 +111,7 @@ fn policy(verifier: Verifier, salience_floor: f64) -> FactCheckPolicy {
     FactCheckPolicy {
         salience_floor,
         verifier,
-        suitability_threshold: 0.5,
-        verdict_threshold: 0.5,
+        ..FactCheckPolicy::default()
     }
 }
 
@@ -343,7 +342,7 @@ async fn a_raised_suitability_threshold_tightens_the_gate() {
         salience_floor: 0.0,
         verifier: Verifier::Jev,
         suitability_threshold: 0.9,
-        verdict_threshold: 0.5,
+        ..FactCheckPolicy::default()
     };
     let rules = [common::rule(
         "omnicaliber/fact-check",
@@ -793,4 +792,180 @@ fn local_inspection_retains_fragments_and_suppressions_without_judgments() {
     let empty = inspect_claims(&Document::parse(""));
     assert_eq!(empty.overlay.state(), ExtractionState::Present);
     assert_eq!(empty.overlay.claims().count(), 0);
+}
+
+fn claim_texts(analysis: &omnicaliber_core::claims::ClaimAnalysis) -> Vec<&str> {
+    analysis
+        .overlay
+        .claims()
+        .map(|claim| claim.text.as_str())
+        .collect()
+}
+
+#[test]
+fn claim_candidates_do_not_span_block_boundaries() {
+    let markdown = Document::parse(
+        "# A clean document\n\nThe sky is green.\n\n- First item\n- Second item ends.\n\nSoft\nwrapped sentence.\n",
+    );
+    assert_eq!(
+        claim_texts(&inspect_claims(&markdown)),
+        [
+            "A clean document",
+            "The sky is green.",
+            "First item",
+            "Second item ends.",
+            "Soft wrapped sentence."
+        ]
+    );
+    let html = omnicaliber_core::artifacts::html::Document::parse(
+        "<h1>Heading</h1><p>Body <em>text</em> here.</p>",
+    )
+    .unwrap();
+    assert_eq!(
+        claim_texts(&inspect_claims(&html)),
+        ["Heading", "Body text here."]
+    );
+    let inline = omnicaliber_core::artifacts::html::Document::parse(
+        "<p>Run <code>npm</code> to install. The <font>sky</font><br>is <img alt=x> green.</p>",
+    )
+    .unwrap();
+    assert_eq!(
+        claim_texts(&inspect_claims(&inline)),
+        ["Run  to install.", "The sky is  green."]
+    );
+}
+
+/// Run the rule on one claim with the given mock answers, returning findings
+/// and the number of provider requests.
+async fn run_one(
+    rounds: usize,
+    values: Vec<(&'static str, f64)>,
+    policy: FactCheckPolicy,
+) -> (
+    Vec<omnicaliber_core::execution::run_results::Diagnostic>,
+    usize,
+) {
+    let (url, requests) = server("authorization: bearer test-key", rounds, values, false);
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
+    let document = Document::parse("The sky is green.\n");
+    let rules = [common::rule(
+        "omnicaliber/fact-check",
+        serde_json::json!({ "fact_check": policy }),
+    )];
+    let findings = findings(
+        &lint_async(
+            &document,
+            &rules,
+            Services::new(Some(&client)),
+            &Cancellation::default(),
+        )
+        .await,
+    );
+    let count = requests.lock().unwrap().len();
+    (findings, count)
+}
+
+#[tokio::test]
+async fn the_prior_never_overrides_the_gate_or_a_weak_prior() {
+    let (withheld, requests) = run_one(
+        1,
+        vec![
+            ("open_world_suitable", 0.05),
+            ("salience", 0.9),
+            ("prior_contradicted", 0.99),
+        ],
+        FactCheckPolicy::default(),
+    )
+    .await;
+    assert_eq!(withheld[0].check_id.as_deref(), Some("withheld-internal"));
+    assert_eq!(requests, 1);
+
+    let (weak, requests) = run_one(
+        2,
+        vec![
+            ("open_world_suitable", 0.95),
+            ("salience", 0.9),
+            ("prior_contradicted", 0.8),
+            ("supported", 0.9),
+        ],
+        FactCheckPolicy::default(),
+    )
+    .await;
+    assert_eq!(weak[0].check_id.as_deref(), Some("supported"));
+    assert_eq!(
+        requests, 2,
+        "a prior below the threshold reaches the verifier"
+    );
+}
+
+#[tokio::test]
+async fn strong_background_prior_reports_contradicted_without_the_verifier() {
+    let (url, requests) = server(
+        "authorization: bearer test-key",
+        1,
+        vec![
+            ("open_world_suitable", 0.95),
+            ("salience", 0.9),
+            ("prior_contradicted", 0.97),
+        ],
+        false,
+    );
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
+    let document = Document::parse("The sky is green.\n");
+    let rules = [common::rule(
+        "omnicaliber/fact-check",
+        serde_json::json!({"fact_check": policy(Verifier::Jev, 0.0)}),
+    )];
+    let findings = findings(
+        &lint_async(
+            &document,
+            &rules,
+            Services::new(Some(&client)),
+            &Cancellation::default(),
+        )
+        .await,
+    );
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].check_id.as_deref(), Some("prior-contradicted"));
+    assert_eq!(findings[0].confidence, Some(0.97));
+    assert!(findings[0].message.contains("no retrieved evidence"));
+    assert_eq!(requests.lock().unwrap().len(), 1, "gate call only");
+}
+
+#[tokio::test]
+async fn disabled_prior_threshold_always_calls_the_verifier() {
+    let (url, requests) = server(
+        "authorization: bearer test-key",
+        2,
+        vec![
+            ("open_world_suitable", 0.95),
+            ("salience", 0.9),
+            ("prior_contradicted", 0.97),
+            ("contradicted", 0.96),
+        ],
+        false,
+    );
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
+    let document = Document::parse("The sky is green.\n");
+    let disabled = FactCheckPolicy {
+        prior_contradiction_threshold: None,
+        ..FactCheckPolicy::default()
+    };
+    let rules = [common::rule(
+        "omnicaliber/fact-check",
+        serde_json::json!({"fact_check": disabled}),
+    )];
+    let findings = findings(
+        &lint_async(
+            &document,
+            &rules,
+            Services::new(Some(&client)),
+            &Cancellation::default(),
+        )
+        .await,
+    );
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].check_id.as_deref(), Some("contradicted"));
+    assert_eq!(findings[0].confidence, Some(0.96));
+    assert_eq!(requests.lock().unwrap().len(), 2);
 }

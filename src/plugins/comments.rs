@@ -138,7 +138,7 @@ pub(crate) fn prose(
 ) -> Result<crate::artifacts::prose::ProseView, String> {
     let mut builder = ProseBuilder::new(source);
     for comment in &result.comments {
-        builder.separator();
+        builder.block_break();
         for fragment in &comment.fragments {
             builder
                 .push(&fragment.text, span(source, &fragment.span)?)

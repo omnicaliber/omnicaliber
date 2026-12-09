@@ -123,8 +123,8 @@ fn extract(
                             | "foreignObject"
                     );
                 if excluded || matches!(name, "text" | "title" | "desc") {
-                    prose.separator();
-                    descriptions.separator();
+                    prose.block_break();
+                    descriptions.block_break();
                 }
                 stack.push(Context {
                     excluded,

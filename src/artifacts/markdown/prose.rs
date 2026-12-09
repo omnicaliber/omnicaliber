@@ -10,7 +10,11 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
             || node.parent().is_some_and(|parent| excluded[parent]);
         excluded.push(blocked);
         if blocked {
-            view.separator();
+            if node.parent().is_some_and(|parent| excluded[parent]) {
+                view.separator();
+            } else {
+                view.block_break();
+            }
             continue;
         }
         match node.kind() {
@@ -20,7 +24,21 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
                     .unwrap_or_else(|error| panic!("invalid Markdown prose: {error}"));
             }
             NodeKind::Emphasis | NodeKind::Strong | NodeKind::Link(_) | NodeKind::Image(_) => {}
-            _ => view.separator(),
+            NodeKind::Code(_)
+            | NodeKind::InlineHtml(_)
+            | NodeKind::SoftBreak
+            | NodeKind::HardBreak
+            | NodeKind::Text(_) => view.separator(),
+            NodeKind::Document
+            | NodeKind::Paragraph
+            | NodeKind::Heading(_)
+            | NodeKind::BlockQuote
+            | NodeKind::List(_)
+            | NodeKind::Item
+            | NodeKind::CodeBlock(_)
+            | NodeKind::HtmlBlock
+            | NodeKind::Html(_)
+            | NodeKind::ThematicBreak => view.block_break(),
         }
     }
     view.finish()

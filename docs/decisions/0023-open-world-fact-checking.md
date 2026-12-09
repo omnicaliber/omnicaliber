@@ -265,6 +265,20 @@ salience floor reduces, and claim grouping (deferred) later reduces further.
 Measure the floor's effect on coverage too, so a high floor's skipped claims stay
 visible rather than reading as checked-and-clean.
 
+### Context added 2026-12-09: background-knowledge prior
+
+The local gate request now also asks whether the gate model's background
+knowledge alone says the claim is false. When that probability meets a
+configurable threshold for a cleared, salient claim, the rule reports
+`prior-contradicted` and skips the verifier, including a grounded one. This
+adds a stage before verification without changing the decisions above. The
+egress gate and salience floor still run first, so a withheld claim is never
+reported from the prior. The finding has its own `check_id`, carries no
+citations, and says it has no retrieved evidence, so it never reads as a
+grounded verdict. Only the verifier can report `supported`. The threshold
+defaults to `0.9` and needs calibration per gate model; `null` disables the
+stage. See [fact-checking](../requirements/fact-checking.md#background-knowledge-prior).
+
 ## Consequences
 
 - **A new overlay category to build and version.** The claim overlay needs a

@@ -1,0 +1,107 @@
+name: Snapshot builds
+
+# Optimized CLI archives and Python wheels for each exported main commit. The
+# artifacts stay on the workflow run; nothing is published to a registry.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-snapshot-${{ github.sha }}
+
+jobs:
+  build:
+    # Hosted runners are free while the repository is public. Forks and the
+    # private mirror build only on manual dispatch, where runner availability
+    # and billing follow that repository's plan.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.repository == 'omnicaliber/omnicaliber' && !github.event.repository.private)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: mirror-snapshot
+          # Release-profile targets would crowd the CI caches out of the
+          # repository's cache quota; keep only downloaded dependencies.
+          cache-targets: false
+      - name: Name the snapshot
+        id: snapshot
+        # The commit's UTC date plus its short hash: sortable, and stable when
+        # a run is retried.
+        run: |
+          echo "id=$(TZ=UTC git show -s --date=format-local:%Y.%m.%d --format=%cd HEAD)-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+      - run: cargo build --locked --release -p omnicaliber-cli --bin omnicaliber
+      - name: Write smoke-test inputs
+        # Outside the checkout, so the repository's omnicaliber.json does not apply.
+        run: |
+          mkdir "$RUNNER_TEMP/smoke"
+          printf '# Snapshot\n\nPlain text.\n' > "$RUNNER_TEMP/smoke/clean.md"
+          printf '# Snapshot\n\nA dash \342\200\224 here.\n' > "$RUNNER_TEMP/smoke/dash.md"
+      - name: Smoke-test the CLI
+        env:
+          CLI: ${{ github.workspace }}/target/release/omnicaliber
+        working-directory: ${{ runner.temp }}/smoke
+        run: |
+          "$CLI" --version
+          "$CLI" clean.md
+          "$CLI" dash.md | grep -F omnicaliber/no-em-dash
+      - name: Package the CLI
+        env:
+          NAME: omnicaliber-${{ steps.snapshot.outputs.id }}-${{ matrix.target }}
+          SNAPSHOT: ${{ steps.snapshot.outputs.id }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p "dist/$NAME"
+          cp target/release/omnicaliber LICENSE README.md "dist/$NAME/"
+          printf '{"snapshot":"%s","commit":"%s","target":"%s"}\n' \
+            "$SNAPSHOT" "$GITHUB_SHA" "$TARGET" > "dist/$NAME/BUILD.json"
+          tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+          rm -r "dist/$NAME"
+      - run: uv build --wheel --out-dir dist --config-setting=build-args="--profile release"
+      - name: Smoke-test the wheel
+        run: |
+          uv venv "$RUNNER_TEMP/wheel-venv"
+          VIRTUAL_ENV="$RUNNER_TEMP/wheel-venv" uv pip install dist/*.whl
+          "$RUNNER_TEMP/wheel-venv/bin/python" -c "import omnicaliber._native"
+          cd "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/wheel-venv/bin/omnicaliber" clean.md
+          # Exit status 1 reports findings; anything else is a failure.
+          status=0
+          "$RUNNER_TEMP/wheel-venv/bin/omnicaliber" dash.md > python-dash.txt || status=$?
+          test "$status" -eq 1
+          grep -F omnicaliber/no-em-dash python-dash.txt
+      - name: Checksum the artifacts
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cd dist && shasum -a 256 -- * > "SHA256SUMS-$TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omnicaliber-${{ steps.snapshot.outputs.id }}-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
