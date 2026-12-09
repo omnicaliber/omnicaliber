@@ -1,0 +1,525 @@
+//! Explicit, budgeted generation of review-only Markdown suggestions.
+use omnicaliber_core::formats::InputKind;
+use std::{ops::Range, path::PathBuf, time::Duration};
+
+use omnicaliber_core::{
+    Document, NodeKind,
+    accounting::{Account, Assumptions, RequestContext},
+    cancellation::Cancellation,
+    config::ScopedConfig,
+    decisions::DecisionOutcome,
+    execution::{
+        applicability::Runner,
+        fix::{Fix, FixSafety},
+    },
+    proposals::{
+        Proposal, ProposalCache, ProposalClient, ProposalConfig, ProposalRequest, Validation,
+    },
+    rules::{Finding, Rule, lint},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Format {
+    Text,
+    Json,
+}
+
+#[derive(clap::Args)]
+pub(crate) struct Options {
+    /// Markdown files, directories, or globs. Source files are never modified.
+    #[arg(required = true)]
+    files: Vec<PathBuf>,
+    /// Normal rule configuration (JSON/JSON5); otherwise use directory discovery.
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// Generation model, endpoint, token cap, deadline, and style policy (JSON/JSON5).
+    #[arg(long)]
+    generation_config: PathBuf,
+    /// Price assumptions with a mandatory finite run budget (JSON/JSON5).
+    #[arg(long)]
+    budget: PathBuf,
+    /// Override the model identifier in the generation configuration.
+    #[arg(long)]
+    model: Option<String>,
+    /// Select enabled rules by ID; repeat or separate with commas.
+    #[arg(long = "rule", value_delimiter = ',')]
+    selected: Vec<String>,
+    /// Maximum generation attempts across the entire run.
+    #[arg(long, default_value = "10", value_parser = clap::value_parser!(u32).range(1..=100))]
+    max_candidates: u32,
+    /// Estimate requests without contacting the provider or using cached candidates.
+    #[arg(long)]
+    plan: bool,
+    /// Render findings, suggestions, failures, and accounting.
+    #[arg(long, value_enum, default_value = "text")]
+    output_format: Format,
+    /// Persistent suggestion cache; stored replacements contain source-derived text.
+    #[arg(long, default_value = ".omnicaliber-cache/proposals.sqlite3")]
+    cache: PathBuf,
+    /// Invalidate reuse when the validation implementation changes.
+    #[arg(long, default_value = "suggest-v1")]
+    cache_namespace: String,
+    /// Read credentials from this dotenv file (default: .env).
+    #[arg(long, conflicts_with = "no_env_file")]
+    env_file: Option<PathBuf>,
+    /// Read credentials only from the process environment.
+    #[arg(long)]
+    no_env_file: bool,
+    /// Ignore .gitignore and .ignore when expanding paths.
+    #[arg(long)]
+    no_ignore: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Generation {
+    generation: ProposalConfig,
+    style: String,
+}
+
+#[derive(Serialize)]
+struct FileReport {
+    path: PathBuf,
+    findings: Vec<serde_json::Value>,
+    suggestions: Vec<Proposal>,
+    errors: Vec<String>,
+    findings_without_suggestion: usize,
+    planned: usize,
+    #[serde(skip)]
+    source: String,
+    #[serde(skip)]
+    fixes: Vec<(String, Fix)>,
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Result<T, String> {
+    let source = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    json5::from_str(&source).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn file_key(path: &std::path::Path) -> Result<PathBuf, String> {
+    if path.exists() {
+        return path.canonicalize().map_err(|e| e.to_string());
+    }
+    let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
+    let parent = absolute.parent().ok_or("path has no parent")?;
+    let name = absolute.file_name().ok_or("path has no filename")?;
+    Ok(file_key(parent)?.join(name))
+}
+
+fn validate_cache(options: &Options, files: &[PathBuf]) -> Result<(), String> {
+    // SQLite owns sidecar files as well as the database itself.
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let mut name = options.cache.as_os_str().to_os_string();
+        name.push(suffix);
+        let cache = PathBuf::from(name);
+        let cache_key = file_key(&cache)?;
+        for path in files
+            .iter()
+            .chain([&options.generation_config, &options.budget])
+            .chain(options.config.iter())
+        {
+            if file_key(path)? == cache_key
+                || (cache.exists()
+                    && path.exists()
+                    && same_file::is_same_file(path, &cache).map_err(|e| e.to_string())?)
+            {
+                return Err(
+                    "suggestion cache must not overwrite an input or configuration file".into(),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn client(
+    options: &Options,
+    generation: &Generation,
+    account: Account,
+) -> Result<ProposalClient, String> {
+    let key = if options.plan {
+        "planning".into()
+    } else {
+        crate::env_api_key(
+            "OPENROUTER_API_KEY",
+            options.no_env_file,
+            options.env_file.as_deref(),
+        )?
+    };
+    let cache = ProposalCache::open(
+        &options.cache,
+        &options.cache_namespace,
+        Duration::from_hours(336),
+    )
+    .await?;
+    ProposalClient::new(&key, generation.generation.clone(), account, cache)
+}
+
+pub(crate) async fn run(options: Options) -> Result<u8, String> {
+    let mut generation: Generation = read_json(&options.generation_config)?;
+    if let Some(model) = &options.model {
+        generation.generation.model.clone_from(model);
+    }
+    let assumptions: Assumptions = read_json(&options.budget)?;
+    let account = Account::new(assumptions, options.plan)?;
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let (config, root) = crate::read_config_from(options.config.as_deref(), &cwd)?;
+    let config = config.compile(&crate::composition::registry()?, &root)?;
+    let files = crate::discovery::resolve(&options.files, !options.no_ignore, true)?;
+    validate_cache(&options, &files)?;
+    let client = client(&options, &generation, account.clone()).await;
+    let setup_errors: Vec<_> = client.as_ref().err().cloned().into_iter().collect();
+    let cancel = Cancellation::default();
+    let mut remaining = options.max_candidates;
+    let mut reports = Vec::new();
+    for path in files {
+        let mut report = FileReport {
+            path,
+            findings: Vec::new(),
+            suggestions: Vec::new(),
+            errors: Vec::new(),
+            findings_without_suggestion: 0,
+            planned: 0,
+            source: String::new(),
+            fixes: Vec::new(),
+        };
+        if let Err(error) = process_file(
+            &mut report,
+            &config,
+            &options,
+            &generation,
+            &client,
+            &cancel,
+            &mut remaining,
+        )
+        .await
+        {
+            report.errors.push(error);
+        }
+        report.findings_without_suggestion = report
+            .findings
+            .len()
+            .saturating_sub(report.suggestions.len() + report.fixes.len());
+        reports.push(report);
+    }
+    let failed = !setup_errors.is_empty()
+        || reports.iter().any(|r| {
+            !r.errors.is_empty()
+                || r.suggestions
+                    .iter()
+                    .any(|p| !matches!(p.validation, Validation::Passed))
+        });
+    let accounting = account.report()?;
+    match options.output_format {
+        Format::Json => println!("{}", serde_json::to_string_pretty(&json!({
+            "version": 1, "planned": options.plan, "files": reports, "accounting": accounting, "errors": setup_errors,
+            "validation_limit": "Only the declared deterministic checks ran. Meaning preservation requires human review. Suggestions use independent original snapshots; no files were changed."
+        })).map_err(|e| e.to_string())?),
+        Format::Text => {
+            for error in &setup_errors { println!("error: {error}"); }
+            for report in &reports { print_report(report); }
+            println!("No source files changed. Meaning preservation requires human review.");
+            println!("Model: {}; budget: ${:.6}; accounted: ${:.8}; estimated: ${:.8}; provider-reported: ${:.8}", generation.generation.model, accounting.assumptions.budget_usd.unwrap_or_default(), accounting.accounted_usd, accounting.estimated_usd, accounting.reported_usd);
+        }
+    }
+    Ok(if failed { 2 } else { 0 })
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared run state and per-file report"
+)]
+async fn process_file(
+    report: &mut FileReport,
+    config: &ScopedConfig,
+    options: &Options,
+    generation: &Generation,
+    client: &Result<ProposalClient, String>,
+    cancel: &Cancellation,
+    remaining: &mut u32,
+) -> Result<(), String> {
+    if omnicaliber_core::formats::Format::from_path(&report.path)
+        != Some(omnicaliber_core::formats::Format::Markdown)
+    {
+        return Err("suggest currently requires named Markdown files (.md or .markdown)".into());
+    }
+    report.source = std::fs::read_to_string(&report.path).map_err(|e| e.to_string())?;
+    let absolute = std::path::absolute(&report.path).map_err(|e| e.to_string())?;
+    if !config
+        .describe_facets(Some(&absolute), &options.selected)?
+        .is_empty()
+    {
+        return Err("suggest does not yet support facet-routed rules".into());
+    }
+    let selected = config.select(Some(&absolute), &options.selected)?;
+    let mut rules = Vec::new();
+    for rule in selected {
+        match Runner::synchronous(InputKind::Markdown).validate(
+            std::slice::from_ref(&rule),
+            false,
+            true,
+        ) {
+            Ok(()) => rules.push(rule),
+            Err(error) => report.errors.push(format!("{}: {error}", rule.id())),
+        }
+    }
+    let findings = check(&report.source, &rules)?;
+    report.findings = findings.iter().map(|f| json!({"rule_id": f.rule_id, "check_id": f.check_id, "span": f.span, "message": f.message, "fix": f.fix, "related": f.related, "structured": f.structured, "confidence": f.confidence,
+        "frequency": f.frequency.as_ref().map(|v| json!({"words": v.words, "rate": v.rate, "exceeded": v.exceeded, "policy": {"per": v.policy.per(), "maximum": v.policy.maximum()}, "occurrences": v.occurrences.iter().map(|o| json!({"spans": o.spans, "text": o.text})).collect::<Vec<_>>()}))})).collect();
+    report.fixes = findings
+        .iter()
+        .filter_map(|f| f.fix.clone().map(|fix| (f.rule_id.to_string(), fix)))
+        .collect();
+    if !report.errors.is_empty() {
+        return Ok(());
+    }
+    let document = Document::parse_with_front_matter(&report.source).map_err(|e| e.to_string())?;
+    let scope: Vec<String> = rules
+        .iter()
+        .map(|r| r.id().to_owned())
+        .chain(std::iter::once("proposal-block-structure".into()))
+        .collect();
+    let rule_config =
+        json!({"revision": 2, "rules": config.describe(Some(&absolute), &options.selected)?});
+    let structure = structure(&document);
+    for finding in &findings {
+        if *remaining == 0 {
+            break;
+        }
+        if cancel.cancelled() {
+            return Err("suggestion generation cancelled".into());
+        }
+        // Deterministic remedies already carry their own applicability tier.
+        if finding.fix.is_some() {
+            continue;
+        }
+        let Some(editable) = editable(&document, &finding.span) else {
+            report.errors.push(format!(
+                "{}: finding is not contained in an editable paragraph or heading",
+                finding.rule_id
+            ));
+            continue;
+        };
+        *remaining -= 1;
+        let request = ProposalRequest {
+            source: &report.source,
+            editable,
+            finding,
+            style: &generation.style,
+            rule_config: rule_config.clone(),
+            validation_scope: scope.clone(),
+        };
+        let context =
+            RequestContext::new(report.path.display().to_string(), finding.rule_id.as_str());
+        let result = match client {
+            Err(error) => {
+                report.errors.push(format!("{}: {error}", finding.rule_id));
+                continue;
+            }
+            Ok(client) => tokio::select! {
+                result = client.propose(&context, &request, cancel, |text| {
+                    let parsed = Document::parse_with_front_matter(text).map_err(|e| e.to_string())?;
+                    if structure != self::structure(&parsed) { return Err("replacement changed Markdown block structure".into()); }
+                    check(text, &rules)
+                }) => result,
+                signal = tokio::signal::ctrl_c() => {
+                    cancel.cancel();
+                    return Err(format!("suggestion generation interrupted: {signal:?}"));
+                }
+            },
+        };
+        match result {
+            Ok(DecisionOutcome::Planned) => report.planned += 1,
+            Ok(DecisionOutcome::Evaluated(proposal)) => report.suggestions.push(proposal),
+            Err(error) => report.errors.push(error.to_string()),
+        }
+    }
+    Ok(())
+}
+
+fn check(source: &str, rules: &[Rule]) -> Result<Vec<Finding>, String> {
+    let document = Document::parse_with_front_matter(source).map_err(|e| e.to_string())?;
+    lint(&document, rules).map_err(|e| e.to_string())
+}
+
+fn editable(document: &Document<'_>, span: &Range<usize>) -> Option<Range<usize>> {
+    document
+        .nodes()
+        .iter()
+        .filter(|node| matches!(node.kind(), NodeKind::Paragraph | NodeKind::Heading(_)))
+        .map(|node| {
+            let mut span = node.span();
+            // Keep block separators outside the model-owned replacement.
+            span.end = span.start
+                + document.source()[span.clone()]
+                    .trim_end_matches(['\r', '\n'])
+                    .len();
+            span
+        })
+        .filter(|range| range.start <= span.start && span.end <= range.end)
+        .min_by_key(std::iter::ExactSizeIterator::len)
+}
+
+fn structure(document: &Document<'_>) -> Vec<String> {
+    document
+        .nodes()
+        .iter()
+        .filter_map(|node| match node.kind() {
+            NodeKind::Paragraph
+            | NodeKind::Heading(_)
+            | NodeKind::Item
+            | NodeKind::List(_)
+            | NodeKind::CodeBlock(_)
+            | NodeKind::HtmlBlock
+            | NodeKind::BlockQuote
+            | NodeKind::ThematicBreak => {
+                let mut depth = 0;
+                let mut parent = node.parent();
+                while let Some(id) = parent {
+                    depth += 1;
+                    parent = document.nodes()[id].parent();
+                }
+                Some(format!("{depth}:{:?}", node.kind()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn print_report(report: &FileReport) {
+    for finding in &report.findings {
+        let offset = finding["span"]["start"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or_default();
+        let prefix = &report.source[..offset];
+        let line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
+        let column = prefix
+            .rsplit('\n')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .count()
+            + 1;
+        println!(
+            "{}:{line}:{column} {}: {}",
+            report.path.display(),
+            finding["rule_id"].as_str().unwrap_or_default(),
+            finding["message"].as_str().unwrap_or_default()
+        );
+    }
+    for (rule, fix) in &report.fixes {
+        print!("{}", render_deterministic(rule, &report.source, fix));
+    }
+    for proposal in &report.suggestions {
+        println!(
+            "Suggestion for {} · model-generated · review required",
+            proposal.rule_id
+        );
+        print!("{}", render_edits(&report.source, &proposal.fix));
+        println!(
+            "Model: {} (requested {}); cached: {}; validation: {:?}",
+            proposal.reported_model, proposal.requested_model, proposal.cached, proposal.validation
+        );
+    }
+    for error in &report.errors {
+        println!("{}: error: {error}", report.path.display());
+    }
+    println!(
+        "{}: {} findings without suggestions; {} planned requests",
+        report.path.display(),
+        report.findings_without_suggestion,
+        report.planned
+    );
+}
+
+fn render_edits(source: &str, fix: &Fix) -> String {
+    let mut output = String::new();
+    for edit in &fix.edits {
+        let Some(original) = source.get(edit.span.clone()) else {
+            output.push_str("error: edit is outside the source snapshot\n");
+            continue;
+        };
+        for line in original.lines() {
+            output.push_str("- ");
+            output.push_str(line);
+            output.push('\n');
+        }
+        for line in edit.replacement.lines() {
+            output.push_str("+ ");
+            output.push_str(line);
+            output.push('\n');
+        }
+    }
+    output
+}
+
+fn render_deterministic(rule: &str, source: &str, fix: &Fix) -> String {
+    let safety = match fix.safety {
+        FixSafety::Safe => "safe",
+        FixSafety::Unsafe => "unsafe",
+        FixSafety::Display => "display",
+    };
+    format!(
+        "Deterministic fix for {rule} · {safety} · not applied\n{}",
+        render_edits(source, fix)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use omnicaliber_core::execution::fix::Edit;
+
+    #[test]
+    fn deterministic_previews_include_every_safety_tier() {
+        for (safety, label) in [
+            (FixSafety::Safe, "safe"),
+            (FixSafety::Unsafe, "unsafe"),
+            (FixSafety::Display, "display"),
+        ] {
+            let fix = Fix {
+                safety,
+                edits: vec![Edit {
+                    span: 0..3,
+                    replacement: "new".into(),
+                }],
+            };
+            let preview = render_deterministic("example", "old", &fix);
+            assert!(preview.contains(&format!("{label} · not applied")));
+            assert!(preview.contains("- old\n+ new\n"));
+        }
+    }
+
+    #[test]
+    fn editable_range_excludes_paragraph_separator() -> Result<(), &'static str> {
+        let source = "One—sentence.\n\nAnother paragraph.\n";
+        let document = Document::parse(source);
+        let span = editable(&document, &(3..6)).ok_or("paragraph")?;
+        assert_eq!(&source[span.clone()], "One—sentence.");
+        let candidate = format!(
+            "{}One, sentence.{}",
+            &source[..span.start],
+            &source[span.end..]
+        );
+        assert_eq!(
+            structure(&document),
+            structure(&Document::parse(&candidate))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn structural_guard_covers_quotes_breaks_and_nesting() {
+        let original = structure(&Document::parse("One paragraph.\n"));
+        for changed in ["> One paragraph.\n", "One paragraph.\n\n---\n"] {
+            assert_ne!(original, structure(&Document::parse(changed)));
+        }
+        assert_ne!(
+            structure(&Document::parse("> One.\n\nTwo.\n")),
+            structure(&Document::parse("> One.\n>\n> Two.\n"))
+        );
+    }
+}

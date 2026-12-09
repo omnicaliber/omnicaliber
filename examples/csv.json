@@ -1,0 +1,18 @@
+{
+  "structured": {
+    "record_id": "$.id",
+    "fields": ["$.description"],
+    "require_match": true
+  },
+  "rules": {
+    "omnicaliber/json-schema": { "options": { "schema": {
+        "type": "object",
+        "required": ["id", "description"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "description": { "type": "string", "minLength": 1 }
+        }
+      } } },
+    "omnicaliber/no-em-dash": {}
+  }
+}

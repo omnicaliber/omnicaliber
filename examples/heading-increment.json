@@ -1,0 +1,7 @@
+{
+  "rules": {
+    "omnicaliber/heading-increment": {
+      "severity": "error"
+    }
+  }
+}

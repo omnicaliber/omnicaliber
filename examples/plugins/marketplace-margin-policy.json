@@ -1,0 +1,17 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "planning.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "planning/marketplace-margin": {
+      "markets": {
+        "us": "0.20",
+        "eu": "0.25"
+      }
+    }
+  }
+}

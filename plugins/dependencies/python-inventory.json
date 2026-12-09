@@ -1,0 +1,9 @@
+{
+  "files": {
+    "omnicaliber_worker/__init__.py": "worker",
+    "omnicaliber_worker/prose.py": "prose"
+  },
+  "terminals": [
+    "omnicaliber"
+  ]
+}

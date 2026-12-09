@@ -1,0 +1,73 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "plugin.json",
+      "version": "0.1.0"
+    },
+    {
+      "manifest": "rules.json",
+      "version": "0.2.0"
+    }
+  ],
+  "formats": {
+    "rs": {
+      "id": "tree-sitter/comments",
+      "options": {
+        "language": "rust"
+      }
+    },
+    "js": {
+      "id": "tree-sitter/comments",
+      "options": {
+        "language": "javascript"
+      }
+    },
+    "jsx": {
+      "id": "tree-sitter/comments",
+      "options": {
+        "language": "javascript"
+      }
+    },
+    "ts": {
+      "id": "tree-sitter/comments",
+      "options": {
+        "language": "typescript"
+      }
+    },
+    "tsx": {
+      "id": "tree-sitter/comments",
+      "options": {
+        "language": "tsx"
+      }
+    },
+    "mts": {
+      "id": "tree-sitter/comments",
+      "options": {
+        "language": "typescript"
+      }
+    },
+    "cts": {
+      "id": "tree-sitter/comments",
+      "options": {
+        "language": "typescript"
+      }
+    },
+    "mjs": {
+      "id": "tree-sitter/comments",
+      "options": {
+        "language": "javascript"
+      }
+    },
+    "cjs": {
+      "id": "tree-sitter/comments",
+      "options": {
+        "language": "javascript"
+      }
+    }
+  },
+  "rules": {
+    "comment-policy/what-not-why": {},
+    "comment-policy/consistent-with-code": {}
+  }
+}

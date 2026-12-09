@@ -1,0 +1,9 @@
+# Build with the latest stable Rust that has cleared the 7-day dependency
+# cooldown. The workspace `rust-version` is lower on purpose: cargo_pup and the
+# Rustdoc comment-reference check compile the core crates with a pinned nightly
+# (see the `arch` and `code-comment-references` recipes), so the declared MSRV
+# must stay within that nightly. Raise it when the nightly pin moves.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

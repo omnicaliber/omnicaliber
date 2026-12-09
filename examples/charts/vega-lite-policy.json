@@ -1,0 +1,80 @@
+{
+  "structured": {
+    "fields": ["$.title"]
+  },
+  "rules": {
+    "omnicaliber/no-em-dash": {},
+    "omnicaliber/json-schema": { "options": { "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "allOf": [
+          {
+            "$comment": "chart-no-pie: a pie or donut encodes quantity as angle and area, near the bottom of the Cleveland-McGill accuracy ranking. Reject arc marks.",
+            "properties": {
+              "mark": {
+                "not": {
+                  "anyOf": [
+                    {"const": "arc"},
+                    {
+                      "type": "object",
+                      "required": ["type"],
+                      "properties": {"type": {"const": "arc"}}
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "$comment": "chart-zero-baseline: a length encoding (bar or area) must include a zero baseline, else it inflates ratios (Tufte lie factor). Conditioned on mark type.",
+            "if": {
+              "required": ["mark"],
+              "properties": {
+                "mark": {
+                  "anyOf": [
+                    {"enum": ["bar", "area"]},
+                    {
+                      "type": "object",
+                      "required": ["type"],
+                      "properties": {"type": {"enum": ["bar", "area"]}}
+                    }
+                  ]
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "encoding": {
+                  "properties": {
+                    "y": {
+                      "properties": {
+                        "scale": {
+                          "properties": {
+                            "zero": {"not": {"const": false}}
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "$comment": "chart-dual-axis: two independent y scales manufacture correlations. Reject an independent y resolve.",
+            "properties": {
+              "resolve": {
+                "properties": {
+                  "scale": {
+                    "properties": {
+                      "y": {"not": {"const": "independent"}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      } } }
+  }
+}

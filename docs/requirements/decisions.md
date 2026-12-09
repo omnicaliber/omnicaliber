@@ -1,0 +1,543 @@
+---
+visibility: public
+---
+
+# Async decisions and semantic rules
+
+## Provider contract
+
+`OpenRouter::decide` shall accept JSON state and named `NoulQuestion`s. Requests
+shall contain `model`, `state`, and `questions`; each question has type `noul`
+and instructions. Every requested answer shall have type `noul` and a finite
+probability in `[0, 1]`. Missing or invalid answers shall fail. An empty question
+map shall make no request. Execution shall return `DecisionOutcome::Evaluated`
+with validated probabilities, including an empty map for empty questions.
+Planning shall return `DecisionOutcome::Planned` with no probabilities, even for
+empty questions. Callers must match the outcome before using answers.
+
+| Setting           | Default             | Valid values            |
+| ----------------- | ------------------- | ----------------------- |
+| `model`           | `typesafe/jev-1.14` | Nonempty after trimming |
+| `concurrency`     | 4                   | 1 through 1024          |
+| `max_retries`     | 3                   | 0 through 10            |
+| `timeout_seconds` | 120                 | 1 through 3600          |
+
+Hosted client construction shall reject invalid settings and blank credentials.
+The default endpoint shall be `https://openrouter.ai/api/alpha/decisions`.
+An explicit endpoint shall require HTTP or HTTPS without embedded credentials.
+The client shall not follow redirects. Errors shall omit credentials and
+provider response bodies.
+
+Client clones shall share active-request limits and retry cooldowns. HTTP 429
+and 5xx shall retry up to the configured limit. `Retry-After` shall accept seconds
+or an HTTP date; otherwise delays shall start at 250 ms and double per retry.
+Cooldown delays shall be capped at one hour. Transport failures, invalid answers,
+and other HTTP errors shall not retry. The total deadline shall include
+queueing, cooldown, HTTP, and response decoding. Waiting through cooldown shall
+release request capacity and yield to other futures.
+
+### Provider dialects and grounded decisions
+
+A client shall speak one wire **dialect**, selected at construction. The default
+`Jev` dialect shall authenticate with `Authorization: Bearer` and return
+ungrounded answers. The `ParallelGrounded` dialect shall authenticate with
+`x-api-key`, target the Parallel Decisions endpoint
+`https://api.parallel.ai/v1/decisions`, and may return request-level web
+citations alongside its answers. The hosted dialects share the `{model, state, questions}` request shape, the retry, concurrency, deadline, metering, cache, and
+cancellation behavior, and the `[0, 1]` answer validation. A grounded request
+shall carry a `dialect` field in its body so two dialects sharing an endpoint and
+model still take distinct cache identities; the default `Jev` body shall be
+unchanged, so existing keys and recordings stay identical.
+
+Questions shall be a `noul` (a yes/no judgment) or a `score` (a bounded ordinal
+judgment). A `score` answer shall have type `score` and a finite value in
+`[0, 1]`; a `noul` answer shall have type `noul` and a finite probability in
+`[0, 1]`. Each answer's type shall match its question's type, or the request
+fails. `decide_grounded` shall accept mixed `noul` and `score` questions and
+return the validated answers with any citations the dialect supplied; an
+ungrounded dialect shall return no citations. A missing provider capability that a
+rule requires shall fail fast, as a missing provider already does.
+
+### Configured providers and local System One
+
+The top-level `decisions` configuration shall select `provider: openrouter`
+(default) or `provider: system-one`, alongside the model and request limits
+above. The former `openrouter` configuration key shall be rejected.
+An optional `endpoint` shall override the full request URL for OpenRouter;
+System One shall require an explicit endpoint. Credentials shall remain outside
+configuration.
+
+CLI and budget-gated MCP calls shall use this selection. System One shall send
+no authentication headers and shall not load OpenRouter credentials or dotenv
+files. The separate Parallel verifier shall retain its credential requirement.
+OpenRouter shall retain blank-key rejection.
+
+System One shall accept text or JSON state. State containing an `image_url`
+part shall fail before network access, including during planning. Valid findings
+from other checks shall remain reportable with that failure.
+
+Noul questions and answers shall keep their existing shape. Both OpenRouter
+and System One Choice requests
+shall map option names to null descriptions in a `criteria` object; responses
+shall supply `probabilities` for exactly the requested options. Each value shall
+be finite and in `[0, 1]`. Both providers' Score requests shall supply two ordered criteria,
+`Minimum (0)` and `Maximum (1)`, so the returned ordinal expectation fits the
+core's `[0, 1]` contract. Missing, mistyped, or out-of-range answers shall fail.
+
+The System One dialect and original question versions shall participate in
+cache and cassette identity without adding protocol metadata to the wire body.
+Local calls shall share existing retry, deadline, cancellation, and accounting
+behavior. Explicit budget assumptions shall include the selected local model;
+zero API prices shall be allowed, and missing assumptions shall remain errors.
+
+The browser transport shall reject System One selection and custom endpoints.
+It shall continue to use its host-owned OpenRouter transport.
+
+## Host transport
+
+A host may supply `DecisionTransport` instead of the native HTTP client.
+The transport owns credentials and one HTTP attempt. Rust retains candidate
+selection, answer validation, retries, concurrency, deadlines, cancellation, and
+budget accounting. Browser calls use browser timers and no persistent decision
+cache. The native client keeps its existing HTTP configuration and cache.
+See [ADR 0030](../decisions/0030-browser-hosted-decisions.md) and the
+[browser contract](bindings.md#browser-playground).
+
+## Semantic rule
+
+`lint_async` shall run local rules and, when selected, `omnicaliber/unslop-jev`. A missing
+provider for that rule shall produce an error. Local-only runs shall require no
+provider. Markdown `lint_async` and `execution::lint_document` accept
+`execution::Services`, which carries the optional model provider and host-owned
+URL retrieval service. Other artifact entry points accept their model provider
+directly. `lint_async`, `lint_prose_async`, SVG `lint_async`, and `execution::lint_document`
+shall return `RunReport`, with explicit completion and planning state and
+per-artifact findings and failures. A planning
+report shall retain local findings and errors but contain no remote findings.
+It shall remain planned for empty or fully suppressed input, so an empty plan
+cannot count as a completed clean check. Execution maintainers own exhaustive
+outcome handling and the regression tests for this distinction.
+Failed sentences shall preserve completed findings. Findings shall be sorted
+by source position regardless of response order.
+
+`omnicaliber/unslop-jev` shall split decoded prose after `.`, `!`, and `?`, trim surrounding
+whitespace, and submit each nonempty eligible sentence with all ten questions.
+This also splits abbreviations and decimals. Empty prose shall make no request.
+[Suppressed sentences](finding-management.md) shall make no request.
+
+A sentence shall count as a match when its probability is at least the check's
+threshold. Each check shall produce one frequency finding only when its matching
+sentences per 1,000 eligible words strictly exceed the maximum.
+
+| Stable check ID                  | Probability threshold | Maximum per 1,000 words |
+| -------------------------------- | --------------------- | ----------------------- |
+| `reduced_object_relative`        | 0.82                  | 2                       |
+| `long_dependency`                | 0.82                  | 2                       |
+| `low_frequency_phrasing`         | 0.82                  | 2                       |
+| `inanimate_subject_animate_verb` | 0.80                  | 2                       |
+| `nouns_verbed`                   | 0.82                  | 2                       |
+| `stacked_nouns`                  | 0.82                  | 2                       |
+| `puffery`                        | 0.75                  | 1.5                     |
+| `false_revelation`               | 0.75                  | 1.5                     |
+| `name_gesturing`                 | 0.80                  | 2                       |
+| `goal_as_object`                 | 0.80                  | 2                       |
+
+Findings shall include the stable check ID and every supporting source fragment.
+Model judgments may vary between fresh calls. Exact requests can reuse prior
+probabilities through the decision cache below. There is no run checkpoint. The Python and JavaScript SDKs expose local rules only.
+
+## Evidence
+
+[Provider](../../src/decisions.rs), [semantic runner](../../src/semantic.rs),
+and [tests with a local HTTP server](../../tests/decisions.rs).
+
+## SVG decisions
+
+`semantic::lint_prose_async` shall expose the same local prose and sentence
+judgments for any `ProseArtifact`. The SVG runner shall use its drawing-text
+view and preserve source evidence through inline elements and entities.
+
+The opt-in [SVG visual rule](svg.md) shall send a rendered PNG as an inline
+image part in the JSON state array, using the existing Noul response validation,
+retry, concurrency, and deadline behavior. No TypeSafe-specific opt-in header
+shall be sent through OpenRouter. A rendering or provider failure shall retain
+completed local SVG findings.
+
+## Ubiquitous language
+
+`omnicaliber/ubiquitous-language-jev` checks decoded prose against a project-supplied glossary.
+It is opt-in and has document locality. Its `language` option requires nonblank
+`glossary` text and a finite `threshold` in `(0, 1]`. Validation applies to disabled
+rules too. Other rules reject this option. Path overrides replace the complete
+`language` object; omitted or null objects inherit it. The rule rejects schema,
+length, and frequency settings. The default rule selection remains unchanged.
+
+The rule uses the existing async provider client and one Noul question named
+`terminology` per candidate. Candidates use the existing sentence splitter,
+including its abbreviation and decimal limitations. Each request includes the
+candidate, glossary, and all eligible unsuppressed candidate text as context.
+Code and other content excluded by the prose adapter stay excluded. Suppression
+uses the candidate's first source fragment, as with `omnicaliber/unslop-jev`; suppressed
+candidates make no requests and do not appear in context. Empty eligible input
+makes no requests. Async invocation still requires a provider when selected.
+
+The question asks whether a candidate misnames a defined concept or conflates
+concepts. It allows ordinary word uses, third-party names, literal API names,
+attributed quotations, historical descriptions, and explanations of terminology.
+It does not check whether proposed capabilities have been implemented. Ambiguous
+meaning should produce a negative judgment. These instructions describe the
+intended classification; actual accuracy depends on the model and glossary.
+
+A score at or above the configured threshold produces one finding for that
+candidate, with detector ID `terminology`. The message quotes the decoded
+candidate, reports the score and threshold, and asks the author to compare its
+terms with the glossary. The primary span is the first original source fragment,
+which may cover only part of a sentence split by markup. No frequency aggregate,
+autofix, or model-generated source offset is produced. Existing baseline matching
+uses the rule and detector IDs and source evidence as usual.
+
+Duplicate selections run once. Findings are sorted by source position. Missing
+or malformed answers and provider failures remain errors; completed local and
+remote findings survive other failures. Synchronous runners reject the rule.
+The Markdown, SVG, and OCR CLI paths support it. The shared Rust async prose API
+also accepts HTML; the HTML CLI path remains synchronous and rejects it. Python
+and JavaScript bindings do not expose this remote rule.
+
+The [example configuration](../../examples/ubiquitous-language.json) contains a
+copy of [the adopted glossary](../../UBIQUITOUS_LANGUAGE.md). A test requires the
+copy to stay synchronized. Its threshold of 0.9 is provisional, not calibrated
+confidence. For example, calling a reusable rule definition a check is a target
+violation; describing Vale's use of "style" is allowed.
+
+Run it with `OPENROUTER_API_KEY` available:
+
+```sh
+cargo run --locked --bin omnicaliber -- \
+  --config examples/ubiquitous-language.json docs/requirements/rules.md
+```
+
+The rule sends the glossary and eligible document context to OpenRouter for each
+candidate. This repeats context and can be expensive on long documents. Use it
+on selected current project docs; historical research and third-party source
+files should remain outside the chosen inputs. It does not analyze Rust API
+identifiers or comments as code.
+
+[Protocol tests](../../tests/decisions.rs) cover threshold boundaries, decoded
+source mapping, duplicate selection, suppression, empty input, HTML prose, and
+partial failure. [Configuration tests](../../tests/configuration.rs) cover option
+validation and replacement. The [evaluation cases](../../examples/ubiquitous-language-cases.jsonl)
+contain synthetic violations and acceptable near misses. Run the separate live
+evaluation with:
+
+```sh
+cargo run --locked --example evaluate-language -- \
+  examples/ubiquitous-language.json examples/ubiquitous-language-cases.jsonl
+```
+
+The evaluation prints the model, case outcomes, false positives, missed
+violations, and execution errors. Mock-server tests establish integration
+behavior only; they do not establish terminology accuracy.
+
+On 2026-12-01, a live run with `typesafe/jev-1.14` and threshold 0.9 caught
+five of six violations and accepted all eight clean examples, with no execution
+errors. It missed the use of "style" for a ruleset. The same cases informed one
+revision to the question, so this is a development result, not an independent
+accuracy estimate. The rule remains opt-in.
+
+## Cost accounting
+
+Optional assumptions, no-network planning, shared admission budgets, and usage
+reports follow the [accounting contract](accounting.md).
+
+`OpenRouter::decide_with_context` shall accept an explicit `RequestContext` and
+return structured `ExecutionError`s. Each logical call requires a fresh context;
+retries keep that context. Remote rules shall supply their stable rule ID and
+the current artifact label. `ArtifactReport::execution_errors()` shall retain these errors,
+including both caller and shared origin when available. CLI error messages
+shall print the request ID, artifact, and rule, plus a differing origin ID.
+The existing `decide` convenience method shall allocate context with rule ID
+`direct` and retain its string error contract.
+
+## Persistent decision cache
+
+The CLI shall cache remote decisions by default in
+`.omnicaliber-cache/decisions.sqlite3` under the working directory. Rust clients
+shall remain uncached unless the caller attaches a `DecisionCache` using
+`OpenRouter::with_cache`. Cache clones shall share memory and pending work.
+
+Keys shall hash canonical JSON containing the cache schema version, namespace,
+endpoint, credential digest, and full request, including model, state, and
+questions. Object key order shall not affect identity. Arrays and text shall
+retain order and exact contents. Raw credentials and request content shall not
+be stored. Diagnostic artifact labels, rule IDs, and logical request IDs shall
+not change cache equivalence or appear in persisted entries. Rotating credentials
+shall invalidate reuse. Policy values that are applied only after the response,
+such as thresholds, shall not invalidate answers.
+
+Only successful validated probability maps shall be stored, including negative
+answers. A grounded decision's web citations shall be stored alongside its
+answers as provenance and replayed on a hit; the probability validation shall
+apply only to the answers. The dialect field in a grounded request body shall
+participate in key identity, so Jev and Parallel answers never collide. Failures
+and planned outcomes shall never be cached. Planning shall ignore cached answers. Concurrent identical requests through a shared cache shall
+coalesce using Moka. Separate instances or processes may make duplicate requests.
+
+SQLite operations shall run on blocking workers with a five-second busy timeout.
+No database transaction shall span a provider call. Storage errors shall be
+reported explicitly. A write error after a paid response shall retain its ledger
+entry but fail that decision. Cached entries with malformed JSON, invalid
+probabilities, or an incorrect answer set shall fail. Expired entries shall be misses.
+
+The default TTL shall be 1,209,600 seconds, or fourteen days. TTLs shall accept
+whole seconds from one through 31,536,000. Reads shall honor both the stored expiry
+and the current TTL, so a longer TTL cannot resurrect an expired entry. A changed
+namespace shall force fresh requests. The cache preserves a previous model sample
+and does not detect provider changes behind an unchanged model identifier.
+
+Memory capacity shall target 10,000 entries. Disk writes shall retain at most
+100,000 rows, evicting the earliest expiry first. Cache opening shall remove
+expired rows. These limits do not bound bytes or promise file compaction.
+
+Every run shall reparse and derive current eligible candidates, suppressions,
+source locations, and aggregates. Unchanged sentence requests may reuse answers
+across edits or moves. Terminology requests shall continue to include the glossary
+and full eligible context, so context changes invalidate dependent requests.
+Visual requests shall include their image data in cache identity.
+
+The [cache decision](../decisions/0006-persistent-decisions.md) records alternatives
+and rationale. Competitor research describes
+source evidence. [Cache implementation](../../src/decision_cache.rs) and
+[provider tests](../../tests/decisions.rs) provide implementation evidence.
+
+## Rust execution APIs
+
+Public lint runners return the [shared run contract](rules.md#shared-public-execution-results).
+Provider calls and the small `rules_standard::evaluation::visual::check_image` evaluator retain
+`DecisionOutcome`, whose planning variant carries no judgments. Execution
+captures their results once into `RunReport`. Attributed `ExecutionError`
+values retain `message`, `context`, `origin`, and `local` for in-process consumers.
+
+## Execution composition
+
+`RunReport::merge` shall preserve each captured artifact, including findings,
+independent failures, and claim analyses. Runners shall order each artifact's
+findings before returning it. A planned child shall keep `planned()` true in
+the combined report, including when that child has no candidates. A failure
+shall make completion partial without erasing planning state.
+
+Structured execution and document/reference composition shall retain child
+planning state instead of reconstructing it from provider presence. Leaf
+runners shall initialize planning state from invocation mode so empty plans
+stay planned. Structured diagnostics retain original input spans and record
+addresses; image diagnostics retain original pixels and snapshot identity.
+
+Evidence: [shared results](../../src/execution/run_results.rs),
+[capture](../../src/execution/capture.rs),
+[structured execution](../../src/execution/structured.rs),
+[composition tests](../../tests/structured.rs).
+
+## Standalone logical-fallacy example
+
+The [logical-fallacy example](../../examples/logical-fallacies.md) demonstrates
+six document-scoped semantic judgments with the shared decision client. It is
+separate from registered rules. Each check uses all eligible Markdown prose and
+reports a review finding at a provisional score threshold of 0.9. Its first-prose
+anchor identifies document scope; it does not locate a particular inference.
+Independent request failures retain completed findings and cause exit status 2.
+No eligible prose means no requests. Prompt exclusions and labeled near misses
+state the intended policy. Two documented live evaluations detected 11 and 10
+of 12 synthetic violations and accepted 16 clean cases in each run. These are
+development results, not calibrated accuracy estimates.
+
+[Example tests](../../examples/logical-fallacies.rs) cover threshold boundaries,
+invalid scores, and source anchoring after excluded content. Provider protocol
+behavior remains covered by the shared client's tests.
+
+## Text generation for fix proposals
+
+The native `proposals::ProposalClient` shall use the OpenRouter-compatible chat
+completions protocol for replacement text. Its model, endpoint, output-token cap,
+and total deadline shall be explicit configuration. Probability-returning
+Decisions requests shall retain their own protocol and cache. Both clients can
+share one run account and cancellation signal.
+
+The proposal service shall request strict structured output with one nullable
+replacement field, require provider support for its parameters, and disable
+reasoning in the request. It shall accept one complete response with model
+provenance and reject malformed or truncated output. The total deadline shall
+include queueing, cache access, and HTTP. Settings shall limit output to 1 through
+8,192 tokens and the deadline to 1 through 3,600 seconds.
+
+See the [suggestion contract](finding-management.md#model-generated-suggestions)
+and [generation accounting](accounting.md#proposal-generation). This service is
+native-only; it adds no browser, binding, or worker protocol capability.
+
+## Approved-document retrieval
+
+The native `document_review::review` service shall use structured generation to
+choose search queries, read approved documents, and select evidence sections. Rust shall
+execute each action against an immutable caller-approved corpus. Jev shall then
+judge reference coherence and classify the claim as supported, insufficiently
+supported, irrelevant to the evidence, or contradicted. Generation shall
+not supply the final verdict.
+
+The [retrieval module](../../src/retrieval.rs) shall own corpus identity, lexical
+search, eligibility exclusions, and original byte coordinates. Search shall use
+case-insensitive literal terms with OR semantics and rank documents by distinct
+matching terms. It shall report total matches before limiting results. Reading
+shall supply complete eligible document ranges, including qualifications outside
+matching paragraphs. No shell command, embedding model, vector database, or
+open-web search shall run.
+
+For Markdown sources, headings beginning with `Draft` or `Someday`, ignoring
+case, shall exclude their sections and descendants until the next heading of
+equal or higher rank. CommonMark parsing shall distinguish headings from fenced
+examples and support setext headings. Plain-text sources shall retain all bytes.
+The report shall preserve exclusions and original ranges without joining them
+into invented source coordinates. Authority and applicability shall come from
+explicit source metadata; ranking shall not grant authority.
+
+The host shall accept at most 256 approved sources totaling 8 MiB. Empty or
+duplicate identities, missing authority or scope, and a corpus with no eligible
+content shall fail. Search queries shall contain 1 through 512 bytes. The review
+loop shall return at most 16 document IDs per search and record omitted matches.
+The first action shall be a search. Only body sections from previously read documents
+may be selected. Rust shall include each selected section's descendants and its
+ancestor introductions, preserving nested exceptions and parent qualifications.
+Other eligible sections shall be recorded as omitted from the judgment. Invalid actions, oversized
+contexts, and provider failures shall remain failures without truncation.
+
+The policy shall run existing sentence extraction within paragraph boundaries
+and recover inline code from original spans. It shall retain the complete target
+paragraph as qualification context, separately from approved evidence. It shall
+select sentence candidates with
+optional literal substring filters and a limit of 1 through 128 claims. It shall
+record candidate, omitted, and suppressed counts plus extraction errors.
+Extraction covers eligible prose and does not establish that every factual claim
+was discovered. Plain text shall use blank-line paragraphs for the same extraction. Markdown
+shall select paragraph nodes, excluding headings and code blocks.
+Before retrieval, every selected candidate shall receive one Jev request with
+`document_suitable` (Noul) and `salience` (Score). Suitability shall ask whether
+the sentence asserts an objective fact or contract that could be contradicted
+by documentation within the target scope. Internal and private assertions,
+behavior, defaults, APIs, requirements, limitations, and concrete roadmap status
+shall be eligible. Guidance that asserts accepted syntax, supported options,
+capabilities, restrictions, or outcomes shall remain eligible even when phrased
+as an instruction. Pure opinions, questions, wishes, and instructions without
+an assertion shall be ineligible. Suitability shall not depend on whether the
+reference inventory happens to support the claim. The target paragraph shall
+resolve qualifications without supplying additional assertions to check.
+
+The request shall contain the sentence, target paragraph, and target scope,
+without retrieving reference content. It shall share the open-world claim
+selector's salience question: how much correctness matters to the reader.
+The open-world suitability question shall keep its public-web requirement;
+the document selector shall not apply that requirement.
+
+The policy shall expose `suitability_threshold` in `(0, 1]`, defaulting to 0.5,
+and `salience_floor` in `[0, 1]`, defaulting to 0.0. A candidate below the
+suitability threshold shall retain status `unsuitable`; an otherwise suitable
+candidate below the salience floor shall retain status `low_salience`.
+Equality shall pass each gate. Both skipped outcomes shall pass contradiction
+lint without making retrieval or verification calls. Their original spans,
+model, probabilities, and reasons shall remain in the report, separately from
+claim verdicts. Scores near the threshold shall remain visible; these provisional
+thresholds shall not imply measured certainty or accuracy.
+
+Failed or malformed selection responses shall produce an execution error while
+preserving other candidates' results. Cancellation and budget limits shall apply
+to selection as well as retrieval. Planning shall record the selection request
+without assuming which candidates would pass or estimating downstream work.
+Suppression, optional lexical filters, and `max_claims` shall bound candidates
+before paid selection; skipped candidates shall still count toward that limit.
+The normal README example shall use semantic selection without a phrase list.
+Paid execution shall remain disabled in the committed README policies because of
+its measured cost and latency. The file-based runner shall require explicit
+`enabled: true` before execution; a disabled policy shall fail before credentials,
+source capture, or provider calls. Planning shall remain available.
+A separately named focused configuration may retain lexical regression filters.
+
+The loop shall allow 1 through 32 actions per claim and 1,024 through 196,608
+serialized evidence bytes. Generation requests shall fit 262,144 bytes. These are
+host bounds; the caller must choose a model that accepts them.
+
+When enabled and the entire eligible corpus fits, whole-corpus review shall
+bypass discovery. Otherwise, the report shall preserve each action, returned
+result, provider model identity, selected sections, and whether the selection
+covers the complete corpus. A search miss, empty selection, or exhausted loop
+shall produce `no_evidence`, with the retrieval limit or omission recorded. This
+is a non-blocking retrieval outcome, not a completed claim evaluation. Bounded
+retrieval shall not establish corpus-wide absence or coherence.
+
+Coherence shall be judged without the target claim. A score of 0.80 or higher
+shall allow claim evaluation. Scores below 0.80 shall produce
+a `coherence_failure` outcome and a `reference-coherence` warning. This fails the
+review because reference consistency did not meet the required gate; it shall
+not classify the target claim as contradicted. Each warning shall retain the
+examined reference-section locations even when precise localization fails.
+These locations identify the evidence being checked, without asserting that
+every section is inconsistent.
+
+The host shall ask the generation model to locate two through eight potentially
+inconsistent fragments in the selected references. The request shall exclude the
+target claim and paragraph. Conflicts may occur within one document or passage.
+Rust shall resolve exact, unique quotes against selected passages and retain
+original paths, source digests, UTF-8 byte ranges, and quoted text. Unknown source
+IDs, altered quotes, repeated occurrences, and overlapping fragments shall fail
+localization. Invalid generated responses shall be evicted from generation reuse.
+The model's proposed explanation shall remain distinct from the host's warning.
+
+Jev shall check proposed fragments for conflict using the complete selected
+sections, including qualifications. A score of at least 0.9 shall mark the
+localized conflict confirmed; lower scores shall leave the locations as
+candidates. Scores below the coherence threshold do not themselves prove a
+conflict. An empty selection shall retain the warning with its explanation of
+uncertainty. Provider, budget, cancellation, and validation failures shall retain
+the warning with an explicit error. Confirmation failures shall also retain the
+resolved locations. No
+fragment location shall be invented to satisfy a failed coherence check.
+Localization and confirmation shall use the shared account and cancellation
+signal. Neither shall evaluate the target claim.
+
+Claim evaluation shall ask one Jev `Choice` question with four options:
+
+- `supported`: the references support the complete claim.
+- `insufficient`: relevant references cannot fully support or contradict it.
+- `irrelevant`: the references do not bear on the claim under matching scope.
+- `contradiction`: an approved fact explicitly conflicts with any part of the
+  claim under matching entity, behavior, version, and conditions.
+
+The question shall evaluate only the target sentence. Its surrounding paragraph
+shall resolve references and qualifications, without adding other assertions to
+check. Missing information alone shall not count as contradiction. A conflict
+in one part shall count even when other parts are supported.
+
+A category shall require a unique highest score of at least 0.90. Ties and
+lower scores shall produce `unresolved`, with every category score retained.
+Only a `contradiction` category shall fail the claim lint. Supported,
+insufficient, irrelevant, and unresolved classifications shall pass this lint;
+passing shall not assert that the claim was verified. Irrelevance shall remain
+visible as a retrieval miss. A `no_evidence` outcome shall also pass lint while
+explicitly recording that the claim was not evaluated.
+
+`Report::exit_status` shall return 1 for contradictions or the separate
+reference-coherence warnings, 2 for execution or input errors, and 0 otherwise.
+Provider, malformed-response, cancellation, budget, extraction, and localization
+failures shall remain errors, not successful empty reviews. Errors shall take
+precedence over lint findings in the exit status without erasing those findings.
+The report shall retain original locations, coverage, and probabilities for
+every outcome. These thresholds have no measured accuracy guarantee.
+
+The corpus digest shall include membership, content, authority, scope, exclusions,
+and extraction version. Every generative action shall depend on that digest and
+the exact preceding history. The generation client shall reuse exact responses
+within one client lifetime, with a 256-entry bound. Invalid host actions shall
+be removed from that cache so a later review can retry. It shall not apply wall-clock
+expiry. Persistent intermediate reuse and interrupted-run checkpoints are not
+implemented. Existing exact-input decision caching shall remain available for
+unchanged selected evidence and questions, including its existing TTL policy.
+
+Evidence: [review implementation](../../src/document_review.rs),
+[execution tests](../../tests/document_review.rs),
+[corpus tests](../../tests/retrieval.rs), and the
+live-document command.

@@ -1,0 +1,344 @@
+//! Borrowed CommonMark snapshots, parsing, prose, and source mappings. No I/O.
+mod comments;
+pub(crate) mod front_matter;
+mod parser;
+mod prose;
+mod source;
+
+use crate::artifacts::text::{ProseArtifact, SourceComment, SourceIndex, TextSource};
+use std::borrow::Cow;
+use std::ops::Range;
+
+pub use crate::artifacts::prose::{
+    FrequencyPolicy, FrequencyResult, Occurrence, ProseError, ProseView, TextIndex,
+};
+pub use front_matter::{FrontMatter, FrontMatterError, FrontMatterNode, FrontMatterValue};
+pub use source::Position;
+
+/// A node's index in one document's preorder node array, valid only in that snapshot.
+pub type NodeId = usize;
+
+/// CommonMark structure. Text values are decoded; spans preserve original spelling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NodeKind<'a> {
+    /// The entire input, including otherwise unrepresented whitespace.
+    Document,
+    /// A paragraph (tight list paragraphs are elided by the engine).
+    Paragraph,
+    /// ATX or setext heading, level 1 through 6.
+    Heading(u8),
+    /// A block quote.
+    BlockQuote,
+    /// An ordered list with its initial number, or an unordered list (`None`).
+    List(Option<u64>),
+    /// One list item.
+    Item,
+    /// Indented (`None`) or fenced code with its decoded info string.
+    CodeBlock(Option<Cow<'a, str>>),
+    /// An HTML block container.
+    HtmlBlock,
+    /// Emphasized content.
+    Emphasis,
+    /// Strongly emphasized content.
+    Strong,
+    /// A link and its resolved target.
+    Link(Link<'a>),
+    /// An image and its resolved target; children represent its alt text.
+    Image(Link<'a>),
+    /// Decoded text, also used for code block content.
+    Text(Cow<'a, str>),
+    /// Normalized inline code.
+    Code(Cow<'a, str>),
+    /// Raw HTML content in a block.
+    Html(Cow<'a, str>),
+    /// Inline raw HTML.
+    InlineHtml(Cow<'a, str>),
+    /// A soft line break.
+    SoftBreak,
+    /// A hard line break.
+    HardBreak,
+    /// A thematic break.
+    ThematicBreak,
+}
+
+/// The syntax used to introduce a link or image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkKind {
+    /// `[text](destination)`.
+    Inline,
+    /// `[text][label]`.
+    Reference,
+    /// `[label][]`.
+    Collapsed,
+    /// `[label]`.
+    Shortcut,
+    /// `<https://example.com>`.
+    Autolink,
+    /// `<name@example.com>`.
+    Email,
+}
+
+/// Resolved link information, separate from its original source spelling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link<'a> {
+    /// Original syntax category.
+    pub kind: LinkKind,
+    /// Decoded destination.
+    pub destination: Cow<'a, str>,
+    /// Decoded title, empty when absent.
+    pub title: Cow<'a, str>,
+    /// Reference label, empty for inline links and autolinks.
+    pub label: Cow<'a, str>,
+}
+
+/// An effective reference definition, in source order.
+///
+/// Duplicate definitions are resolved first-wins by CommonMark. Only the first
+/// is indexed; all original definitions remain available in the source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReferenceDefinition<'a> {
+    /// Label with the engine's whitespace normalization.
+    pub label: String,
+    /// Decoded target URL.
+    pub destination: Cow<'a, str>,
+    /// Optional decoded title.
+    pub title: Option<Cow<'a, str>>,
+    /// Half-open UTF-8 byte range in the original document.
+    pub span: Range<usize>,
+}
+
+/// A node in a flat preorder tree. No per-node child allocation is needed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node<'a> {
+    kind: NodeKind<'a>,
+    span: Range<usize>,
+    parent: Option<NodeId>,
+    subtree_end: NodeId,
+}
+
+impl<'a> Node<'a> {
+    /// Semantic node information.
+    #[must_use]
+    pub fn kind(&self) -> &NodeKind<'a> {
+        &self.kind
+    }
+
+    /// Half-open UTF-8 byte range, including syntax delimiters for containers.
+    ///
+    /// A range is a source envelope, not a character-by-character mapping of
+    /// decoded text. Nested blocks can contain quote/list prefixes and gaps.
+    #[must_use]
+    pub fn span(&self) -> Range<usize> {
+        self.span.clone()
+    }
+
+    /// Parent index; only the document root has no parent.
+    #[must_use]
+    pub fn parent(&self) -> Option<NodeId> {
+        self.parent
+    }
+}
+
+/// Parsed structure borrowing the original document. No I/O or global state.
+#[derive(Debug)]
+pub struct Document<'a> {
+    source: &'a str,
+    front_matter: Option<FrontMatter>,
+    nodes: Vec<Node<'a>>,
+    definitions: Vec<ReferenceDefinition<'a>>,
+    line_index: SourceIndex,
+}
+
+impl<'a> Document<'a> {
+    /// Parse CommonMark with all optional extensions disabled.
+    #[must_use]
+    pub fn parse(source: &'a str) -> Self {
+        parser::parse(source)
+    }
+
+    /// Parse an optional opening YAML front-matter block and a CommonMark body.
+    ///
+    /// ```
+    /// use omnicaliber_core::Document;
+    /// let document = Document::parse_with_front_matter(
+    ///     "---\nTitle: 'Café'\n---\nBody text.\n",
+    /// )?;
+    /// let title = document.front_matter().unwrap().get("Title").unwrap();
+    /// assert_eq!(title.as_str().unwrap().chars().count(), 4);
+    /// assert_eq!(document.source_text(title.span.clone()), Some("'Café'"));
+    /// # Ok::<(), omnicaliber_core::FrontMatterError>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns an error for unterminated, malformed, or unsupported YAML metadata.
+    pub fn parse_with_front_matter(source: &'a str) -> Result<Self, FrontMatterError> {
+        let front_matter = front_matter::parse(source)?;
+        let body_start = front_matter.as_ref().map_or(0, |value| value.span.end);
+        let mut document = parser::parse_body(source, body_start);
+        document.front_matter = front_matter;
+        Ok(document)
+    }
+
+    /// Structured metadata, present only when parsed with front-matter support.
+    #[must_use]
+    pub fn front_matter(&self) -> Option<&FrontMatter> {
+        self.front_matter.as_ref()
+    }
+
+    /// Build an owned decoded prose snapshot with reusable metrics and source mapping.
+    #[must_use]
+    pub fn prose(&self) -> ProseView {
+        prose::extract(self)
+    }
+
+    /// Original, unmodified UTF-8 input.
+    #[must_use]
+    pub fn source(&self) -> &'a str {
+        self.source
+    }
+
+    /// Root index, always zero, including for empty input.
+    #[must_use]
+    pub fn root(&self) -> NodeId {
+        0
+    }
+
+    /// All nodes in preorder, enabling one shared traversal for many rules.
+    #[must_use]
+    pub fn nodes(&self) -> &[Node<'a>] {
+        &self.nodes
+    }
+
+    /// Fetch a node by its index in this document.
+    #[must_use]
+    pub fn node(&self, id: NodeId) -> Option<&Node<'a>> {
+        self.nodes.get(id)
+    }
+
+    /// Direct children, skipping each child's subtree in constant time.
+    /// Invalid parent indexes produce an empty iterator.
+    pub fn children(&self, parent: NodeId) -> impl Iterator<Item = &Node<'a>> {
+        let mut next = parent.saturating_add(1);
+        let end = self.nodes.get(parent).map_or(0, |node| node.subtree_end);
+        std::iter::from_fn(move || {
+            if next >= end {
+                return None;
+            }
+            let node = &self.nodes[next];
+            next = node.subtree_end;
+            Some(node)
+        })
+    }
+
+    /// Effective reference definitions, sorted by source position.
+    #[must_use]
+    pub fn reference_definitions(&self) -> &[ReferenceDefinition<'a>] {
+        &self.definitions
+    }
+
+    /// Recover original spelling; invalid ranges or UTF-8 boundaries return `None`.
+    #[must_use]
+    pub fn source_text(&self, span: Range<usize>) -> Option<&'a str> {
+        self.source.get(span)
+    }
+}
+
+impl TextSource for crate::Document<'_> {
+    fn resolve_evidence(
+        &self,
+        span: std::ops::Range<usize>,
+    ) -> Result<crate::artifacts::evidence::Evidence, String> {
+        self.line_index.evidence(self.source(), span)
+    }
+
+    fn source(&self) -> &str {
+        self.source()
+    }
+    fn position(&self, offset: usize) -> Option<Position> {
+        self.position(offset)
+    }
+}
+impl ProseArtifact for crate::Document<'_> {
+    fn prose_regions(&self) -> Result<Vec<super::scopes::ProseRegion>, super::prose::ProseError> {
+        use super::{
+            headings::HeadingArtifact,
+            prose::ProseError,
+            scopes::{ProseRegion, ProseSelector},
+        };
+        let facts = self
+            .heading_facts()
+            .map_err(|_| ProseError("incomplete section headings".into()))?;
+        let mut regions = super::scopes::sections(self.source(), &self.prose(), &facts)?;
+        regions.extend(
+            self.nodes()
+                .iter()
+                .filter(|node| matches!(node.kind(), NodeKind::BlockQuote))
+                .map(|node| ProseRegion {
+                    selector: ProseSelector::Quotation,
+                    span: node.span(),
+                }),
+        );
+        Ok(regions)
+    }
+
+    fn prose_replacements(
+        &self,
+        replacements: &[(std::ops::Range<usize>, &str)],
+    ) -> Vec<Option<String>> {
+        crate::artifacts::text::approve_replacements(
+            self.source(),
+            &self.prose(),
+            replacements,
+            |source, expected| {
+                let Ok(updated) = crate::Document::parse_with_front_matter(source) else {
+                    return false;
+                };
+                updated.prose().text() == expected
+                    && self
+                        .nodes()
+                        .iter()
+                        .map(Node::kind)
+                        .filter(|kind| !matches!(kind, NodeKind::Text(_)))
+                        .eq(updated
+                            .nodes()
+                            .iter()
+                            .map(Node::kind)
+                            .filter(|kind| !matches!(kind, NodeKind::Text(_))))
+            },
+        )
+    }
+
+    fn prose(&self) -> ProseView {
+        self.prose()
+    }
+    fn comments(&self) -> Vec<SourceComment> {
+        comments::extract(self)
+    }
+}
+
+impl super::headings::HeadingArtifact for Document<'_> {
+    fn heading_facts(
+        &self,
+    ) -> Result<super::headings::HeadingFacts, super::headings::HeadingError> {
+        use super::headings::{Heading, HeadingFacts, HeadingLocation};
+        let headings = self
+            .nodes()
+            .iter()
+            .filter_map(|node| {
+                let NodeKind::Heading(level) = node.kind() else {
+                    return None;
+                };
+                Some(Heading {
+                    id: format!("heading-{}", node.span().start),
+                    scope: "document".into(),
+                    level: std::num::NonZeroU32::new(u32::from(*level))?,
+                    location: HeadingLocation::Text(node.span()),
+                })
+            })
+            .collect();
+        HeadingFacts::new(
+            super::evidence::Snapshot::new(self.source().as_bytes()),
+            headings,
+        )
+    }
+}

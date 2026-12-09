@@ -1,0 +1,419 @@
+//! Agreement between the compiled catalog, configuration, CLI, and runners.
+#![allow(clippy::unwrap_used, reason = "test fixtures")]
+#[path = "../../tests/common/mod.rs"]
+mod common;
+use omnicaliber_core::execution::Services;
+use omnicaliber_core::formats::InputKind;
+
+use omnicaliber_core::{
+    Document,
+    artifacts::{html, structured},
+    config::Config,
+    execution::{self, applicability::Runner, lint_image},
+    rules::{self, Rule},
+};
+use serde_json::json;
+use std::{collections::BTreeSet, process::Command};
+
+fn configured(id: &str) -> Rule {
+    let settings = match id {
+        "omnicaliber/documentation" | "omnicaliber/documentation-jev" => {
+            json!({"documentation":{"edition":"ASD-STE100 Issue 9","document_type":"technical","mode":"descriptive"}})
+        }
+        "omnicaliber/preferred-terms" => json!({"terms":{"utilize":"use"}}),
+        "omnicaliber/unique-values" => json!({"unique":{"key":"$.key"}}),
+        "omnicaliber/numeric-bound" | "omnicaliber/date-interval" => {
+            json!({"bounds":{"lower":"$.lower","upper":"$.upper"}})
+        }
+        "omnicaliber/em-dash-frequency" => json!({"max_per_1000_words": 1}),
+        "omnicaliber/front-matter-schema" | "omnicaliber/json-schema" => json!({"schema": {}}),
+        "omnicaliber/html-title-length" | "omnicaliber/html-description-length" => {
+            json!({"max_chars": 100})
+        }
+        "omnicaliber/ubiquitous-language-jev" => {
+            json!({"language": {"glossary": "Use customer for a buyer.", "threshold": 0.9}})
+        }
+        _ => json!({}),
+    };
+    let config: Config =
+        serde_json::from_value(json!({"rules": {id: {"options": settings}}})).unwrap();
+    config
+        .select(common::registry(), &[id.into()])
+        .unwrap()
+        .remove(0)
+}
+
+#[test]
+fn catalog_configuration_schema_and_cli_agree() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../schemas/omnicaliber.schema.json")).unwrap();
+    let schema_ids: BTreeSet<_> = schema["$defs"]["rules"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let ids: BTreeSet<_> = common::registry()
+        .definitions()
+        .map(|r| r.metadata().id())
+        .collect();
+    assert_eq!(ids.len(), common::registry().definitions().count());
+    assert_eq!(ids, schema_ids);
+    let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("--list-rules")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .collect::<BTreeSet<_>>(),
+        ids
+    );
+    for descriptor in common::registry().definitions() {
+        let identity = descriptor.metadata();
+        let rule = configured(identity.id());
+        assert_eq!(rule.metadata().id(), identity.id());
+        assert_eq!(rule.id(), identity.id());
+        assert_eq!(rule.locality(), identity.locality());
+        assert!(common::registry().get(rule.id()).is_some());
+    }
+}
+
+/// Every rule declares a trigger, a rationale, and a fix: the guardrail the
+/// per-rule-docs research recommends so a rule can never ship undocumented.
+#[test]
+fn catalog_documents_every_rule() {
+    for descriptor in common::registry().definitions() {
+        let identity = descriptor.metadata();
+        let docs = identity.docs();
+        for (field, text) in [
+            ("summary", docs.summary),
+            ("rationale", docs.rationale),
+            ("fix", docs.fix),
+        ] {
+            assert!(
+                !text.trim().is_empty(),
+                "{} has a blank {field}",
+                identity.id()
+            );
+            // A doc that restates the forbidden pattern is the most common gap the
+            // research names; an em dash in the corpus would also break self-linting.
+            assert!(
+                !text.contains('\u{2014}'),
+                "{} {field} contains an em dash",
+                identity.id()
+            );
+        }
+        // Rationale must say more than the trigger: it is the field the field
+        // research found most often missing.
+        assert_ne!(
+            docs.rationale,
+            docs.summary,
+            "{} rationale merely restates its trigger",
+            identity.id()
+        );
+    }
+}
+
+#[test]
+fn every_builtin_has_the_expected_input_and_execution_contract() {
+    use InputKind::{Email, Html, Image, Markdown, Pdf, Prose, Structured, Svg, Website};
+    for descriptor in common::registry().definitions() {
+        let identity = descriptor.metadata();
+        let id = identity.id();
+        // Independent expectations protect against accidental widening of format support.
+        let expected: &[InputKind] = if id.starts_with("omnicaliber/pdf-") {
+            &[Pdf]
+        } else if id.starts_with("omnicaliber/email-") {
+            &[Email]
+        } else if id.starts_with("omnicaliber/html-") {
+            &[Html]
+        } else if id.starts_with("omnicaliber/svg-") {
+            &[Svg]
+        } else if id == "omnicaliber/image-alt-jev" {
+            &[Website]
+        } else if id == "omnicaliber/image-visual-jev" {
+            &[Image]
+        } else if id == "omnicaliber/heading-increment" {
+            &[Markdown, Html]
+        } else if matches!(
+            id,
+            "omnicaliber/front-matter-schema"
+                | "omnicaliber/documentation"
+                | "omnicaliber/documentation-jev"
+                | "omnicaliber/url-reachability"
+        ) {
+            &[Markdown]
+        } else if matches!(
+            id,
+            "omnicaliber/json-schema"
+                | "omnicaliber/numeric-bound"
+                | "omnicaliber/date-interval"
+                | "omnicaliber/unique-values"
+        ) {
+            &[Structured]
+        } else if id.ends_with("-jev") || id == "omnicaliber/fact-check" {
+            &[Markdown, Prose, Structured, Svg, Image]
+        } else {
+            &[Markdown, Prose, Structured, Html, Email, Svg, Image]
+        };
+        let remote = matches!(
+            id,
+            "omnicaliber/documentation-jev"
+                | "omnicaliber/unslop-jev"
+                | "omnicaliber/ubiquitous-language-jev"
+                | "omnicaliber/image-visual-jev"
+                | "omnicaliber/image-alt-jev"
+                | "omnicaliber/svg-visual-jev"
+                | "omnicaliber/fact-check"
+                | "omnicaliber/url-reachability"
+        );
+        assert_eq!(identity.requires_provider(), remote);
+        let rule = configured(id);
+        for input in [
+            Markdown, Prose, Structured, Html, Email, Pdf, Svg, Image, Website,
+        ] {
+            assert_eq!(
+                Runner::asynchronous(input)
+                    .validate(std::slice::from_ref(&rule), false, true)
+                    .is_ok(),
+                expected.contains(&input),
+                "{id} {input:?}"
+            );
+            assert_eq!(
+                Runner::synchronous(input)
+                    .validate(std::slice::from_ref(&rule), false, true)
+                    .is_ok(),
+                expected.contains(&input) && !remote,
+                "{id} {input:?} sync"
+            );
+        }
+    }
+}
+
+/// `supports` reads the derived `InputKind::provides` table; `validate` decides
+/// accept/reject through `supports` and owns the hand-written rejection strings.
+/// Over every input-kind and configured-rule pair under both runner modes this pins
+/// the half `supports` does not: `validate` must agree with `supports` on
+/// accept/reject (so a later precondition can't start over-rejecting a supported
+/// pair), and every rejection must carry a nonblank reason attributed to the
+/// rule. A new input kind or analysis that reaches `provides` but not the
+/// rejection-string map then trips here — with a blank or unattributed error —
+/// instead of shipping.
+#[test]
+fn validate_rejects_every_unsupported_pair_with_an_attributed_reason() {
+    for descriptor in common::registry().definitions() {
+        let identity = descriptor.metadata();
+        let rule = configured(identity.id());
+        for &input in &InputKind::ALL {
+            for (mode, runner) in [
+                ("sync", Runner::synchronous(input)),
+                ("async", Runner::asynchronous(input)),
+            ] {
+                assert_rejection_is_explicit(runner, identity, &rule, &format!("{input:?} {mode}"));
+            }
+        }
+        // The SVG markup-only runner is a distinct capability with the same contract.
+        assert_rejection_is_explicit(Runner::svg_markup(), identity, &rule, "svg_markup");
+    }
+}
+
+/// Asserts a single runner classifies one rule consistently with `supports` and,
+/// when it rejects, explains why with a reason attributed to that rule. The
+/// reference and structured-fields preconditions are satisfied so they do not
+/// mask the analysis/provider matrix under test.
+fn assert_rejection_is_explicit(
+    runner: Runner,
+    identity: &omnicaliber_core::rule_definition::Metadata,
+    rule: &Rule,
+    label: &str,
+) {
+    let id = identity.id();
+    match runner.validate(std::slice::from_ref(rule), false, true) {
+        Ok(()) => assert!(
+            runner.supports(identity),
+            "{id} {label}: validate accepted a pair supports rejects"
+        ),
+        Err(err) => {
+            assert!(
+                !runner.supports(identity),
+                "{id} {label}: validate rejected a pair supports accepts"
+            );
+            assert!(
+                !err.reason.trim().is_empty(),
+                "{id} {label}: blank rejection reason"
+            );
+            assert_eq!(
+                err.rule,
+                Some(identity.id.clone()),
+                "{id} {label}: rejection not attributed to the rule"
+            );
+            assert!(
+                !err.to_string().trim().is_empty(),
+                "{id} {label}: blank rendered rejection"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn entry_points_reject_before_remote_work_or_ocr() {
+    let schema = configured("omnicaliber/json-schema");
+    let invalid = [
+        schema,
+        common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
+    ];
+    let report = omnicaliber_core::semantic::lint_async(
+        &Document::parse("A sentence."),
+        &invalid,
+        Services::new(None),
+        &omnicaliber_core::cancellation::Cancellation::default(),
+    )
+    .await;
+    assert!(!report.planned());
+    let report = report.into_artifacts().remove(0);
+    assert_eq!(report.execution_errors().len(), 1);
+    assert!(
+        report.execution_errors()[0]
+            .to_string()
+            .contains("structured input")
+    );
+    let report = omnicaliber_core::semantic::lint_prose_async(
+        &Document::parse("A sentence."),
+        &invalid,
+        None,
+    )
+    .await;
+    assert!(!report.planned());
+    let report = report.into_artifacts().remove(0);
+    assert_eq!(report.execution_errors().len(), 1);
+    assert!(
+        rules::html::lint(
+            &html::Document::parse("<p>Hi</p>").unwrap(),
+            &[common::rule(
+                "omnicaliber/unslop-jev",
+                serde_json::json!({})
+            )]
+        )
+        .is_err()
+    );
+    let report = lint_image(vec![], &invalid, &NoOcr, "eng", None).await;
+    assert!(!report.planned());
+    let report = report.into_artifacts().remove(0);
+    assert_eq!(report.execution_errors().len(), 1);
+}
+
+#[tokio::test]
+async fn structured_prose_requires_fields_even_without_records() {
+    let selection = structured::Selection::default().compile().unwrap();
+    let input = structured::Input::parse_jsonl("");
+    let report = execution::lint_structured(
+        &input,
+        &selection,
+        &[common::rule(
+            "omnicaliber/unslop-jev",
+            serde_json::json!({}),
+        )],
+        None,
+    )
+    .await;
+    assert!(!report.planned());
+    let report = report.into_artifacts().remove(0);
+    assert_eq!(report.execution_errors().len(), 1);
+    assert!(
+        report.execution_errors()[0]
+            .to_string()
+            .contains("explicit fields")
+    );
+    let report = execution::lint_structured(
+        &input,
+        &selection,
+        &[configured("omnicaliber/json-schema")],
+        None,
+    )
+    .await;
+    assert!(!report.planned());
+    let report = report.into_artifacts().remove(0);
+    assert!(report.execution_errors().is_empty());
+}
+
+#[test]
+fn cli_rejects_missing_fields_before_credentials_or_reading_input() {
+    let dir = std::env::temp_dir().join(format!("lint-contract-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = dir.join("config.json");
+    std::fs::write(&config, r#"{"rules":{"omnicaliber/unslop-jev":{}}}"#).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .args([
+            "--config",
+            config.to_str().unwrap(),
+            "--format",
+            "json",
+            "missing.json",
+        ])
+        .current_dir(&dir)
+        .env_remove("OPENROUTER_API_KEY")
+        .env_remove("TYPESAFE_API_KEY")
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("explicit fields"));
+}
+
+#[test]
+fn synchronous_entry_points_agree_with_preflight_for_every_rule() {
+    // Registry-dispatched rules (omnicaliber/no-em-dash et al.) only succeed once their
+    // provider is installed; otherwise the entry point fails loudly (issue #183)
+    // and would disagree with `supports`. The CLI installs at startup; mirror it.
+
+    let markdown = Document::parse_with_front_matter("---\ntitle: Example\n---\nHello.").unwrap();
+    let html = html::Document::parse(
+        "<html><head><title>Example</title></head><body>Hello.</body></html>",
+    )
+    .unwrap();
+    let email = omnicaliber_core::artifacts::email::Document::parse(
+        "Subject: Example\r\nFrom: a@example.com\r\nTo: b@example.com\r\n\r\nHello.",
+    )
+    .unwrap();
+    let svg = omnicaliber_core::artifacts::svg::Document::parse(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>"#,
+    )
+    .unwrap();
+    for descriptor in common::registry().definitions() {
+        let identity = descriptor.metadata();
+        let rules = [configured(identity.id())];
+        for (kind, result) in [
+            (InputKind::Markdown, rules::lint(&markdown, &rules)),
+            (InputKind::Prose, rules::lint_prose(&markdown, &rules)),
+            (InputKind::Html, rules::html::lint(&html, &rules)),
+            (InputKind::Email, rules::email::lint(&email, &rules)),
+        ] {
+            assert_eq!(
+                result.is_ok(),
+                Runner::synchronous(kind).supports(identity),
+                "{} {kind:?}: {result:?}",
+                identity.id()
+            );
+        }
+        assert_eq!(
+            rules::svg::lint_markup(&svg, &rules).is_ok(),
+            Runner::svg_markup().supports(identity),
+            "{}",
+            identity.id()
+        );
+    }
+}
+
+struct NoOcr;
+impl omnicaliber_core::ocr::OcrBackend for NoOcr {
+    fn recognize(
+        &self,
+        _: &[u8],
+        _: &str,
+    ) -> Result<omnicaliber_core::artifacts::image::Document, String> {
+        panic!("unsupported selection must fail before OCR")
+    }
+}

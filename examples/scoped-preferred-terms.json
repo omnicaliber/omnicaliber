@@ -1,0 +1,10 @@
+{
+  "rules": {
+    "omnicaliber/preferred-terms": { "options": {
+        "terms": { "primitive": "building block" },
+        "scope": {
+          "exclude": ["quotation", { "section": "Technical definitions" }]
+        }
+       } }
+  }
+}

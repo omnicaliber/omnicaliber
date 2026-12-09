@@ -1,0 +1,24 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "compare-prose.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "compare-prose/comparison": {}
+  },
+  "sources": {
+    "reference": "../extraction-revisions/before.pdf"
+  },
+  "prose_extractors": {
+    "docx": {
+      "command": "/usr/local/bin/xberg"
+    },
+    "pdf": {
+      "command": "/usr/local/bin/pdftotext"
+    }
+  },
+  "timeout_ms": 60000
+}

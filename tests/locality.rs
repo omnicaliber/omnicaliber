@@ -1,0 +1,246 @@
+//! Incremental results must agree with a fresh full run, including source locations.
+#![allow(clippy::unwrap_used, reason = "test fixtures")]
+mod common;
+
+use omnicaliber_core::{
+    Document,
+    rules::{Locality, lint, locality::IncrementalLint},
+};
+
+fn check(old: &str, new: &str, diff: Option<&str>) -> IncrementalLint {
+    let rules = vec![
+        common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
+        common::frequency(100.0).unwrap(),
+        common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
+    ];
+    let mut runner = IncrementalLint::new(rules.clone()).unwrap();
+    runner.lint(&Document::parse(old), None).unwrap();
+    let document = Document::parse(new);
+    let actual = runner.lint(&document, diff).unwrap();
+    let expected = lint(&document, &rules).unwrap();
+    assert_eq!(
+        format!("{actual:?}"),
+        format!("{expected:?}"),
+        "{old:?} -> {new:?}"
+    );
+    runner
+}
+
+#[test]
+fn locality_is_a_dependency_contract() {
+    assert_eq!(
+        common::rule("omnicaliber/no-em-dash", serde_json::json!({})).locality(),
+        Locality::Occurrence
+    );
+    assert_eq!(
+        common::frequency(1.0).unwrap().locality(),
+        Locality::Document
+    );
+    assert_eq!(
+        common::rule("omnicaliber/unslop-jev", serde_json::json!({})).locality(),
+        Locality::Document
+    );
+    assert_eq!(Locality::default(), Locality::Document);
+    assert!(
+        IncrementalLint::new(vec![common::rule(
+            "omnicaliber/unslop-jev",
+            serde_json::json!({})
+        )])
+        .is_err()
+    );
+}
+
+#[test]
+fn shifted_findings_and_passing_checks_are_reused() {
+    let runner = check(
+        "a—b\n10 — 20\n",
+        "intro\na—b\n10 — 20\n",
+        Some("@@ -0,0 +1 @@\n+intro\n"),
+    );
+    assert_eq!(runner.counts().reused, 2);
+    assert_eq!(runner.counts().checked, 0);
+    assert_eq!(runner.counts().documents, 1);
+}
+
+#[test]
+fn edits_outside_the_diagnostic_invalidate_numeric_context() {
+    let runner = check(
+        "1 — 2\na—b\n",
+        "x — 2\na—b\n",
+        Some("@@ -1 +1 @@\n-1 — 2\n+x — 2\n"),
+    );
+    assert_eq!(runner.counts().checked, 1);
+    assert_eq!(runner.counts().reused, 1);
+}
+
+#[test]
+fn deletion_recomputes_frequency_and_removes_old_findings() {
+    let runner = check("a—b\nc—d\n", "c—d\n", Some("@@ -1 +0,0 @@\n-a—b\n"));
+    assert_eq!(runner.counts().reused, 1);
+    assert_eq!(runner.counts().documents, 1);
+}
+
+#[test]
+fn invalid_missing_and_stale_diffs_fall_back() {
+    for diff in [
+        None,
+        Some(""),
+        Some("@@ broken"),
+        Some("@@ -999 +1 @@"),
+        Some("@@@ -1 +1 @@@"),
+        Some("Binary files a and b differ"),
+    ] {
+        let runner = check("a—b\n", "c—d\n", diff);
+        assert_eq!(runner.counts().checked, 1);
+        assert_eq!(runner.counts().reused, 0);
+    }
+}
+
+#[test]
+fn unchanged_snapshot_reuses_all_occurrences() {
+    let runner = check(
+        "😀 café&mdash;tea\r\n١\u{a0}—\t٢\n",
+        "😀 café&mdash;tea\r\n١\u{a0}—\t٢\n",
+        Some(""),
+    );
+    assert_eq!(runner.counts().reused, 2);
+    assert_eq!(runner.counts().checked, 0);
+}
+
+#[test]
+fn git_diffs_preserve_full_run_results() {
+    let directory = std::env::temp_dir().join(format!("lint-locality-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let old_path = directory.join("old.md");
+    let new_path = directory.join("new.md");
+    let cases = [
+        ("", "a—b"),
+        ("a—b", ""),
+        ("a—b\n", "a—b"),
+        ("—", "1—2"),
+        ("1 — 2\n", "1\n— 2\n"),
+        ("١\u{a0}&#8212;\t٢\r\n", "١\u{a0}&#8212;\tx\r\n"),
+        ("a—b\nc—d\n", "```\na—b\nc—d\n"),
+        ("```\na—b\n```\n", "\na—b\n\n"),
+        (
+            "a—b\n",
+            "<!-- omnicaliber-disable omnicaliber/no-em-dash -->\na—b\n",
+        ),
+        (
+            "<!-- omnicaliber-disable omnicaliber/no-em-dash -->\na—b\n",
+            "a—b\n",
+        ),
+        ("a—b\n\nc—d\n", "c—d\n\na—b\n"),
+        ("[a—b][ref]\n\n", "[a—b][ref]\n\n[ref]: /target\n"),
+        ("a—b\n\nclean words here\n", "a—b\n"),
+    ];
+    for context in ["--unified=0", "--unified=3"] {
+        for (old, new) in cases {
+            std::fs::write(&old_path, old).unwrap();
+            std::fs::write(&new_path, new).unwrap();
+            let output = std::process::Command::new("git")
+                .args([
+                    "diff",
+                    "--no-index",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    context,
+                    "--",
+                ])
+                .arg(&old_path)
+                .arg(&new_path)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            check(old, new, Some(std::str::from_utf8(&output.stdout).unwrap()));
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn parsing_mode_and_suppressions_are_current_even_with_empty_diff() {
+    let source = "---\ntitle: a—b\n---\n\nbody—text\n";
+    let rules = vec![common::rule(
+        "omnicaliber/no-em-dash",
+        serde_json::json!({}),
+    )];
+    let mut runner = IncrementalLint::new(rules.clone()).unwrap();
+    runner.lint(&Document::parse(source), None).unwrap();
+    let document = Document::parse_with_front_matter(source).unwrap();
+    let actual = runner.lint(&document, Some("")).unwrap();
+    assert_eq!(
+        format!("{actual:?}"),
+        format!("{:?}", lint(&document, &rules).unwrap())
+    );
+    assert_eq!(actual.len(), 1);
+}
+
+#[test]
+fn unrelated_edit_on_same_line_reuses_occurrence() {
+    let runner = check(
+        "a—b old\n",
+        "a—b new\n",
+        Some("@@ -1 +1 @@\n-a—b old\n+a—b new\n"),
+    );
+    assert_eq!(runner.counts().checked, 0);
+    assert_eq!(runner.counts().reused, 1);
+}
+
+#[test]
+fn deleting_clean_words_can_fail_an_unchanged_frequency_anchor() {
+    let old = "a—b\none two three four five six seven eight nine ten\n";
+    let new = "a—b\n";
+    let rules = vec![common::frequency(100.0).unwrap()];
+    let mut runner = IncrementalLint::new(rules).unwrap();
+    assert!(runner.lint(&Document::parse(old), None).unwrap().is_empty());
+    let findings = runner
+        .lint(&Document::parse(new), Some("@@ -2 +1,0 @@\n"))
+        .unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].span, 1..4);
+    assert_eq!(runner.counts().reused, 1);
+    assert_eq!(runner.counts().documents, 1);
+}
+
+#[test]
+fn failed_runs_preserve_the_last_successful_snapshot() {
+    use rules_standard::evaluation::front_matter::JsonSchema;
+
+    let rules = vec![
+        common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
+        common::rule(
+            "omnicaliber/front-matter-schema",
+            serde_json::json!({"schema": (JsonSchema::new(&serde_json::json!(true)).unwrap()).source()}),
+        ),
+    ];
+    let mut runner = IncrementalLint::new(rules).unwrap();
+    runner.lint(&Document::parse("a—b\n"), None).unwrap();
+    let counts = runner.counts();
+    assert!(
+        runner
+            .lint(&Document::parse("---\nvalue: .nan\n---\nx—y\n"), None)
+            .is_err()
+    );
+    assert_eq!(runner.counts(), counts);
+    let findings = runner
+        .lint(
+            &Document::parse("intro\na—b\n"),
+            Some("@@ -0,0 +1 @@\n+intro\n"),
+        )
+        .unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(runner.counts().reused, 1);
+    assert_eq!(runner.counts().checked, 0);
+}
+
+#[test]
+fn distant_hunks_reuse_the_middle_and_rebuild_current_locations() {
+    let runner = check(
+        "first\na—b\nlast\n",
+        "new\nfirst\na—b\nend\n",
+        Some("@@ -0,0 +1 @@\n+new\n@@ -3 +4 @@\n-last\n+end\n"),
+    );
+    assert_eq!(runner.counts().reused, 1);
+    assert_eq!(runner.counts().checked, 0);
+}

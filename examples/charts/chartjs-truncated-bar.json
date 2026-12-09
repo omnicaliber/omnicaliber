@@ -1,0 +1,10 @@
+{
+  "type": "bar",
+  "data": {
+    "labels": ["Q1", "Q2", "Q3", "Q4"],
+    "datasets": [{"label": "Revenue", "data": [94, 95, 96, 98]}]
+  },
+  "options": {
+    "scales": {"y": {"beginAtZero": false, "min": 90}}
+  }
+}

@@ -1,0 +1,535 @@
+//! Immutable registry, typed factory, and invocation-isolation contracts.
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test assertions")]
+use omnicaliber_core::{
+    Document, Severity,
+    artifacts::{
+        prose::{Occurrence, ProseView},
+        text::ProseArtifact,
+    },
+    execution::{Finding, rule_executor::PreparedProse},
+    rule_definition::{Descriptor, Metadata, ProseCheck, Registry, RuleDefinition},
+    rule_id::RuleId,
+    rules::{
+        CheckResult, Locality,
+        catalog::{Analysis, RuleDoc},
+    },
+    suppressions::Suppressions,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+#[derive(Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Options {
+    #[serde(default = "minimum")]
+    minimum: usize,
+}
+fn minimum() -> usize {
+    2
+}
+
+fn metadata(id: &'static str) -> Metadata {
+    Metadata {
+        id: RuleId::from_static(id),
+        docs: RuleDoc {
+            summary: "Reports test markers.",
+            rationale: "Tests registry dispatch.",
+            fix: "Remove the marker.",
+        },
+        analysis: Analysis::Prose,
+        requires_provider: false,
+        needs_decision_model: false,
+        requires_web_grounding: false,
+        fix_safety: None,
+        severity: Severity::Warning,
+        locality: Locality::Document,
+        confidence_threshold: None,
+        supports_confidence_threshold: false,
+        available_in_browser: true,
+        supports_comment_bodies: true,
+        semantics: "fixture-v1".into(),
+    }
+}
+struct Probe;
+struct Prepared {
+    minimum: usize,
+}
+impl RuleDefinition for Probe {
+    type Options = Options;
+    type Prepared = PreparedProse;
+    fn metadata() -> Metadata {
+        metadata("example/probe")
+    }
+    fn validate(options: &mut Options) -> Result<(), String> {
+        if options.minimum == 0 {
+            Err("minimum must be positive".into())
+        } else {
+            Ok(())
+        }
+    }
+    fn prepare(options: Options) -> Result<Self::Prepared, String> {
+        Ok(PreparedProse(Arc::new(Prepared {
+            minimum: options.minimum,
+        })))
+    }
+}
+impl ProseCheck for Prepared {
+    fn evaluate(
+        &self,
+        _document: &dyn ProseArtifact,
+        prose: &ProseView,
+        _occurrences: &[Occurrence],
+        _suppressions: &Suppressions,
+    ) -> CheckResult {
+        let mut result = CheckResult::default();
+        if prose.text().len() >= self.minimum {
+            let occurrence = prose.occurrence(0..1).unwrap();
+            result.findings.push(Finding {
+                rule_id: RuleId::from_static("example/probe"),
+                check_id: None,
+                structured: None,
+                message: "marker".into(),
+                span: occurrence.spans[0].clone(),
+                related: Vec::new(),
+                frequency: None,
+                confidence: None,
+                fix: None,
+            });
+        }
+        if prose.text().contains("failure") {
+            result.errors.push("independent target failed".into());
+        }
+        result
+    }
+}
+
+#[test]
+fn independent_assemblies_reject_duplicate_ids_without_global_installation() {
+    let first = Registry::new([Descriptor::of::<Probe>()]).unwrap();
+    let second = Registry::new([Descriptor::of::<NativeOnly>()]).unwrap();
+    assert_eq!(first.definitions().count(), 1);
+    assert_eq!(second.definitions().count(), 1);
+    assert!(Registry::new([Descriptor::of::<Probe>(), Descriptor::of::<Probe>()]).is_err());
+    assert!(first.configure("example/probe", json!({})).is_ok());
+    assert!(
+        Registry::default()
+            .configure("example/probe", json!({}))
+            .is_err()
+    );
+}
+
+#[test]
+fn defaults_custom_settings_and_semantic_validation_share_one_contract() {
+    let registry = Registry::new([Descriptor::of::<Probe>()]).unwrap();
+    assert_eq!(
+        registry
+            .configure("example/probe", json!({}))
+            .unwrap()
+            .options(),
+        &json!({"minimum": 2})
+    );
+    assert_eq!(
+        registry
+            .configure("example/probe", json!({"minimum": 4}))
+            .unwrap()
+            .options(),
+        &json!({"minimum": 4})
+    );
+    assert!(
+        registry
+            .configure("example/probe", json!({"minimum": 0}))
+            .is_err()
+    );
+    assert!(
+        registry
+            .configure("example/probe", json!({"unexpected": true}))
+            .is_err()
+    );
+    let schema = registry.get("example/probe").unwrap().options_schema();
+    assert!(jsonschema::is_valid(schema, &json!({"minimum": 4})));
+    assert!(!jsonschema::is_valid(schema, &json!({"minimum": "four"})));
+}
+
+struct NativeOnly;
+impl RuleDefinition for NativeOnly {
+    type Options = Options;
+    type Prepared = PreparedProse;
+    fn metadata() -> Metadata {
+        let mut result = metadata("example/native");
+        result.available_in_browser = false;
+        result
+    }
+    fn validate(options: &mut Options) -> Result<(), String> {
+        Probe::validate(options)
+    }
+    fn prepare(options: Options) -> Result<Self::Prepared, String> {
+        Probe::prepare(options)
+    }
+}
+#[test]
+fn unavailable_rules_remain_describable_and_disabled_options_are_validated() {
+    let registry = Registry::new([Descriptor::of::<NativeOnly>()])
+        .unwrap()
+        .for_browser();
+    assert_eq!(registry.definitions().count(), 1);
+    assert!(registry.validate("example/native", json!({})).is_ok());
+    assert!(
+        registry
+            .configure("example/native", json!({}))
+            .unwrap_err()
+            .contains("browser")
+    );
+    let valid: omnicaliber_core::config::Config =
+        serde_json::from_value(json!({"rules":{"example/native":{"enabled":false}}})).unwrap();
+    assert!(valid.select(&registry, &[]).unwrap().is_empty());
+    let invalid: omnicaliber_core::config::Config = serde_json::from_value(
+        json!({"rules":{"example/native":{"enabled":false,"options":{"minimum":0}}}}),
+    )
+    .unwrap();
+    assert!(
+        invalid
+            .select(&registry, &[])
+            .unwrap_err()
+            .contains("minimum")
+    );
+}
+
+struct WrongStage;
+impl RuleDefinition for WrongStage {
+    type Options = Options;
+    type Prepared = PreparedProse;
+    fn metadata() -> Metadata {
+        let mut result = metadata("example/wrong-stage");
+        result.analysis = Analysis::ImagePixels;
+        result
+    }
+    fn validate(options: &mut Options) -> Result<(), String> {
+        Probe::validate(options)
+    }
+    fn prepare(options: Options) -> Result<Self::Prepared, String> {
+        Probe::prepare(options)
+    }
+}
+#[test]
+fn evaluator_must_supply_the_declared_analysis_before_execution() {
+    assert!(
+        Registry::new([Descriptor::of::<WrongStage>()])
+            .unwrap_err()
+            .contains("declared analysis")
+    );
+}
+
+static VALIDATIONS: AtomicUsize = AtomicUsize::new(0);
+static PREPARATIONS: AtomicUsize = AtomicUsize::new(0);
+struct Counted;
+impl RuleDefinition for Counted {
+    type Options = Options;
+    type Prepared = PreparedProse;
+    fn metadata() -> Metadata {
+        metadata("example/counted")
+    }
+    fn validate(options: &mut Options) -> Result<(), String> {
+        VALIDATIONS.fetch_add(1, Ordering::SeqCst);
+        Probe::validate(options)
+    }
+    fn prepare(options: Options) -> Result<Self::Prepared, String> {
+        PREPARATIONS.fetch_add(1, Ordering::SeqCst);
+        Probe::prepare(options)
+    }
+}
+#[test]
+fn concurrent_identical_configuration_validates_and_prepares_once() {
+    let registry = Registry::new([Descriptor::of::<Counted>()]).unwrap();
+    assert_eq!(registry.catalog()[0]["id"], "example/counted");
+    assert_eq!(VALIDATIONS.load(Ordering::SeqCst), 0);
+    assert_eq!(PREPARATIONS.load(Ordering::SeqCst), 0);
+    let workers: Vec<_> = (0..8)
+        .map(|_| {
+            let registry = registry.clone();
+            std::thread::spawn(move || registry.configure("example/counted", json!({})).unwrap())
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    registry
+        .configure("example/counted", json!({"minimum": 2}))
+        .unwrap();
+    assert_eq!(VALIDATIONS.load(Ordering::SeqCst), 1);
+    assert_eq!(PREPARATIONS.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn new_prose_definition_runs_without_core_identity_switches_and_has_isolated_state() {
+    let registry = Registry::new([Descriptor::of::<Probe>()]).unwrap();
+    let rule = registry.configure("example/probe", json!({})).unwrap();
+    let workers: Vec<_> = ["long text", "x", "other text", "x"]
+        .into_iter()
+        .map(|source| {
+            let rule = rule.clone();
+            std::thread::spawn(move || {
+                omnicaliber_core::rules::lint(&Document::parse(source), &[rule])
+                    .unwrap()
+                    .len()
+            })
+        })
+        .collect();
+    let counts: Vec<_> = workers
+        .into_iter()
+        .map(|worker| worker.join().unwrap())
+        .collect();
+    assert_eq!(counts, [1, 0, 1, 0]);
+}
+
+#[tokio::test]
+async fn findings_survive_independent_evaluator_failures() {
+    let registry = Registry::new([Descriptor::of::<Probe>()]).unwrap();
+    let rule = registry.configure("example/probe", json!({})).unwrap();
+    let document = Document::parse("failure marker");
+    let report = omnicaliber_core::semantic::lint_prose_async(&document, &[rule], None).await;
+    assert_eq!(report.artifacts()[0].findings().len(), 1);
+    assert!(!report.artifacts()[0].failures().is_empty());
+}
+
+#[test]
+fn shipped_suites_have_unique_complete_metadata_and_direct_terminology_options() {
+    let registry = Registry::new(
+        omnicaliber_core::rules::suite()
+            .into_iter()
+            .chain(rules_standard::suite())
+            .chain(rules_unslop::suite()),
+    )
+    .unwrap();
+    assert_eq!(registry.definitions().count(), 47);
+    for descriptor in registry.definitions() {
+        assert!(descriptor.metadata().id().starts_with("omnicaliber/"));
+        assert!(!descriptor.metadata().docs().summary.is_empty());
+    }
+    let rule = registry
+        .configure(
+            "omnicaliber/preferred-terms",
+            json!({"terms":{"utilize":"use"}}),
+        )
+        .unwrap();
+    assert_eq!(rule.options()["terms"], json!({"utilize":"use"}));
+    assert_eq!(rule.options()["whole_words"], true);
+    assert!(rule.options().get("preferred_terms").is_none());
+    assert_eq!(
+        rule.metadata().fix_safety,
+        Some(omnicaliber_core::execution::fix::FixSafety::Unsafe)
+    );
+    assert!(
+        registry
+            .configure(
+                "omnicaliber/preferred-terms",
+                json!({"preferred_terms":{"terms":{"utilize":"use"}}})
+            )
+            .is_err()
+    );
+    let description = omnicaliber_core::describe::RuleDescription::new(
+        &rule,
+        &omnicaliber_core::finding_management::FindingPolicy::default(),
+    );
+    assert_eq!(description.options, rule.options().clone());
+}
+
+#[test]
+fn options_overrides_replace_whole_objects_and_null_inherits() {
+    let registry = Registry::new([Descriptor::of::<Probe>()]).unwrap();
+    let config: omnicaliber_core::config::Config = serde_json::from_value(json!({
+        "rules": {"example/probe": {"options": {"minimum": 5}}},
+        "overrides": [
+            {"files": ["reset.md"], "rules": {"example/probe": {"options": {}}}},
+            {"files": ["inherit.md"], "rules": {"example/probe": {"options": null}}}
+        ]
+    }))
+    .unwrap();
+    let scoped = config
+        .compile(&registry, std::path::Path::new("/project"))
+        .unwrap();
+    assert_eq!(
+        scoped
+            .select(Some(std::path::Path::new("/project/reset.md")), &[])
+            .unwrap()[0]
+            .options()["minimum"],
+        2
+    );
+    assert_eq!(
+        scoped
+            .select(Some(std::path::Path::new("/project/inherit.md")), &[])
+            .unwrap()[0]
+            .options()["minimum"],
+        5
+    );
+    let invalid: omnicaliber_core::config::Config = serde_json::from_value(json!({
+        "rules": {"example/probe": {}},
+        "overrides": [{"files": ["unmatched.md"], "rules": {"example/probe": {"enabled": false,"options": {"minimum": 0}}}}]
+    })).unwrap();
+    assert!(
+        invalid
+            .compile(&registry, std::path::Path::new("/project"))
+            .is_err()
+    );
+}
+
+static OCCURRENCES: omnicaliber_core::registry::OccurrencePolicy =
+    omnicaliber_core::registry::OccurrencePolicy::new(
+        "example/exclamations",
+        "!",
+        |_, _| true,
+        |_, occurrence| occurrence.spans[0].clone(),
+    );
+static CONFLICTING_OCCURRENCES: omnicaliber_core::registry::OccurrencePolicy =
+    omnicaliber_core::registry::OccurrencePolicy::new(
+        "example/exclamations",
+        "?",
+        |_, _| true,
+        |_, occurrence| occurrence.spans[0].clone(),
+    );
+struct OccurrenceDefinition;
+struct OccurrenceCheck;
+impl RuleDefinition for OccurrenceDefinition {
+    type Options = Options;
+    type Prepared = PreparedProse;
+    fn metadata() -> Metadata {
+        metadata("example/occurrences")
+    }
+    fn occurrence_policy() -> Option<&'static omnicaliber_core::registry::OccurrencePolicy> {
+        Some(&OCCURRENCES)
+    }
+    fn validate(options: &mut Options) -> Result<(), String> {
+        Probe::validate(options)
+    }
+    fn prepare(_options: Options) -> Result<Self::Prepared, String> {
+        Ok(PreparedProse(Arc::new(OccurrenceCheck)))
+    }
+}
+impl ProseCheck for OccurrenceCheck {
+    fn occurrence_policy(&self) -> Option<&'static omnicaliber_core::registry::OccurrencePolicy> {
+        Some(&OCCURRENCES)
+    }
+    fn evaluate(
+        &self,
+        _document: &dyn ProseArtifact,
+        _prose: &ProseView,
+        occurrences: &[Occurrence],
+        _suppressions: &Suppressions,
+    ) -> CheckResult {
+        CheckResult {
+            findings: occurrences
+                .iter()
+                .map(|occurrence| Finding {
+                    rule_id: RuleId::from_static("example/occurrences"),
+                    check_id: None,
+                    structured: None,
+                    message: "exclamation".into(),
+                    span: occurrence.spans[0].clone(),
+                    related: Vec::new(),
+                    frequency: None,
+                    confidence: None,
+                    fix: None,
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+}
+struct ConflictingOccurrenceDefinition;
+impl RuleDefinition for ConflictingOccurrenceDefinition {
+    type Options = Options;
+    type Prepared = PreparedProse;
+    fn metadata() -> Metadata {
+        metadata("example/conflicting-occurrences")
+    }
+    fn occurrence_policy() -> Option<&'static omnicaliber_core::registry::OccurrencePolicy> {
+        Some(&CONFLICTING_OCCURRENCES)
+    }
+    fn validate(options: &mut Options) -> Result<(), String> {
+        Probe::validate(options)
+    }
+    fn prepare(_options: Options) -> Result<Self::Prepared, String> {
+        panic!("conflicting registry must not prepare evaluators")
+    }
+}
+#[test]
+fn package_owned_occurrences_work_and_incompatible_registrations_fail_atomically() {
+    let registry = Registry::new([Descriptor::of::<OccurrenceDefinition>()]).unwrap();
+    let rule = registry
+        .configure("example/occurrences", json!({}))
+        .unwrap();
+    assert_eq!(
+        omnicaliber_core::rules::lint(&Document::parse("One! Two!"), &[rule])
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(
+        Registry::new([
+            Descriptor::of::<OccurrenceDefinition>(),
+            Descriptor::of::<ConflictingOccurrenceDefinition>()
+        ])
+        .unwrap_err()
+        .contains("conflicting occurrence policy")
+    );
+}
+
+#[test]
+fn typed_terminology_and_json_use_identical_normalized_settings() {
+    let policy = rules_unslop::PreferredTermsOptions {
+        terms: std::collections::BTreeMap::from([("utilize".into(), "use".into())]),
+        scope: omnicaliber_core::artifacts::scopes::ProseScope::default(),
+        case_sensitive: false,
+        whole_words: true,
+        allow: Vec::new(),
+    };
+    let typed = policy.into_rule().unwrap();
+    let registry = Registry::new(rules_unslop::suite()).unwrap();
+    let serialized = registry
+        .configure(
+            "omnicaliber/preferred-terms",
+            json!({"terms":{"utilize":"use"}}),
+        )
+        .unwrap();
+    assert_eq!(typed.options(), serialized.options());
+    let invalid = registry
+        .configure(
+            "omnicaliber/preferred-terms",
+            json!({"terms":{"utilize":17}}),
+        )
+        .unwrap_err();
+    assert!(invalid.contains("omnicaliber/preferred-terms"));
+    assert!(invalid.contains("options/terms/utilize"));
+}
+
+#[test]
+fn common_requirement_overrides_inherit_null_from_the_previous_effective_entry() {
+    let registry = Registry::new([Descriptor::of::<Probe>()]).unwrap();
+    let config: omnicaliber_core::config::Config = serde_json::from_value(json!({
+        "rules": {"example/probe": {"requires":"genre/email@1"}},
+        "facets": {"genre": {"question":"Choose the declared genre"}},
+        "overrides": [
+            {"files":["*.md"],"rules":{"example/probe":{"requires":"genre/spec@1"}}},
+            {"files":["guide.md"],"rules":{"example/probe":{"requires":null}}}
+        ]
+    }))
+    .unwrap();
+    let scoped = config
+        .compile(&registry, std::path::Path::new("/project"))
+        .unwrap();
+    assert_eq!(
+        scoped.facet_plan(None).unwrap().requires()["example/probe"].to_string(),
+        "genre/email@1"
+    );
+    assert_eq!(
+        scoped
+            .facet_plan(Some(std::path::Path::new("/project/guide.md")))
+            .unwrap()
+            .requires()["example/probe"]
+            .to_string(),
+        "genre/spec@1"
+    );
+}

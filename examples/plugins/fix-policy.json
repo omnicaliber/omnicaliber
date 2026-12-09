@@ -1,0 +1,15 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "phrases.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "phrases/avoid": {
+      "phrase": "utilise",
+      "replacement": "use"
+    }
+  }
+}

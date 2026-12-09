@@ -1,0 +1,43 @@
+{
+  "protocol": 1,
+  "id": "sandboxed-notes-phrases",
+  "version": "1.0.0",
+  "runtime": "wasm-component",
+  "artifact": {
+    "path": "guest.wasm",
+    "checksum_lock": "guest.sha256"
+  },
+  "capabilities": {
+    "filesystem": false,
+    "network": false,
+    "environment": false,
+    "max_memory_bytes": 268435456,
+    "fuel": null,
+    "deadline_ms": 5000
+  },
+  "rules": {
+    "avoid": {
+      "requires": ["prose"],
+      "options_schema": {
+        "type": "object",
+        "required": ["phrase"],
+        "properties": {
+          "phrase": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "adapters": {
+    "text": {
+      "provides": ["prose"],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "code-first.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "code-first/tested-build": {
+      "environments": [
+        "production_us",
+        "production_eu"
+      ]
+    },
+    "code-first/deployment-approval": {
+      "environments": [
+        "production_us",
+        "production_eu"
+      ]
+    }
+  }
+}

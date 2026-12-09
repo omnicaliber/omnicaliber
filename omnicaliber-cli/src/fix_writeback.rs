@@ -1,0 +1,199 @@
+//! Guard CLI fix writes against changes since capture; see the CLI fix contract.
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::Path;
+
+use same_file::Handle;
+
+#[derive(Debug)]
+pub(crate) struct Snapshot {
+    identity: Handle,
+    original: String,
+    permissions: fs::Permissions,
+    modified: std::time::SystemTime,
+}
+
+impl Snapshot {
+    pub(crate) fn capture(path: &Path) -> Result<Self, String> {
+        Self::read(path).map_err(|error| failure(path, &error))
+    }
+
+    fn read(path: &Path) -> io::Result<Self> {
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.file_type().is_file() {
+            return Err(io::Error::other(
+                "fix writeback requires a regular file, not a symlink",
+            ));
+        }
+        let mut file = File::open(path)?;
+        let opened = file.metadata()?;
+        let permissions = opened.permissions();
+        let modified = opened.modified()?;
+        let mut original = String::new();
+        file.read_to_string(&mut original)?;
+        Ok(Self {
+            identity: Handle::from_file(file)?,
+            original,
+            permissions,
+            modified,
+        })
+    }
+
+    pub(crate) fn write(self, path: &Path, original: &str, fixed: &str) -> Result<(), String> {
+        self.replace(path, original, fixed, |staged, destination| {
+            staged
+                .persist(destination)
+                .map(|_| ())
+                .map_err(|error| error.error)
+        })
+        .map_err(|error| failure(path, &error))
+    }
+
+    fn replace(
+        self,
+        path: &Path,
+        original: &str,
+        fixed: &str,
+        persist: impl FnOnce(tempfile::NamedTempFile, &Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        if self.original != original {
+            return Err(io::Error::other("source changed during fix capture"));
+        }
+        if self.permissions.readonly() {
+            return Err(io::Error::other("source is read-only"));
+        }
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+        staged.write_all(fixed.as_bytes())?;
+        staged.as_file().set_permissions(self.permissions.clone())?;
+        staged.as_file().sync_all()?;
+        let current = Self::read(path)?;
+        if current.identity != self.identity
+            || current.original != self.original
+            || current.permissions != self.permissions
+            || current.modified != self.modified
+        {
+            return Err(io::Error::other(
+                "source changed or was replaced since fix capture",
+            ));
+        }
+        // This check and rename are not a filesystem compare-and-swap. Writers
+        // must remain quiescent through rename; the CLI contract states the race.
+        persist(staged, path)
+    }
+}
+
+fn failure(path: &Path, error: &io::Error) -> String {
+    format!(
+        "{}: cannot write fixed file: {error}; rerun fixes after saving and stopping other writers",
+        path.display()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "test assertions")]
+    use super::*;
+
+    #[test]
+    fn changes_between_capture_and_write_are_preserved() -> Result<(), Box<dyn std::error::Error>> {
+        for action in ["edit", "replace", "delete"] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("input.md");
+            fs::write(&path, "original")?;
+            let snapshot = Snapshot::capture(&path)?;
+            // Capture and write are separate steps so the interleaving needs no sleeps.
+            match action {
+                "edit" => fs::write(&path, "edited")?,
+                "replace" => {
+                    fs::remove_file(&path)?;
+                    fs::write(&path, "original")?;
+                }
+                _ => fs::remove_file(&path)?,
+            }
+            let error = snapshot.write(&path, "original", "fixed").unwrap_err();
+            assert!(error.contains("rerun fixes"), "{error}");
+            match action {
+                "edit" => assert_eq!(fs::read_to_string(&path)?, "edited"),
+                "replace" => assert_eq!(fs::read_to_string(&path)?, "original"),
+                _ => assert!(!path.exists()),
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mismatched_evaluation_source_is_not_written() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("input.md");
+        fs::write(&path, "original")?;
+        let snapshot = Snapshot::capture(&path)?;
+        assert!(snapshot.write(&path, "another revision", "fixed").is_err());
+        assert_eq!(fs::read_to_string(&path)?, "original");
+        Ok(())
+    }
+
+    #[test]
+    fn replacement_failure_leaves_original_and_cleans_staging() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("input.md");
+        fs::write(&path, "original")?;
+        let snapshot = Snapshot::read(&path)?;
+        let result = snapshot.replace(&path, "original", "fixed", |_, _| {
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "injected rename failure",
+            ))
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&path)?, "original");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn success_replaces_file_and_preserves_permissions() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("input.md");
+        fs::write(&path, "original")?;
+        let snapshot = Snapshot::capture(&path)?;
+        let identity = Handle::from_path(&path)?;
+        let permissions = fs::metadata(&path)?.permissions();
+        snapshot.write(&path, "original", "fixed")?;
+        assert_eq!(fs::read_to_string(&path)?, "fixed");
+        assert_ne!(identity, Handle::from_path(&path)?);
+        assert_eq!(permissions, fs::metadata(&path)?.permissions());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_and_readonly_files_are_not_replaced() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("input.md");
+        let link = dir.path().join("link.md");
+        fs::write(&path, "original")?;
+        let snapshot = Snapshot::capture(&path)?;
+        fs::rename(&path, &link)?;
+        symlink(&link, &path)?;
+        assert!(snapshot.write(&path, "original", "fixed").is_err());
+        assert_eq!(fs::read_to_string(&link)?, "original");
+        fs::remove_file(&path)?;
+        fs::rename(&link, &path)?;
+        symlink(&path, &link)?;
+        assert!(Snapshot::capture(&link).unwrap_err().contains("symlink"));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444))?;
+        assert!(
+            Snapshot::capture(&path)?
+                .write(&path, "original", "fixed")
+                .unwrap_err()
+                .contains("read-only")
+        );
+        assert_eq!(fs::read_to_string(&path)?, "original");
+        Ok(())
+    }
+}

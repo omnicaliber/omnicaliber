@@ -1,0 +1,22 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "compare-prose.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "compare-prose/comparison": {}
+  },
+  "sources": {
+    "reference": "written-terms.txt"
+  },
+  "prose_extractors": {
+    "audio": {
+      "command": "./transcribe-audio",
+      "language": "en"
+    }
+  },
+  "timeout_ms": 60000
+}

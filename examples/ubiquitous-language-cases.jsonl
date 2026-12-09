@@ -1,0 +1,14 @@
+{"name": "rule-check-conflation", "text": "In omnicaliber, a check is the reusable definition with a stable ID; a rule is one execution of that definition.", "violation": true}
+{"name": "suppression-exclusion", "text": "In our engine, a suppression removes the artifact from analysis so that none of its rules run.", "violation": true}
+{"name": "confidence-severity", "text": "We define severity as the probability that the diagnosis is correct.", "violation": true}
+{"name": "baseline-false-positive", "text": "Adding a finding to our baseline declares that its diagnosis was incorrect.", "violation": true}
+{"name": "ruleset-style", "text": "Our style is the named, versioned selection of rules and their default configuration.", "violation": true}
+{"name": "reporter-formatter", "text": "Our formatter translates findings and execution outcomes into console output without changing artifacts.", "violation": true}
+{"name": "correct-check", "text": "A check evaluates a configured rule against a target and produces a check result.", "violation": false}
+{"name": "third-party-style", "text": "Vale calls a collection of rules a style.", "violation": false}
+{"name": "ordinary-check", "text": "Check the weather before leaving.", "violation": false}
+{"name": "explanation", "text": "We call the reusable definition a rule, not a check.", "violation": false}
+{"name": "official-api", "text": "The existing Finding::check_id field identifies a detector, not a check execution.", "violation": false}
+{"name": "markdown-document", "text": "The Markdown Document owns nodes and source spans for one snapshot.", "violation": false}
+{"name": "baseline-debt", "text": "A baseline records accepted existing findings while the quality gate blocks new findings.", "violation": false}
+{"name": "quoted-terminology", "text": "The Vale documentation calls its rule collection a \"style\"; our equivalent is a ruleset.", "violation": false}

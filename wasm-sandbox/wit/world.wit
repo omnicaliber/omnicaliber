@@ -1,0 +1,29 @@
+// Capability-sandboxed plugin boundary for omnicaliber (ADR 0010).
+//
+// The world deliberately exports only `worker` and imports nothing of its own.
+// A guest therefore cannot name a filesystem, socket, clock, or environment
+// capability through this contract: the only authority it receives is whatever
+// the host chooses to add to the component linker at instantiation. The host
+// adds an empty WASI context (no preopens, no network, no environment), so the
+// tier is deny-by-default by construction, not by policy.
+//
+// Payloads stay protocol-1 JSON strings, exactly as they cross the process
+// worker's stdin/stdout today (ADR 0008, ADR 0009). The Wasm host-function
+// boundary is a transport change, not a contract rewrite, so a sandboxed guest
+// and a trusted process worker consume and produce byte-identical messages.
+package omnicaliber:plugin@1.0.0;
+
+interface worker {
+  // Run a rule over decoded prose. `request` is a protocol-1 `check` request;
+  // the ok value is a protocol-1 check response. The err value is a diagnostic
+  // string, mirroring a worker that exits non-zero with a message on stderr.
+  check: func(request: string) -> result<string, string>;
+
+  // Decode a source document into mapped prose fragments. `request` is a
+  // protocol-1 `adapt` request; the ok value is a protocol-1 adapt response.
+  adapt: func(request: string) -> result<string, string>;
+}
+
+world plugin {
+  export worker;
+}

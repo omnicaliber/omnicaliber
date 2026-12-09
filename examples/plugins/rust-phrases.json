@@ -1,0 +1,28 @@
+{
+  "protocol": 1,
+  "id": "rust-phrases",
+  "version": "1.0.0",
+  "command": [
+    "../../target/debug/examples/plugin_rule"
+  ],
+  "rules": {
+    "avoid": {
+      "requires": [
+        "prose"
+      ],
+      "options_schema": {
+        "type": "object",
+        "required": [
+          "phrase"
+        ],
+        "properties": {
+          "phrase": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

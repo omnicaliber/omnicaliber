@@ -1,0 +1,15 @@
+{
+  "protocol": 1,
+  "id": "reports",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./reporter.py"
+  ],
+  "reporters": {
+    "json": {
+      "type": "object",
+      "additionalProperties": false
+    }
+  }
+}

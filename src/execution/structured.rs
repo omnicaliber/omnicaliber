@@ -1,0 +1,248 @@
+//! Schema and prose checks over selected structured records.
+use super::applicability::Runner;
+use crate::formats::InputKind;
+use crate::{
+    artifacts::{
+        evidence::Snapshot,
+        structured::{CompiledSelection, Input},
+        text::TextSource,
+    },
+    decisions::OpenRouter,
+    execution::{AnalysisStage, ExecutionError, LocalFailureContext},
+    rules::{CheckResult, Rule, collection::CollectionCheck, record::RecordCheck},
+};
+
+/// Run schema checks per record and prose checks per selected string.
+/// Selection/identity errors are checked before any remote judgments run.
+/// A planning provider returns a planned outcome, never evaluated success.
+pub async fn lint_structured(
+    input: &Input<'_>,
+    selection: &CompiledSelection,
+    rules: &[Rule],
+    provider: Option<&OpenRouter>,
+) -> super::run_results::RunReport {
+    lint_structured_with(input, selection, rules, &[], provider).await
+}
+
+/// Run built-in checks and trusted, code-written record rules over one selection.
+/// Shared selection failures prevent all checks; per-record errors preserve other results.
+pub async fn lint_structured_with(
+    input: &Input<'_>,
+    selection: &CompiledSelection,
+    rules: &[Rule],
+    checks: &[&dyn RecordCheck],
+    provider: Option<&OpenRouter>,
+) -> super::run_results::RunReport {
+    lint_structured_with_collection(input, selection, rules, checks, &[], provider).await
+}
+
+/// Run checks over individual records and the entire selected population.
+/// Every invocation recomputes collection results; errors never certify uniqueness.
+pub async fn lint_structured_with_collection(
+    input: &Input<'_>,
+    selection: &CompiledSelection,
+    rules: &[Rule],
+    checks: &[&dyn RecordCheck],
+    collection_checks: &[&dyn CollectionCheck],
+    provider: Option<&OpenRouter>,
+) -> super::run_results::RunReport {
+    let scoped = provider.map(OpenRouter::for_artifact);
+    let provider = scoped.as_ref();
+    let snapshot = Snapshot::new(input.source().as_bytes());
+    let selected: Vec<_> = crate::rules::rule_ids(rules)
+        .into_iter()
+        .chain(checks.iter().map(|check| check.id()))
+        .chain(collection_checks.iter().map(|check| check.id()))
+        .collect();
+    let mut artifact = super::capture::begin(input, &selected)
+        .with_finding_policy(crate::execution::capture::rule_policy(rules))
+        .with_evaluation_semantics(crate::execution::evaluation_identity(rules));
+    let checks: Vec<_> = checks
+        .iter()
+        .copied()
+        .filter(|check| external_callback(check.id(), &mut artifact))
+        .collect();
+    let collection_checks: Vec<_> = collection_checks
+        .iter()
+        .copied()
+        .filter(|check| external_callback(check.id(), &mut artifact))
+        .collect();
+    let local_error = |message: String, stage| {
+        let mut error = ExecutionError::from(message);
+        error.local = Some(LocalFailureContext {
+            artifact: snapshot.clone(),
+            stage,
+            rule_ids: selected.iter().map(|id| (*id).to_owned()).collect(),
+        });
+        error
+    };
+    super::capture::errors(
+        &mut artifact,
+        input
+            .errors()
+            .iter()
+            .cloned()
+            .map(|message| local_error(message, AnalysisStage::Parsing)),
+    );
+    if let Err(error) =
+        Runner::asynchronous(InputKind::Structured).validate(rules, false, selection.has_fields())
+    {
+        super::capture::errors(
+            &mut artifact,
+            [local_error(error.to_string(), AnalysisStage::Configuration)],
+        );
+        return super::capture::finish(artifact, provider.is_some_and(OpenRouter::planning));
+    }
+    match input.records(selection) {
+        Err(error) => super::capture::errors(
+            &mut artifact,
+            [local_error(error, AnalysisStage::Selection)],
+        ),
+        Ok(records) => {
+            let prose_rules: Vec<_> = rules
+                .iter()
+                .filter(|rule| rule.metadata().analysis() == crate::rules::catalog::Analysis::Prose)
+                .cloned()
+                .collect();
+            collection_results(
+                &records,
+                rules,
+                &collection_checks,
+                &snapshot,
+                &mut super::capture::CheckSink::new(input, &mut artifact),
+            );
+            for record in records {
+                record_results(
+                    &record,
+                    rules,
+                    &checks,
+                    &snapshot,
+                    &mut super::capture::CheckSink::new(input, &mut artifact),
+                );
+                if prose_rules.is_empty() {
+                    continue;
+                }
+                for field in record.fields {
+                    // Fields have no document-level suppression directives.
+                    let suppressions = crate::suppressions::Suppressions::new(&field);
+                    for rule in &prose_rules {
+                        let mut sink = super::capture::CheckSink::new(&field, &mut artifact)
+                            .for_field(&field.address, &snapshot, rule.id());
+                        crate::semantic::lint_prose_async_with(
+                            &field,
+                            std::slice::from_ref(rule),
+                            provider,
+                            &suppressions,
+                            &mut sink,
+                        )
+                        .await;
+                    }
+                }
+            }
+        }
+    }
+    super::capture::finish(artifact, provider.is_some_and(OpenRouter::planning))
+}
+
+fn external_callback(id: &str, artifact: &mut super::run_results::ArtifactAccumulator) -> bool {
+    match crate::rule_id::RuleId::external(id) {
+        Ok(_) => true,
+        Err(message) => {
+            // Capture already records malformed IDs; reserved scope needs its own failure.
+            if crate::rule_id::RuleId::new(id).is_ok() {
+                artifact.fail(super::run_results::Failure {
+                    extension: id.to_owned(),
+                    message,
+                });
+            }
+            false
+        }
+    }
+}
+
+fn collection_results(
+    records: &[crate::artifacts::structured::Record<'_>],
+    rules: &[Rule],
+    checks: &[&dyn CollectionCheck],
+    artifact: &Snapshot,
+    sink: &mut super::capture::CheckSink<'_>,
+) {
+    for rule in rules {
+        if let super::rule_executor::Executor::Collection(check) = rule.executor() {
+            let mut report = super::rule_executor::bind_identity(check(records), rule.id());
+            for error in &mut report.errors {
+                error.local = Some(LocalFailureContext {
+                    artifact: artifact.clone(),
+                    stage: AnalysisStage::Evaluation,
+                    rule_ids: vec![rule.id().to_owned()],
+                });
+            }
+            sink.append(report);
+        }
+    }
+    for check in checks {
+        let mut report = super::rule_executor::bind_identity(check.check(records), check.id());
+        for error in &mut report.errors {
+            error.local = Some(LocalFailureContext {
+                artifact: artifact.clone(),
+                stage: AnalysisStage::Evaluation,
+                rule_ids: vec![check.id().to_owned()],
+            });
+        }
+        sink.append(report);
+    }
+}
+
+fn record_results(
+    record: &crate::artifacts::structured::Record<'_>,
+    rules: &[Rule],
+    checks: &[&dyn RecordCheck],
+    artifact: &Snapshot,
+    sink: &mut super::capture::CheckSink<'_>,
+) {
+    for rule in rules {
+        if let Some(result) = builtin_record(rule, record) {
+            sink.append(record_result(result, rule.id(), record, artifact));
+        }
+    }
+    for check in checks {
+        sink.append(record_result(
+            check.check(record),
+            check.id(),
+            record,
+            artifact,
+        ));
+    }
+}
+
+fn record_result(
+    mut report: CheckResult,
+    id: &str,
+    record: &crate::artifacts::structured::Record<'_>,
+    artifact: &Snapshot,
+) -> CheckResult {
+    report = super::rule_executor::bind_identity(report, id);
+    for error in &mut report.errors {
+        error.message = format!(
+            "{id}: record {:?}: {}",
+            record.address(String::new(), false),
+            error.message
+        );
+        error.local = Some(LocalFailureContext {
+            artifact: artifact.clone(),
+            stage: AnalysisStage::Evaluation,
+            rule_ids: vec![id.to_owned()],
+        });
+    }
+    report
+}
+
+fn builtin_record(
+    rule: &Rule,
+    record: &crate::artifacts::structured::Record<'_>,
+) -> Option<CheckResult> {
+    match rule.executor() {
+        super::rule_executor::Executor::Record(check) => Some(check(record)),
+        _ => None,
+    }
+}

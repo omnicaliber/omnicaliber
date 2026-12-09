@@ -1,0 +1,63 @@
+import starlight from '@astrojs/starlight';
+import { defineConfig } from 'astro/config';
+
+export default defineConfig({
+  site: 'https://omnicaliber.github.io',
+  base: '/omnicaliber/docs',
+  trailingSlash: 'always',
+  integrations: [
+    starlight({
+      title: 'OmniCaliber',
+      description:
+        'Check documents with local rules and optional model judgments.',
+      sidebar: [
+        { label: 'Overview', slug: '' },
+        {
+          label: 'Tutorials',
+          items: [
+            {
+              label: 'Check your first document',
+              slug: 'tutorials/first-check',
+            },
+          ],
+        },
+        {
+          label: 'How-to guides',
+          items: [
+            { label: 'Check a local file', slug: 'how-to/check-local-files' },
+            {
+              label: 'Select rules for a file',
+              slug: 'how-to/configure-rules',
+            },
+          ],
+        },
+        {
+          label: 'Reference',
+          items: [
+            { label: 'Configuration', slug: 'reference/configuration' },
+            { label: 'Integrations', slug: 'reference/integrations' },
+            { label: 'Terms', slug: 'reference/terms' },
+            { label: 'Project documents', slug: 'reference/project-documents' },
+          ],
+        },
+        {
+          label: 'Explanation',
+          items: [
+            {
+              label: 'Design choices and prior art',
+              slug: 'explanation/design-choices',
+            },
+            {
+              label: 'Check results and their limits',
+              slug: 'explanation/check-results',
+            },
+          ],
+        },
+        {
+          label: 'Browser playground',
+          link: 'https://omnicaliber.github.io/omnicaliber/',
+        },
+      ],
+    }),
+  ],
+});

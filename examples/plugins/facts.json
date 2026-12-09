@@ -1,0 +1,74 @@
+{
+  "protocol": 1,
+  "id": "facts",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./facts.py"
+  ],
+  "rules": {
+    "heading-increment": {
+      "requires": [
+        "omnicaliber/fact-inputs@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "inputs": {
+        "document": {
+          "capability": "omnicaliber/headings@1"
+        }
+      }
+    },
+    "date-interval": {
+      "requires": [
+        "omnicaliber/fact-inputs@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "properties": {
+          "allow_equal": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "inputs": {
+        "document": {
+          "capability": "omnicaliber/structured-fields@1",
+          "fields": {
+            "lower": "$.lower",
+            "upper": "$.upper"
+          }
+        }
+      },
+      "configurable_inputs": [
+        "document"
+      ]
+    },
+    "sale-price": {
+      "requires": [
+        "omnicaliber/fact-inputs@1"
+      ],
+      "inputs": {
+        "regular": {
+          "capability": "omnicaliber/structured-fields@1",
+          "fields": {
+            "value": "$.pricing.regular"
+          }
+        },
+        "sale": {
+          "capability": "omnicaliber/structured-fields@1",
+          "fields": {
+            "value": "$.pricing.sale"
+          }
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

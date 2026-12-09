@@ -1,0 +1,73 @@
+//! Shared policy validation and routing for third-party browser scanners.
+#![allow(clippy::unwrap_used, reason = "test fixtures")]
+mod common;
+use omnicaliber_core::plugins::Host;
+use serde_json::json;
+use std::fs;
+
+#[test]
+fn browser_policy_shares_options_overrides_and_selection_but_not_file_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    let module = dir.path().join("scanner.mjs");
+    fs::write(&module, "throw new Error('planning must not import me');").unwrap();
+    let manifest = json!({"id":"scanner", "version":"1.0.0", "protocol":1,
+        "browser_module":"scanner.mjs", "rules":{"check":{"requires":["omnicaliber/live-page@1"],
+        "options_schema":{"type":"object","additionalProperties":false,"properties":{"exclude":{"type":"array","items":{"type":"string"}}}}}}});
+    let manifest_path = dir.path().join("manifest.json");
+    fs::write(&manifest_path, manifest.to_string()).unwrap();
+    let policy_path = dir.path().join("policy.json");
+    let mut policy = json!({"protocol":1,"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],
+        "rules":{"scanner/check":{},"omnicaliber/no-em-dash":{"enabled":true,"severity":"error"},
+            "omnicaliber/image-alt-jev":{"enabled":true}},
+        "overrides":[{"files":"**/rendered.html","rules":{"scanner/check":{"exclude":["#widget"]}}}]});
+    fs::write(&policy_path, policy.to_string()).unwrap();
+    let host = Host::load(common::registry(), &policy_path).unwrap();
+    let target = dir.path().join("capture/rendered.html");
+    let plan = host.browser_plan(&target, &[]).unwrap();
+    assert_eq!(
+        plan["providers"][0]["rules"]["scanner/check"]["exclude"],
+        json!(["#widget"])
+    );
+    assert_eq!(plan["analyses"]["omnicaliber/image-alt-jev"], "image-alt");
+    assert_eq!(
+        plan["native"]["rules"]["omnicaliber/no-em-dash"]["severity"],
+        "error"
+    );
+    assert!(
+        host.inspect(std::slice::from_ref(&target), &["scanner/check".into()])
+            .unwrap_err()
+            .contains("live-page@1")
+    );
+    assert!(
+        host.browser_plan(&target, &["scanner/unknown".into()])
+            .is_err()
+    );
+    fs::remove_file(module).unwrap();
+    assert!(host.browser_plan(&target, &[]).is_err());
+    assert!(
+        host.browser_plan(&target, &["omnicaliber/no-em-dash".into()])
+            .is_ok()
+    );
+    policy["rules"]["scanner/check"] = json!({"unknown":true});
+    fs::write(&policy_path, policy.to_string()).unwrap();
+    assert!(Host::load(common::registry(), &policy_path).is_err());
+    policy["rules"]["scanner/check"] = json!({});
+    policy["plugins"][0]["version"] = json!("2.0.0");
+    fs::write(&policy_path, policy.to_string()).unwrap();
+    assert!(Host::load(common::registry(), &policy_path).is_err());
+}
+
+#[test]
+fn browser_manifest_requires_one_entry_and_a_live_page_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("policy.json");
+    fs::write(&path, json!({"protocol":1,"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{"scanner/check":{}}}).to_string()).unwrap();
+    for (command, capability) in [
+        (json!(["node", "scanner.mjs"]), "omnicaliber/live-page@1"),
+        (json!([]), "prose"),
+    ] {
+        fs::write(dir.path().join("manifest.json"), json!({"id":"scanner","version":"1.0.0","protocol":1,"command":command,
+            "browser_module":"scanner.mjs","rules":{"check":{"requires":[capability],"options_schema":{"type":"object"}}}}).to_string()).unwrap();
+        assert!(Host::load(common::registry(), &path).is_err());
+    }
+}

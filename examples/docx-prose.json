@@ -1,0 +1,11 @@
+{
+  "structured": {
+    "records": "$.result",
+    "fields": ["$.content"],
+    "require_match": true
+  },
+  "rules": {
+    "omnicaliber/no-em-dash": {},
+    "omnicaliber/repeated-sentence": {}
+  }
+}

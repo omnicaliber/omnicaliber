@@ -1,0 +1,8 @@
+{
+  "name": "omnicaliber-dependency-cruiser",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {"dependency-cruiser": "18.9.0", "typescript": "5.9.3"}
+}

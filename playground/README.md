@@ -1,0 +1,271 @@
+# Browser playground
+
+[Open the playground](https://omnicaliber.github.io/omnicaliber/).
+
+The playground uses the shared Rust engine in a Web Worker. OpenRouter decisions
+are optional and use a visitor's session-only key. It supports UTF-8 text and
+Markdown, with the same Markdown interpretation that the CLI applies to text
+files. Each file is limited to 256 KiB; a selection can contain 10 files.
+
+The shared example picker and uploader support these local checks:
+
+| Input                  | Browser execution                                             | Evidence and limits                                                               |
+| ---------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| JSON, JSONL, YAML, CSV | Shared Rust schema, numeric, date, and uniqueness checks      | Original source ranges and record/field identities; 256 KiB per source and policy |
+| PNG, JPEG              | Tesseract.js English OCR followed by shared prose rules       | Recognized word boxes and extraction scores; at most 16 million pixels            |
+| Audio                  | Quantized Whisper Tiny English followed by shared prose rules | Approximate transcript time intervals; at most 30 seconds                         |
+| PDF                    | PDF.js native-text extraction followed by shared prose rules  | Page and extracted-text-run locations; first 10 pages only                        |
+| DOCX                   | Mammoth text extraction followed by shared prose rules        | Derived text only; original node locations unavailable                            |
+| Chart type             | Quantized MobileCLIP-S0 with five candidate labels            | Whole-image evidence and relative label scores                                    |
+| Passage comparison     | Quantized MobileBERT-MNLI                                     | Both input passages and entailment, neutral, and contradiction scores             |
+
+Binary uploads are limited to 10 MiB. Extracted prose checks accept 256 KiB of
+UTF-8 text. Images, audio, and documents retain the SHA-256 identity of the supplied
+bytes. Passage comparisons hash the pair of input strings. Chart and comparison
+scores are experimental, uncalibrated assessments, not production rule findings.
+There is no inference upload or API key for these demos.
+
+PDF extraction does not inspect scanned text, images, annotations, or redaction
+safety. DOCX extraction does not inspect layout, images, or revisions. Scope
+omissions and failures remain visible alongside completed findings. Original
+coordinates are never inferred from flattened DOCX text. Extracted text is literal
+prose; Markdown syntax and suppression-looking comments do not exclude it.
+
+Native walkthroughs remain available below each example. Choose an example to
+load its content and check presets. Uploading files preserves the current checks.
+Cancel a run before changing examples.
+Sample data and policies come from repository fixtures. The short audio sample is
+synthetic speech of the repeated-prose example, generated with macOS `say` and
+converted to 16 kHz PCM WAV. OCR uses a canvas-generated text sample.
+
+## Local AI availability
+
+The Checks panel shows whether Chrome Decisions API is ready, needs a model
+download, or is unavailable. Availability checks do not download models. Choose
+Download AI model to start preparation from a user gesture. When unavailable,
+the page links to the [Chrome developer trial](https://chromestatus.com/feature/5155080092385280)
+and explains how to enable the Decisions API flag in supported builds.
+
+With no OpenRouter key, enabled AI checks use Chrome's ready on-device model.
+Adding a key selects OpenRouter; a failed remote request does not switch to
+Chrome. Both providers use the shared rules on Markdown or extracted text.
+Chrome results identify their model as `chrome/decisions-api` and have no API
+charges. Neither provider supplies web evidence for claims in this demo.
+
+## Shared checks
+
+The Checks panel lists rules from the engine catalog. Active and disabled checks
+appear beside checks requiring OpenRouter. Expanding Checks shows applicable rules. Turn on Show non-applicable to include
+other rules with muted styling and an explanation of their file-type or browser
+limitations. Each rule shows its file types and analysis scope in an
+Applies to line. Search by name, purpose, or file type, or turn on Show
+non-applicable to include the rest of the catalog. Filters do not change enabled checks. For multiple files, each
+rule shows which files it can check.
+
+Supported local checks start enabled with editable example settings. Em Dash
+Frequency uses a limit of one per 1,000 words; the overlapping No Em Dash check
+starts off. The scoped-suppression example uses No Em Dash instead. Record checks
+start with example selectors for `id`, `lower`, `upper`, `start`, and `end`;
+change those selectors for your own data. AI checks stay off until selected,
+even when a provider is available. Experimental model checks require opt-in or selecting
+their dedicated example.
+
+Choose a rule's settings icon to edit its JSON options and inspect its schema in a right-side drawer. The engine
+validates enabled applicable rules before allowing a run. For preferred terms,
+use options such as `{"terms":{"blacklist":"denylist"}}`. Finding policy controls
+set severity and supported confidence thresholds. Low-confidence findings remain
+visible with a label.
+
+The single AI settings button opens the shared connection drawer. Rules that require a key show Off · requires OpenRouter. Close or Escape returns to the page;
+edits and the session key remain available.
+
+The review workspace separates original files from extracted text. Select a
+finding to highlight its source; use the tabs to compare that evidence with the
+original. Results show check names, severity, and source locations. Run details
+contains coverage and extraction limits, including what was not checked. File
+switching appears when multiple inputs are loaded.
+
+Editable text uses Edit source and Highlighted source tabs, showing one view at a
+time. Selecting a finding opens Highlighted source; Edit source returns to the
+editor. A Results / Semantic overlay toggle selects the right-hand inspector.
+Both inspectors reference the source on the left; selecting a finding or semantic
+item opens Highlighted source. The semantic inspector shows structure and claims
+beside the document. Each item with properties provides a Properties action that
+opens a right-side drawer; selecting the item itself only highlights its source.
+The overlay uses compact filters and one collapsed Extraction details section.
+
+The semantic overlay also shows claim candidates from image OCR, audio
+transcripts, and PDF or DOCX text. Selecting a claim highlights its extracted
+text and mapped image boxes, audio intervals, or PDF pages when available.
+DOCX locations remain derived text only. OpenRouter claim analysis uses the same
+literal text as local checks; Markdown syntax does not exclude claims.
+Candidates remain unverified until an enabled check evaluates them. Extraction
+omissions and failures remain visible in the overlay.
+
+The brand-ad image example checks configured preferred terms and exposes its
+claims for inspection. AI checks start checked and become runnable when the
+selected provider is ready. Unavailable checks are greyed out and listed as not
+run in results.
+These checks review extracted wording, not visual branding or tone of voice.
+
+PDF originals use a local page preview with page navigation.
+
+Run checks starts all enabled applicable checks for the loaded files. Editing
+content or settings clears stale results and requires another run. OpenRouter
+rules require a session key; the run controls disclose the selected provider and
+any API budget. The AI provider selector offers Automatic, Local AI, and
+OpenRouter. Automatic prefers a configured OpenRouter key, then a ready Chrome
+model. Explicit choices never fall back to another provider.
+Extracted text uses the selected prose rules and options, including enabled
+OpenRouter checks.
+
+See the workflow research for the
+competitor patterns adopted and rejected in this design.
+
+Accept existing findings creates a baseline for the active file after all
+selected checks complete. Download the baseline to reuse it, paste a baseline
+up to 256 KiB, or clear it to remove acceptance. Accepted findings stay visible.
+Each file uses its filename as its artifact path. Changes to the source or
+selected checks can invalidate acceptance. Baselines stay in memory for this
+session; no baseline is saved automatically.
+
+## Local models and downloads
+
+The build copies Tesseract runtime files and English language data from locked npm
+packages into same-origin static assets. Model inference uses Transformers.js and
+single-threaded ONNX Runtime WASM in a dedicated worker. Model weights load only
+after Run checks and use these pinned revisions:
+
+| Model                            | Revision                                   |
+| -------------------------------- | ------------------------------------------ |
+| `Xenova/whisper-tiny.en`         | `79fb389fc764e7c395bd330e9531d9d32ada7049` |
+| `Xenova/mobileclip_s0`           | `757d59c9c6870a76a4b0306f05f5061bca15c39f` |
+| `Xenova/mobilebert-uncased-mnli` | `8b0ea66ab7b190bba77418ba03b67d69cfc9a1ee` |
+
+Transformers.js caches downloaded model assets in browser storage when available.
+Documents and transcripts remain in memory. Cancellation terminates the inference
+worker; a later run creates another worker and can reuse cached model files.
+No WebGPU device is required. Browser memory and CPU speed affect performance;
+loading all models at page startup is deliberately avoided.
+
+The real-model smoke tests exercise the supplied examples, not model calibration.
+Whisper can misrecognize words, and MobileCLIP can divide scores among several
+labels even for the supplied pie chart. No precision or recall claim follows from
+a successful smoke test. Model sources and their licenses are available in the
+[Whisper](https://huggingface.co/Xenova/whisper-tiny.en),
+[MobileCLIP](https://huggingface.co/Xenova/mobileclip_s0), and
+[MobileBERT](https://huggingface.co/Xenova/mobilebert-uncased-mnli) repositories.
+
+## Build and test
+
+Install the repository's Rust toolchain, Node, and these browser tools:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.105 --locked
+npm --prefix playground ci
+cd playground && npx playwright install chromium
+```
+
+From the repository root:
+
+```sh
+just browser-check
+just browser-test
+npm --prefix playground run preview
+```
+
+Open `http://127.0.0.1:4173`. A server is required for module Workers and Wasm.
+`playground/dist` contains static assets only. No server code handles documents.
+To use an existing Chrome installation for tests, set `PLAYWRIGHT_CHANNEL=chrome`.
+The tests generate native results from shared fixtures and compare them with
+independently compiled Wasm results in a browser.
+
+The UI uses TypeScript and Preact components. Vite bundles the page and Worker,
+including their Wasm asset URLs. After the first build, use
+`npm --prefix playground run dev` for frontend development. Rust changes require
+`npm --prefix playground run build` to regenerate the bindings. Generated files
+live in `playground/generated`; the deployable output is `playground/dist`.
+`just browser-check` builds the bindings before running TypeScript, Biome, and
+ESLint. The bridge passes JavaScript objects through `serde-wasm-bindgen`.
+
+To run the real model-download tests in Chrome:
+
+```sh
+RUN_BROWSER_MODELS=1 PLAYWRIGHT_CHANNEL=chrome npm --prefix playground test -- tests/models.spec.js
+```
+
+These tests download pinned public weights and run local inference. The normal
+browser suite covers structured checks, OCR, document extraction, cancellation,
+and evidence navigation without downloading these models.
+
+## Hosting
+
+The deployed site is public; the source repository remains private. Visitors can
+download the built HTML, JavaScript, and Wasm without repository access.
+
+The Browser playground and docs workflow builds the assets on pull requests. Browser
+interaction tests run on main and on PRs labeled `run-tests`. The repository
+policy reserves that label for changes to CI. On main, the workflow deploys to
+GitHub Pages together with the [documentation site](../docs-site/README.md)
+at `/omnicaliber/docs/` and runs a hosted smoke test that checks an actual rule.
+
+GitHub Pages must be enabled with GitHub Actions as its build source. The
+workflow uses the `github-pages` environment and needs `pages: write` and
+`id-token: write` only in the deployment job. Static assets use relative URLs,
+so a repository subpath works without rewriting the app.
+
+To smoke-test another deployment:
+
+```sh
+DEMO_URL=https://example.org/demo/ npm --prefix playground test -- tests/demo.spec.js -g 'runs the actual Wasm rule'
+```
+
+## Provider and privacy
+
+The endpoint is `https://openrouter.ai/api/alpha/decisions`. The Worker supplies
+`Authorization: Bearer` and `Content-Type: application/json`, rejects redirects,
+and omits cookies. The Rust provider owns candidate selection, answer validation,
+retries, deadlines, and cost accounting. Each attempt has an abort handle tied
+to its Rust future; dropping a timed-out request also aborts its fetch. Response
+headers reach Rust before body reads so rate-limit cooldowns apply immediately.
+The key is held only in memory and is never exported. Clear key also cancels the active request.
+
+The existing [one-way-door artifact](https://toddschiller.com/artifacts/one-way-door/)
+uses the same direct browser fetch pattern. A preflight against the exact
+Decisions endpoint returned HTTP 204 with wildcard origin and the required
+headers on 2026-12-04. An unauthenticated POST returned HTTP 401 with CORS headers.
+A browser run from the deployed GitHub Pages origin also received readable HTTP
+401 responses from the exact endpoint using a deliberately invalid key, retained
+local findings, and cleared the key on reload. No valid credential was used.
+Browser tests cover
+success, authentication failure, retries, malformed answers, budgets, and
+cancellation with controlled responses.
+
+The budget applies separately to each applicable file. Editing settings makes no
+provider requests. A failed
+or cancelled remote run retains local findings and reports incomplete remote
+coverage. Estimates use editable assumptions; provider usage is reported
+separately. The OpenRouter controls support text Jev decisions only. It does not silently use
+a proxy or substitute a different provider.
+
+Native process adapters, persistent engine verdict caches, and arbitrary URL
+fetching are outside the browser runtime. The local demonstration models are
+separate from the production decision-provider contract and require calibration
+before use as production policy judgments.
+
+## Performance observations
+
+On an Apple M1 Max with Chrome 158 and macOS 27.2.1, a fresh browser context
+served over localhost reached its first finding in 292 ms. The Wasm file was
+about 5.13 MB, or 1.61 MB with gzip. An 11,008-byte prose fixture took
+6.8 ms median and 7.3 ms p95 across 30 warm runs. Wasm linear memory after those
+runs was 5,308,416 bytes; this excludes the browser, JavaScript heap, and Worker
+overhead. Measurements were taken during other local builds.
+
+At a 390 x 844 viewport with Chrome's 4x CPU throttle, startup was 434 ms and
+warm lint was 29.6 ms median / 33.2 ms p95, with the same linear memory size.
+This is desktop emulation, not a measurement on a physical phone. Localhost
+startup excludes public-network download latency. Reproduce these observations
+with `PLAYWRIGHT_CHANNEL=chrome node playground/measure.mjs`; set `DEMO_URL` to
+measure a hosted deployment.

@@ -1,0 +1,7 @@
+{
+  "sku": "SKU-42",
+  "currency": "USD",
+  "valid_from": "2026-12-01",
+  "valid_until": "2026-12-31",
+  "minimum_price": 100
+}

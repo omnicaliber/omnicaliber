@@ -1,0 +1,19 @@
+{
+  "files": {
+    "javascript/src/worker.ts": "code0",
+    "javascript/src/located-text.ts": "code1",
+    "javascript/src/worker/decisions.ts": "code2",
+    "javascript/src/worker/fields.ts": "code3",
+    "javascript/src/worker/invocation.ts": "code4",
+    "javascript/src/worker/runtime.ts": "code5",
+    "schemas/worker-protocol/typescript/worker-protocol.ts": "code6",
+    "schemas/worker-protocol/typescript/limits.ts": "code7"
+  },
+  "terminals": [
+    "javascript/src/index.ts",
+    "javascript/src/prose.ts",
+    "javascript/src/run.ts",
+    "javascript/src/scalars.ts",
+    "javascript/native.node"
+  ]
+}

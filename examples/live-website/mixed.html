@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Product announcement with findings</title>
+    <link rel="icon" href="data:,">
+    <style>
+      body { font: 20px system-ui; color: #222; background: white; }
+      button { width: 80px; height: 40px; }
+      .low-contrast { color: #aaa; background: white; }
+    </style>
+  </head>
+  <body>
+    <p>Seasonal product preview.</p>
+    <main>
+      <h1>Trail notebook</h1>
+      <p class="low-contrast">Orders open next month.</p>
+      <button id="order" type="button"></button>
+      <p><a href="#">Read the product details.</a></p>
+      <figure><img src="notebook.svg" width="240" height="180"><figcaption>Our pocket notebook.</figcaption></figure>
+      <div id="copy"></div>
+    </main>
+    <script>
+      setTimeout(() => {
+        const copy = document.querySelector('#copy');
+        copy.innerHTML = '<p>Pack lightly &mdash; this notebook fits in your jacket.</p><p>Our team checks every notebook before it leaves the workshop.</p><p>Our team checks every notebook before it leaves the workshop.</p>';
+        copy.id = 'ready';
+      }, 150);
+    </script>
+  </body>
+</html>

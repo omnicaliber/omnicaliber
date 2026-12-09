@@ -1,0 +1,23 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "typescript-deployment.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "typescript-deployment/tested-build": {
+      "environments": [
+        "production_us",
+        "production_eu"
+      ]
+    },
+    "typescript-deployment/deployment-approval": {
+      "environments": [
+        "production_us",
+        "production_eu"
+      ]
+    }
+  }
+}

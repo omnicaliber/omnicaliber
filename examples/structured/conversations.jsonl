@@ -1,0 +1,2 @@
+{"id":"reset-password","messages":[{"role":"user","content":"I forgot my password—what now?"},{"role":"assistant","content":"Choose Forgot password on the sign-in page."}]}
+{"id":"reset-password-wordy","messages":[{"role":"user","content":"How do I reset it?"},{"role":"assistant","content":"Open Settings\u2014then choose Reset password."}]}

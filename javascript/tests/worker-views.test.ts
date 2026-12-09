@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import type { InputCheckRequest } from '../../schemas/worker-protocol/typescript/worker-protocol.ts';
+import { Invocation } from '../src/worker.ts';
+
+function inputs(): InputCheckRequest['inputs'] {
+  return JSON.parse(
+    readFileSync(
+      new URL('../../tests/fixtures/worker-views.json', import.meta.url),
+      'utf8',
+    ),
+  );
+}
+
+test('views retain evidence, extraction failures, optional context, and coverage', async () => {
+  const invocation = new Invocation(inputs());
+  const prose = invocation.prose('prose');
+  assert.equal(prose.complete, false);
+  assert.equal(prose.segments[0].confidence, undefined);
+  assert.equal(prose.outcomes[0].reason, 'extraction failed');
+  const comments = invocation.comments('comments');
+  assert.equal(comments.comments[0].context, undefined);
+  assert.deepEqual(comments.errors, ['context unavailable']);
+  const context = comments.comments[1].context;
+  assert.ok(context);
+  assert.equal(context.text, 'code');
+  assert.equal(context.evidence.alias, 'ctx');
+  const graph = invocation.relationships('graph');
+  assert.equal(graph.nodes[0].absence_complete, false);
+  assert.equal(graph.nodes[0].id, 'node');
+  assert.equal(graph.nodes[0].evidence.alias, 'node-evidence');
+  assert.equal(graph.edges[0].evidence.alias, 'edge-evidence');
+  const row = invocation.records('records')[0];
+  assert.deepEqual(row.errors, ['missing value']);
+  assert.equal(row.fields.missing.kind, 'missing');
+  assert.equal(row.fields.null.kind, 'null');
+  const result = await invocation.evaluate(() => [
+    invocation.finding(
+      'valid',
+      prose.segments[0].evidence,
+      context.evidence,
+      graph.nodes[0].evidence,
+      row.fields.null,
+    ),
+    invocation.finding('invalid', row.fields.missing),
+  ]);
+  assert.equal(result.findings.length, 1);
+  assert.ok(result.errors?.includes('prose: incomplete projection'));
+  assert.ok(result.errors?.includes('comments: context unavailable'));
+});
+
+test('captured values and evidence survive caller mutation', () => {
+  const supplied = inputs();
+  const invocation = new Invocation(supplied);
+  const source = supplied.prose;
+  assert.equal(source.capability, 'omnicaliber/mapped-prose@1');
+  if (source.capability !== 'omnicaliber/mapped-prose@1') {
+    throw new Error('fixture');
+  }
+  source.segments[0].text = 'changed';
+  invocation.inputs.prose.identity = 'changed';
+  const segment = invocation.prose('prose').segments[0];
+  assert.equal(segment.text, 'hello');
+  assert.equal(segment.evidence.identity, 'a'.repeat(64));
+  assert.throws(() => Object.assign(segment, { id: 'changed' }), TypeError);
+  const graph = invocation.relationships('graph');
+  Object.assign(graph.nodes[0].attributes.nested as object, {
+    value: 'changed',
+  });
+  assert.deepEqual(
+    invocation.relationships('graph').nodes[0].attributes.nested,
+    { value: 'original' },
+  );
+});
+
+test('valid results survive foreign handles and later callback failure', async () => {
+  const invocation = new Invocation(inputs());
+  const foreign = new Invocation(inputs()).prose('prose').segments[0].evidence;
+  const evidence = invocation.prose('prose').segments[0].evidence;
+  invocation.outcome('prose', 's', 'not collected');
+  const result = await invocation.evaluate(function* () {
+    yield invocation.finding('valid', evidence);
+    yield invocation.finding('foreign', foreign);
+    yield invocation.outcome('prose', 'omitted', 'extraction omitted target');
+    throw new Error('later callback failed');
+  });
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.outcomes?.length, 1);
+  assert.ok(result.errors?.includes('later callback failed'));
+  assert.ok(result.errors?.includes('evidence belongs to another invocation'));
+  assert.throws(
+    () => invocation.outcome('prose', 'unknown', 'unknown'),
+    /unknown/,
+  );
+});
+
+test('empty and malformed projections and wrong capabilities fail explicitly', async () => {
+  const supplied = inputs();
+  const source = supplied.prose;
+  if (source.capability !== 'omnicaliber/mapped-prose@1') {
+    throw new Error('fixture');
+  }
+  source.segments = [];
+  const invocation = new Invocation(supplied);
+  assert.deepEqual(invocation.prose('prose').segments, []);
+  const emptyResult = await invocation.evaluate(() => []);
+  assert.ok(emptyResult.errors?.length);
+  assert.throws(() => invocation.prose('records'), /expected/);
+  assert.throws(() => invocation.comments('records'), /expected/);
+  assert.throws(() => invocation.relationships('records'), /expected/);
+  assert.throws(() => invocation.records('prose'), /expected/);
+  source.segments = [{ id: 's', text: 'hello', span: { start: 0, end: 5 } }];
+  Reflect.deleteProperty(source.segments[0], 'text');
+  const malformed = new Invocation(supplied);
+  const result = await malformed.evaluate(() => {
+    malformed.prose('prose');
+  });
+  assert.ok(
+    result.errors?.some((error) => error.includes('invalid prose segment')),
+  );
+});
+
+test('confidence is optional but supplied values must be probabilities', () => {
+  for (const confidence of [null, true, '0.9', -0.1, 1.1, NaN]) {
+    const supplied = inputs();
+    const source = supplied.prose;
+    if (source.capability !== 'omnicaliber/mapped-prose@1') {
+      throw new Error('fixture');
+    }
+    Object.assign(source.segments[0], { confidence });
+    assert.throws(
+      () => new Invocation(supplied).prose('prose'),
+      /invalid prose segment/,
+    );
+  }
+  const supplied = inputs();
+  const source = supplied.prose;
+  if (source.capability !== 'omnicaliber/mapped-prose@1') {
+    throw new Error('fixture');
+  }
+  source.segments[0].confidence = 0.95;
+  assert.equal(
+    new Invocation(supplied).prose('prose').segments[0].confidence,
+    0.95,
+  );
+});

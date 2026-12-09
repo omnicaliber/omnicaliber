@@ -1,0 +1,8 @@
+{
+  "rules": {
+    "omnicaliber/pdf-covered-text": {"enabled": true},
+    "omnicaliber/pdf-unapplied-redaction": {"enabled": true},
+    "omnicaliber/pdf-no-embedded-files": {"enabled": true},
+    "omnicaliber/pdf-title-required": {"enabled": true}
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "structured": {
+    "record_id": "$.path"
+  },
+  "rules": {
+    "omnicaliber/unique-values": { "options": { "unique": {
+        "key": "$.number"
+      } } }
+  }
+}

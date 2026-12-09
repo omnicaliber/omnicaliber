@@ -1,0 +1,2130 @@
+{
+  "requests": {
+    "scalar": {
+      "protocol": 1,
+      "operation": "check-inputs@1",
+      "export": "check",
+      "options": {},
+      "plan": "plan-identity",
+      "inputs": {
+        "record": {
+          "capability": "omnicaliber/structured-fields@1",
+          "source": {
+            "role": "primary",
+            "path": "input.json"
+          },
+          "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "snapshot": {
+            "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "byte_length": 80
+          },
+          "complete": true,
+          "fields": [
+            {
+              "id": "amount",
+              "selector": "$.amount",
+              "value": {
+                "kind": "decimal",
+                "value": "9007199254740993.01"
+              },
+              "location": {
+                "span": {
+                  "start": 10,
+                  "end": 30
+                },
+                "pointer": "/amount",
+                "coarse": false
+              }
+            }
+          ]
+        }
+      }
+    },
+    "plan": {
+      "protocol": 1,
+      "operation": "plan-inputs@1",
+      "export": "check",
+      "options": {},
+      "request_identity": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "sources": {
+        "primary": {
+          "capabilities": [
+            "omnicaliber/structured-fields@1"
+          ],
+          "path": "input.json"
+        }
+      },
+      "snapshot": {
+        "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "byte_length": 80
+      },
+      "capabilities": [],
+      "limits": {
+        "inputs": 32,
+        "fields": 32,
+        "selector_bytes": 1000,
+        "name_bytes": 100
+      }
+    },
+    "prose": {
+      "protocol": 1,
+      "operation": "check-inputs@1",
+      "export": "check",
+      "options": {},
+      "plan": "plan-identity",
+      "inputs": {
+        "prose": {
+          "capability": "omnicaliber/mapped-prose@1",
+          "source": {
+            "role": "primary",
+            "path": "input.md"
+          },
+          "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "snapshot": {
+            "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "byte_length": 5
+          },
+          "representation": {
+            "digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "byte_length": 5
+          },
+          "extraction": {},
+          "format": "markdown",
+          "provider": "markdown",
+          "complete": true,
+          "outcomes": [],
+          "segments": [
+            {
+              "id": "segment",
+              "text": "hello",
+              "span": {
+                "start": 0,
+                "end": 5
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "empty check preserves identities",
+      "base": "scalar",
+      "request": {},
+      "rule": {},
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "unknown export",
+      "base": "scalar",
+      "request": {
+        "export": "absent"
+      },
+      "rule": {},
+      "expected": {
+        "error": "unknown rule export"
+      }
+    },
+    {
+      "name": "setup exception becomes transport error",
+      "base": "plan",
+      "request": {},
+      "rule": {
+        "setup_error": "setup failed"
+      },
+      "expected": {
+        "error": "setup failed"
+      },
+      "transport": true
+    },
+    {
+      "name": "empty planning rejected",
+      "base": "plan",
+      "request": {},
+      "rule": {
+        "inputs": {}
+      },
+      "expected": {
+        "error": "a scalar rule must request at least one input"
+      }
+    },
+    {
+      "name": "missing source rejected",
+      "base": "plan",
+      "request": {
+        "sources": {}
+      },
+      "rule": {},
+      "expected": {
+        "error": "this rule requires structured scalar fields"
+      }
+    },
+    {
+      "name": "missing capability rejected",
+      "base": "plan",
+      "request": {
+        "sources": {
+          "primary": {
+            "capabilities": []
+          }
+        }
+      },
+      "rule": {},
+      "expected": {
+        "error": "this rule requires structured scalar fields"
+      }
+    },
+    {
+      "name": "planning does not run predicate",
+      "base": "plan",
+      "request": {},
+      "rule": {
+        "actions": [
+          {
+            "kind": "raise",
+            "message": "must not execute"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "request_identity": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "requests": [
+            {
+              "name": "record",
+              "source": "primary",
+              "capability": "omnicaliber/structured-fields@1",
+              "fields": {
+                "amount": "$.amount"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "decimal '9007199254740993.01'",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "9007199254740993.01"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "actions": [
+          {
+            "kind": "decimal",
+            "input": "record",
+            "fact": "amount"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "decimal '-0'",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "-0"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "actions": [
+          {
+            "kind": "decimal",
+            "input": "record",
+            "fact": "amount"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "decimal '1e+10'",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "1e+10"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "actions": [
+          {
+            "kind": "decimal",
+            "input": "record",
+            "fact": "amount"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "decimal '+1'",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "+1"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "actions": [
+          {
+            "kind": "decimal",
+            "input": "record",
+            "fact": "amount"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [
+            "record/amount: expected finite decimal, got decimal"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "decimal ' 1'",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": " 1"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "actions": [
+          {
+            "kind": "decimal",
+            "input": "record",
+            "fact": "amount"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [
+            "record/amount: expected finite decimal, got decimal"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "decimal '1 '",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "1 "
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "actions": [
+          {
+            "kind": "decimal",
+            "input": "record",
+            "fact": "amount"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [
+            "record/amount: expected finite decimal, got decimal"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "decimal '1_000'",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "1_000"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "actions": [
+          {
+            "kind": "decimal",
+            "input": "record",
+            "fact": "amount"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [
+            "record/amount: expected finite decimal, got decimal"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "decimal '01'",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "01"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "actions": [
+          {
+            "kind": "decimal",
+            "input": "record",
+            "fact": "amount"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [
+            "record/amount: expected finite decimal, got decimal"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "decimal 'NaN'",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "NaN"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "actions": [
+          {
+            "kind": "decimal",
+            "input": "record",
+            "fact": "amount"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [
+            "record/amount: expected finite decimal, got decimal"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "decimal 'Infinity'",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "Infinity"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "actions": [
+          {
+            "kind": "decimal",
+            "input": "record",
+            "fact": "amount"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [
+            "record/amount: expected finite decimal, got decimal"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "decimal '1\\n'",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "1\n"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "actions": [
+          {
+            "kind": "decimal",
+            "input": "record",
+            "fact": "amount"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [
+            "record/amount: expected finite decimal, got decimal"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "decimal '\u0661'",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "\u0661"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "actions": [
+          {
+            "kind": "decimal",
+            "input": "record",
+            "fact": "amount"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [
+            "record/amount: expected finite decimal, got decimal"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "return finding",
+      "base": "scalar",
+      "request": {},
+      "rule": {
+        "delivery": "return",
+        "actions": [
+          {
+            "kind": "finding",
+            "input": "record",
+            "fact": "amount",
+            "message": "found"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [
+            {
+              "message": "found",
+              "facts": [
+                {
+                  "input": "record",
+                  "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "fact": "amount"
+                }
+              ]
+            }
+          ],
+          "outcomes": [],
+          "errors": [],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "yield finding",
+      "base": "scalar",
+      "request": {},
+      "rule": {
+        "delivery": "yield",
+        "actions": [
+          {
+            "kind": "finding",
+            "input": "record",
+            "fact": "amount",
+            "message": "found"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [
+            {
+              "message": "found",
+              "facts": [
+                {
+                  "input": "record",
+                  "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "fact": "amount"
+                }
+              ]
+            }
+          ],
+          "outcomes": [],
+          "errors": [],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "collect finding",
+      "base": "scalar",
+      "request": {},
+      "rule": {
+        "delivery": "collect",
+        "actions": [
+          {
+            "kind": "finding",
+            "input": "record",
+            "fact": "amount",
+            "message": "found"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [
+            {
+              "message": "found",
+              "facts": [
+                {
+                  "input": "record",
+                  "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "fact": "amount"
+                }
+              ]
+            }
+          ],
+          "outcomes": [],
+          "errors": [],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "yield finding survives failure",
+      "base": "scalar",
+      "request": {},
+      "rule": {
+        "delivery": "yield",
+        "actions": [
+          {
+            "kind": "finding",
+            "input": "record",
+            "fact": "amount",
+            "message": "found"
+          },
+          {
+            "kind": "raise",
+            "message": "predicate failed"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [
+            {
+              "message": "found",
+              "facts": [
+                {
+                  "input": "record",
+                  "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "fact": "amount"
+                }
+              ]
+            }
+          ],
+          "outcomes": [],
+          "errors": [
+            "predicate failed"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "collect finding survives failure",
+      "base": "scalar",
+      "request": {},
+      "rule": {
+        "delivery": "collect",
+        "actions": [
+          {
+            "kind": "finding",
+            "input": "record",
+            "fact": "amount",
+            "message": "found"
+          },
+          {
+            "kind": "raise",
+            "message": "predicate failed"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [
+            {
+              "message": "found",
+              "facts": [
+                {
+                  "input": "record",
+                  "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "fact": "amount"
+                }
+              ]
+            }
+          ],
+          "outcomes": [],
+          "errors": [
+            "predicate failed"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "explicit outcome",
+      "base": "prose",
+      "request": {},
+      "rule": {
+        "fixed": true,
+        "actions": [
+          {
+            "kind": "outcome",
+            "input": "prose",
+            "fact": "segment",
+            "message": "uncertain"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "prose": {
+              "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "capability": "omnicaliber/mapped-prose@1",
+              "snapshot": {
+                "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                "byte_length": 5
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [
+            {
+              "input": "prose",
+              "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "target": "segment",
+              "status": "inconclusive",
+              "reason": "uncertain"
+            }
+          ],
+          "errors": [],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "missing outcomes rejected",
+      "base": "prose",
+      "request": {
+        "inputs": {
+          "prose": {
+            "capability": "omnicaliber/mapped-prose@1",
+            "source": {
+              "role": "primary",
+              "path": "input.md"
+            },
+            "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "snapshot": {
+              "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "byte_length": 5
+            },
+            "representation": {
+              "digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "byte_length": 5
+            },
+            "extraction": {},
+            "format": "markdown",
+            "provider": "markdown",
+            "complete": true,
+            "segments": [
+              {
+                "id": "segment",
+                "text": "hello",
+                "span": {
+                  "start": 0,
+                  "end": 5
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "fixed": true
+      },
+      "expected": {
+        "error": "projection outcomes must be an array"
+      }
+    },
+    {
+      "name": "incomplete projection retains finding",
+      "base": "prose",
+      "request": {
+        "inputs": {
+          "prose": {
+            "capability": "omnicaliber/mapped-prose@1",
+            "source": {
+              "role": "primary",
+              "path": "input.md"
+            },
+            "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "snapshot": {
+              "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "byte_length": 5
+            },
+            "representation": {
+              "digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "byte_length": 5
+            },
+            "extraction": {},
+            "format": "markdown",
+            "provider": "markdown",
+            "complete": false,
+            "outcomes": [],
+            "segments": [
+              {
+                "id": "segment",
+                "text": "hello",
+                "span": {
+                  "start": 0,
+                  "end": 5
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "fixed": true,
+        "actions": [
+          {
+            "kind": "finding",
+            "input": "prose",
+            "fact": "segment",
+            "message": "found"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "prose": {
+              "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "capability": "omnicaliber/mapped-prose@1",
+              "snapshot": {
+                "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                "byte_length": 5
+              }
+            }
+          },
+          "findings": [
+            {
+              "message": "found",
+              "facts": [
+                {
+                  "input": "prose",
+                  "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "fact": "segment"
+                }
+              ]
+            }
+          ],
+          "outcomes": [],
+          "errors": [
+            "prose: incomplete projection"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "snapshot same",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "9007199254740993.01"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          },
+          "other": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "9007199254740993.01"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "inputs": {
+          "record": {
+            "fields": {
+              "amount": "$.amount"
+            }
+          },
+          "other": {
+            "fields": {
+              "amount": "$.amount"
+            }
+          }
+        }
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            },
+            "other": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "snapshot digest",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "9007199254740993.01"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          },
+          "other": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "9007199254740993.01"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "inputs": {
+          "record": {
+            "fields": {
+              "amount": "$.amount"
+            }
+          },
+          "other": {
+            "fields": {
+              "amount": "$.amount"
+            }
+          }
+        }
+      },
+      "expected": {
+        "error": "inputs belong to different snapshots of the same source"
+      }
+    },
+    {
+      "name": "snapshot byte_length",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "9007199254740993.01"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          },
+          "other": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 81
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "9007199254740993.01"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "inputs": {
+          "record": {
+            "fields": {
+              "amount": "$.amount"
+            }
+          },
+          "other": {
+            "fields": {
+              "amount": "$.amount"
+            }
+          }
+        }
+      },
+      "expected": {
+        "error": "inputs belong to different snapshots of the same source"
+      }
+    },
+    {
+      "name": "record count 0",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-records@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [],
+            "selector": "$[*]",
+            "records": [],
+            "errors": []
+          }
+        }
+      },
+      "rule": {
+        "inputs": {
+          "record": {
+            "fields": {
+              "amount": "$.amount"
+            },
+            "records": "$[*]"
+          }
+        }
+      },
+      "expected": {
+        "error": "invalid record enumeration"
+      },
+      "records": 0
+    },
+    {
+      "name": "record count 1",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-records@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [],
+            "selector": "$[*]",
+            "records": [],
+            "errors": []
+          }
+        }
+      },
+      "rule": {
+        "inputs": {
+          "record": {
+            "fields": {
+              "amount": "$.amount"
+            },
+            "records": "$[*]"
+          }
+        }
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-records@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [],
+          "plan": "plan-identity"
+        }
+      },
+      "records": 1
+    },
+    {
+      "name": "record count 256",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-records@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [],
+            "selector": "$[*]",
+            "records": [],
+            "errors": []
+          }
+        }
+      },
+      "rule": {
+        "inputs": {
+          "record": {
+            "fields": {
+              "amount": "$.amount"
+            },
+            "records": "$[*]"
+          }
+        }
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-records@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [],
+          "plan": "plan-identity"
+        }
+      },
+      "records": 256
+    },
+    {
+      "name": "record count 257",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-records@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [],
+            "selector": "$[*]",
+            "records": [],
+            "errors": []
+          }
+        }
+      },
+      "rule": {
+        "inputs": {
+          "record": {
+            "fields": {
+              "amount": "$.amount"
+            },
+            "records": "$[*]"
+          }
+        }
+      },
+      "expected": {
+        "error": "invalid record enumeration"
+      },
+      "records": 257
+    },
+    {
+      "name": "snapshot identity ignores unrelated metadata",
+      "base": "scalar",
+      "request": {
+        "inputs": {
+          "record": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "9007199254740993.01"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          },
+          "other": {
+            "capability": "omnicaliber/structured-fields@1",
+            "source": {
+              "role": "primary",
+              "path": "input.json"
+            },
+            "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "snapshot": {
+              "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "byte_length": 80,
+              "note": "SDK-only malformed-input probe"
+            },
+            "complete": true,
+            "fields": [
+              {
+                "id": "amount",
+                "selector": "$.amount",
+                "value": {
+                  "kind": "decimal",
+                  "value": "9007199254740993.01"
+                },
+                "location": {
+                  "span": {
+                    "start": 10,
+                    "end": 30
+                  },
+                  "pointer": "/amount",
+                  "coarse": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "rule": {
+        "inputs": {
+          "record": {
+            "fields": {
+              "amount": "$.amount"
+            }
+          },
+          "other": {
+            "fields": {
+              "amount": "$.amount"
+            }
+          }
+        }
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "record": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80
+              }
+            },
+            "other": {
+              "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "capability": "omnicaliber/structured-fields@1",
+              "snapshot": {
+                "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "byte_length": 80,
+                "note": "SDK-only malformed-input probe"
+              }
+            }
+          },
+          "findings": [],
+          "outcomes": [],
+          "errors": [],
+          "plan": "plan-identity"
+        }
+      }
+    },
+    {
+      "name": "null outcomes rejected",
+      "base": "prose",
+      "request": {
+        "inputs": {
+          "prose": {
+            "capability": "omnicaliber/mapped-prose@1",
+            "source": {
+              "role": "primary",
+              "path": "input.md"
+            },
+            "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "snapshot": {
+              "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "byte_length": 5
+            },
+            "representation": {
+              "digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "byte_length": 5
+            },
+            "extraction": {},
+            "format": "markdown",
+            "provider": "markdown",
+            "complete": true,
+            "segments": [
+              {
+                "id": "segment",
+                "text": "hello",
+                "span": {
+                  "start": 0,
+                  "end": 5
+                }
+              }
+            ],
+            "outcomes": null
+          }
+        }
+      },
+      "rule": {
+        "fixed": true
+      },
+      "expected": {
+        "error": "projection outcomes must be an array"
+      }
+    },
+    {
+      "name": "finding and outcome survive predicate failure",
+      "base": "prose",
+      "request": {},
+      "rule": {
+        "fixed": true,
+        "actions": [
+          {
+            "kind": "outcome",
+            "input": "prose",
+            "fact": "segment",
+            "message": "uncertain"
+          },
+          {
+            "kind": "finding",
+            "input": "prose",
+            "fact": "segment",
+            "message": "found"
+          },
+          {
+            "kind": "raise",
+            "message": "predicate failed"
+          }
+        ]
+      },
+      "expected": {
+        "result": {
+          "inputs": {
+            "prose": {
+              "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "capability": "omnicaliber/mapped-prose@1",
+              "snapshot": {
+                "digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                "byte_length": 5
+              }
+            }
+          },
+          "findings": [
+            {
+              "message": "found",
+              "facts": [
+                {
+                  "input": "prose",
+                  "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "fact": "segment"
+                }
+              ]
+            }
+          ],
+          "outcomes": [
+            {
+              "input": "prose",
+              "identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "target": "segment",
+              "status": "inconclusive",
+              "reason": "uncertain"
+            }
+          ],
+          "errors": [
+            "predicate failed"
+          ],
+          "plan": "plan-identity"
+        }
+      }
+    }
+  ]
+}

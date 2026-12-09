@@ -1,0 +1,708 @@
+//! Typed rule contracts and immutable per-host registries.
+use crate::{
+    artifacts::{
+        prose::{Occurrence, ProseView},
+        text::ProseArtifact,
+    },
+    execution::rule_executor::{Executor, PreparedExecutor},
+    registry::OccurrencePolicy,
+    rule_id::RuleId,
+    rules::{
+        CheckResult, Locality,
+        catalog::{Analysis, RuleDoc},
+    },
+    severity::Severity,
+    suppressions::Suppressions,
+};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, OnceLock},
+};
+
+/// Declaration marker consumed by the host-side registration generator.
+#[macro_export]
+macro_rules! rule_definition {
+    ($definition:ty) => {};
+}
+
+/// Authoritative policy metadata, independent of package and suite membership.
+#[derive(Clone, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "analysis availability and independent host-service requirements compose freely"
+)]
+pub struct Metadata {
+    /// Canonical public identity.
+    pub id: RuleId,
+    /// Trigger, rationale, and remedy.
+    pub docs: RuleDoc,
+    /// Required input analysis.
+    pub analysis: Analysis,
+    /// Whether an asynchronous host service is required.
+    pub requires_provider: bool,
+    /// Whether the required service is a decision model.
+    pub needs_decision_model: bool,
+    /// Whether effective options require an external web-grounded verifier.
+    pub requires_web_grounding: bool,
+    /// Declared automatic-fix safety, absent when the rule emits no fixes.
+    pub fix_safety: Option<crate::execution::fix::FixSafety>,
+    /// Default reporting severity.
+    pub severity: Severity,
+    /// Complete dependency scope of a judgment.
+    pub locality: Locality,
+    /// Default confidence filter, if meaningful for this rule.
+    pub confidence_threshold: Option<f64>,
+    /// Whether callers can override a confidence filter.
+    pub supports_confidence_threshold: bool,
+    /// Whether the browser host supports this definition's analysis and services.
+    pub available_in_browser: bool,
+    /// Whether execution supports extracted code-comment bodies.
+    pub supports_comment_bodies: bool,
+    /// Rule-owned evaluation compatibility contribution.
+    pub semantics: String,
+}
+impl Metadata {
+    /// Canonical identity.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        self.id.as_str()
+    }
+    /// Input analysis required by the rule.
+    #[must_use]
+    pub const fn analysis(&self) -> Analysis {
+        self.analysis
+    }
+    /// Whether execution requires an asynchronous host service.
+    #[must_use]
+    pub const fn requires_provider(&self) -> bool {
+        self.requires_provider
+    }
+    /// Whether execution requires a decision model.
+    #[must_use]
+    pub const fn needs_decision_model(&self) -> bool {
+        self.needs_decision_model
+    }
+    /// Dependency scope for reuse.
+    #[must_use]
+    pub const fn locality(&self) -> Locality {
+        self.locality
+    }
+    /// Default severity before effective policy overrides.
+    #[must_use]
+    pub const fn default_severity(&self) -> Severity {
+        self.severity
+    }
+    /// Authoritative documentation.
+    #[must_use]
+    pub const fn docs(&self) -> RuleDoc {
+        self.docs
+    }
+    /// Default confidence filter.
+    #[must_use]
+    pub const fn default_confidence_threshold(&self) -> Option<f64> {
+        self.confidence_threshold
+    }
+    /// Whether confidence filtering is supported.
+    #[must_use]
+    pub const fn supports_confidence_threshold(&self) -> bool {
+        self.supports_confidence_threshold
+    }
+    /// Whether browser selection can execute this definition.
+    #[must_use]
+    pub const fn available_in_browser(&self) -> bool {
+        self.available_in_browser
+    }
+}
+
+/// A prepared prose evaluator contains no invocation-specific mutable state.
+pub trait ProseCheck: Send + Sync {
+    /// Shared occurrence preparation, absent when this evaluator does not consume it.
+    fn occurrence_policy(&self) -> Option<&'static OccurrencePolicy> {
+        None
+    }
+    /// Evaluate one artifact with shared analysis and suppression bookkeeping.
+    fn evaluate(
+        &self,
+        document: &dyn ProseArtifact,
+        prose: &ProseView,
+        occurrences: &[Occurrence],
+        suppressions: &Suppressions,
+    ) -> CheckResult;
+}
+
+/// Typed authoring contract; serialized options stop at this boundary.
+/// A factory's associated prepared type fixes its input stage at compile time.
+///
+/// ```compile_fail
+/// use omnicaliber_core::execution::rule_executor::{PreparedProse, PreparedSuppressionFinalizer};
+/// fn prose_factory() -> Result<PreparedProse, String> {
+///     Ok(PreparedSuppressionFinalizer)
+/// }
+/// ```
+pub trait RuleDefinition: Send + Sync + 'static {
+    /// Target-neutral options with defaults and structural schema derived together.
+    type Options: DeserializeOwned
+        + Serialize
+        + schemars::JsonSchema
+        + Clone
+        + Send
+        + Sync
+        + 'static;
+    /// A typed stage adapter fixes the supported input shape at compile time.
+    type Prepared: PreparedExecutor;
+    /// Shared occurrence policy registered independently of evaluator construction.
+    #[must_use]
+    fn occurrence_policy() -> Option<&'static OccurrencePolicy> {
+        None
+    }
+    /// Authoritative rule metadata.
+    fn metadata() -> Metadata;
+    /// Refine service requirements from already validated effective options.
+    fn metadata_for(_options: &Self::Options) -> Metadata {
+        Self::metadata()
+    }
+    /// Validate relationships beyond structural JSON Schema constraints.
+    ///
+    /// # Errors
+    /// Rejects semantically invalid options independently of evaluator availability.
+    fn validate(options: &mut Self::Options) -> Result<(), String>;
+    /// Construct the typed executor once for effective settings.
+    ///
+    /// # Errors
+    /// Reports preparation failures before artifact evaluation.
+    fn prepare(options: Self::Options) -> Result<Self::Prepared, String>;
+}
+
+/// Explicit execution availability, independent of option validation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Availability {
+    /// This host can prepare the evaluator.
+    Available,
+    /// This host cannot provide the declared input or services.
+    Unavailable(String),
+}
+
+type Prepare = Arc<dyn Fn() -> Result<Executor, String> + Send + Sync>;
+type Parse = fn(Value) -> Result<ParsedRule, String>;
+struct ParsedRule {
+    options: Value,
+    validate: Box<dyn FnOnce() -> Result<ValidatedRule, String> + Send + Sync>,
+}
+/// Normalized options bound to their typed preparation function.
+#[derive(Clone)]
+pub struct ValidatedRule {
+    options: Value,
+    metadata: Metadata,
+    prepare: Prepare,
+}
+impl ValidatedRule {
+    /// Effective values including typed defaults.
+    #[must_use]
+    pub fn options(&self) -> &Value {
+        &self.options
+    }
+}
+
+/// Target-neutral definition plus a typed factory adapter.
+#[derive(Clone)]
+pub struct Descriptor {
+    metadata: Metadata,
+    schema: Value,
+    schema_validator: Arc<OnceLock<Result<Arc<jsonschema::Validator>, String>>>,
+    availability: Availability,
+    parse: Parse,
+    supports: fn(Analysis) -> bool,
+    asynchronous: bool,
+    occurrence_policy: Option<&'static OccurrencePolicy>,
+    consumes_occurrences: bool,
+}
+impl std::fmt::Debug for Descriptor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Descriptor")
+            .field("metadata", &self.metadata)
+            .field("availability", &self.availability)
+            .finish_non_exhaustive()
+    }
+}
+impl Descriptor {
+    /// Generate an adapter from one authoritative declaration.
+    #[must_use]
+    pub fn of<D: RuleDefinition>() -> Self {
+        let metadata = D::metadata();
+        let availability = if cfg!(target_arch = "wasm32") && !metadata.available_in_browser {
+            Availability::Unavailable(
+                "this analysis or host service is unavailable in the browser".into(),
+            )
+        } else {
+            Availability::Available
+        };
+        Self {
+            metadata,
+            schema: schemars::schema_for!(D::Options).to_value(),
+            schema_validator: Arc::default(),
+            availability,
+            parse: parse::<D>,
+            supports: D::Prepared::supports,
+            asynchronous: D::Prepared::asynchronous(),
+            occurrence_policy: D::occurrence_policy(),
+            consumes_occurrences: D::Prepared::consumes_occurrences(),
+        }
+    }
+    /// Describe a definition without constructing its evaluator.
+    #[must_use]
+    pub fn metadata(&self) -> &Metadata {
+        &self.metadata
+    }
+    /// Structural options schema derived from the options type.
+    #[must_use]
+    pub fn options_schema(&self) -> &Value {
+        &self.schema
+    }
+    /// Explicit target availability.
+    #[must_use]
+    pub fn availability(&self) -> &Availability {
+        &self.availability
+    }
+    /// Validate and normalize options without evaluator preparation.
+    ///
+    /// # Errors
+    /// Rejects invalid structure and semantic relationships, including disabled settings.
+    pub fn validate(&self, options: Value) -> Result<ValidatedRule, String> {
+        self.finish_validation(self.parse_options(options)?)
+    }
+    fn parse_options(&self, options: Value) -> Result<ParsedRule, String> {
+        self.validator()?.validate(&options).map_err(|error| {
+            format!(
+                "{}: options{}: {error}",
+                self.metadata.id,
+                error.instance_path()
+            )
+        })?;
+        (self.parse)(options).map_err(|error| format!("{}: options: {error}", self.metadata.id))
+    }
+    fn finish_validation(&self, parsed: ParsedRule) -> Result<ValidatedRule, String> {
+        let validated = (parsed.validate)()
+            .map_err(|error| format!("{}: options: {error}", self.metadata.id))?;
+        if validated.metadata.id != self.metadata.id {
+            return Err(format!(
+                "{}: effective requirements changed the definition identity",
+                self.metadata.id
+            ));
+        }
+        self.check_effective_stage(&validated.metadata)?;
+        Ok(validated)
+    }
+    fn check_effective_stage(&self, metadata: &Metadata) -> Result<(), String> {
+        if !(self.supports)(metadata.analysis) || (metadata.requires_provider && !self.asynchronous)
+        {
+            return Err(format!(
+                "{}: effective requirements conflict with the typed execution stage",
+                self.metadata.id
+            ));
+        }
+        Ok(())
+    }
+    fn validator(&self) -> Result<&jsonschema::Validator, String> {
+        self.schema_validator
+            .get_or_init(|| {
+                jsonschema::validator_for(&self.schema)
+                    .map(Arc::new)
+                    .map_err(|error| error.to_string())
+            })
+            .as_ref()
+            .map(AsRef::as_ref)
+            .map_err(Clone::clone)
+    }
+}
+fn parse<D: RuleDefinition>(value: Value) -> Result<ParsedRule, String> {
+    let mut options: D::Options =
+        serde_json::from_value(value).map_err(|error| error.to_string())?;
+    let normalized = serde_json::to_value(&options).map_err(|error| error.to_string())?;
+    Ok(ParsedRule {
+        options: normalized,
+        validate: Box::new(move || {
+            D::validate(&mut options)?;
+            let normalized = serde_json::to_value(&options).map_err(|error| error.to_string())?;
+            Ok(ValidatedRule {
+                options: normalized,
+                metadata: D::metadata_for(&options),
+                prepare: Arc::new(move || {
+                    D::prepare(options.clone()).map(PreparedExecutor::into_executor)
+                }),
+            })
+        }),
+    })
+}
+
+/// Prepared configuration retains its exact definition and immutable evaluator.
+#[derive(Clone)]
+pub struct ConfiguredRule {
+    descriptor: Arc<Descriptor>,
+    metadata: Metadata,
+    options: Value,
+    executor: Executor,
+}
+impl std::fmt::Debug for ConfiguredRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfiguredRule")
+            .field("id", &self.id())
+            .field("options", &self.options)
+            .finish_non_exhaustive()
+    }
+}
+impl ConfiguredRule {
+    /// Canonical identity used throughout configuration and evaluation.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        self.metadata().id()
+    }
+    /// Exact definition used for this preparation.
+    #[must_use]
+    pub fn descriptor(&self) -> &Descriptor {
+        &self.descriptor
+    }
+    /// Rule-owned metadata.
+    #[must_use]
+    pub fn metadata(&self) -> &Metadata {
+        &self.metadata
+    }
+    /// Effective normalized settings.
+    #[must_use]
+    pub fn options(&self) -> &Value {
+        &self.options
+    }
+    /// Typed stage dispatch, independent of rule identity.
+    #[must_use]
+    pub fn executor(&self) -> &Executor {
+        &self.executor
+    }
+    /// Complete dependency scope of a judgment.
+    #[must_use]
+    pub fn locality(&self) -> Locality {
+        self.metadata().locality
+    }
+}
+
+/// An immutable host assembly with a cache of immutable effective preparations.
+#[derive(Clone, Default)]
+pub struct Registry {
+    definitions: BTreeMap<RuleId, Arc<Descriptor>>,
+    configured: Arc<Mutex<BTreeMap<String, ConfiguredRule>>>,
+    browser: bool,
+    validated: Arc<Mutex<BTreeMap<String, ValidatedRule>>>,
+}
+impl Registry {
+    /// Validate an entire assembly before exposing any definitions.
+    ///
+    /// # Errors
+    /// Rejects duplicate identities, empty metadata, and invalid schemas atomically.
+    pub fn new(definitions: impl IntoIterator<Item = Descriptor>) -> Result<Self, String> {
+        let mut registry = Self::default();
+        let mut policies = BTreeMap::<&str, &OccurrencePolicy>::new();
+        for descriptor in definitions {
+            let metadata = &descriptor.metadata;
+            if let Some(policy) = descriptor.occurrence_policy {
+                if !descriptor.consumes_occurrences {
+                    return Err(format!(
+                        "{}: typed evaluator cannot consume an occurrence policy",
+                        metadata.id
+                    ));
+                }
+                if policy.id.is_empty() || policy.pattern.is_empty() {
+                    return Err(format!(
+                        "{}: occurrence policy identity and pattern must be nonempty",
+                        metadata.id
+                    ));
+                }
+                if let Some(previous) = policies.insert(policy.id, policy)
+                    && !std::ptr::eq(previous, policy)
+                {
+                    return Err(format!(
+                        "{}: conflicting occurrence policy {}",
+                        metadata.id, policy.id
+                    ));
+                }
+            }
+            if !(descriptor.supports)(metadata.analysis)
+                || (metadata.requires_provider && !descriptor.asynchronous)
+            {
+                return Err(format!(
+                    "{}: typed evaluator does not implement its declared analysis and execution stage",
+                    metadata.id
+                ));
+            }
+            if metadata
+                .confidence_threshold
+                .is_some_and(|threshold| !(0.0..=1.0).contains(&threshold))
+            {
+                return Err(format!(
+                    "{}: invalid default confidence threshold",
+                    metadata.id
+                ));
+            }
+            if metadata.needs_decision_model && !metadata.requires_provider {
+                return Err(format!(
+                    "{}: a decision model requires an asynchronous host service",
+                    metadata.id
+                ));
+            }
+            if [
+                metadata.docs.summary,
+                metadata.docs.rationale,
+                metadata.docs.fix,
+                &metadata.semantics,
+            ]
+            .iter()
+            .any(|value| value.trim().is_empty())
+            {
+                return Err(format!("{}: rule metadata must not be blank", metadata.id));
+            }
+            descriptor
+                .validator()
+                .map_err(|error| format!("{}: invalid options schema: {error}", metadata.id))?;
+            let id = metadata.id.clone();
+            if registry
+                .definitions
+                .insert(id.clone(), Arc::new(descriptor))
+                .is_some()
+            {
+                return Err(format!("duplicate rule definition: {id}"));
+            }
+        }
+        Ok(registry)
+    }
+    /// Apply browser capability restrictions without removing metadata or validators.
+    #[must_use]
+    pub fn for_browser(&self) -> Self {
+        let definitions = self
+            .definitions
+            .iter()
+            .map(|(id, descriptor)| {
+                let mut descriptor = (**descriptor).clone();
+                if !descriptor.metadata.available_in_browser {
+                    descriptor.availability = Availability::Unavailable(
+                        "this analysis or host service is unavailable in the browser".into(),
+                    );
+                }
+                (id.clone(), Arc::new(descriptor))
+            })
+            .collect();
+        Self {
+            definitions,
+            configured: Arc::default(),
+            browser: true,
+            validated: Arc::default(),
+        }
+    }
+    /// Catalog sorted by canonical identity, independent of composition order.
+    pub fn definitions(&self) -> impl Iterator<Item = &Descriptor> {
+        self.definitions.values().map(AsRef::as_ref)
+    }
+    /// Describe every assembled definition without constructing an evaluator.
+    #[must_use]
+    pub fn catalog(&self) -> Value {
+        Value::Array(
+            self.definitions()
+                .map(|descriptor| {
+                    let metadata = descriptor.metadata();
+                    let availability = match descriptor.availability() {
+                        Availability::Available => serde_json::json!({"available": true}),
+                        Availability::Unavailable(reason) => {
+                            serde_json::json!({"available": false, "reason": reason})
+                        }
+                    };
+                    serde_json::json!({
+                        "id": metadata.id(),
+                        "analysis": metadata.analysis.id(),
+                        "severity": metadata.severity.id(),
+                        "supports_confidence_threshold": metadata.supports_confidence_threshold,
+                        "asynchronous": descriptor.asynchronous,
+                        "requires_async_service": metadata.requires_provider,
+                        "requires_decision_model": metadata.needs_decision_model,
+                        "availability": availability,
+                        "summary": metadata.docs.summary,
+                        "rationale": metadata.docs.rationale,
+                        "fix": metadata.docs.fix,
+                        "fix_safety": metadata.fix_safety,
+                        "semantics": metadata.semantics,
+                        "options_schema": descriptor.options_schema(),
+                    })
+                })
+                .collect(),
+        )
+    }
+    /// Find a definition without preparing it.
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<&Descriptor> {
+        self.definitions.get(id).map(AsRef::as_ref)
+    }
+    /// Validate every entry independently of selection and availability.
+    ///
+    /// # Errors
+    /// Rejects unknown identities or invalid options.
+    pub fn validate(&self, id: &str, options: Value) -> Result<ValidatedRule, String> {
+        let descriptor = self.get(id).ok_or_else(|| format!("unknown rule: {id}"))?;
+        let key = cache_key(id, &options);
+        let mut cache = self
+            .validated
+            .lock()
+            .map_err(|_| "rule validation cache poisoned")?;
+        if let Some(validated) = cache.get(&key) {
+            return Ok(validated.clone());
+        }
+        let parsed = descriptor.parse_options(options)?;
+        let normalized_key = cache_key(id, &parsed.options);
+        if let Some(validated) = cache.get(&normalized_key).cloned() {
+            cache.insert(key, validated.clone());
+            return Ok(validated);
+        }
+        let validated = descriptor.finish_validation(parsed)?;
+        cache.insert(normalized_key, validated.clone());
+        cache.insert(cache_key(id, &validated.options), validated.clone());
+        cache.insert(key, validated.clone());
+        Ok(validated)
+    }
+    /// Prepare one selected rule, reusing identical immutable effective settings.
+    ///
+    /// # Errors
+    /// Rejects unknown IDs, invalid options, unavailable execution, and preparation failures.
+    pub fn configure(&self, id: &str, options: Value) -> Result<ConfiguredRule, String> {
+        let id = RuleId::new(id)?;
+        let descriptor = self
+            .definitions
+            .get(&id)
+            .ok_or_else(|| format!("unknown rule: {id}"))?;
+        let validated = self.validate(id.as_str(), options)?;
+        if let Availability::Unavailable(reason) = &descriptor.availability {
+            return Err(format!("{id}: {reason}"));
+        }
+        if (self.browser || cfg!(target_arch = "wasm32"))
+            && !validated.metadata.available_in_browser
+        {
+            return Err(format!(
+                "{id}: effective options require a service unavailable in the browser"
+            ));
+        }
+        let key = cache_key(id.as_str(), &validated.options);
+        let mut cache = self
+            .configured
+            .lock()
+            .map_err(|_| "rule preparation cache poisoned")?;
+        if let Some(rule) = cache.get(&key) {
+            return Ok(rule.clone());
+        }
+        let rule = ConfiguredRule {
+            descriptor: Arc::clone(descriptor),
+            metadata: validated.metadata,
+            options: validated.options,
+            executor: (validated.prepare)()?,
+        };
+        if !rule.executor.supports(rule.metadata.analysis)
+            || (rule.metadata.requires_provider && !rule.executor.asynchronous())
+        {
+            return Err(format!(
+                "{id}: evaluator does not implement its declared analysis"
+            ));
+        }
+        validate_occurrence_policy(&rule)?;
+        cache.insert(key, rule.clone());
+        Ok(rule)
+    }
+}
+
+/// Prepare typed Rust options through their definition's validator.
+///
+/// # Errors
+/// Rejects invalid settings and executable preparation failures.
+pub fn configure_typed<D: RuleDefinition>(
+    mut options: D::Options,
+) -> Result<ConfiguredRule, String> {
+    let registry = Registry::new([Descriptor::of::<D>()])?;
+    let descriptor = registry
+        .definitions
+        .into_values()
+        .next()
+        .ok_or("missing typed rule definition")?;
+    D::validate(&mut options)
+        .map_err(|error| format!("{}: options: {error}", descriptor.metadata.id))?;
+    let metadata = D::metadata_for(&options);
+    descriptor.check_effective_stage(&metadata)?;
+    if let Availability::Unavailable(reason) = descriptor.availability() {
+        return Err(format!("{}: {reason}", metadata.id));
+    }
+    if metadata.id != descriptor.metadata.id {
+        return Err("effective requirements changed the definition identity".into());
+    }
+    if cfg!(target_arch = "wasm32") && !metadata.available_in_browser {
+        return Err(format!(
+            "{}: effective options require an unavailable browser service",
+            metadata.id
+        ));
+    }
+    let normalized = serde_json::to_value(&options).map_err(|error| error.to_string())?;
+    let executor = D::prepare(options)?.into_executor();
+    if !executor.supports(metadata.analysis)
+        || (metadata.requires_provider && !executor.asynchronous())
+    {
+        return Err(format!(
+            "{}: evaluator does not implement its declared analysis",
+            metadata.id
+        ));
+    }
+    let rule = ConfiguredRule {
+        descriptor,
+        metadata,
+        options: normalized,
+        executor,
+    };
+    validate_occurrence_policy(&rule)?;
+    Ok(rule)
+}
+
+impl std::fmt::Debug for Registry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Registry")
+            .field("definitions", &self.definitions)
+            .field("browser", &self.browser)
+            .finish_non_exhaustive()
+    }
+}
+
+fn validate_occurrence_policy(rule: &ConfiguredRule) -> Result<(), String> {
+    let actual = match &rule.executor {
+        Executor::Prose(check) => check.occurrence_policy(),
+        _ => None,
+    };
+    let matches = match (rule.descriptor.occurrence_policy, actual) {
+        (None, None) => true,
+        (Some(declared), Some(actual)) => std::ptr::eq(declared, actual),
+        _ => false,
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(format!(
+            "{}: prepared evaluator differs from its declared occurrence policy",
+            rule.id()
+        ))
+    }
+}
+
+fn cache_key(id: &str, options: &Value) -> String {
+    fn ordered(value: &Value) -> Value {
+        match value {
+            Value::Object(values) => {
+                let sorted: BTreeMap<_, _> = values
+                    .iter()
+                    .map(|(key, value)| (key.clone(), ordered(value)))
+                    .collect();
+                Value::Object(sorted.into_iter().collect())
+            }
+            Value::Array(values) => Value::Array(values.iter().map(ordered).collect()),
+            other => other.clone(),
+        }
+    }
+    format!("{id}:{}", ordered(options))
+}

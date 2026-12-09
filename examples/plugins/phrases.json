@@ -1,0 +1,33 @@
+{
+  "protocol": 1,
+  "id": "phrases",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./rule.py"
+  ],
+  "rules": {
+    "avoid": {
+      "requires": [
+        "prose"
+      ],
+      "options_schema": {
+        "type": "object",
+        "required": [
+          "phrase"
+        ],
+        "properties": {
+          "phrase": {
+            "type": "string",
+            "minLength": 1
+          },
+          "replacement": {
+            "type": "string",
+            "description": "When set, each finding carries a safe fix replacing the phrase with this text."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -1,0 +1,52 @@
+[package]
+name = "omnicaliber-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license = "Apache-2.0"
+default-run = "omnicaliber"
+description = "Command-line front end for omnicaliber; composition root for the first-party rule suites"
+
+[[bin]]
+name = "omnicaliber"
+path = "src/main.rs"
+
+[dependencies]
+rules-standard = { path = "../rules-standard" }
+omnicaliber-core = { path = ".." }
+# First-party compiled-in suite, composed explicitly by the CLI (ADR 0047).
+rules-unslop = { path = "../rules-unslop" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+json5 = "1.3.8"
+clap = { version = "4.6.9", features = ["derive"] }
+tokio = { version = "1.48", features = ["rt", "macros", "sync", "time", "process", "io-util", "io-std", "signal"] }
+futures-util = "0.3"
+dotenvy = "0.15"
+globset = "0.4.22"
+ignore = "0.4.23"
+same-file = "1.0.6"
+tempfile = "3.27.0"
+csv = "1.4.0"
+notify = "9"
+# Pinned to a 3.x patch: rmcp's macro/handler API churned across 1.x/2.x/3.x
+# (ADR 0017). A local stdio server needs only these features; the
+# Streamable-HTTP/axum transport is deliberately left out.
+rmcp = { version = "=3.12.1", default-features = false, features = ["server", "transport-io", "macros", "base64"] }
+schemars = "1.2.3"
+# LSP server transport (ADR 0027). `lsp-server` is the rust-analyzer team's
+# synchronous event-loop crate, chosen over the unmaintained `tower-lsp` for
+# full control of request ordering and cancellation; `lsp-types` carries the
+# protocol structs. The 3.17 surface is the protocol floor.
+lsp-server = "0.10"
+lsp-types = "0.97"
+
+[dev-dependencies]
+# Used only by the moved integration tests (e.g. applicability.rs renders SVG,
+# pdf/self-lint read repo fixtures) that exercise the binary end to end.
+resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts"] }
+base64 = "0.23"
+
+[lints]
+workspace = true

@@ -1,0 +1,53 @@
+name: Documentation and browser demo
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-docs-demo-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  docs-demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.12.0"
+          cache: npm
+          cache-dependency-path: |
+            docs-site/package-lock.json
+            playground/package-lock.json
+            javascript/package-lock.json
+            obsidian/package-lock.json
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: mirror-browser
+      - run: cargo install wasm-bindgen-cli --version 0.2.105 --locked
+      - run: cargo clippy --locked -p omnicaliber-core -p omnicaliber-browser --target wasm32-unknown-unknown --no-deps -- -D warnings
+      - run: npm --prefix docs-site ci
+      - run: npm --prefix docs-site run check
+      - run: npm --prefix docs-site run build
+      - run: npm --prefix javascript ci
+      - run: npm --prefix playground ci
+      - run: bash playground/build.sh
+      - run: npm --prefix playground run check
+      - run: cargo run --locked -p omnicaliber-browser --example parity > playground/tests/native-results.json
+      - run: npx --prefix playground playwright install --with-deps chromium
+      - run: npm --prefix playground test
+      - run: npm --prefix playground run test:docs
+      - run: npm --prefix obsidian ci
+      - run: npm --prefix obsidian run build
+      - run: npm --prefix obsidian run check
+      - run: npm --prefix obsidian test

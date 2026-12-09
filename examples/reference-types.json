@@ -1,0 +1,16 @@
+{
+  "projects": [
+    {
+      "name": "local",
+      "root": "..",
+      "revision": "working-tree"
+    }
+  ],
+  "reference_types": [
+    {
+      "name": "adr",
+      "references": "\\b(?:(?P<project>[A-Za-z0-9_-]+):)?ADR-(?P<id>[0-9]{4})\\b",
+      "definitions": "^docs/decisions/(?P<id>[0-9]{4})-[^/]+\\.md$"
+    }
+  ]
+}

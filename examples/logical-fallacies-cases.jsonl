@@ -1,0 +1,28 @@
+{"name": "ad_hominem-violation", "text": "Pat's calculation must be wrong because Pat wears ugly shoes.", "expected": ["ad_hominem"]}
+{"name": "ad_hominem-near-miss", "text": "Pat has a financial interest in this result, so we should seek independent verification.", "expected": []}
+{"name": "straw_man-violation", "text": "Lee proposes reducing parking fees by ten percent. That plan abolishes all parking fees, so we must reject it.", "expected": ["straw_man"]}
+{"name": "straw_man-near-miss", "text": "Lee proposes reducing parking fees by ten percent. I oppose the reduction because it would cut maintenance funding.", "expected": []}
+{"name": "false_dilemma-violation", "text": "We can repair, replace, or rent the equipment. We must replace it because our only choices are replacement or shutting down.", "expected": ["false_dilemma"]}
+{"name": "false_dilemma-near-miss", "text": "For this binary switch, the only states are on and off.", "expected": []}
+{"name": "hasty_generalization-violation", "text": "I asked two friends who drive to work. Both dislike buses, so nobody in the city wants public transit.", "expected": ["hasty_generalization"]}
+{"name": "hasty_generalization-near-miss", "text": "Both friends I asked dislike buses. This tells us little about the city's preferences.", "expected": []}
+{"name": "false_cause-violation", "text": "Sales rose after we changed the logo. That sequence alone proves the logo caused the increase.", "expected": ["false_cause"]}
+{"name": "false_cause-near-miss", "text": "Sales rose after we changed the logo. The change might have helped, but seasonality could explain the increase.", "expected": []}
+{"name": "circular_reasoning-violation", "text": "This policy is fair because it is just. We know it is just because it is fair.", "expected": ["circular_reasoning"]}
+{"name": "circular_reasoning-near-miss", "text": "We define a fair allocation here as an equal share for every participant.", "expected": []}
+{"name": "teaching-quotation", "text": "The argument \"Pat must be wrong because Pat wears ugly shoes\" is an ad hominem fallacy. The shoes tell us nothing about the calculation.", "expected": []}
+{"name": "bare-opinion", "text": "I dislike this policy.", "expected": []}
+{"name": "missing-opponent", "text": "My opponent wants to abolish all parking fees. I oppose that because we need maintenance funding.", "expected": []}
+{"name": "code-only", "text": "```\nPat must be wrong because Pat wears ugly shoes.\n```", "expected": []}
+{"name": "ad_hominem-additional-violation", "text": "The mayor has terrible taste in music, so her tax proposal cannot possibly be sound.", "expected": ["ad_hominem"]}
+{"name": "ad_hominem-additional-near-miss", "text": "The witness repeatedly fabricated financial records, so we need independent evidence for his account of those records.", "expected": []}
+{"name": "straw_man-additional-violation", "text": "Jo proposes allowing dogs in the park if they stay on a leash. I reject Jo's proposal to let every animal roam freely in the park.", "expected": ["straw_man"]}
+{"name": "straw_man-additional-near-miss", "text": "Jo proposes allowing dogs on a leash in the park. I oppose that because even leashed dogs could disturb nesting birds.", "expected": []}
+{"name": "false_dilemma-additional-violation", "text": "We could host the service in the cloud, on premises, or use a hybrid. We must choose the cloud because the only alternative is hosting everything on premises.", "expected": ["false_dilemma"]}
+{"name": "false_dilemma-additional-near-miss", "text": "The approved budget covers either the basic or standard plan; the premium plan exceeds it. Within this budget, we must choose basic or standard.", "expected": []}
+{"name": "hasty_generalization-additional-violation", "text": "All three volunteers in our beta test loved the app. Therefore every potential customer will love it.", "expected": ["hasty_generalization"]}
+{"name": "hasty_generalization-additional-near-miss", "text": "All three volunteers in our beta test loved the app. We cannot infer what other customers think.", "expected": []}
+{"name": "false_cause-additional-violation", "text": "The rooster crowed before sunrise. This sequence proves that its crowing caused the sun to rise.", "expected": ["false_cause"]}
+{"name": "false_cause-additional-near-miss", "text": "In a randomized controlled experiment, the treatment group recovered faster than the control group. This supports a causal effect of the treatment.", "expected": []}
+{"name": "circular_reasoning-additional-violation", "text": "This account is trustworthy because it always tells the truth. We know it always tells the truth because it is trustworthy.", "expected": ["circular_reasoning"]}
+{"name": "circular_reasoning-additional-near-miss", "text": "We trust this account of the transaction because the independently audited bank records confirm its amounts and dates.", "expected": []}

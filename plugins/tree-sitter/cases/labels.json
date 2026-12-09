@@ -1,0 +1,32 @@
+[
+  {
+    "file": "restatement.rs",
+    "what-not-why": "finding",
+    "consistent-with-code": "clean"
+  },
+  {
+    "file": "contradiction.rs",
+    "what-not-why": "clean",
+    "consistent-with-code": "finding"
+  },
+  {
+    "file": "clean.rs",
+    "what-not-why": "clean",
+    "consistent-with-code": "clean"
+  },
+  {
+    "file": "rationale.rs",
+    "what-not-why": "clean",
+    "consistent-with-code": "clean"
+  },
+  {
+    "file": "external-claim.rs",
+    "what-not-why": "clean",
+    "consistent-with-code": "incomplete"
+  },
+  {
+    "file": "missing-context.rs",
+    "what-not-why": "incomplete",
+    "consistent-with-code": "incomplete"
+  }
+]

@@ -1,0 +1,47 @@
+.omnicaliber-mark {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: var(--text-error);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.omnicaliber-warning {
+  text-decoration-color: var(--text-warning);
+}
+.omnicaliber-info {
+  text-decoration-color: var(--text-accent);
+}
+.omnicaliber-tooltip {
+  padding: var(--size-4-2);
+  max-width: min(360px, 85vw);
+  white-space: normal;
+  color: var(--text-normal);
+  background: var(--background-secondary);
+}
+.omnicaliber-tooltip p {
+  margin: 0 0 var(--size-4-1);
+}
+.omnicaliber-findings ul {
+  padding: 0;
+  list-style: none;
+}
+.omnicaliber-findings li {
+  padding: var(--size-4-2) 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.omnicaliber-findings button {
+  display: block;
+  width: 100%;
+  height: auto;
+  white-space: normal;
+  text-align: left;
+  padding: var(--size-4-2);
+}
+.omnicaliber-findings small,
+.omnicaliber-path {
+  color: var(--text-muted);
+}
+.omnicaliber-context,
+.omnicaliber-path {
+  overflow-wrap: anywhere;
+}

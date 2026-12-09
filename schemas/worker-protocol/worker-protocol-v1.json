@@ -1,0 +1,2110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "worker-protocol-v1.json",
+  "$defs": {
+    "Span": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Inclusive start, as a UTF-8 byte offset."
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Exclusive end, as a UTF-8 byte offset."
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ],
+      "description": "Half-open UTF-8 byte range `[start, end)` within the analyzed text.",
+      "additionalProperties": false
+    },
+    "Snapshot": {
+      "type": "object",
+      "properties": {
+        "digest": {
+          "type": "string",
+          "description": "Lowercase hex SHA-256 of the captured bytes."
+        },
+        "byte_length": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Length of the captured bytes."
+        }
+      },
+      "required": [
+        "digest",
+        "byte_length"
+      ],
+      "description": "Content identity of exact original bytes, independent of path.",
+      "additionalProperties": false
+    },
+    "Prose": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "words": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Word count of the decoded prose."
+        }
+      },
+      "required": [
+        "text",
+        "words"
+      ],
+      "description": "Decoded prose handed to a rule, with its precomputed word count.",
+      "additionalProperties": false
+    },
+    "Request": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "integer",
+          "const": 1,
+          "description": "Protocol version; always 1 for this schema."
+        },
+        "export": {
+          "type": "string",
+          "description": "Exported adapter, rule, or reporter name within the worker."
+        },
+        "options": {
+          "$ref": "#/$defs/RecordUnknown",
+          "description": "Caller-supplied options, validated against the export's own schema."
+        },
+        "operation": {
+          "type": "string",
+          "description": "Discriminator property for Request."
+        }
+      },
+      "required": [
+        "protocol",
+        "export",
+        "options",
+        "operation"
+      ],
+      "description": "Common request envelope; `operation` discriminates the concrete request."
+    },
+    "AdaptRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "adapt"
+        },
+        "source": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot",
+          "description": "Opaque snapshot the adapter must echo back unchanged."
+        }
+      },
+      "required": [
+        "operation",
+        "source",
+        "snapshot"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Request"
+        }
+      ],
+      "description": "Decode a source document into mapped prose fragments."
+    },
+    "CheckRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "check"
+        },
+        "prose": {
+          "$ref": "#/$defs/Prose"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        }
+      },
+      "required": [
+        "operation",
+        "prose",
+        "snapshot"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Request"
+        }
+      ],
+      "description": "Run a rule over decoded prose and return findings."
+    },
+    "ReportRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "report"
+        },
+        "report": {
+          "$ref": "#/$defs/RecordUnknown"
+        }
+      },
+      "required": [
+        "operation",
+        "report"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Request"
+        }
+      ],
+      "description": "Render a completed run report. The report payload is opaque in protocol 1."
+    },
+    "Edit": {
+      "type": "object",
+      "properties": {
+        "span": {
+          "$ref": "#/$defs/Span"
+        },
+        "replacement": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "span",
+        "replacement"
+      ],
+      "description": "One machine-applicable edit: replace the source bytes in `span` with\n`replacement`. Offsets are source bytes on the analyzed snapshot, never decoded\nor normalized prose indices. An empty `replacement` is a deletion; a zero-width\nspan is an insertion."
+    },
+    "Fix": {
+      "type": "object",
+      "properties": {
+        "safety": {
+          "$ref": "#/$defs/FixSafety"
+        },
+        "edits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Edit"
+          }
+        }
+      },
+      "required": [
+        "safety",
+        "edits"
+      ],
+      "description": "A proposed remedy for a finding (ADR 0019): a safety tier and the ordered edits\nthat realize it. Edits within one fix must not overlap. Optional: a rule that\nonly diagnoses omits it."
+    },
+    "FixSafety": {
+      "type": "string",
+      "enum": [
+        "safe",
+        "unsafe",
+        "display"
+      ],
+      "description": "Fix safety tier (ADR 0019). `safe` is applied by default, `unsafe` only under\nan explicit opt-in flag, and `display` is shown to the author but never applied\nautomatically. Orthogonal to a finding's severity and confidence."
+    },
+    "Finding": {
+      "type": "object",
+      "properties": {
+        "span": {
+          "$ref": "#/$defs/Span"
+        },
+        "message": {
+          "type": "string"
+        },
+        "fix": {
+          "$ref": "#/$defs/Fix",
+          "description": "Optional machine-applicable remedy; absent when the rule only diagnoses."
+        }
+      },
+      "required": [
+        "span",
+        "message"
+      ],
+      "description": "One rule finding over a span of the analyzed representation.",
+      "additionalProperties": false
+    },
+    "Checked": {
+      "type": "object",
+      "properties": {
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Finding"
+          }
+        }
+      },
+      "required": [
+        "findings"
+      ],
+      "description": "`check` result: every finding the rule produced.",
+      "additionalProperties": false
+    },
+    "MappedText": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "span": {
+          "$ref": "#/$defs/Span"
+        }
+      },
+      "required": [
+        "text",
+        "span"
+      ],
+      "description": "A decoded prose fragment mapped back to original source bytes.",
+      "additionalProperties": false
+    },
+    "Adapted": {
+      "type": "object",
+      "properties": {
+        "snapshot": {},
+        "fragments": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MappedText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "Fragments in document order; `null` marks a block separator."
+        }
+      },
+      "required": [
+        "snapshot",
+        "fragments"
+      ],
+      "description": "`adapt` result. `snapshot` is the opaque value from the request, echoed\nunchanged so the host can confirm identity; its shape is not reinterpreted.",
+      "additionalProperties": false
+    },
+    "ReportResult": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "description": "`report` result: the rendered report text.",
+      "additionalProperties": false
+    },
+    "Response": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "version"
+      ],
+      "description": "Common response envelope. `id` and `version` must match the worker manifest.\nA response carries either a `result` or an `error`."
+    },
+    "CheckResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/Checked"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "AdaptResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/Adapted"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "ReportResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/ReportResult"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ],
+      "description": "Failure response; `error` is a human-readable message."
+    },
+    "HeadingFact": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "span": {
+          "$ref": "#/$defs/Span"
+        }
+      },
+      "required": [
+        "id",
+        "scope",
+        "level",
+        "span"
+      ],
+      "description": "One ordered heading with an opaque identity and original UTF-8 envelope.",
+      "additionalProperties": false
+    },
+    "SourceIdentity": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "path"
+      ],
+      "description": "Complete heading extraction under the native adapter eligibility contract."
+    },
+    "AvailableSource": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "capabilities"
+      ]
+    },
+    "HeadingFacts": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/SourceIdentity"
+        },
+        "identity": {
+          "type": "string",
+          "description": "SHA-256 of the canonical host payload before adding this identity."
+        },
+        "capability": {
+          "type": "string",
+          "const": "omnicaliber/headings@1"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "complete": {
+          "type": "boolean",
+          "const": true
+        },
+        "headings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HeadingFact"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "identity",
+        "capability",
+        "snapshot",
+        "complete",
+        "headings"
+      ],
+      "additionalProperties": false
+    },
+    "StringValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "description": "Named scalar projection. Decimal values preserve original JSON spelling.",
+      "additionalProperties": false
+    },
+    "DecimalValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "decimal"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "BooleanValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "boolean"
+        },
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "NullValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "null"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "MissingValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "missing"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "FieldLocation": {
+      "type": "object",
+      "properties": {
+        "pointer": {
+          "type": "string"
+        },
+        "span": {
+          "$ref": "#/$defs/Span"
+        },
+        "coarse": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pointer",
+        "span",
+        "coarse"
+      ],
+      "description": "Original field address within the single root record.",
+      "additionalProperties": false
+    },
+    "ScalarField": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "selector": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StringValue"
+            },
+            {
+              "$ref": "#/$defs/DecimalValue"
+            },
+            {
+              "$ref": "#/$defs/BooleanValue"
+            },
+            {
+              "$ref": "#/$defs/NullValue"
+            },
+            {
+              "$ref": "#/$defs/MissingValue"
+            }
+          ]
+        },
+        "location": {
+          "$ref": "#/$defs/FieldLocation"
+        }
+      },
+      "required": [
+        "id",
+        "selector",
+        "value"
+      ],
+      "description": "A requested scalar; absence has no invented source location.",
+      "additionalProperties": false
+    },
+    "StructuredFields": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/SourceIdentity"
+        },
+        "identity": {
+          "type": "string",
+          "description": "Includes selectors and aliases, so different projections have different identities."
+        },
+        "capability": {
+          "type": "string",
+          "const": "omnicaliber/structured-fields@1"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "complete": {
+          "type": "boolean",
+          "const": true
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScalarField"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "identity",
+        "capability",
+        "snapshot",
+        "complete",
+        "fields"
+      ],
+      "description": "Complete named scalar selection from a single JSON or YAML root record.",
+      "additionalProperties": false
+    },
+    "ProjectedRecord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "pointer": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/RecordString"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "pointer",
+        "fields",
+        "errors"
+      ],
+      "description": "One selected record; aliases refer to scalar IDs in the projection.",
+      "additionalProperties": false
+    },
+    "StructuredRecords": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/SourceIdentity"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string",
+          "const": "omnicaliber/structured-records@1"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "complete": {
+          "type": "boolean",
+          "const": true
+        },
+        "selector": {
+          "type": "string"
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectedRecord"
+          },
+          "maxItems": 256
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScalarField"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "identity",
+        "capability",
+        "snapshot",
+        "complete",
+        "selector",
+        "records",
+        "fields",
+        "errors"
+      ],
+      "description": "Bounded enumeration, retaining malformed records and original field evidence.",
+      "additionalProperties": false
+    },
+    "InputCheckRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "check-inputs@1"
+        },
+        "plan": {
+          "type": "string"
+        },
+        "inputs": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HeadingFacts"
+              },
+              {
+                "$ref": "#/$defs/StructuredFields"
+              },
+              {
+                "$ref": "#/$defs/StructuredRecords"
+              },
+              {
+                "$ref": "#/$defs/CodeComments"
+              },
+              {
+                "$ref": "#/$defs/RelationshipFacts"
+              },
+              {
+                "$ref": "#/$defs/DependencyFacts"
+              },
+              {
+                "$ref": "#/$defs/CodeDiagnostics"
+              },
+              {
+                "$ref": "#/$defs/MappedProse"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "inputs"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Request"
+        }
+      ],
+      "description": "Manifest opt-in: `omnicaliber/fact-inputs@1`. Input names are rule-local."
+    },
+    "CodeComments": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/SourceIdentity"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string",
+          "const": "omnicaliber/code-comments@1"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommentFact"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "identity",
+        "capability",
+        "snapshot",
+        "complete",
+        "errors",
+        "comments"
+      ]
+    },
+    "CommentFact": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "context_id": {
+          "type": "string"
+        },
+        "context": {
+          "type": "string"
+        },
+        "context_complete": {
+          "type": "boolean"
+        },
+        "documentation": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "context",
+        "context_complete",
+        "documentation"
+      ],
+      "description": "Host-validated comment and syntax evidence for semantic rules."
+    },
+    "RelationshipFacts": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/SourceIdentity"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "capability": {
+          "type": "string",
+          "const": "omnicaliber/relationships@1"
+        },
+        "selection": {
+          "$ref": "#/$defs/GraphRequest"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "declarations": {
+          "$ref": "#/$defs/RecordRelationshipDeclaration"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelationshipNode"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelationshipEdge"
+          }
+        },
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtractionOutcome"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "identity",
+        "snapshot",
+        "capability",
+        "selection",
+        "scope",
+        "complete",
+        "declarations",
+        "nodes",
+        "edges",
+        "outcomes"
+      ]
+    },
+    "GraphRequest": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string"
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "scope",
+        "kinds"
+      ]
+    },
+    "RelationshipDeclaration": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "source_role": {
+          "type": "string"
+        },
+        "target_role": {
+          "type": "string"
+        },
+        "attributes_schema": {
+          "$ref": "#/$defs/RecordUnknown"
+        },
+        "assertion_shape": {
+          "type": "string"
+        },
+        "coverage_contract": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "owner",
+        "revision",
+        "source_role",
+        "target_role",
+        "attributes_schema",
+        "assertion_shape",
+        "coverage_contract"
+      ]
+    },
+    "RelationshipNode": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "attributes": {
+          "$ref": "#/$defs/RecordUnknown"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "absence_complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "attributes",
+        "evidence",
+        "absence_complete"
+      ]
+    },
+    "RelationshipEdge": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "target",
+        "kind",
+        "evidence"
+      ]
+    },
+    "ExtractionOutcome": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "failed"
+            },
+            {
+              "type": "string",
+              "const": "inconclusive"
+            }
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "status",
+        "reason"
+      ]
+    },
+    "DependencyFacts": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/SourceIdentity"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "capability": {
+          "type": "string",
+          "const": "omnicaliber/code-dependencies@1"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "coverage": {
+          "type": "string"
+        },
+        "extraction": {
+          "$ref": "#/$defs/RecordUnknown"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DependencyNode"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RelationshipEdge"
+          }
+        },
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtractionOutcome"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "identity",
+        "snapshot",
+        "capability",
+        "complete",
+        "coverage",
+        "extraction",
+        "nodes",
+        "edges",
+        "outcomes"
+      ]
+    },
+    "DependencyNode": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "module"
+            },
+            {
+              "type": "string",
+              "const": "stdlib"
+            },
+            {
+              "type": "string",
+              "const": "terminal"
+            },
+            {
+              "type": "string",
+              "const": "unresolved"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ]
+    },
+    "CodeDiagnostics": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/SourceIdentity"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "capability": {
+          "type": "string",
+          "const": "omnicaliber/code-diagnostics@1"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "coverage": {
+          "type": "string"
+        },
+        "extraction": {
+          "$ref": "#/$defs/RecordUnknown"
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiagnosticFact"
+          }
+        },
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtractionOutcome"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "identity",
+        "snapshot",
+        "capability",
+        "complete",
+        "coverage",
+        "extraction",
+        "diagnostics",
+        "outcomes"
+      ]
+    },
+    "DiagnosticFact": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "message"
+      ]
+    },
+    "MappedProse": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/SourceIdentity"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "capability": {
+          "type": "string",
+          "const": "omnicaliber/mapped-prose@1"
+        },
+        "representation": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "extraction": {
+          "$ref": "#/$defs/RecordUnknown"
+        },
+        "format": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProseSegment"
+          }
+        },
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtractionOutcome"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "identity",
+        "snapshot",
+        "capability",
+        "representation",
+        "extraction",
+        "format",
+        "provider",
+        "complete",
+        "segments",
+        "outcomes"
+      ]
+    },
+    "ProseSegment": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "span": {
+          "$ref": "#/$defs/Span"
+        },
+        "confidence": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "span"
+      ]
+    },
+    "InputIdentity": {
+      "type": "object",
+      "properties": {
+        "identity": {
+          "type": "string"
+        },
+        "capability": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "omnicaliber/code-diagnostics@1"
+            },
+            {
+              "type": "string",
+              "const": "omnicaliber/code-dependencies@1"
+            },
+            {
+              "type": "string",
+              "const": "omnicaliber/structured-records@1"
+            },
+            {
+              "type": "string",
+              "const": "omnicaliber/mapped-prose@1"
+            },
+            {
+              "type": "string",
+              "const": "omnicaliber/relationships@1"
+            },
+            {
+              "type": "string",
+              "const": "omnicaliber/headings@1"
+            },
+            {
+              "type": "string",
+              "const": "omnicaliber/structured-fields@1"
+            },
+            {
+              "type": "string",
+              "const": "omnicaliber/code-comments@1"
+            }
+          ]
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        }
+      },
+      "required": [
+        "identity",
+        "capability",
+        "snapshot"
+      ],
+      "description": "Echo every supplied projection, including for zero findings.",
+      "additionalProperties": false
+    },
+    "InputReference": {
+      "type": "object",
+      "properties": {
+        "span": {
+          "$ref": "#/$defs/Span"
+        },
+        "input": {
+          "type": "string"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "fact": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "input",
+        "identity",
+        "fact"
+      ],
+      "additionalProperties": false
+    },
+    "InputFinding": {
+      "type": "object",
+      "properties": {
+        "facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InputReference"
+          },
+          "minItems": 1
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "facts",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "TargetOutcome": {
+      "type": "object",
+      "properties": {
+        "input": {
+          "type": "string"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "failed"
+            },
+            {
+              "type": "string",
+              "const": "inconclusive"
+            }
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "input",
+        "identity",
+        "target",
+        "status",
+        "reason"
+      ]
+    },
+    "InputsChecked": {
+      "type": "object",
+      "properties": {
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TargetOutcome"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Evaluation failures make the rule incomplete without discarding valid findings."
+        },
+        "plan": {
+          "type": "string"
+        },
+        "inputs": {
+          "$ref": "#/$defs/RecordInputIdentity"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InputFinding"
+          }
+        }
+      },
+      "required": [
+        "inputs",
+        "findings"
+      ],
+      "additionalProperties": false
+    },
+    "InputCheckResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/InputsChecked"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "FactCapability": {
+      "type": "object",
+      "properties": {
+        "capability": {
+          "type": "string"
+        },
+        "supported": {
+          "type": "boolean"
+        },
+        "selection": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "capability",
+        "supported",
+        "selection"
+      ],
+      "description": "One optional round, negotiated by `omnicaliber/plan-inputs@1`."
+    },
+    "PlanLimits": {
+      "type": "object",
+      "properties": {
+        "inputs": {
+          "type": "integer"
+        },
+        "fields": {
+          "type": "integer"
+        },
+        "selector_bytes": {
+          "type": "integer"
+        },
+        "name_bytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "inputs",
+        "fields",
+        "selector_bytes",
+        "name_bytes"
+      ]
+    },
+    "InputPlanRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "plan-inputs@1"
+        },
+        "request_identity": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FactCapability"
+          }
+        },
+        "limits": {
+          "$ref": "#/$defs/PlanLimits"
+        },
+        "sources": {
+          "$ref": "#/$defs/RecordAvailableSource"
+        }
+      },
+      "required": [
+        "operation",
+        "request_identity",
+        "snapshot",
+        "capabilities",
+        "limits",
+        "sources"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Request"
+        }
+      ]
+    },
+    "PlannedInput": {
+      "type": "object",
+      "properties": {
+        "records": {
+          "type": "string"
+        },
+        "graph": {
+          "$ref": "#/$defs/GraphRequest"
+        },
+        "source": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string"
+        },
+        "fields": {
+          "$ref": "#/$defs/RecordString"
+        }
+      },
+      "required": [
+        "name",
+        "capability",
+        "fields"
+      ],
+      "additionalProperties": false
+    },
+    "InputsPlanned": {
+      "type": "object",
+      "properties": {
+        "request_identity": {
+          "type": "string"
+        },
+        "requests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlannedInput"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "request_identity",
+        "requests"
+      ],
+      "additionalProperties": false
+    },
+    "InputPlanResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/InputsPlanned"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "DecisionCall": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "decide@1"
+        },
+        "id": {
+          "type": "string",
+          "description": "Unique within this check. Billing identity comes from the host."
+        },
+        "state": {
+          "type": "string",
+          "description": "Text evidence, never provider credentials."
+        },
+        "questions": {
+          "$ref": "#/$defs/RecordString",
+          "description": "Named yes/no instructions answered with probabilities in [0, 1]."
+        }
+      },
+      "required": [
+        "operation",
+        "id",
+        "state",
+        "questions"
+      ],
+      "description": "Worker-to-host callback during a `decisions@1` check; one JSON line per message."
+    },
+    "DecisionResult": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "answers": {
+          "$ref": "#/$defs/RecordFloat64"
+        }
+      },
+      "required": [
+        "model",
+        "answers"
+      ]
+    },
+    "DecisionReply": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/DecisionResult"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "ExtractCommentsRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "extract-comments@1"
+        },
+        "source": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        }
+      },
+      "required": [
+        "operation",
+        "source",
+        "snapshot"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Request"
+        }
+      ],
+      "description": "Comment extraction uses original UTF-8 spans; the host supplies all source text."
+    },
+    "CodeComment": {
+      "type": "object",
+      "properties": {
+        "span": {
+          "$ref": "#/$defs/Span"
+        },
+        "fragments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MappedText"
+          }
+        },
+        "context": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Span"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "context_complete": {
+          "type": "boolean"
+        },
+        "documentation": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "span",
+        "fragments",
+        "context",
+        "context_complete",
+        "documentation"
+      ]
+    },
+    "ExtractedComments": {
+      "type": "object",
+      "properties": {
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CodeComment"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "snapshot",
+        "comments",
+        "errors"
+      ]
+    },
+    "ExtractCommentsResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/ExtractedComments"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "DependencySource": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        }
+      },
+      "required": [
+        "source",
+        "snapshot"
+      ],
+      "description": "Dependency extraction operates only on immutable captured files."
+    },
+    "ExtractDependenciesRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "extract-dependencies@1"
+        },
+        "request_identity": {
+          "type": "string"
+        },
+        "files": {
+          "$ref": "#/$defs/RecordDependencySource"
+        },
+        "terminals": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "request_identity",
+        "files",
+        "terminals"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Request"
+        }
+      ]
+    },
+    "DependencyImport": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "file": {
+          "type": "string"
+        },
+        "span": {
+          "$ref": "#/$defs/Span"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "runtime"
+            },
+            {
+              "type": "string",
+              "const": "type-only"
+            }
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "target",
+        "file",
+        "span",
+        "kind"
+      ]
+    },
+    "ExtractedDependencies": {
+      "type": "object",
+      "properties": {
+        "request_identity": {
+          "type": "string"
+        },
+        "producer": {
+          "type": "string"
+        },
+        "scanned": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DependencyNode"
+          }
+        },
+        "imports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DependencyImport"
+          }
+        },
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtractionOutcome"
+          }
+        }
+      },
+      "required": [
+        "request_identity",
+        "producer",
+        "scanned",
+        "nodes",
+        "imports",
+        "outcomes"
+      ]
+    },
+    "ExtractDependenciesResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/ExtractedDependencies"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "ExtractCodeDiagnosticsRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "extract-code-diagnostics@1"
+        },
+        "request_identity": {
+          "type": "string"
+        },
+        "files": {
+          "$ref": "#/$defs/RecordDependencySource"
+        },
+        "terminals": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "operation",
+        "request_identity",
+        "files",
+        "terminals"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Request"
+        }
+      ],
+      "description": "Compiler/scanner results retain their own scope instead of asserting a graph."
+    },
+    "CodeDiagnostic": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "span": {
+          "$ref": "#/$defs/Span"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "span",
+        "message"
+      ]
+    },
+    "ExtractedCodeDiagnostics": {
+      "type": "object",
+      "properties": {
+        "request_identity": {
+          "type": "string"
+        },
+        "producer": {
+          "type": "string"
+        },
+        "coverage": {
+          "type": "string"
+        },
+        "scanned": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CodeDiagnostic"
+          }
+        },
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtractionOutcome"
+          }
+        }
+      },
+      "required": [
+        "request_identity",
+        "producer",
+        "coverage",
+        "scanned",
+        "diagnostics",
+        "outcomes"
+      ]
+    },
+    "ExtractCodeDiagnosticsResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/ExtractedCodeDiagnostics"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "RecordUnknown": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {}
+    },
+    "RecordString": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "RecordRelationshipDeclaration": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {
+        "$ref": "#/$defs/RelationshipDeclaration"
+      }
+    },
+    "RecordInputIdentity": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {
+        "$ref": "#/$defs/InputIdentity"
+      }
+    },
+    "RecordAvailableSource": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {
+        "$ref": "#/$defs/AvailableSource"
+      }
+    },
+    "RecordFloat64": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {
+        "type": "number"
+      }
+    },
+    "RecordDependencySource": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {
+        "$ref": "#/$defs/DependencySource"
+      }
+    }
+  }
+}

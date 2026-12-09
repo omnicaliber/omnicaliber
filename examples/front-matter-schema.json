@@ -1,0 +1,17 @@
+{
+  "rules": {
+    "omnicaliber/front-matter-schema": { "options": { "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "required": ["Title", "Summary"],
+        "properties": {
+          "Title": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "Summary": { "type": "string", "minLength": 1, "maxLength": 160 },
+          "CardHeadlines": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 80 }
+          }
+        }
+      } } }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "protocol": 1,
+  "id": "spec",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./rules.py"
+  ],
+  "rules": {
+    "review": {
+      "requires": [
+        "prose"
+      ],
+      "options_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    }
+  }
+}

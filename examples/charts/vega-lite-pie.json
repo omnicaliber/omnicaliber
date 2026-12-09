@@ -1,0 +1,10 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Market share by vendor",
+  "data": {"url": "data/vendors.csv"},
+  "mark": "arc",
+  "encoding": {
+    "theta": {"field": "share", "type": "quantitative"},
+    "color": {"field": "vendor", "type": "nominal"}
+  }
+}

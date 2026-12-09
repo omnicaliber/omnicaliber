@@ -1,0 +1,165 @@
+{
+  "prose": {
+    "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source": {
+      "role": "primary",
+      "path": "input"
+    },
+    "snapshot": {
+      "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "byte_length": 100
+    },
+    "complete": false,
+    "capability": "omnicaliber/mapped-prose@1",
+    "format": "audio",
+    "provider": "fixture",
+    "representation": {
+      "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "byte_length": 100
+    },
+    "extraction": {},
+    "segments": [
+      {
+        "id": "s",
+        "text": "hello",
+        "span": {
+          "start": 0,
+          "end": 5
+        }
+      }
+    ],
+    "outcomes": [
+      {
+        "target": "omitted",
+        "status": "failed",
+        "reason": "extraction failed"
+      }
+    ]
+  },
+  "comments": {
+    "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source": {
+      "role": "primary",
+      "path": "input"
+    },
+    "snapshot": {
+      "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "byte_length": 100
+    },
+    "complete": false,
+    "capability": "omnicaliber/code-comments@1",
+    "errors": [
+      "context unavailable"
+    ],
+    "comments": [
+      {
+        "id": "c",
+        "text": "why",
+        "documentation": false,
+        "context": "",
+        "context_complete": false
+      },
+      {
+        "id": "d",
+        "text": "reason",
+        "documentation": false,
+        "context": "code",
+        "context_id": "ctx",
+        "context_complete": true
+      }
+    ]
+  },
+  "graph": {
+    "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source": {
+      "role": "primary",
+      "path": "input"
+    },
+    "snapshot": {
+      "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "byte_length": 100
+    },
+    "complete": false,
+    "capability": "omnicaliber/relationships@1",
+    "selection": {
+      "scope": "fixture",
+      "kinds": []
+    },
+    "scope": "fixture",
+    "declarations": {},
+    "nodes": [
+      {
+        "id": "node",
+        "role": "requirement",
+        "attributes": {
+          "nested": {
+            "value": "original"
+          }
+        },
+        "evidence": "node-evidence",
+        "absence_complete": false
+      }
+    ],
+    "edges": [
+      {
+        "source": "node",
+        "target": "node",
+        "kind": "related",
+        "evidence": "edge-evidence"
+      }
+    ],
+    "outcomes": []
+  },
+  "records": {
+    "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source": {
+      "role": "primary",
+      "path": "input"
+    },
+    "snapshot": {
+      "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "byte_length": 100
+    },
+    "complete": true,
+    "capability": "omnicaliber/structured-records@1",
+    "selector": "$[*]",
+    "errors": [],
+    "records": [
+      {
+        "id": "r",
+        "pointer": "/0",
+        "fields": {
+          "missing": "m",
+          "null": "n"
+        },
+        "errors": [
+          "missing value"
+        ]
+      }
+    ],
+    "fields": [
+      {
+        "id": "m",
+        "selector": "$.missing",
+        "value": {
+          "kind": "missing"
+        }
+      },
+      {
+        "id": "n",
+        "selector": "$.null",
+        "value": {
+          "kind": "null"
+        },
+        "location": {
+          "span": {
+            "start": 1,
+            "end": 5
+          },
+          "pointer": "/0/null",
+          "coarse": false
+        }
+      }
+    ]
+  }
+}

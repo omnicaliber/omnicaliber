@@ -1,0 +1,20 @@
+{
+  "rules": {
+    "omnicaliber/no-em-dash": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "omnicaliber/repeated-sentence": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "omnicaliber/html-placeholder-link": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "omnicaliber/image-alt-jev": {
+      "enabled": true,
+      "severity": "error"
+    }
+  }
+}

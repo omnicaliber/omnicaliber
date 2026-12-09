@@ -1,0 +1,9 @@
+{
+  "generation": {
+    "model": "google/gemini-3.1-flash-lite",
+    "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+    "max_tokens": 1024,
+    "timeout_seconds": 60
+  },
+  "style": "Use plain, direct English. Replace prose em dashes with punctuation appropriate to the sentence. Replace flagged vocabulary with ordinary wording suited to the context. Preserve all facts, numbers, negations, quotations, links, and emphasis. Keep the author's meaning; do not invent details or delete claims to clear a finding."
+}

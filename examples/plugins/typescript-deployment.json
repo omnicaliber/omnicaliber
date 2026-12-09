@@ -1,0 +1,65 @@
+{
+  "protocol": 1,
+  "id": "typescript-deployment",
+  "version": "1.0.0",
+  "command": [
+    "node",
+    "./../../javascript/examples/deployment.ts"
+  ],
+  "rules": {
+    "tested-build": {
+      "requires": [
+        "omnicaliber/plan-inputs@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "required": [
+          "environments"
+        ],
+        "properties": {
+          "environments": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 31,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
+              "not": {
+                "const": "release"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "deployment-approval": {
+      "requires": [
+        "omnicaliber/plan-inputs@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "required": [
+          "environments"
+        ],
+        "properties": {
+          "environments": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 31,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$",
+              "not": {
+                "const": "release"
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

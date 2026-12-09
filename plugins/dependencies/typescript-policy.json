@@ -1,0 +1,46 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "dependency-cruiser.json",
+      "version": "1.0.0"
+    },
+    {
+      "manifest": "boundary.json",
+      "version": "1.0.0"
+    }
+  ],
+  "code_extractor": {
+    "id": "dependency-cruiser/imports",
+    "options": {}
+  },
+  "sources": {
+    "code0": "../../javascript/src/worker.ts",
+    "code1": "../../javascript/src/located-text.ts",
+    "code2": "../../javascript/src/worker/decisions.ts",
+    "code3": "../../javascript/src/worker/fields.ts",
+    "code4": "../../javascript/src/worker/invocation.ts",
+    "code5": "../../javascript/src/worker/runtime.ts",
+    "code6": "../../schemas/worker-protocol/typescript/worker-protocol.ts",
+    "code7": "../../schemas/worker-protocol/typescript/limits.ts"
+  },
+  "rules": {
+    "dependency-boundary/standalone": {
+      "roots": [
+        "javascript/src/worker.ts",
+        "javascript/src/located-text.ts",
+        "javascript/src/worker/decisions.ts",
+        "javascript/src/worker/fields.ts",
+        "javascript/src/worker/invocation.ts",
+        "javascript/src/worker/runtime.ts"
+      ],
+      "forbidden": [
+        "javascript/src/index.ts",
+        "javascript/src/prose.ts",
+        "javascript/src/run.ts",
+        "javascript/src/scalars.ts",
+        "javascript/native.node"
+      ]
+    }
+  }
+}

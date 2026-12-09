@@ -1,0 +1,22 @@
+{
+  "policy": "fix-policy.json",
+  "rule": "phrases/avoid",
+  "cases": [
+    {
+      "name": "replaces every occurrence with a safe fix",
+      "text": "Café é 😀 Please utilise the tool, then utilise it again.",
+      "format": "md",
+      "expect": [
+        { "finding": "phrases/avoid", "substring": "utilise" },
+        { "finding": "phrases/avoid", "substring": "utilise" }
+      ],
+      "fixed": "Café é 😀 Please use the tool, then use it again."
+    },
+    {
+      "name": "silent on inline text without the phrase",
+      "text": "Ordinary prose.",
+      "format": "md",
+      "expect": []
+    }
+  ]
+}

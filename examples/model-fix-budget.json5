@@ -1,0 +1,13 @@
+{
+  "source": "OpenRouter models API, 2026-12-06; USD per million tokens. One byte per estimated input token; reserve the full output cap. Best-effort admission, not a provider billing guarantee.",
+  "budget_usd": 0.1,
+  "models": {
+    "google/gemini-3.1-flash-lite": {
+      "per_request": 0,
+      "input_per_million": 0.25,
+      "output_per_million": 1.5,
+      "bytes_per_token": 1,
+      "output_tokens": 1024
+    }
+  }
+}

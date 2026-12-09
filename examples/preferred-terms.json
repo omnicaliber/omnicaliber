@@ -1,0 +1,15 @@
+{
+  "rules": {
+    "omnicaliber/preferred-terms": { "options": {
+        "terms": {
+          "utilize": "use",
+          "in order to": "to",
+          "primitive": "building block",
+          "via": "through"
+        },
+        "case_sensitive": false,
+        "whole_words": true,
+        "allow": []
+       } }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "planning.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "planning/release-readiness": {
+      "environments": [
+        "production_us",
+        "production_eu"
+      ]
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "rules": {
+    "omnicaliber/numeric-bound": { "options": { "bounds": { "lower": "$.lower", "upper": "$.upper", "numeric_strings": true } } },
+    "omnicaliber/date-interval": { "options": { "bounds": { "lower": "$.start", "upper": "$.end" } } }
+  }
+}

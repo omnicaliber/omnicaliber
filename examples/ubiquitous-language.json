@@ -1,0 +1,12 @@
+{
+  "rules": {
+    "omnicaliber/ubiquitous-language-jev": {
+      "options": {
+        "language": {
+          "glossary": "---\ndocumentation-type: reference\ntitle: Terms\ndescription: Technical terms used in this documentation.\n---\n\nThis list gives the meaning of each technical noun in this documentation.\n\n- **configuration**: Settings that select rules and control their behavior.\n- **coverage**: The record of selected checks and their status.\n- **diagnostic**: A message about a finding or an execution error.\n- **document snapshot**: The document content and source locations for one check.\n- **evidence**: Source content that supports a finding or judgment.\n- **execution error**: A failure that prevents a check from completing successfully.\n- **finding**: A problem that a rule identifies.\n- **local check**: A check that runs on the device without a model provider.\n- **model check**: A check that uses a model provider.\n- **model provider**: A service that processes model requests.\n- **rule**: A check of a specified requirement.\n- **source location**: The position of evidence in the original input.\n- **warning**: A finding severity. This term does not mean all findings.\n\n## Software terms\n\nThe documentation also uses established software names. These include CLI, SDK,\nMCP, LSP, JSON, JSON5, Markdown, Web Worker, and WebAssembly.\n\nThe pages give the meanings of abbreviations at their first use where the meaning is necessary\nfor the task. Product names and code identifiers keep their original spelling.\n",
+          "threshold": 0.9
+        }
+      }
+    }
+  }
+}

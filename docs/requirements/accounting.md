@@ -1,0 +1,307 @@
+---
+visibility: public
+---
+
+# Accounting and budgeting
+
+## Assumptions
+
+`--budget FILE.json5` shall load a separate JSON5 file. Comments may explain
+sources, measurements, and uncertainty. The required `source` string shall name
+the provenance and effective date for the assumptions. Reports shall preserve
+that string and all parsed assumptions. Comments remain in the original file.
+Strict JSON is also valid JSON5. YAML is not supported for this file.
+
+The `models` map shall use exact provider model IDs. Each model shall specify
+`per_request`, `input_per_million`, `output_per_million`, `bytes_per_token`, and
+`output_tokens`. Prices are USD. Numeric values must be finite and nonnegative;
+`bytes_per_token` must be positive. Unknown fields, blank sources, empty model
+maps, and missing assumptions for the selected model shall fail before requests.
+The optional `budget_usd` shall set a best-effort limit for one run.
+
+The estimate for one attempt shall be the fixed request charge plus input and
+output token charges. Estimated input tokens shall be serialized request bytes
+divided by `bytes_per_token`, rounded up. This includes questions, repeated
+context, and inline image data. Output tokens shall use the supplied assumption.
+This heuristic is not a tokenizer or an image billing model. Callers should
+calibrate assumptions against their workloads. No live price lookup occurs.
+
+## Planning
+
+`--plan --budget FILE.json5` shall run the same input adapters, rule selection,
+suppressions, and remote candidate construction as execution. It shall record
+one estimate per eligible logical request without sending HTTP requests or
+loading API credentials. Local parsing and OCR still run. Planning shall ignore
+admission limits so the report describes all selected remote work.
+
+Planning shall print a JSON report to stdout and suppress lint findings. Exit
+zero means the estimate completed; it does not mean the documents passed lint.
+Input or rule errors shall exit with code 2. Planning shall reject finding-baseline
+options and `--accounting-report`. Estimates cover first attempts only; retries
+can increase spend. Planning bypasses the local decision cache and makes no
+calibration call.
+
+Rust planning clients shall return `DecisionOutcome::Planned` after recording
+an estimate, without fabricated probabilities. Empty question maps shall return
+the same outcome without recording an estimate. Async lint runners shall expose
+`RunReport::planned()`, including when no remote candidates are eligible. Callers
+shall also inspect completion because planning failures make a report partial. Local findings and errors
+remain available in the planned report; they do not establish remote coverage.
+Planning failures remain errors and shall not be hidden by the planned outcome.
+
+### Optimization estimates against Git
+
+Every planning report shall include an `optimization` object with the full
+estimate, optimized estimate, estimated savings in USD and percent, and full,
+remaining, and avoided request counts. Without a reuse strategy, optimized cost
+shall equal full cost and savings shall be zero. A zero-cost plan shall report
+zero percent savings. The existing `estimated_usd` total and ledger shall retain
+all selected work so users can inspect the full estimate.
+
+`--git-baseline REF` shall require `--plan`. It shall resolve REF to a commit
+in the current repository before checking files and include that commit in the
+report. An invalid reference or unavailable Git repository shall fail. The
+planner shall compare current file bytes with the same path in that commit.
+It shall include both staged and unstaged edits by comparing the working file
+directly. Renamed paths, new files, stdin, symlinks, and files outside the
+repository shall receive no reuse savings. Missing inputs shall remain errors.
+The comparison assumes files remain stable during the planning run.
+
+For identical files, the planner shall mark their eligible requests as reuse
+candidates. Changed files shall retain their full cost, even if only one sentence
+changed. Both estimates shall use the current rules, suppressions, and prices.
+The report shall preserve per-request `reuse_candidate` markers. File concurrency
+shall not mix reuse candidates with requests for changed files.
+
+These savings are hypothetical avoided spend. The report shall state the
+assumption that earlier checks succeeded with identical rules, model, extraction
+settings, and external dependencies. Git content equality does not verify those
+conditions. This option estimates a proposed strategy; it does not load cached
+judgments or skip checks in execution mode. Provider prompt-cache discounts remain
+unknown until a response reports its charge and shall not be counted here.
+
+The existing `--baseline` option filters accepted findings after checking. It
+supplies no result cache and earns no estimated request savings. Whole-file
+comparison also differs from exact decision caching used during execution. A
+terminology judgment depends on the glossary and document context, so reusing
+unchanged sentences within a changed file could produce stale judgments.
+
+Compared with Promptfoo's response caching, this feature supplies a cost scenario
+without a cache of prior responses. We expose its prerequisites rather than
+claiming cache hits. Compared with BigQuery dry runs, the optimized estimate
+requires an additional assumption about reusable work; it is not a verified
+billing bound. These differences let users price a proposed incremental workflow
+independently of the execution cache and its current contents.
+
+```sh
+omnicaliber --config examples/unslop-jev.json --budget examples/budget.json5 \
+  --plan --git-baseline HEAD docs/requirements/*.md
+```
+
+## Accounting and admission
+
+A shared Rust `Account` shall record one entry per dispatched HTTP attempt,
+including retries. Provider clones and CLI file workers shall share that account.
+Admission shall atomically compare previous charges plus outstanding estimates
+and the new estimate against the limit. Refused work shall make no HTTP request,
+increment `budget_skipped`, and produce an incomplete-coverage error. Completed
+findings shall survive. The CLI shall exit with code 2 on incomplete coverage.
+
+A finite nonnegative numeric `usage.cost` in a decoded response shall replace
+the reservation for admission purposes, including a reported zero. Raw `usage`
+shall be retained, including any cache details. A discounted charge can therefore
+make room for later requests. Accounting shall capture charges before validating
+answers and shall also inspect error responses. It shall not treat missing,
+negative, or malformed costs as zero, nor infer an actual charge from list prices.
+
+Transport failures, deadlines, cancellations, and responses without valid cost
+shall retain the original estimate. A late reported charge may exceed its
+reservation and the run limit. This limit is best effort, applies within one
+account in one process, and cannot enforce a provider billing ceiling.
+
+Reports shall distinguish pre-dispatch estimates, provider-reported charges,
+and accounted spend. Accounted spend combines reported charges with estimates
+for attempts without reported cost. A reported total of zero may coexist with
+unknown charges; inspect the nullable `reported_usd` on each entry. Reports
+shall preserve model, retry index, raw usage, and whether a response body was
+received. They shall omit request content and credentials. Each entry shall
+include the logical request context defined below.
+
+`--accounting-report FILE.json` shall write the JSON ledger after ordinary file
+processing, including runs with rule or input failures. Without that option,
+`--budget` shall print the ledger to stderr. Fatal setup or output errors can
+prevent report writing. Existing report files are replaced. Accounting is opt-in;
+runs without `--budget` retain their existing output and behavior.
+
+## Comparison and rationale
+
+These choices follow the paid-check research.
+The comparisons describe documented product behavior, not measured equivalence.
+
+| Precedent                                  | Shared behavior                                                                                                   | Difference and reason                                                                                                                                                                                                                               |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Langfuse usage and cost tracking           | Provider-reported cost takes precedence over inferred cost; historical assumptions remain attached to the report. | We retain an estimate when the provider omits cost, with actual cost explicitly unknown. This supports admission without mislabeling list-price calculations as charges. A local JSON5 file supplies provenance instead of a managed price catalog. |
+| LiteLLM budgets and reservations           | Reserve before dispatch and reconcile responses; concurrent callers share admission state.                        | Our estimates are workload assumptions, so the limit is explicitly best effort. We have no organization-wide balance, external reservation store, or guaranteed output bound. Those require provider controls or coordination beyond this process.  |
+| Promptfoo cost assertions and caching      | Record response cost and allow caller-supplied pricing assumptions.                                               | Admission happens before an attempt, whereas a post-response cost assertion cannot prevent that attempt. Exact decision caching includes each rule's submitted context in the key. Provider discounts are recorded through reported cost.           |
+| BigQuery dry runs and maximum bytes billed | Estimate the selected workload without paid requests.                                                             | Serialized bytes approximate tokens; they do not establish a billing bound. Planning reports first attempts, and execution may retry. We therefore do not present the estimate as a guaranteed maximum charge.                                      |
+| Palimpzest and LOTUS execution planning    | Make the cost of selected work visible before execution.                                                          | We do not sample, route models, or build cascades. Those decisions need labeled quality measurements and a separate calibration budget. Planning preserves the configured model and rules.                                                          |
+| Grammarly and ProWritingAid allowances     | Give users an explicit spending scope.                                                                            | We account for provider attempts and USD rather than words or AI actions. One request may answer several questions, and retries can incur additional charges. An action allowance would hide those differences.                                     |
+
+The first implementation uses JSON5 because rule configuration already supports
+it and the dependency is present. A separate file lets teams revise prices and
+explain their sources without changing rule semantics. It avoids embedding a
+price snapshot in the executable. YAML could supply the same commenting ability,
+but would add another parsing contract without changing accounting behavior.
+
+## Usage and evidence
+
+```sh
+omnicaliber --config examples/ubiquitous-language.json \
+  --budget examples/budget.json5 --plan document.md
+omnicaliber --config examples/ubiquitous-language.json \
+  --budget examples/budget.json5 --accounting-report costs.json document.md
+```
+
+The [example assumptions](../../examples/budget.json5) are illustrative and need
+verification before use. [Accounting](../../src/accounting.rs),
+[provider integration](../../src/decisions.rs), and [CLI](../../omnicaliber-cli/src/main.rs)
+implement this contract. [Provider tests](../../tests/decisions.rs) exercise
+reconciliation, unknown costs, admission, and no-network planning.
+
+## Cache accounting
+
+Execution reports shall include `cached_decisions`, counting logical decisions
+served from disk, memory, or another caller's coalesced successful request. Hits
+shall make no budget reservation and create no HTTP ledger entry. Historical
+charges shall not be replayed as current spending. A warm cache can therefore
+serve decisions with a zero admission budget. Only the caller that performs a
+new request shall record its attempts. Planning shall report zero cached decisions
+and continue to estimate all selected logical requests.
+
+## Request attribution
+
+Accounting maintainers own `RequestContext` and its regression tests. Each
+logical decision shall have a process-local `request_id`, an `artifact` label,
+and a `rule_id`. Every retry shall retain the same context. Planning entries
+shall carry the same fields as dispatched attempts. IDs distinguish calls
+within a process; they are not durable identifiers across runs.
+
+The CLI shall use the input path as the artifact label. Rust hosts can set a
+label on a cloned client with `OpenRouter::with_artifact`. Async prose, structured, SVG, and mixed-image
+runners shall allocate an opaque artifact label per invocation when the host
+provides none. An unnamed direct or image call shall allocate its own label.
+Labels must identify inputs without including document content or credentials.
+Context shall stay outside the HTTP body and semantic cache key.
+
+Only the caller that dispatches shared work shall own its attempt entries.
+Successful reuse shall add a separate `reuse` record containing the receiving
+caller's context. Its `origin` shall identify the request that populated the
+shared memory cache, including when that request belongs to another account.
+An origin does not transfer its charges into the receiving account. Answers
+loaded from disk shall have no origin. Diagnostic context shall never be
+persisted in the decision database. `cached_decisions` shall equal the number
+of reuse records, and reuse records shall contribute no spend.
+
+Execution failures shall preserve the affected caller's context. A shared
+provider failure or cache write failure shall also identify the request that
+performed the work in `origin`. Its attempts remain charged only to that
+request's account. Failed callers shall not count as successful reuse. Budget
+refusals shall carry context without creating attempt entries. Deadlines shall
+retain caller context; an interrupted waiter may have no known shared origin.
+Local errors and failures before a decision starts may have no request context.
+
+[Context types](../../src/accounting/context.rs),
+[execution errors](../../src/execution/results.rs), and
+[concurrent attribution tests](../../tests/decisions.rs) define and exercise
+this contract across retries, multiple rules, shared failures, and disk reuse.
+
+## Semantic worker calls
+
+Mixed runs shall attach one execution account before enabling model services.
+Built-in and custom requests shall reserve from the same account, including each
+retry. Concurrent workers shall not receive separate allowances. Missing price
+assumptions shall fail provider setup. The existing optional `budget_usd` ceiling
+and best-effort estimate semantics shall apply.
+
+Request context shall include named source snapshots for mixed-run calls.
+Cache reuse shall preserve caller and available origin attribution while counting
+paid attempts once. Cancellation, timeout, malformed answers, and discarded
+results shall not erase dispatched costs. Missing usage shall remain unknown;
+estimates shall continue to consume admission capacity until known costs replace
+them. A received response shall be reconciled before answer validation.
+
+The plugin CLI's `--accounting-report` shall serialize the shared account after
+execution, including failed checks. With no selected model work it shall write
+`null` and require no provider initialization. Plugin `--plan` reports coverage
+only and shall not claim a spending estimate for custom calls that were never
+constructed. These guarantees cover host-managed calls only.
+
+## Proposal generation
+
+Native proposal generation shall use the caller's shared `Account`. Construction
+shall require an explicit finite `budget_usd`, pricing for the configured model,
+and an `output_tokens` assumption at least as large as the generation token cap.
+This remains best-effort admission under supplied prices and input-token estimates.
+It is not a provider billing guarantee. Each cache miss shall reserve before its
+single HTTP attempt. The initial service shall make no automatic retries.
+
+Provider usage and reported cost shall settle the reservation when available.
+Missing cost shall remain unknown; cancellation, timeouts, and transport failures
+shall retain the outstanding estimate. Clones shall serialize generation and
+observe the host's cancellation signal while queued or in flight. Superseding
+snapshots require the host to cancel the old request. Cancellation promises no
+refund. Planning shall bypass proposal reuse and record estimates without HTTP.
+
+Proposal caching shall use a separate namespace and SQLite table. Identity shall
+include endpoint, credential digest, model, prompt, complete source, editable
+span, finding, style, validator configuration/revision/scope, and output settings.
+Only candidates that passed deterministic validation shall be written. Cache hits
+shall be revalidated and attributed as reuse without a new charge. Failures and
+rejected candidates shall not become successful empty suggestions.
+
+Caches shall require an explicit namespace and TTL of 1 through 31,536,000 whole
+seconds, respect both stored expiry and the current TTL, and retain at most
+10,000 rows. Replacements contain source-derived text and require the same access
+controls as source files. Credentials and raw prompts shall not be stored.
+Clones share a queue; separate clients or processes may dispatch duplicate work.
+Model aliases can change behind a stable ID; hosts shall change the namespace or
+expire entries when fresh generation is required.
+
+The [example configuration](../../examples/model-fix-proposals.json) selects
+`google/gemini-3.1-flash-lite` and a 1,024-token output cap. The
+[budget file](../../examples/model-fix-budget.json5) sets a $0.10 shared run limit;
+the documented CLI invocation limits generation to two candidates. Changing the model requires matching budget assumptions.
+Its one-byte-per-token input estimate is deliberately conservative but remains
+an estimate. There is no live pricing lookup.
+
+Evidence: [service](../../src/proposals.rs),
+[proposal cache](../../src/proposals/cache.rs), and
+[tests](../../tests/proposals.rs).
+
+## Retrieval generation
+
+The [generation service](../../src/generation.rs) shall share the run account
+with Jev evaluation. It shall require explicit model pricing, a finite budget,
+and an output reservation at least as large as the configured output-token cap.
+Every discovery action shall reserve cost before HTTP and settle reported usage
+even when the response is malformed. Unsettled calls shall retain their estimate.
+Cancellation and deadlines shall cover queueing and HTTP. The proposal generator
+shall use the same bounded HTTP completion transport.
+
+Conflict localization and confirmation shall share the discovery and judgment
+account. An exhausted budget shall preserve the reference-coherence warning and
+report localization or confirmation as incomplete.
+
+Exact generation cache hits shall record reuse without a new reservation.
+Planning shall record suitability and salience requests without HTTP. Both
+retrieval and whole-corpus modes shall stop there, because downstream work
+depends on which candidates pass selection. Neither path shall present its
+estimate as the cost of the complete adaptive run.
+
+The normal README policy shall cap each invocation at $1.50; the focused
+regression policy shall retain its $0.75 cap. Both committed repository policies
+shall disable paid execution. The file-based runner shall require explicit
+`enabled: true` before executing, checking it before credential loading,
+accounting setup, source capture, or provider calls. Missing `enabled` shall mean
+disabled. Planning shall remain available. Successful execution shall print the
+shared accounting report alongside all review outcomes.

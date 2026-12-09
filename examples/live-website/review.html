@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Manual contrast review and prose findings</title>
+    <link rel="icon" href="data:,">
+    <style>
+      body { font: 20px system-ui; color: #222; background: white; }
+      .gradient { background: linear-gradient(white, black); color: #888; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Trail notebook</h1>
+      <p class="gradient">Check this text against its gradient background.</p>
+      <div id="copy"></div>
+    </main>
+    <script>
+      setTimeout(() => {
+        const copy = document.querySelector('#copy');
+        copy.innerHTML = '<p>Pack lightly &mdash; this notebook fits in your jacket.</p>';
+        copy.id = 'ready';
+      }, 150);
+    </script>
+  </body>
+</html>

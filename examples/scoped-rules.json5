@@ -1,0 +1,18 @@
+{
+  // Apply these rules to every input unless a matching override changes them.
+  rules: {
+    'omnicaliber/no-em-dash': {},
+    'omnicaliber/em-dash-frequency': { "options": { max_per_1000_words: 2 } },
+  },
+  overrides: [
+    {
+      // Paths are relative to this config, so this matches examples/drafts/.
+      files: ['drafts/**/*.md'],
+      excluded_files: ['drafts/published/**'],
+      rules: {
+        'omnicaliber/no-em-dash': { enabled: false },
+        'omnicaliber/em-dash-frequency': { "options": { max_per_1000_words: 5 } },
+      },
+    },
+  ],
+}

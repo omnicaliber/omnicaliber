@@ -1,0 +1,104 @@
+---
+visibility: public
+---
+
+# SVG snapshots and checks
+
+## Markup and source evidence
+
+`artifacts::svg::Document::parse` shall accept standalone UTF-8 XML with an
+`svg` root in `http://www.w3.org/2000/svg`. It shall reject malformed XML,
+DTDs, and other roots. Parsing shall perform no I/O,
+script execution, or resource resolution. Inline SVG in HTML remains part of
+the HTML adapter.
+
+`tree()` shall expose the namespace-aware XML tree for visiting elements,
+attributes, comments, and text. Element and attribute ranges shall refer to
+the original source. `TextSource` shall retain the snapshot and provide the
+shared half-open UTF-8 ranges, one-based lines and byte columns, and lazy line
+index. No automatic edits are promised.
+
+## Extracted text
+
+The default `ProseArtifact` view shall include text under SVG `text` elements,
+joining adjacent `tspan`, `textPath`, and link contents. Separate `text` elements
+shall have synthetic separators. XML entities shall decode to characters with
+evidence covering their complete original spelling. CDATA shall contribute
+literal content without its delimiters. CR and CRLF shall normalize to LF while
+retaining their source ranges. Other whitespace shall remain as authored.
+
+`descriptions()` shall expose a separate source-mapped view of `title` and
+`desc` contents. These shall not enter the default drawing-text word count.
+Attributes such as `aria-label` shall remain available through the XML tree.
+
+Both text views shall exclude foreign namespaces and descendants of `defs`,
+`symbol`, `clipPath`, `mask`, `pattern`, `marker`, `script`, `style`, `metadata`,
+and `foreignObject`. Extraction shall not expand `use`, perform OCR on paths,
+interpret CSS visibility or whitespace, or infer visual reading order from
+coordinates. It describes authored text in document order, not browser layout.
+
+Parsed comments outside excluded subtrees shall supply the existing suppression
+directives. CDATA containing comment-like text shall not supply directives.
+
+## Rules and CLI
+
+The CLI shall detect `.svg` case-insensitively and accept `--format svg`,
+including for stdin. The existing default rule remains `omnicaliber/no-em-dash`. SVG shall
+support that rule, `omnicaliber/em-dash-frequency`, and `omnicaliber/unslop-jev` through the shared prose
+runners. Front-matter and reference checks shall fail explicitly. Baselines and
+text/JSON diagnostics shall use original SVG source evidence. SDK document
+constructors and the incremental Markdown runner remain Markdown-only.
+
+The following rules shall be opt-in and reject frequency or schema options:
+
+| Rule                           | Behavior                                                                                                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `omnicaliber/svg-viewbox`      | Require a root `viewBox`; validate every SVG `viewBox` as exactly four finite numbers with positive width and height. Negative origins and exponent notation are allowed.      |
+| `omnicaliber/svg-aspect-ratio` | Validate the entire `preserveAspectRatio` value; require a same-element `viewBox` except on `image`. Accept SVG 1.1 `defer`, valid alignments, and optional `meet` or `slice`. |
+| `omnicaliber/svg-unique-ids`   | Report each repeated unqualified `id` after its first occurrence, including foreign elements.                                                                                  |
+| `omnicaliber/svg-visual-jev`   | Run the experimental rendered-image checks described below.                                                                                                                    |
+
+Missing `viewBox` and zero dimensions are policy findings, not XML parse errors.
+An omitted `preserveAspectRatio` is valid. The rules shall not require origins
+of zero, prohibit fixed dimensions, or prohibit deliberate `none` or `slice`.
+Markup findings shall point to the attribute, or the root opening delimiter
+when a required attribute is absent. Duplicate rule selections shall run once.
+SVG-only rules selected for other CLI formats shall fail before credentials load.
+
+## Rendered-image checks
+
+`visual::render_svg` shall render through resvg without image resolvers, scripts,
+or network access. Its caller shall supply the font database. The visual runner
+shall load installed system fonts; output may differ across hosts with different
+fonts. An empty font database with a `text` element shall fail. The renderer does
+not guarantee glyph coverage or browser-equivalent CSS and font behavior.
+
+The drawing shall retain its aspect ratio and be clipped to its fitted viewport,
+then centered on a white 1024 by 1024 PNG. Inputs containing `image`, `feImage`,
+`foreignObject`, `script`, `animate`, `animateMotion`, `animateTransform`, or
+`set` shall fail visual checking. Non-fragment `href` resources shall also fail,
+except navigation links on `a`. Local markup and text findings shall survive
+rendering or provider failures. The renderer supports static SVG; it does not
+reproduce embedding-page styles, interaction, or animation.
+
+`omnicaliber/svg-visual-jev` shall send that PNG as an inline `image_url` part in the
+OpenRouter Decisions `state` array. It shall ask separate Noul questions for the
+`overlapping_text` and `clipped_text` defects and for the `pie_chart` chart-type
+judgment, which warns that a pie or doughnut chart encodes quantity as angle and
+area rather than the position or length a bar chart uses. It shall report each
+probability, gated centrally at 0.8. This is an experimental review threshold,
+not a calibrated accessibility test.
+Findings shall anchor to the root element; image coordinates shall not be
+represented as XML byte locations. Suppressing this rule at the root shall skip
+rendering and the remote request. CLI credential loading still follows selected
+rules, before parsing suppressions.
+
+The Rust `lint_markup` helper returns `Result<Vec<Finding>, ProseError>`.
+It rejects prose, visual, and non-SVG checks. The full async runner validates the
+complete selection before extracting text or rendering.
+
+## Evidence
+
+[Adapter](../../src/artifacts/svg.rs), [rules](../../src/rules/svg.rs),
+[renderer](../../src/visual.rs), [SVG tests](../../tests/svg.rs),
+[CLI tests](../../omnicaliber-cli/tests/cli.rs), and [provider tests](../../tests/decisions.rs).

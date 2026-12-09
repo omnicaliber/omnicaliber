@@ -1,0 +1,337 @@
+//! HTML parsing and prose extraction using SWC, with original UTF-8 evidence.
+pub mod structure;
+
+use std::ops::Range;
+
+use swc_atoms::Atom;
+use swc_common::{BytePos, input::StringInput};
+use swc_html_ast::{Child, Element, Token, TokenAndSpan};
+use swc_html_parser::{
+    error::Error,
+    lexer::{Lexer, State},
+    parser::{Parser, ParserConfig, input::ParserInput},
+};
+
+use super::{
+    prose::{ProseBuilder, ProseError, ProseView},
+    text::{Position, ProseArtifact, SourceComment, SourceIndex, TextSource},
+};
+
+/// An HTML snapshot with eligible body prose and parsed suppression comments.
+/// Parsing performs no I/O or script execution. HTML recovery follows SWC.
+#[derive(Debug)]
+pub struct Document<'a> {
+    source: &'a str,
+    tree: swc_html_ast::Document,
+    line_index: SourceIndex,
+    prose: ProseView,
+    comments: Vec<SourceComment>,
+}
+
+impl<'a> Document<'a> {
+    /// Recovered HTML structure, separate from the eligible body-prose view.
+    #[must_use]
+    pub fn structure(&self) -> structure::Structure<'_> {
+        structure::Structure {
+            children: &self.tree.children,
+            source: self.source,
+        }
+    }
+
+    /// Parse a UTF-8 HTML document, including body markup without a document shell.
+    /// Scripting is enabled for parsing `noscript`, but no scripts execute.
+    ///
+    /// # Errors
+    /// Rejects oversized input, fatal parse errors, and text whose original
+    /// character evidence cannot be recovered unambiguously after tree repair.
+    pub fn parse(source: &'a str) -> Result<Self, ProseError> {
+        let end = u32::try_from(source.len())
+            .map_err(|_| ProseError("HTML input is too large".into()))?;
+        let mut characters = Vec::new();
+        let lexer = Lexer::new(StringInput::new(source, BytePos(0), BytePos(end)));
+        let input = Capture {
+            lexer,
+            characters: &mut characters,
+        };
+        let mut parser = Parser::new(
+            input,
+            ParserConfig {
+                scripting_enabled: true,
+                ..ParserConfig::default()
+            },
+        );
+        let tree = parser
+            .parse_document()
+            .map_err(|_| ProseError("cannot parse HTML".into()))?;
+        drop(parser);
+        let mut prose = ProseBuilder::new(source);
+        let mut comments = Vec::new();
+        extract(&tree.children, &characters, &mut prose, &mut comments)?;
+        comments.sort_by_key(|comment| comment.start);
+        Ok(Self {
+            source,
+            tree,
+            line_index: SourceIndex::default(),
+            prose: prose.finish(),
+            comments,
+        })
+    }
+}
+
+impl TextSource for Document<'_> {
+    fn resolve_evidence(
+        &self,
+        span: std::ops::Range<usize>,
+    ) -> Result<crate::artifacts::evidence::Evidence, String> {
+        self.line_index.evidence(self.source(), span)
+    }
+
+    fn source(&self) -> &str {
+        self.source
+    }
+    fn position(&self, offset: usize) -> Option<Position> {
+        self.line_index.position(self.source, offset)
+    }
+}
+impl ProseArtifact for Document<'_> {
+    fn prose_regions(&self) -> Result<Vec<super::scopes::ProseRegion>, ProseError> {
+        use super::{
+            headings::HeadingArtifact,
+            scopes::{ProseRegion, ProseSelector},
+        };
+        let facts = self
+            .heading_facts()
+            .map_err(|_| ProseError("incomplete section headings".into()))?;
+        let mut regions = super::scopes::sections(self.source(), &self.prose, &facts)?;
+        for element in self
+            .structure()
+            .elements()
+            .filter(|element| element.is_html("blockquote") || element.is_html("q"))
+        {
+            regions.push(ProseRegion {
+                selector: ProseSelector::Quotation,
+                span: element.span().ok_or(ProseError(
+                    "quotation has no original source envelope".into(),
+                ))?,
+            });
+        }
+        Ok(regions)
+    }
+
+    fn prose_replacements(
+        &self,
+        replacements: &[(std::ops::Range<usize>, &str)],
+    ) -> Vec<Option<String>> {
+        crate::artifacts::text::approve_replacements(
+            self.source(),
+            &self.prose(),
+            replacements,
+            |source, expected| {
+                let Ok(updated) = Document::parse(source) else {
+                    return false;
+                };
+                updated.prose().text() == expected
+            },
+        )
+    }
+
+    fn prose(&self) -> ProseView {
+        self.prose.clone()
+    }
+    fn comments(&self) -> Vec<SourceComment> {
+        self.comments.clone()
+    }
+}
+
+struct Character {
+    value: char,
+    span: Range<usize>,
+}
+
+// Capture the lexer's exact character spans while the tree builder controls
+// raw-text states. Re-tokenizing arbitrary text slices would lose that context.
+struct Capture<'a, 'b> {
+    lexer: Lexer<'a, StringInput<'a>>,
+    characters: &'b mut Vec<Character>,
+}
+impl Iterator for Capture<'_, '_> {
+    type Item = TokenAndSpan;
+    fn next(&mut self) -> Option<Self::Item> {
+        let token = self.lexer.next()?;
+        if let Token::Character { value, raw } = &token.token {
+            let mut span = token.span.lo.0 as usize..token.span.hi.0 as usize;
+            // SWC emits the second code point of an entity with no raw spelling
+            // and an empty span. Both decoded characters share the entity source.
+            if raw.is_none()
+                && span.is_empty()
+                && let Some(previous) = self
+                    .characters
+                    .last()
+                    .filter(|previous| previous.span.end == span.start)
+            {
+                span = previous.span.clone();
+            }
+            self.characters.push(Character {
+                value: *value,
+                span,
+            });
+        }
+        Some(token)
+    }
+}
+impl ParserInput for Capture<'_, '_> {
+    fn start_pos(&mut self) -> BytePos {
+        self.lexer.start_pos()
+    }
+    fn last_pos(&mut self) -> BytePos {
+        self.lexer.last_pos()
+    }
+    fn take_errors(&mut self) -> Vec<Error> {
+        self.lexer.take_errors()
+    }
+    fn set_last_start_tag_name(&mut self, name: &Atom) {
+        self.lexer.set_last_start_tag_name(name);
+    }
+    fn set_input_state(&mut self, state: State) {
+        self.lexer.set_input_state(state);
+    }
+    fn set_adjusted_current_node_to_html_namespace(&mut self, value: bool) {
+        self.lexer
+            .set_adjusted_current_node_to_html_namespace(value);
+    }
+}
+
+fn extract(
+    children: &[Child],
+    characters: &[Character],
+    prose: &mut ProseBuilder<'_>,
+    comments: &mut Vec<SourceComment>,
+) -> Result<(), ProseError> {
+    for child in children {
+        match child {
+            Child::Element(element) => {
+                if excluded(element) {
+                    prose.separator();
+                    continue;
+                }
+                let boundary = !inline(&element.tag_name);
+                if boundary {
+                    prose.separator();
+                }
+                extract(&element.children, characters, prose, comments)?;
+                if boundary {
+                    prose.separator();
+                }
+            }
+            Child::Text(text) => {
+                let span = text.span.lo.0 as usize..text.span.hi.0 as usize;
+                let first = characters.partition_point(|ch| ch.span.end <= span.start);
+                let selected: Vec<_> = characters[first..]
+                    .iter()
+                    .take_while(|ch| ch.span.start < span.end)
+                    .collect();
+                let decoded: String = selected.iter().map(|ch| ch.value).collect();
+                if decoded != text.data.as_ref() {
+                    return Err(ProseError(
+                        "cannot map recovered HTML text to original source".into(),
+                    ));
+                }
+                for ch in selected {
+                    prose.push(ch.value.encode_utf8(&mut [0; 4]), ch.span.clone())?;
+                }
+            }
+            Child::Comment(comment) => comments.push(SourceComment {
+                start: comment.span.lo.0 as usize,
+                text: comment.data.to_string(),
+            }),
+            Child::DocumentType(_) => {}
+        }
+    }
+    Ok(())
+}
+
+fn excluded(element: &Element) -> bool {
+    matches!(
+        element.tag_name.as_ref(),
+        "head"
+            | "script"
+            | "style"
+            | "code"
+            | "pre"
+            | "kbd"
+            | "samp"
+            | "template"
+            | "noscript"
+            | "textarea"
+            | "title"
+            | "iframe"
+            | "xmp"
+            | "noembed"
+            | "noframes"
+            | "plaintext"
+    ) || element
+        .attributes
+        .iter()
+        .any(|attribute| attribute.name == "hidden")
+}
+
+fn inline(name: &str) -> bool {
+    matches!(
+        name,
+        "a" | "abbr"
+            | "b"
+            | "bdi"
+            | "bdo"
+            | "cite"
+            | "data"
+            | "del"
+            | "dfn"
+            | "em"
+            | "i"
+            | "ins"
+            | "label"
+            | "mark"
+            | "q"
+            | "s"
+            | "small"
+            | "span"
+            | "strong"
+            | "sub"
+            | "sup"
+            | "time"
+            | "u"
+            | "var"
+    )
+}
+
+impl super::headings::HeadingArtifact for Document<'_> {
+    fn heading_facts(
+        &self,
+    ) -> Result<super::headings::HeadingFacts, super::headings::HeadingError> {
+        use super::headings::{Heading, HeadingError, HeadingFacts, HeadingLocation};
+        let mut headings = Vec::new();
+        for element in self
+            .structure()
+            .elements()
+            .filter(|element| !element.hidden())
+        {
+            let Some(level) = (1..=6).find(|level| element.is_html(&format!("h{level}"))) else {
+                continue;
+            };
+            let span = element.span().ok_or(HeadingError::Incomplete(
+                "heading has no original source envelope",
+            ))?;
+            headings.push(Heading {
+                id: format!("heading-{}", span.start),
+                scope: "document".into(),
+                level: std::num::NonZeroU32::new(level)
+                    .ok_or(HeadingError::Incomplete("invalid heading rank"))?,
+                location: HeadingLocation::Text(span),
+            });
+        }
+        HeadingFacts::new(
+            super::evidence::Snapshot::new(self.source().as_bytes()),
+            headings,
+        )
+    }
+}

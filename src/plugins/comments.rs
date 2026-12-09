@@ -1,0 +1,245 @@
+//! Validated comment extraction shared by prose and semantic consumers.
+use super::{Cancellation, Host, local_name, protocol};
+use crate::artifacts::{evidence::Snapshot, prose::ProseBuilder};
+use serde_json::json;
+use std::{ops::Range, path::Path};
+
+pub(crate) fn span(source: &str, span: &protocol::Span) -> Result<Range<usize>, String> {
+    let start = usize::try_from(span.start).map_err(|_| "comment offset overflow")?;
+    let end = usize::try_from(span.end).map_err(|_| "comment offset overflow")?;
+    if start >= end || source.get(start..end).is_none() {
+        return Err("invalid comment source span".into());
+    }
+    Ok(start..end)
+}
+
+impl Host {
+    pub(crate) fn comment_adapter(&self, path: &Path) -> Result<bool, String> {
+        let format = self.format(path)?;
+        let Some(selection) = self.policy.formats.get(&format) else {
+            return Ok(false);
+        };
+        let worker = self.owner(&self.adapters, &selection.id)?;
+        Ok(worker.manifest.adapters[local_name(&selection.id)?]
+            .provides
+            .iter()
+            .any(|cap| cap == "omnicaliber/code-comments@1"))
+    }
+
+    pub(crate) async fn cached_comments(
+        &self,
+        path: &Path,
+        source: &str,
+        cache: &mut super::FactCache,
+        cancellation: &Cancellation,
+    ) -> Result<protocol::ExtractedComments, String> {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let format = self.format(path)?;
+        let selection = self
+            .policy
+            .formats
+            .get(&format)
+            .ok_or("missing comment adapter")?;
+        let producer =
+            self.input_implementation_revision(path, "omnicaliber/code-comments@1", cancellation)?;
+        let key = super::planning::digest(&json!({
+            "path": canonical, "snapshot": Snapshot::new(source.as_bytes()), "adapter": selection, "producer": producer,
+        }))?;
+        if !cache.comments.contains_key(&key) {
+            let result = self
+                .extract_comments(path, source, cancellation)
+                .await
+                .and_then(|extraction| {
+                    if self.input_implementation_revision(
+                        path,
+                        "omnicaliber/code-comments@1",
+                        cancellation,
+                    )? != producer
+                    {
+                        return Err(
+                            "comment extractor changed during extraction; refresh required".into(),
+                        );
+                    }
+                    let bytes = serde_json::to_vec(&extraction)
+                        .map_err(|error| error.to_string())?
+                        .len();
+                    if bytes > (16 * 1_048_576_usize).saturating_sub(cache.comment_bytes) {
+                        return Err("comment extraction cache exceeds 16 MiB".into());
+                    }
+                    cache.comment_bytes += bytes;
+                    Ok(extraction)
+                });
+            cache.comments.insert(key.clone(), result);
+        }
+        cache.comments[&key].clone()
+    }
+
+    pub(crate) async fn worker_prose(
+        &self,
+        path: &Path,
+        source: &str,
+        cache: &mut super::FactCache,
+        cancellation: &Cancellation,
+    ) -> Result<(crate::artifacts::prose::ProseView, Vec<String>), String> {
+        if self.comment_adapter(path)? {
+            let extraction = self
+                .cached_comments(path, source, cache, cancellation)
+                .await?;
+            Ok((prose(source, &extraction)?, extraction.errors))
+        } else {
+            Ok((self.prose(path, source, cancellation).await?, Vec::new()))
+        }
+    }
+
+    /// Run the explicitly selected code extractor and validate original-byte evidence.
+    /// Parsing errors remain in the result alongside usable comments.
+    ///
+    /// # Errors
+    /// Rejects unsupported adapters, failed workers, mismatched snapshots, overlapping
+    /// comments, transformed text, and invalid source or context ranges.
+    pub async fn extract_comments(
+        &self,
+        path: &Path,
+        source: &str,
+        cancellation: &Cancellation,
+    ) -> Result<protocol::ExtractedComments, String> {
+        if !self.comment_adapter(path)? {
+            return Err("adapter lacks code-comments@1".into());
+        }
+        let format = self.format(path)?;
+        let selection = &self.policy.formats[&format];
+        let worker = self.owner(&self.adapters, &selection.id)?;
+        let snapshot = Snapshot::new(source.as_bytes());
+        let value = self
+            .call(
+                worker,
+                protocol::ExtractCommentsRequest {
+                    operation: protocol::ExtractCommentsRequestOperation::ExtractComments1,
+                    protocol: worker.manifest.protocol.into(),
+                    export: local_name(&selection.id)?.into(),
+                    options: super::requests::object(&selection.options)?,
+                    source: source.into(),
+                    snapshot: (&snapshot).into(),
+                },
+                cancellation,
+                None,
+            )
+            .await?;
+        let result: protocol::ExtractedComments =
+            serde_json::from_value(value).map_err(|e| e.to_string())?;
+        validate(source, &result)?;
+        Ok(result)
+    }
+}
+
+pub(crate) fn prose(
+    source: &str,
+    result: &protocol::ExtractedComments,
+) -> Result<crate::artifacts::prose::ProseView, String> {
+    let mut builder = ProseBuilder::new(source);
+    for comment in &result.comments {
+        builder.separator();
+        for fragment in &comment.fragments {
+            builder
+                .push(&fragment.text, span(source, &fragment.span)?)
+                .map_err(|e| e.to_string())?;
+            builder.separator();
+        }
+    }
+    Ok(builder.finish())
+}
+
+pub(crate) fn validate(source: &str, result: &protocol::ExtractedComments) -> Result<(), String> {
+    let snapshot = Snapshot::new(source.as_bytes());
+    if json!(result.snapshot) != json!(snapshot) {
+        return Err("comment snapshot mismatch".into());
+    }
+    let mut end = 0;
+    for comment in &result.comments {
+        let envelope = span(source, &comment.span)?;
+        if envelope.start < end {
+            return Err("overlapping or unordered comments".into());
+        }
+        end = envelope.end;
+        let mut previous = envelope.start;
+        for fragment in &comment.fragments {
+            let range = span(source, &fragment.span)?;
+            if range.start < previous
+                || range.end > envelope.end
+                || source[range.clone()] != fragment.text
+            {
+                return Err(
+                    "comment fragment is not ordered literal text within its envelope".into(),
+                );
+            }
+            previous = range.end;
+        }
+        if let Some(context) = &comment.context {
+            span(source, context)?;
+        } else if comment.context_complete {
+            return Err("missing context cannot be complete".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[allow(clippy::unwrap_used, reason = "test fixture")]
+    async fn changed_extractor_invalidates_cached_comments_for_uppercase_suffix() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        std::fs::write(root.join("manifest.json"), json!({"protocol":1,"id":"comments","version":"1.0.0","command":["python3","./extract.py"],"adapters":{"source":{"provides":["prose","omnicaliber/code-comments@1"],"options_schema":{"type":"object"}}}}).to_string()).unwrap();
+        std::fs::write(root.join("policy.json"), json!({"protocol":1,"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{},"formats":{"rs":{"id":"comments/source","options":{}}}}).to_string()).unwrap();
+        let path = root.join("sample.RS");
+        let source = "// reason";
+        std::fs::write(&path, source).unwrap();
+        let host = Host::load(crate::test_registry(), &root.join("policy.json")).unwrap();
+        let mut cache = super::super::FactCache::default();
+        for message in ["first", "second"] {
+            std::fs::write(root.join("extract.py"), format!("import json,sys\nr=json.load(sys.stdin)\nprint(json.dumps({{'protocol':1,'id':'comments','version':'1.0.0','result':{{'snapshot':r['snapshot'],'comments':[],'errors':['{message}']}}}}))\n")).unwrap();
+            let extraction = host
+                .cached_comments(&path, source, &mut cache, &Cancellation::default())
+                .await
+                .unwrap();
+            assert_eq!(extraction.errors, [message]);
+        }
+    }
+
+    #[tokio::test]
+    #[allow(clippy::unwrap_used, reason = "test fixture")]
+    async fn aliased_sources_keep_their_selected_grammar() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let directory = tempfile::tempdir().unwrap();
+        let mut policy: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("plugins/tree-sitter/policy.json")).unwrap(),
+        )
+        .unwrap();
+        policy["rules"] = serde_json::json!({});
+        policy["plugins"][0]["manifest"] =
+            serde_json::json!(root.join("plugins/tree-sitter/plugin.json"));
+        let policy_path = directory.path().join("policy.json");
+        std::fs::write(&policy_path, policy.to_string()).unwrap();
+        let host = Host::load(crate::test_registry(), &policy_path).unwrap();
+        let rust = directory.path().join("sample.rs");
+        let typescript = directory.path().join("sample.ts");
+        let source = "// reason\nfn value() -> i32 { 1 }";
+        std::fs::write(&rust, source).unwrap();
+        std::os::unix::fs::symlink(&rust, &typescript).unwrap();
+        let mut cache = super::super::FactCache::default();
+        let cancellation = Cancellation::default();
+        let rust = host
+            .cached_comments(&rust, source, &mut cache, &cancellation)
+            .await
+            .unwrap();
+        let typescript = host
+            .cached_comments(&typescript, source, &mut cache, &cancellation)
+            .await
+            .unwrap();
+        assert!(rust.errors.is_empty());
+        assert!(!typescript.errors.is_empty());
+    }
+}

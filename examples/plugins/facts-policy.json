@@ -1,0 +1,36 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "facts.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {},
+  "overrides": [
+    {
+      "files": "*.md",
+      "rules": {
+        "facts/heading-increment": {}
+      }
+    },
+    {
+      "files": "*.html",
+      "rules": {
+        "facts/heading-increment": {}
+      }
+    },
+    {
+      "files": "*.json",
+      "rules": {
+        "facts/date-interval": {}
+      }
+    },
+    {
+      "files": "*.yaml",
+      "rules": {
+        "facts/date-interval": {}
+      }
+    }
+  ]
+}

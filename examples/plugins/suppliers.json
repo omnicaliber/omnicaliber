@@ -1,0 +1,19 @@
+{
+  "order": {
+    "delivery_on": "2026-12-10"
+  },
+  "suppliers": {
+    "north": {
+      "insured_until": "2027-01-01",
+      "coverage": 2000000,
+      "audit_passed": true,
+      "audit_expires": "2027-01-01"
+    },
+    "south": {
+      "insured_until": "2026-12-09",
+      "coverage": 500000,
+      "audit_passed": true,
+      "audit_expires": "2026-12-09"
+    }
+  }
+}

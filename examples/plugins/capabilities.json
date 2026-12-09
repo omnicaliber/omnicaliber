@@ -1,0 +1,5 @@
+{
+  "product": "Acme Cloud",
+  "plan": "Growth",
+  "capabilities": "EU storage is available for primary data. Backups remain in the US. Growth includes SAML login. Automated user provisioning requires Enterprise."
+}

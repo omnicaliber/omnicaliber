@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import test from 'node:test';
+import init, {listRules, validateRuleOptions} from '../generated/engine.js';
+import {defaultOptions} from '../src/checks.ts';
+import {initialSettings} from '../src/config.ts';
+
+await init({module_or_path: await readFile(new URL('../generated/engine_bg.wasm', import.meta.url))});
+const catalog = listRules();
+
+test('every native rule has example options accepted by its real validator', () => {
+  for (const rule of catalog) {
+    assert.doesNotThrow(() => validateRuleOptions(rule.id, defaultOptions(rule)), rule.id);
+  }
+});
+
+test('defaults select supported local checks with frequency instead of the em-dash ban', () => {
+  const expected = catalog.filter(rule => rule.availability.available &&
+    !rule.requires_async_service && !rule.requires_decision_model &&
+    rule.id !== 'omnicaliber/no-em-dash').map(rule => rule.id);
+  assert.deepEqual([...initialSettings.enabled].sort(), expected.sort());
+});

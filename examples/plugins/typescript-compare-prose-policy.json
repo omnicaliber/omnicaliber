@@ -1,0 +1,16 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "typescript-compare-prose.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "typescript-compare-prose/comparison": {}
+  },
+  "sources": {
+    "reference": "typescript-reference.txt"
+  },
+  "timeout_ms": 60000
+}

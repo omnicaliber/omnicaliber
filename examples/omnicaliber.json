@@ -1,0 +1,6 @@
+{
+  "rules": {
+    "omnicaliber/no-em-dash": { "enabled": true },
+    "omnicaliber/em-dash-frequency": { "options": { "max_per_1000_words": 5 } }
+  }
+}

@@ -1,0 +1,36 @@
+name: OmniCaliber GitHub adapter
+description: Publish OmniCaliber SARIF as PR reviews while preserving the lint exit status
+inputs:
+  report:
+    description: Path to the SARIF report, relative to the repository root
+    required: true
+  lint-exit-code:
+    description: Exit code from the lint invocation (0, 1, or 2)
+    required: true
+  github-token:
+    description: Token with pull-requests write permission for review comments
+    default: ${{ github.token }}
+  reporter:
+    description: github-pr-review or github-annotations (no write permission required)
+    default: github-pr-review
+runs:
+  using: composite
+  steps:
+    - name: Set up reviewdog
+      if: inputs.reporter == 'github-pr-review'
+      uses: reviewdog/action-setup@d8a7baabd7f3e8544ee4dbde3ee41d0011c3a93f # v1.5.0
+      with:
+        reviewdog_version: v0.21.3
+    - name: Publish findings
+      shell: bash
+      env:
+        ADAPTER_PATH: ${{ github.action_path }}
+        REPORT_PATH: ${{ inputs.report }}
+        LINT_EXIT_CODE: ${{ inputs.lint-exit-code }}
+        REPORTER: ${{ inputs.reporter }}
+        REVIEWDOG_GITHUB_API_TOKEN: ${{ inputs.github-token }}
+      run: >-
+        python3 "$ADAPTER_PATH/report.py"
+        --report "$REPORT_PATH"
+        --lint-exit-code "$LINT_EXIT_CODE"
+        --reporter "$REPORTER"

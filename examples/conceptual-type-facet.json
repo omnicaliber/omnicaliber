@@ -1,0 +1,30 @@
+{
+  "rules": {
+    "omnicaliber/prose-placeholder": {
+      "requires": "genre/email@1"
+    },
+    "omnicaliber/image-visual-jev": {
+      "requires": "chart/chart@1"
+    }
+  },
+  "facets": {
+    "genre": {
+      "question": "Is this document an email or newsletter intended to be sent to recipients, as opposed to a spec, README, changelog, or blog post?",
+      "version": 1,
+      "threshold": 0.6,
+      "signals": [
+        {
+          "type": "genre/email@1",
+          "front_matter": ["email", "newsletter"],
+          "paths": ["emails/**", "newsletters/**"],
+          "filenames": ["NEWSLETTER"]
+        }
+      ]
+    },
+    "chart": {
+      "question": "Is this image primarily a chart or graph (a visual encoding of quantitative data), as opposed to a photo, logo, diagram, or screenshot?",
+      "version": 1,
+      "threshold": 0.6
+    }
+  }
+}

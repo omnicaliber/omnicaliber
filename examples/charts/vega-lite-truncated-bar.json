@@ -1,0 +1,14 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Quarterly revenue — truncated to exaggerate growth",
+  "data": {"url": "data/revenue.csv"},
+  "mark": {"type": "bar"},
+  "encoding": {
+    "x": {"field": "quarter", "type": "ordinal"},
+    "y": {
+      "field": "revenue",
+      "type": "quantitative",
+      "scale": {"zero": false, "domain": [90, 100]}
+    }
+  }
+}

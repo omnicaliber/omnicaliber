@@ -1,0 +1,18 @@
+From: Support <support@example.com>
+To: Ada <ada@example.net>
+Subject: Welcome, {{first_name}}
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="welcome"
+
+--welcome
+Content-Type: text/plain; charset=utf-8
+
+Hello {{first_name}},
+Visit https://example.com/start to get started.
+--welcome
+Content-Type: text/html; charset=utf-8
+
+<p>Hello {{first_name}},</p>
+<p><a href="#">Get started</a></p>
+<img src="cid:logo">
+--welcome--

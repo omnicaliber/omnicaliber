@@ -1,0 +1,207 @@
+[
+  {
+    "definition": "Definition",
+    "module": "date_interval",
+    "source": "rules-standard/src/date_interval.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "documentation",
+    "source": "rules-standard/src/documentation.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "documentation_jev",
+    "source": "rules-standard/src/documentation_jev.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "email_address_valid",
+    "source": "rules-standard/src/email_address_valid.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "email_body_required",
+    "source": "rules-standard/src/email_body_required.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "email_broken_cid",
+    "source": "rules-standard/src/email_broken_cid.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "email_img_alt",
+    "source": "rules-standard/src/email_img_alt.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "email_placeholder_link",
+    "source": "rules-standard/src/email_placeholder_link.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "email_plain_text_alternative",
+    "source": "rules-standard/src/email_plain_text_alternative.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "email_recipient_required",
+    "source": "rules-standard/src/email_recipient_required.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "email_sender_required",
+    "source": "rules-standard/src/email_sender_required.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "email_subject_required",
+    "source": "rules-standard/src/email_subject_required.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "email_unique_headers",
+    "source": "rules-standard/src/email_unique_headers.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "email_unresolved_template",
+    "source": "rules-standard/src/email_unresolved_template.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "fact_check",
+    "source": "rules-standard/src/fact_check.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "front_matter_schema",
+    "source": "rules-standard/src/front_matter_schema.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "heading_increment",
+    "source": "rules-standard/src/heading_increment.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "html_description_length",
+    "source": "rules-standard/src/html_description_length.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "html_description_required",
+    "source": "rules-standard/src/html_description_required.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "html_description_single",
+    "source": "rules-standard/src/html_description_single.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "html_img_alt",
+    "source": "rules-standard/src/html_img_alt.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "html_placeholder_link",
+    "source": "rules-standard/src/html_placeholder_link.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "html_title_length",
+    "source": "rules-standard/src/html_title_length.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "html_title_required",
+    "source": "rules-standard/src/html_title_required.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "html_title_single",
+    "source": "rules-standard/src/html_title_single.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "image_alt_jev",
+    "source": "rules-standard/src/image_alt_jev.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "image_visual_jev",
+    "source": "rules-standard/src/image_visual_jev.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "json_schema",
+    "source": "rules-standard/src/json_schema.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "numeric_bound",
+    "source": "rules-standard/src/numeric_bound.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "pdf_covered_text",
+    "source": "rules-standard/src/pdf_covered_text.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "pdf_no_embedded_files",
+    "source": "rules-standard/src/pdf_no_embedded_files.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "pdf_title_required",
+    "source": "rules-standard/src/pdf_title_required.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "pdf_unapplied_redaction",
+    "source": "rules-standard/src/pdf_unapplied_redaction.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "prose_placeholder",
+    "source": "rules-standard/src/prose_placeholder.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "svg_aspect_ratio",
+    "source": "rules-standard/src/svg_aspect_ratio.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "svg_unique_ids",
+    "source": "rules-standard/src/svg_unique_ids.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "svg_viewbox",
+    "source": "rules-standard/src/svg_viewbox.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "svg_visual_jev",
+    "source": "rules-standard/src/svg_visual_jev.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "ubiquitous_language_jev",
+    "source": "rules-standard/src/ubiquitous_language_jev.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "unique_values",
+    "source": "rules-standard/src/unique_values.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "url_reachability",
+    "source": "rules-standard/src/url_reachability.rs"
+  }
+]

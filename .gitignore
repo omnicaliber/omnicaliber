@@ -1,0 +1,44 @@
+# Local credentials; keep environment templates tracked.
+.env
+.env.*
+!.env.sample
+!.env.example
+
+# Local agent worktrees; create new worktrees in /.worktrees/ (see AGENTS.md).
+/.claude/worktrees/
+/.codex/worktrees/
+/.worktrees/
+
+# Rust build artifacts.
+/target/
+/.pup/
+
+# Python environments and native extension builds.
+.venv/
+__pycache__/
+*.py[cod]
+*.so
+/dist/
+
+# JavaScript dependencies and platform-specific native addon.
+node_modules/
+*.node
+
+.env
+.env.*
+!.env.example
+/.omnicaliber-cache/
+
+/playground/dist/
+/playground/test-results/
+/playground/tests/native-results.json
+
+/playground/generated/
+
+/obsidian/generated/
+/obsidian/dist/
+
+/docs-site/dist/
+/docs-site/.astro/
+
+/playground/public/runtime/

@@ -1,0 +1,126 @@
+"""Sandboxed protocol-1 guest: a phrase rule and the `.notes` adapter.
+
+This is the guest half of the ADR 0010 prototype. It is the byte-for-byte
+behavioural twin of the trusted process workers in `examples/plugins/rule.py`
+and `examples/plugins/adapter.py`, but it runs as a WebAssembly component with
+no filesystem, network, or environment. Offsets on the wire are UTF-8 bytes.
+
+componentize-py maps the exported WIT interface `worker` onto the methods of a
+class named after it. A returned ``str`` is the ok value of ``result<string,
+string>``; raising ``Err`` is the err value, the sandbox equivalent of a worker
+exiting non-zero. The `stress` field is a test-only hook the real protocol never
+carries; it lets one component exercise every capability bound.
+"""
+
+import json
+
+import componentize_py_types as types
+import wit_world  # noqa: F401 - importing the world registers the exports.
+from wit_world.exports import Worker as WorkerExport
+
+
+def _apply_stress(request: dict) -> None:
+    """Drive a capability bound on demand so a single guest can test them all."""
+    stress = request.get("stress")
+    if stress == "cpu":
+        while True:  # Trapped by the fuel budget or the epoch deadline.
+            pass
+    if stress == "memory":
+        # Grow far past any sane memory bound; StoreLimits denies the growth.
+        buffer = bytearray(16 * 1024 * 1024)
+        chunks = [bytes(len(buffer)) for _ in range(256)]
+        raise types.Err(f"allocated {len(chunks)} chunks")
+    if stress == "filesystem":
+        # No directory is preopened, so this open must fail.
+        with open("/etc/passwd", encoding="utf-8") as handle:  # noqa: PTH123
+            raise types.Err(f"read {len(handle.read())} bytes")
+    if stress == "network":
+        import socket  # noqa: PLC0415 - only needed on this test path.
+
+        socket.create_connection(("example.com", 80), timeout=1).close()
+        raise types.Err("opened a socket")
+
+
+class Worker(WorkerExport):
+    """The exported `worker` interface: `check` for rules, `adapt` for formats."""
+
+    def check(self, request: str) -> str:
+        """Run the phrase rule over decoded prose, returning protocol-1 JSON."""
+        try:
+            payload = json.loads(request)
+            _apply_stress(payload)
+            if payload.get("protocol") != 1 or payload.get("operation") != "check":
+                raise types.Err("expected protocol-1 check request")
+            text = payload["prose"]["text"].encode("utf-8")
+            phrase = payload["options"]["phrase"].encode("utf-8")
+            if not phrase:
+                raise types.Err("phrase must not be empty")
+            # Mirror examples/plugins/rule.py: a configured replacement makes each
+            # finding carry a safe fix (ADR 0019).
+            replacement = payload["options"].get("replacement")
+            findings = []
+            offset = 0
+            while (start := text.find(phrase, offset)) >= 0:
+                offset = start + len(phrase)
+                span = {"start": start, "end": offset}
+                fix = (
+                    {
+                        "safety": "safe",
+                        "edits": [{"span": span, "replacement": replacement}],
+                    }
+                    if replacement is not None
+                    else None
+                )
+                findings.append({"span": span, "message": "Avoid this phrase", "fix": fix})
+            return json.dumps(
+                {
+                    "protocol": 1,
+                    "id": "phrases",
+                    "version": "1.0.0",
+                    "result": {"findings": findings},
+                }
+            )
+        except types.Err:
+            raise
+        except Exception as error:  # noqa: BLE001 - surface any fault as a guest error.
+            raise types.Err(str(error)) from error
+
+    def adapt(self, request: str) -> str:
+        """Expose the value after 'text: ' on each line of a .notes file."""
+        try:
+            payload = json.loads(request)
+            _apply_stress(payload)
+            if payload.get("protocol") != 1 or payload.get("operation") != "adapt":
+                raise types.Err("expected protocol-1 adapt request")
+            fragments = []
+            offset = 0
+            for line in payload["source"].splitlines(keepends=True):
+                raw = line.encode("utf-8")
+                if line.startswith("text: "):
+                    value = line[6:].rstrip("\r\n")
+                    if value:
+                        fragments.extend(
+                            [
+                                None,
+                                {
+                                    "text": value,
+                                    "span": {
+                                        "start": offset + 6,
+                                        "end": offset + 6 + len(value.encode("utf-8")),
+                                    },
+                                },
+                            ]
+                        )
+                offset += len(raw)
+            return json.dumps(
+                {
+                    "protocol": 1,
+                    "id": "notes",
+                    "version": "1.0.0",
+                    "result": {"snapshot": payload["snapshot"], "fragments": fragments},
+                }
+            )
+        except types.Err:
+            raise
+        except Exception as error:  # noqa: BLE001 - surface any fault as a guest error.
+            raise types.Err(str(error)) from error

@@ -1,0 +1,68 @@
+[
+  {
+    "name": "simple",
+    "source": "one—two",
+    "words": 2,
+    "count": 1
+  },
+  {
+    "name": "formatted",
+    "source": "co**op**erate&mdash;now",
+    "words": 2,
+    "count": 1
+  },
+  {
+    "name": "entities",
+    "source": "na&#239;ve—tea",
+    "words": 2,
+    "count": 1
+  },
+  {
+    "name": "unicode",
+    "source": "café don't well-being 中文—fin",
+    "words": 5,
+    "count": 1
+  },
+  {
+    "name": "blocks",
+    "source": "# title\n\none—two\n\n- three\n- four\n\n> five",
+    "words": 6,
+    "count": 1
+  },
+  {
+    "name": "excluded",
+    "source": "one`lots of code—here`two—three\n\n```\nmore code—here\n```\n\n<div>html—here</div>\n\n[ref]: /long—url\n",
+    "words": 3,
+    "count": 1
+  },
+  {
+    "name": "labels",
+    "source": "[one](url) ![two](url)—three",
+    "words": 3,
+    "count": 1
+  },
+  {
+    "name": "ranges",
+    "source": "10—20 one—two",
+    "words": 4,
+    "count": 1
+  },
+  {
+    "name": "breaks",
+    "source": "one\n two  \nthree—four",
+    "words": 4,
+    "count": 1
+  },
+  {
+    "name": "multiple",
+    "source": "😀 café&mdash;tea—fin",
+    "words": 3,
+    "count": 2
+  },
+  {
+    "name": "html",
+    "source": "one<span>two</span>—three",
+    "words": 3,
+    "count": 1
+  }
+]

@@ -1,0 +1,14 @@
+{
+  "rules": {
+    "omnicaliber/no-em-dash": {},
+    "omnicaliber/unslop-jev": {}
+  },
+  "decisions": {
+    "provider": "system-one",
+    "endpoint": "http://127.0.0.1:11434/v1/systemone",
+    "model": "tev1:4b",
+    "concurrency": 1,
+    "max_retries": 1,
+    "timeout_seconds": 120
+  }
+}

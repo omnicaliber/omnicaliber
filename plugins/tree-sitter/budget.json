@@ -1,0 +1,13 @@
+{
+  "source": "OpenRouter Jev 1.14 model page, checked 2026-12-06: https://openrouter.ai/typesafe/jev-1.14/; one byte per token is a conservative estimate",
+  "budget_usd": 0.10,
+  "models": {
+    "typesafe/jev-1.14": {
+      "per_request": 0,
+      "input_per_million": 0.042,
+      "output_per_million": 0,
+      "bytes_per_token": 1,
+      "output_tokens": 0
+    }
+  }
+}

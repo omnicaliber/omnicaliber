@@ -1,0 +1,25 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "plugins/tree-sitter/plugin.json",
+      "version": "0.1.0"
+    }
+  ],
+  "formats": {
+    "rs": {
+      "id": "tree-sitter/comments",
+      "options": {
+        "language": "rust"
+      }
+    }
+  },
+  "rules": {
+    "omnicaliber/no-em-dash": {
+      "severity": "error"
+    },
+    "omnicaliber/repeated-sentence": {
+      "severity": "error"
+    }
+  }
+}

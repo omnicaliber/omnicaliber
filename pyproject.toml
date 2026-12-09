@@ -1,0 +1,78 @@
+[build-system]
+requires = ["maturin==1.16.0"]
+build-backend = "maturin"
+
+[project]
+name = "omnicaliber"
+version = "0.1.0"
+requires-python = ">=3.15"
+license = "Apache-2.0"
+description = "Proof of concept: Python rules over a Rust Markdown parser"
+
+[project.scripts]
+omnicaliber = "omnicaliber.cli:main"
+
+[tool.maturin]
+# Preserve the full workspace so the packaged Cargo.lock stays valid.
+sdist-generator = "git"
+manifest-path = "bindings/python/Cargo.toml"
+python-source = "python"
+python-packages = ["omnicaliber", "omnicaliber_worker"]
+module-name = "omnicaliber._native"
+features = ["pyo3/extension-module"]
+locked = true
+
+[tool.uv]
+exclude-newer = "7 days"
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "src/**/*.rs" },
+    { file = "rules-unslop/**/*" },
+    { file = "rules-standard/**/*" },
+    { file = "bindings/python/**/*" },
+]
+
+[tool.uv.config-settings-package.omnicaliber]
+build-args = "--profile dev"
+
+[dependency-groups]
+dev = [
+    "grimp==3.20",
+    "ruff>=0.17.6",
+    "ty>=0.0.108",
+]
+
+[tool.ruff]
+target-version = "py315"
+# The worker-protocol Python binding is generated code; its formatting is owned
+# by the generator and guarded by the codegen drift check, not by ruff here.
+# The sandboxed Wasm guest (ADR 0010) targets the componentize-py toolchain and
+# its generated WIT bindings, a separate Python profile linted by that build.
+extend-exclude = ["vendor", "schemas/worker-protocol/python", "wasm-sandbox", "plugins/tree-sitter"]
+
+[tool.ruff.lint]
+# Correctness, security, modern syntax, imports, annotations, and maintainability.
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PIE", "PERF", "RUF", "S", "ANN", "ARG", "RET", "ISC", "T20"]
+
+# Curly apostrophes are intentional prose delimiters.
+allowed-confusables = ["’"]
+
+[tool.ruff.lint.per-file-ignores]
+# Printing is the CLI's output interface.
+"python/omnicaliber/cli.py" = ["T201"]
+# unittest methods do not need return annotations; subprocesses exercise the CLI.
+"python/tests/*.py" = ["ANN", "S603"]
+
+[tool.ty.environment]
+root = ["./python"]
+# Workers add the generated binding to sys.path at runtime; mirror that here so
+# `import worker_protocol` resolves without checking the generated module itself.
+extra-paths = ["schemas/worker-protocol/python", "examples/plugins", "plugins/dependencies", "scripts"]
+
+[tool.ty.src]
+# The worker-protocol binding is generated; see the ruff note above. The
+# sandboxed Wasm guest (ADR 0010) type-checks against componentize-py's
+# generated WIT bindings under its own toolchain, not this project environment.
+exclude = ["vendor", "schemas/worker-protocol/python", "wasm-sandbox", "plugins/tree-sitter"]

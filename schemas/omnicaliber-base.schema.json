@@ -1,0 +1,267 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OmniCaliber configuration",
+  "description": "Rule configuration for omnicaliber.json and omnicaliber.json5. Override patches inherit omitted settings. The config compiler validates merged rules, glob syntax, and inline schemas.",
+  "type": "object",
+  "properties": {
+    "rules": {
+      "$ref": "#/$defs/rules"
+    },
+    "overrides": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/override"
+      },
+      "default": []
+    },
+    "structured": {
+      "$ref": "#/$defs/structured"
+    },
+    "facets": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/facetConfig"
+      },
+      "description": "Conceptual-type facet namespaces the classifier can fill, keyed by namespace (ADR 0026). The candidate option set is derived from the rules that target each type, not configured here."
+    },
+    "decisions": {
+      "$ref": "#/$defs/decisions"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "rules"
+  ],
+  "$defs": {
+    "glob": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.{1,2}(?:/|$)).+$",
+      "description": "Relative glob. The config compiler also checks glob syntax."
+    },
+    "conceptualType": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+/(\\*|[a-z0-9-]+)@[1-9][0-9]*$",
+      "description": "Namespaced, versioned conceptual type, e.g. genre/email@1 or chart/*@1 (ADR 0026)."
+    },
+    "facetConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "question": {
+          "type": "string",
+          "description": "Choice instructions the model answers for the remainder. Blank means deterministic-only (signals classify; the model never runs)."
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "Question wording version, folded into the decision cache key."
+        },
+        "threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.6,
+          "description": "Minimum calibrated score to accept the model's pick; below it the artifact routes to unknown."
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/facetSignal"
+          },
+          "default": []
+        }
+      }
+    },
+    "facetSignal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/conceptualType"
+        },
+        "front_matter": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/glob"
+          },
+          "default": []
+        },
+        "filenames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      }
+    },
+    "severity": {
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ],
+      "description": "Override the rule's declared default severity. Only error-severity findings fail the run."
+    },
+    "severityPatch": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/severity"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Omitted or null inherits the base severity."
+    },
+    "confidenceThreshold": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Minimum model confidence for a finding to be reported and gated. Only the visual rules declare one."
+    },
+    "confidenceThresholdPatch": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/confidenceThreshold"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "override": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/glob"
+          }
+        },
+        "excluded_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/glob"
+          },
+          "default": []
+        },
+        "rules": {
+          "$ref": "#/$defs/rulePatches"
+        },
+        "structured": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/structured"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "files",
+        "rules"
+      ]
+    },
+    "structured": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "records": {
+          "type": "string",
+          "default": "$"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "record_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "require_match": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "decisions": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "pattern": "\\S",
+          "default": "typesafe/jev-1.14"
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "default": 4
+        },
+        "max_retries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "default": 3
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600,
+          "default": 120
+        },
+        "provider": {
+          "type": "string",
+          "enum": [
+            "openrouter",
+            "system-one"
+          ],
+          "default": "openrouter"
+        },
+        "endpoint": {
+          "type": "string",
+          "pattern": "^https?://"
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "required": [
+          "provider"
+        ],
+        "properties": {
+          "provider": {
+            "const": "system-one"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "endpoint"
+        ]
+      }
+    }
+  },
+  "$comment": "Engine-owned template. Rule envelopes and options are generated from composed definitions by export-rules."
+}

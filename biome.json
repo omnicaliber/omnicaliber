@@ -1,0 +1,69 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "files": {
+    "includes": [
+      "eslint.config.mjs",
+      "javascript/**/*.ts",
+      "javascript/**/*.mjs",
+      "examples/**/*.mjs",
+      "!**/node_modules",
+      "playground/src/**/*.ts",
+      "playground/src/**/*.tsx",
+      "playground/vite.config.ts",
+      "playground/*.css",
+      "playground/*.json",
+      "!playground/package-lock.json",
+      "obsidian/src/**/*.ts",
+      "obsidian/tests/**/*.mjs",
+      "obsidian/build.mjs",
+      "obsidian/*.json",
+      "obsidian/*.css",
+      "!obsidian/package-lock.json",
+      "docs-site/*.mjs",
+      "docs-site/*.json",
+      "docs-site/src/**/*.ts",
+      "!docs-site/package-lock.json"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error"
+      },
+      "style": {
+        "useConst": "error",
+        "useImportType": "error",
+        "useBlockStatements": "error"
+      },
+      "suspicious": {
+        "noExplicitAny": "error",
+        "noConsole": "error"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["javascript/src/cli.ts", "examples/**/*.mjs"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsole": "off"
+          }
+        }
+      }
+    }
+  ]
+}

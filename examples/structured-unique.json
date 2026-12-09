@@ -1,0 +1,5 @@
+{
+  "rules": {
+    "omnicaliber/unique-values": { "options": { "unique": { "key": "$.sku" } } }
+  }
+}

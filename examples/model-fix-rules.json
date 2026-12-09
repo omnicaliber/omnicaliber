@@ -1,0 +1,14 @@
+{
+  "rules": {
+    "omnicaliber/no-em-dash": {},
+    "omnicaliber/documentation": {
+      "options": {
+        "documentation": {
+          "edition": "ASD-STE100 Issue 9",
+          "document_type": "technical",
+          "mode": "descriptive"
+        }
+      }
+    }
+  }
+}

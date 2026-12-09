@@ -1,0 +1,31 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "grimp.json",
+      "version": "1.0.0"
+    },
+    {
+      "manifest": "boundary.json",
+      "version": "1.0.0"
+    }
+  ],
+  "code_extractor": {
+    "id": "grimp/imports",
+    "options": {}
+  },
+  "sources": {
+    "worker": "../../python/omnicaliber_worker/__init__.py",
+    "prose": "../../python/omnicaliber_worker/prose.py"
+  },
+  "rules": {
+    "dependency-boundary/standalone": {
+      "roots": [
+        "omnicaliber_worker"
+      ],
+      "forbidden": [
+        "omnicaliber"
+      ]
+    }
+  }
+}

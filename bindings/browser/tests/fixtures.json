@@ -1,0 +1,15 @@
+[
+  {"name":"source mapping", "source":"# Hello 🦀\n\né — and &mdash; with `ignored — code`.\n", "config":{"rules":{"omnicaliber/no-em-dash":{}}}},
+  {"name":"suppression", "source":"<!-- omnicaliber-disable-next-line omnicaliber/no-em-dash -->\nHidden — here.\nVisible — here.\n", "config":{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/unused-suppression":{}}}},
+  {"name":"configuration", "source":"One — two — three.", "config":{"rules":{"omnicaliber/no-em-dash":{"enabled":false},"omnicaliber/em-dash-frequency":{"severity":"warning", "options": {"max_per_1000_words":0}}}}},
+  {"name":"repetition", "source":"This sentence repeats enough words to deserve another look. This sentence repeats enough words to deserve another look.", "config":{"rules":{"omnicaliber/repeated-sentence":{}}}},
+  {"name":"placeholder", "source":"Hello {{name}} and %PERSON%.", "config":{"rules":{"omnicaliber/prose-placeholder":{}}}},
+  {"name":"clean", "source":"A simple sentence.", "config":{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/repeated-sentence":{}}}},
+  {"name":"empty", "source":"", "config":{"rules":{"omnicaliber/unslop-jev":{},"omnicaliber/no-em-dash":{}}}},
+  {"name":"metadata", "source":"---\ntitle: ignored — metadata\n---\n\nProse — here.\n", "config":{"rules":{"omnicaliber/no-em-dash":{}}}},
+  {"name":"unavailable", "source":"Hello.", "config":{"rules":{"omnicaliber/image-visual-jev":{}}}},
+  {"name":"invalid configuration", "source":"Hello.", "config":{"rules":{"omnicaliber/em-dash-frequency":{"options": {"max_per_1000_words":-1}}}}},
+  {"name":"glossary not run", "source":"A warning — here.", "config":{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/ubiquitous-language-jev":{"options": {"language":{"glossary":"Use finding, not warning.","threshold":0.9}}}}}},
+  {"name":"claims extracted locally", "source":"A fact.", "config":{"rules":{"omnicaliber/fact-check":{}}}},
+  {"name":"grounded verifier unavailable", "source":"A fact.", "config":{"rules":{"omnicaliber/fact-check":{"options": {"fact_check":{"verifier":"parallel"}}}}}}
+]

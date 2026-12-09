@@ -1,0 +1,360 @@
+{
+  "rules": {
+    "omnicaliber/no-em-dash": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "omnicaliber/unused-suppression": {
+      "enabled": true,
+      "severity": "error"
+    }
+  },
+  "overrides": [
+    {
+      "files": [
+        "**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/url-reachability": {
+          "enabled": true,
+          "severity": "error",
+          "options": {
+            "url_reachability": {
+              "ignore_patterns": [
+                "^https://github\\.com/omnicaliber/omnicaliber(?:[/?#]|$)",
+                "^https://omnicaliber\\.github\\.io/omnicaliber(?:[/?#]|$)"
+              ]
+            }
+          }
+        },
+        "omnicaliber/heading-increment": {
+          "enabled": true,
+          "severity": "error"
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/preferred-terms": {
+          "severity": "error",
+          "options": {
+            "terms": {
+              "front matter": "frontmatter",
+              "ruleset": "rule set"
+            },
+            "scope": {
+              "exclude": [
+                "quotation"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "schemas/**/*.json"
+      ],
+      "structured": {
+        "fields": [
+          "$..title",
+          "$..description"
+        ]
+      },
+      "rules": {}
+    },
+    {
+      "files": [
+        ".github/workflows/*.yml",
+        ".github/workflows/*.yaml",
+        ".pre-commit-config.yaml"
+      ],
+      "structured": {
+        "fields": [
+          "$..name"
+        ],
+        "require_match": true
+      },
+      "rules": {}
+    },
+    {
+      "files": [
+        "examples/ubiquitous-language-cases.jsonl"
+      ],
+      "structured": {
+        "fields": [
+          "$.text"
+        ],
+        "record_id": "$.name",
+        "require_match": true
+      },
+      "rules": {
+        "omnicaliber/json-schema": {
+          "options": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name",
+                "text",
+                "violation"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "violation": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "navigation",
+              "mode": "descriptive",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "tutorials": "Tutorials",
+                "how-to": "How-to guides",
+                "reference": "Reference",
+                "explanation": "Explanation"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/tutorials/**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "tutorial",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {}
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/how-to/**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {}
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/reference/**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "reference",
+              "mode": "descriptive",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "scope": ""
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/explanation/**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "explanation",
+              "mode": "descriptive",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "scope": ""
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/how-to/check-local-files.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Build the CLI",
+                "results": "Check the file"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/how-to/configure-rules.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Make the configuration file",
+                "results": "Use the configuration"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/tutorials/first-check.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "tutorial",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "example": "Check the example",
+                "actions": "Check the example",
+                "results": "Change the document"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs/decisions/[0-9][0-9][0-9][0-9]-*.md",
+        "docs/requirements/*.md"
+      ],
+      "rules": {
+        "omnicaliber/front-matter-schema": {
+          "enabled": true,
+          "severity": "error",
+          "options": {
+            "schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "description": "Whether the record is exported to the open-source mirror.",
+              "type": "object",
+              "required": [
+                "visibility"
+              ],
+              "properties": {
+                "visibility": {
+                  "enum": [
+                    "public",
+                    "internal"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

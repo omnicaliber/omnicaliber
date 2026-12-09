@@ -1,0 +1,9 @@
+{
+  "id": "omnicaliber",
+  "name": "OmniCaliber",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.7",
+  "description": "Check the current note for em dashes, repeated sentences, and placeholder prose locally.",
+  "author": "Todd Schiller",
+  "isDesktopOnly": false
+}

@@ -1,0 +1,16 @@
+{
+  "markets": {
+    "us": {
+      "price": 100,
+      "unit_cost": 50,
+      "fulfillment": 8,
+      "fee_rate": 0.15
+    },
+    "eu": {
+      "price": 100,
+      "unit_cost": 50,
+      "fulfillment": 18,
+      "fee_rate": 0.2
+    }
+  }
+}

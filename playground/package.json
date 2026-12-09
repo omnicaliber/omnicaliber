@@ -1,0 +1,31 @@
+{
+  "name": "omnicaliber-playground",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "bash build.sh",
+    "test": "node --test unit/*.test.mjs && playwright test",
+    "check": "tsc --noEmit && npm run lint",
+    "bundle": "npm run prepare:runtime && vite build",
+    "dev": "npm run prepare:runtime && vite",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "lint": "../javascript/node_modules/.bin/biome check --error-on-warnings . && cd .. && javascript/node_modules/.bin/eslint --max-warnings 0 playground/src playground/vite.config.ts",
+    "test:docs": "playwright test --config docs.playwright.config.js",
+    "prepare:runtime": "node scripts-runtime.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2",
+    "@tesseract.js-data/eng": "1.0.0",
+    "mammoth": "1.13.0",
+    "pdfjs-dist": "6.5.438",
+    "preact": "11.2.0",
+    "tesseract.js": "7.0.0"
+  }
+}

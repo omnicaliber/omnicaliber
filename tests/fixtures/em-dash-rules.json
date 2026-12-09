@@ -1,0 +1,275 @@
+[
+  {
+    "name": "full precision and entity spelling",
+    "source": "café&mdash;tea—fin",
+    "maximum": 0.0,
+    "findings": [
+      {
+        "rule_id": "omnicaliber/em-dash-frequency",
+        "message": "Found 2 em dashes in 3 words: 666.6666666666666 per 1000 words, above the configured limit of 0.",
+        "span": [
+          5,
+          12
+        ],
+        "frequency": {
+          "count": 2,
+          "words": 3,
+          "rate": 666.6666666666666,
+          "maximum": 0.0,
+          "spans": [
+            [
+              5,
+              12
+            ],
+            [
+              15,
+              18
+            ]
+          ]
+        }
+      },
+      {
+        "rule_id": "omnicaliber/no-em-dash",
+        "message": "Avoid em dashes in prose; use a comma, colon, or parentheses.",
+        "span": [
+          5,
+          12
+        ],
+        "frequency": null
+      },
+      {
+        "rule_id": "omnicaliber/no-em-dash",
+        "message": "Avoid em dashes in prose; use a comma, colon, or parentheses.",
+        "span": [
+          15,
+          18
+        ],
+        "frequency": null
+      }
+    ]
+  },
+  {
+    "name": "non-BMP decimal ranges",
+    "source": "𝟙 — 𝟚; one—two",
+    "maximum": 0.0,
+    "findings": [
+      {
+        "rule_id": "omnicaliber/em-dash-frequency",
+        "message": "Found 1 em dashes in 4 words: 250 per 1000 words, above the configured limit of 0.",
+        "span": [
+          18,
+          21
+        ],
+        "frequency": {
+          "count": 1,
+          "words": 4,
+          "rate": 250.0,
+          "maximum": 0.0,
+          "spans": [
+            [
+              18,
+              21
+            ]
+          ]
+        }
+      },
+      {
+        "rule_id": "omnicaliber/no-em-dash",
+        "message": "Avoid em dashes in prose; use a comma, colon, or parentheses.",
+        "span": [
+          18,
+          21
+        ],
+        "frequency": null
+      }
+    ]
+  },
+  {
+    "name": "horizontal spaces and decimal digits",
+    "source": "١\t— ٢; 3—4",
+    "maximum": 0.0,
+    "findings": []
+  },
+  {
+    "name": "vertical whitespace is not a range",
+    "source": "1—\n2",
+    "maximum": 0.0,
+    "findings": [
+      {
+        "rule_id": "omnicaliber/em-dash-frequency",
+        "message": "Found 1 em dashes in 2 words: 500 per 1000 words, above the configured limit of 0.",
+        "span": [
+          1,
+          4
+        ],
+        "frequency": {
+          "count": 1,
+          "words": 2,
+          "rate": 500.0,
+          "maximum": 0.0,
+          "spans": [
+            [
+              1,
+              4
+            ]
+          ]
+        }
+      },
+      {
+        "rule_id": "omnicaliber/no-em-dash",
+        "message": "Avoid em dashes in prose; use a comma, colon, or parentheses.",
+        "span": [
+          1,
+          4
+        ],
+        "frequency": null
+      }
+    ]
+  },
+  {
+    "name": "nondecimal numerals are not ranges",
+    "source": "²—Ⅳ",
+    "maximum": 0.0,
+    "findings": [
+      {
+        "rule_id": "omnicaliber/em-dash-frequency",
+        "message": "Found 1 em dashes in 2 words: 500 per 1000 words, above the configured limit of 0.",
+        "span": [
+          2,
+          5
+        ],
+        "frequency": {
+          "count": 1,
+          "words": 2,
+          "rate": 500.0,
+          "maximum": 0.0,
+          "spans": [
+            [
+              2,
+              5
+            ]
+          ]
+        }
+      },
+      {
+        "rule_id": "omnicaliber/no-em-dash",
+        "message": "Avoid em dashes in prose; use a comma, colon, or parentheses.",
+        "span": [
+          2,
+          5
+        ],
+        "frequency": null
+      }
+    ]
+  },
+  {
+    "name": "exact threshold",
+    "source": "one—two",
+    "maximum": 500.0,
+    "findings": [
+      {
+        "rule_id": "omnicaliber/no-em-dash",
+        "message": "Avoid em dashes in prose; use a comma, colon, or parentheses.",
+        "span": [
+          3,
+          6
+        ],
+        "frequency": null
+      }
+    ]
+  },
+  {
+    "name": "zero words",
+    "source": "—",
+    "maximum": 0.0,
+    "findings": [
+      {
+        "rule_id": "omnicaliber/no-em-dash",
+        "message": "Avoid em dashes in prose; use a comma, colon, or parentheses.",
+        "span": [
+          0,
+          3
+        ],
+        "frequency": null
+      }
+    ]
+  },
+  {
+    "name": "code and link destinations",
+    "source": "`a—b` [one—two](https://example.com/a—b)",
+    "maximum": 0.0,
+    "findings": [
+      {
+        "rule_id": "omnicaliber/em-dash-frequency",
+        "message": "Found 1 em dashes in 2 words: 500 per 1000 words, above the configured limit of 0.",
+        "span": [
+          12,
+          15
+        ],
+        "frequency": {
+          "count": 1,
+          "words": 2,
+          "rate": 500.0,
+          "maximum": 0.0,
+          "spans": [
+            [
+              12,
+              15
+            ]
+          ]
+        }
+      },
+      {
+        "rule_id": "omnicaliber/no-em-dash",
+        "message": "Avoid em dashes in prose; use a comma, colon, or parentheses.",
+        "span": [
+          12,
+          15
+        ],
+        "frequency": null
+      }
+    ]
+  },
+  {
+    "name": "SDK ignores inline suppressions",
+    "source": "<!-- omnicaliber-disable omnicaliber/no-em-dash omnicaliber/em-dash-frequency -->\none—two",
+    "maximum": 0.0,
+    "findings": [
+      {
+        "rule_id": "omnicaliber/em-dash-frequency",
+        "message": "Found 1 em dashes in 2 words: 500 per 1000 words, above the configured limit of 0.",
+        "span": [
+          85,
+          88
+        ],
+        "frequency": {
+          "count": 1,
+          "words": 2,
+          "rate": 500.0,
+          "maximum": 0.0,
+          "spans": [
+            [
+              85,
+              88
+            ]
+          ]
+        }
+      },
+      {
+        "rule_id": "omnicaliber/no-em-dash",
+        "message": "Avoid em dashes in prose; use a comma, colon, or parentheses.",
+        "span": [
+          85,
+          88
+        ],
+        "frequency": null
+      }
+    ]
+  },
+  {
+    "name": "empty",
+    "source": "",
+    "maximum": 0.0,
+    "findings": []
+  }
+]

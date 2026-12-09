@@ -1,0 +1,10 @@
+{
+  "name": "@omnicaliber/axe-core",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "axe-core": "4.14.1"
+  }
+}

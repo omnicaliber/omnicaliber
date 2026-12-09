@@ -1,0 +1,8 @@
+{
+  "type": "pie",
+  "data": {
+    "labels": ["Email", "Social", "Search", "Direct", "Referral", "Other"],
+    "datasets": [{"data": [22, 19, 18, 17, 13, 11]}]
+  },
+  "options": {"plugins": {"title": {"display": true, "text": "Traffic by channel"}}}
+}

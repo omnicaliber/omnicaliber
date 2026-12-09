@@ -1,0 +1,27 @@
+[
+  {
+    "definition": "EmDashFrequency",
+    "module": "em_dash",
+    "source": "rules-unslop/src/em_dash.rs"
+  },
+  {
+    "definition": "NoEmDash",
+    "module": "em_dash",
+    "source": "rules-unslop/src/em_dash.rs"
+  },
+  {
+    "definition": "PreferredTerms",
+    "module": "preferred_terms",
+    "source": "rules-unslop/src/preferred_terms.rs"
+  },
+  {
+    "definition": "RepeatedSentence",
+    "module": "repeated_sentence",
+    "source": "rules-unslop/src/repeated_sentence.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "unslop",
+    "source": "rules-unslop/src/unslop.rs"
+  }
+]

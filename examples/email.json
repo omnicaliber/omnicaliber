@@ -1,0 +1,15 @@
+{
+  "rules": {
+    "omnicaliber/email-subject-required": {},
+    "omnicaliber/email-sender-required": {},
+    "omnicaliber/email-recipient-required": {},
+    "omnicaliber/email-address-valid": {},
+    "omnicaliber/email-unique-headers": {},
+    "omnicaliber/email-body-required": {},
+    "omnicaliber/email-plain-text-alternative": {},
+    "omnicaliber/email-unresolved-template": {},
+    "omnicaliber/email-broken-cid": {},
+    "omnicaliber/email-placeholder-link": {},
+    "omnicaliber/email-img-alt": {}
+  }
+}

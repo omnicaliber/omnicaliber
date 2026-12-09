@@ -1,0 +1,595 @@
+{
+  "protocol": 1,
+  "id": "proposal",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./proposal.py"
+  ],
+  "rules": {
+    "capabilities": {
+      "requires": [
+        "omnicaliber/plan-inputs@1"
+      ],
+      "services": [
+        "omnicaliber/decisions@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "review": {
+      "requires": [
+        "omnicaliber/plan-inputs@1"
+      ],
+      "services": [
+        "omnicaliber/decisions@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "targets"
+        ],
+        "properties": {
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "kind",
+                "references",
+                "authority",
+                "scope"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "enum": [
+                    "semantic",
+                    "number",
+                    "date",
+                    "term"
+                  ]
+                },
+                "selector": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "references": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "source"
+                    ],
+                    "properties": {
+                      "source": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "selector": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "records": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "fields": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "product",
+                          "plan",
+                          "entity",
+                          "context",
+                          "unit",
+                          "qualification",
+                          "complete",
+                          "value"
+                        ],
+                        "properties": {
+                          "product": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "plan": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "entity": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "context": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "unit": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "qualification": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "complete": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "value": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    },
+                    "oneOf": [
+                      {
+                        "required": [
+                          "selector"
+                        ],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "records"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "fields"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "required": [
+                          "records"
+                        ],
+                        "not": {
+                          "required": [
+                            "selector"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "authority": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "scope": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "records": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fields": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "product",
+                    "plan",
+                    "entity",
+                    "context",
+                    "unit",
+                    "qualification",
+                    "complete",
+                    "value"
+                  ],
+                  "properties": {
+                    "product": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "plan": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "entity": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "context": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "unit": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "qualification": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "complete": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "value": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "match": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": [
+                      "product",
+                      "plan",
+                      "entity",
+                      "context",
+                      "unit",
+                      "qualification"
+                    ]
+                  }
+                }
+              },
+              "oneOf": [
+                {
+                  "required": [
+                    "selector"
+                  ],
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "records"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "fields"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "match"
+                        ]
+                      }
+                    ]
+                  },
+                  "properties": {
+                    "references": {
+                      "items": {
+                        "required": [
+                          "selector"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "required": [
+                    "records",
+                    "match"
+                  ],
+                  "not": {
+                    "required": [
+                      "selector"
+                    ]
+                  },
+                  "properties": {
+                    "references": {
+                      "items": {
+                        "required": [
+                          "records"
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "review-local": {
+      "requires": [
+        "omnicaliber/plan-inputs@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "targets"
+        ],
+        "properties": {
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "kind",
+                "references",
+                "authority",
+                "scope"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "enum": [
+                    "number",
+                    "date",
+                    "term"
+                  ]
+                },
+                "selector": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "references": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 8,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "source"
+                    ],
+                    "properties": {
+                      "source": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "selector": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "records": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "fields": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "product",
+                          "plan",
+                          "entity",
+                          "context",
+                          "unit",
+                          "qualification",
+                          "complete",
+                          "value"
+                        ],
+                        "properties": {
+                          "product": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "plan": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "entity": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "context": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "unit": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "qualification": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "complete": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "value": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    },
+                    "oneOf": [
+                      {
+                        "required": [
+                          "selector"
+                        ],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "records"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "fields"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "required": [
+                          "records"
+                        ],
+                        "not": {
+                          "required": [
+                            "selector"
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                "authority": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "scope": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "records": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fields": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "product",
+                    "plan",
+                    "entity",
+                    "context",
+                    "unit",
+                    "qualification",
+                    "complete",
+                    "value"
+                  ],
+                  "properties": {
+                    "product": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "plan": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "entity": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "context": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "unit": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "qualification": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "complete": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "value": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "match": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 6,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": [
+                      "product",
+                      "plan",
+                      "entity",
+                      "context",
+                      "unit",
+                      "qualification"
+                    ]
+                  }
+                }
+              },
+              "oneOf": [
+                {
+                  "required": [
+                    "selector"
+                  ],
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "records"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "fields"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "match"
+                        ]
+                      }
+                    ]
+                  },
+                  "properties": {
+                    "references": {
+                      "items": {
+                        "required": [
+                          "selector"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "required": [
+                    "records",
+                    "match"
+                  ],
+                  "not": {
+                    "required": [
+                      "selector"
+                    ]
+                  },
+                  "properties": {
+                    "references": {
+                      "items": {
+                        "required": [
+                          "records"
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

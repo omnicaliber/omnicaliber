@@ -1,0 +1,8 @@
+# The CPython-backed guest component is a large build product (ADR 0010);
+# rebuild it with ./build-guest.sh. The checksum lock is derived from it.
+/guest/guest.wasm
+/guest/guest.sha256
+# componentize-py scratch bindings, if generated locally for editing.
+/guest/wit_world/
+/guest/componentize_py_types.py
+/target/

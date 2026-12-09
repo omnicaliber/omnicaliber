@@ -1,0 +1,29 @@
+{
+  "protocol": 1,
+  "id": "js-phrases",
+  "version": "1.0.0",
+  "command": [
+    "node",
+    "./rule.mjs"
+  ],
+  "rules": {
+    "avoid": {
+      "requires": [
+        "prose"
+      ],
+      "options_schema": {
+        "type": "object",
+        "required": [
+          "phrase"
+        ],
+        "properties": {
+          "phrase": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

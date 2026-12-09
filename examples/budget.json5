@@ -1,0 +1,15 @@
+{
+  // Illustrative assumptions, not a live price quote. Replace with your prices.
+  source: 'Example planning assumptions, 2026-12-01; verify against your provider',
+  budget_usd: 0.10,
+  models: {
+    'typesafe/jev-1.14': {
+      per_request: 0,
+      input_per_million: 0.042,
+      output_per_million: 0,
+      // Approximation over serialized request bytes, including repeated context.
+      bytes_per_token: 4,
+      output_tokens: 0,
+    },
+  },
+}

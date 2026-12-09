@@ -1,0 +1,8 @@
+{
+  "sku": "SKU-42",
+  "currency": "USD",
+  "valid_from": "2026-12-01",
+  "valid_until": "2026-12-31",
+  "unit_cost": 75,
+  "fee_rate": 0.1
+}

@@ -1,0 +1,36 @@
+[package]
+name = "omnicaliber-wasm-sandbox"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+license = "Apache-2.0"
+description = "Capability-sandboxed WebAssembly plugin tier prototype for omnicaliber (ADR 0010)"
+
+# A standalone workspace with its own lockfile. This keeps the wasmtime
+# dependency tree out of the core crate's graph (ADR 0008, ADR 0010); the core
+# workspace excludes this directory in turn.
+[workspace]
+
+[[bin]]
+name = "sandbox-demo"
+path = "src/bin/demo.rs"
+
+[dependencies]
+# Pinned exactly so measurements name a known runtime version; wasmtime 51
+# sets the 1.97 MSRV above.
+wasmtime = { version = "=51.0.0", default-features = false, features = ["component-model", "cranelift", "async", "runtime"] }
+wasmtime-wasi = "=51.0.0"
+tokio = { version = "1.48", features = ["rt", "rt-multi-thread", "macros", "time"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }

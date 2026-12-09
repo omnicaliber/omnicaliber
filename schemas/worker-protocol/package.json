@@ -1,0 +1,19 @@
+{
+  "name": "@omnicaliber/worker-protocol-codegen",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "1.0.0",
+  "description": "TypeSpec source + codegen for the omnicaliber worker wire protocol (protocol 1).",
+  "type": "module",
+  "scripts": {
+    "compile": "tsp compile .",
+    "normalize": "node scripts/normalize.mjs tsp-output/worker-protocol-v1.json worker-protocol-v1.json",
+    "gen:ts": "node scripts/gen-ts.mjs worker-protocol-v1.json typescript/worker-protocol.ts",
+    "generate": "bash generate.sh"
+  },
+  "devDependencies": {
+    "@typespec/compiler": "^1.18.0",
+    "@typespec/json-schema": "^1.18.0",
+    "json-schema-to-typescript": "^16.0.0"
+  }
+}

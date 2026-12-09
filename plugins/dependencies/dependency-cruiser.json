@@ -1,0 +1,25 @@
+{
+  "protocol": 1,
+  "id": "dependency-cruiser",
+  "version": "1.0.0",
+  "command": [
+    "node",
+    "./../../javascript/plugins/dependencies/extract.mjs"
+  ],
+  "adapters": {
+    "imports": {
+      "provides": [
+        "omnicaliber/code-dependencies@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "properties": {
+          "tsconfig": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

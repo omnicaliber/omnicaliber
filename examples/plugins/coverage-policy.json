@@ -1,0 +1,28 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "coverage.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "coverage/reviewers": {
+      "minimum_reviewers": 2
+    }
+  },
+  "relationship_declarations": [
+    {
+      "kind": "acme.verifies",
+      "owner": "acme",
+      "revision": "1",
+      "source_role": "verification",
+      "target_role": "requirement",
+      "attributes_schema": {
+        "type": "object"
+      },
+      "assertion_shape": "json-pointer",
+      "coverage_contract": "explicit-inventory"
+    }
+  ]
+}

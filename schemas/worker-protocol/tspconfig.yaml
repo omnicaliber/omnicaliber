@@ -1,0 +1,10 @@
+# Emit one bundled JSON Schema for the worker protocol. scripts/normalize.mjs
+# rewrites the emitter's file-relative $refs into a single-file $defs bundle
+# that typify, datamodel-code-generator, and json-schema-to-typescript consume.
+emit:
+  - "@typespec/json-schema"
+options:
+  "@typespec/json-schema":
+    emitter-output-dir: "{project-root}/tsp-output"
+    bundleId: worker-protocol-v1.json
+    file-type: json

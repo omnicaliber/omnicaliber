@@ -1,0 +1,17 @@
+{
+  "rules": {
+    "omnicaliber/documentation": {
+      "options": {
+        "documentation": {
+          "edition": "ASD-STE100 Issue 9",
+          "document_type": "technical",
+          "mode": "descriptive",
+          "atoms": {
+            "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+            "omnicaliber": "Product name"
+          }
+        }
+      }
+    }
+  }
+}

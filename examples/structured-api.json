@@ -1,0 +1,22 @@
+{
+  "structured": {
+    "records": "$.paths[*]['get','put','post','delete','options','head','patch','trace']",
+    "record_id": "$.operationId",
+    "fields": ["$.summary", "$.description"],
+    "require_match": false
+  },
+  "rules": {
+    "omnicaliber/json-schema": { "options": { "schema": {
+        "type": "object",
+        "required": ["operationId", "description", "tags"],
+        "properties": {
+          "operationId": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z][A-Za-z0-9_]*$"},
+          "description": {"type": "string", "minLength": 1},
+          "summary": {"type": "string", "maxLength": 80},
+          "tags": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"type": "string", "minLength": 1}}
+        }
+      } } },
+    "omnicaliber/no-em-dash": {},
+    "omnicaliber/repeated-sentence": {}
+  }
+}

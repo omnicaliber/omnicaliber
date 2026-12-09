@@ -1,0 +1,87 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "proposal.json",
+      "version": "1.0.0"
+    }
+  ],
+  "sources": {
+    "approved": "review-approved.json"
+  },
+  "rules": {
+    "proposal/review-local": {
+      "targets": [
+        {
+          "id": "number",
+          "kind": "number",
+          "selector": "$.number",
+          "references": [
+            {
+              "source": "approved",
+              "selector": "$.seats"
+            }
+          ],
+          "authority": "Product owner approved catalog",
+          "scope": "Acme Cloud Growth, current customer contract"
+        },
+        {
+          "id": "date",
+          "kind": "date",
+          "selector": "$.date",
+          "references": [
+            {
+              "source": "approved",
+              "selector": "$.delivery"
+            }
+          ],
+          "authority": "Product owner approved catalog",
+          "scope": "Acme Cloud Growth, current customer contract"
+        },
+        {
+          "id": "term",
+          "kind": "term",
+          "selector": "$.term",
+          "references": [
+            {
+              "source": "approved",
+              "selector": "$.term"
+            }
+          ],
+          "authority": "Product owner approved catalog",
+          "scope": "Acme Cloud Growth, current customer contract"
+        },
+        {
+          "id": "exception",
+          "kind": "term",
+          "selector": "$.exception",
+          "references": [
+            {
+              "source": "approved",
+              "selector": "$.exception"
+            }
+          ],
+          "authority": "Product owner approved catalog",
+          "scope": "Acme Cloud Growth, current customer contract"
+        },
+        {
+          "id": "conflict",
+          "kind": "number",
+          "selector": "$.conflict",
+          "references": [
+            {
+              "source": "approved",
+              "selector": "$.seats"
+            },
+            {
+              "source": "approved",
+              "selector": "$.conflicting_seats"
+            }
+          ],
+          "authority": "Product owner approved catalog",
+          "scope": "Acme Cloud Growth, current customer contract"
+        }
+      ]
+    }
+  }
+}

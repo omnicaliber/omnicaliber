@@ -1,0 +1,45 @@
+{
+  "protocol": 1,
+  "id": "comment-policy",
+  "version": "0.2.0",
+  "command": [
+    "python3",
+    "./comment_rules.py"
+  ],
+  "rules": {
+    "what-not-why": {
+      "requires": [
+        "omnicaliber/fact-inputs@1"
+      ],
+      "services": [
+        "omnicaliber/decisions@1"
+      ],
+      "inputs": {
+        "comments": {
+          "capability": "omnicaliber/code-comments@1"
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "consistent-with-code": {
+      "requires": [
+        "omnicaliber/fact-inputs@1"
+      ],
+      "services": [
+        "omnicaliber/decisions@1"
+      ],
+      "inputs": {
+        "comments": {
+          "capability": "omnicaliber/code-comments@1"
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

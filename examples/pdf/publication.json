@@ -1,0 +1,16 @@
+{
+  "rules": {
+    "omnicaliber/pdf-covered-text": {},
+    "omnicaliber/pdf-unapplied-redaction": {},
+    "omnicaliber/prose-placeholder": {},
+    "omnicaliber/repeated-sentence": {},
+    "omnicaliber/preferred-terms": { "severity": "error", "options": {
+        "terms": {
+          "CONFIDENTIAL": "[remove restricted content before publication]",
+          "utilize": "use"
+        },
+        "case_sensitive": false,
+        "whole_words": true
+       } }
+  }
+}

@@ -1,0 +1,432 @@
+//! Format-independent decoded prose, measurements, and source evidence.
+use std::ops::Range;
+use std::sync::{LazyLock, OnceLock};
+
+use regex::Regex;
+
+static WORDS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:['’\-][\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*")
+        .unwrap_or_else(|error| panic!("invalid built-in word pattern: {error}"))
+});
+
+/// Invalid policy or occurrence supplied by a rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProseError(pub String);
+
+impl std::fmt::Display for ProseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for ProseError {}
+
+/// Index convention of a custom detector's string runtime.
+#[derive(Clone, Copy, Debug)]
+pub enum TextIndex {
+    /// UTF-8 byte offsets, as in Rust.
+    Utf8,
+    /// Unicode scalar offsets, as in Python.
+    Scalar,
+    /// UTF-16 code units, as in JavaScript.
+    Utf16,
+}
+
+#[derive(Clone, Debug)]
+struct Segment {
+    text: Range<usize>,
+    source: Range<usize>,
+    literal: bool,
+}
+
+/// A match in decoded prose, with the original source fragments supporting it.
+///
+/// Source fragments exclude intervening markup. A decoded entity maps to its
+/// complete original spelling, even when only part of its decoded value matches.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Occurrence {
+    /// UTF-8 byte range in the prose view.
+    pub text: Range<usize>,
+    /// Original UTF-8 source ranges, in order.
+    pub spans: Vec<Range<usize>>,
+}
+
+/// Owned document-wide eligible prose and its source map.
+///
+/// Adapters choose eligible text and block boundaries. Rules use decoded UTF-8
+/// ranges; occurrences retain original source fragments in reading order.
+#[derive(Clone, Debug)]
+pub struct ProseView {
+    text: String,
+    segments: Vec<Segment>,
+    words: usize,
+    scalar_offsets: OnceLock<Vec<usize>>,
+    utf16_offsets: OnceLock<Vec<usize>>,
+}
+
+/// Builds an immutable prose view from one source snapshot.
+pub struct ProseBuilder<'a> {
+    source: &'a str,
+    view: ProseView,
+}
+
+impl<'a> ProseBuilder<'a> {
+    /// Start an empty view. Adapters append decoded fragments and separators.
+    #[must_use]
+    pub fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            view: ProseView {
+                text: String::new(),
+                segments: Vec::new(),
+                words: 0,
+                scalar_offsets: OnceLock::new(),
+                utf16_offsets: OnceLock::new(),
+            },
+        }
+    }
+
+    /// Append decoded text backed by a nonempty range in the immutable source.
+    /// Literal fragments map byte-for-byte; transformed fragments map as a whole.
+    ///
+    /// # Errors
+    /// Rejects invalid source ranges or empty decoded fragments.
+    pub fn push(&mut self, text: &str, span: Range<usize>) -> Result<(), ProseError> {
+        let raw = self
+            .source
+            .get(span.clone())
+            .filter(|raw| !raw.is_empty())
+            .ok_or(ProseError("invalid source fragment".into()))?;
+        if text.is_empty() {
+            return Err(ProseError("empty decoded fragment".into()));
+        }
+        let start = self.view.text.len();
+        self.view.text.push_str(text);
+        self.view.segments.push(Segment {
+            text: start..self.view.text.len(),
+            source: span,
+            literal: raw == text,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn push_coarse(&mut self, text: &str, span: Range<usize>) -> Result<(), ProseError> {
+        self.push(text, span)?;
+        if let Some(segment) = self.view.segments.last_mut() {
+            segment.literal = false;
+        }
+        Ok(())
+    }
+
+    /// Finish adapter construction and count eligible words once.
+    #[must_use]
+    pub fn finish(mut self) -> ProseView {
+        self.view.words = WORDS.find_iter(&self.view.text).count();
+        self.view
+    }
+
+    /// Separate blocks or excluded content without introducing source evidence.
+    pub fn separator(&mut self) {
+        if !self.view.text.is_empty() && !self.view.text.ends_with(' ') {
+            self.view.text.push(' ');
+        }
+    }
+}
+
+impl ProseView {
+    pub(crate) fn source_text(&self, source: Range<usize>) -> String {
+        let mut segments = self.segments.iter().filter(|segment| {
+            source.start <= segment.source.start && segment.source.end <= source.end
+        });
+        let Some(first) = segments.next() else {
+            return String::new();
+        };
+        let end = segments
+            .next_back()
+            .map_or(first.text.end, |segment| segment.text.end);
+        self.text[first.text.start..end].to_owned()
+    }
+
+    /// Decoded eligible text. Synthetic separators have no source location.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Cached count of letter/number runs, including combining marks and internal
+    /// apostrophes or hyphens. This is not linguistic segmentation for CJK text.
+    #[must_use]
+    pub fn words(&self) -> usize {
+        self.words
+    }
+
+    /// Convert a host string range into UTF-8 prose offsets.
+    ///
+    /// # Errors
+    /// Rejects empty, reversed, out-of-bounds, or split-code-point ranges.
+    pub fn text_range(
+        &self,
+        range: Range<usize>,
+        unit: TextIndex,
+    ) -> Result<Range<usize>, ProseError> {
+        let offsets = match unit {
+            TextIndex::Utf8 => None,
+            TextIndex::Scalar => Some(self.scalar_offsets.get_or_init(|| {
+                self.text
+                    .char_indices()
+                    .map(|(byte, _)| byte)
+                    .chain([self.text.len()])
+                    .collect()
+            })),
+            TextIndex::Utf16 => Some(self.utf16_offsets.get_or_init(|| {
+                let mut offsets = Vec::new();
+                for (byte, ch) in self.text.char_indices() {
+                    offsets.push(byte);
+                    if ch.len_utf16() == 2 {
+                        offsets.push(usize::MAX);
+                    }
+                }
+                offsets.push(self.text.len());
+                offsets
+            })),
+        };
+        let offset = |wanted: usize| match offsets {
+            Some(offsets) => offsets
+                .get(wanted)
+                .copied()
+                .filter(|byte| *byte != usize::MAX),
+            None => self.text.is_char_boundary(wanted).then_some(wanted),
+        };
+        if range.start >= range.end {
+            return Err(ProseError("occurrence must be nonempty".into()));
+        }
+        let start = offset(range.start).ok_or(ProseError("invalid text index".into()))?;
+        let end = offset(range.end).ok_or(ProseError("invalid text index".into()))?;
+        Ok(start..end)
+    }
+
+    /// Map a decoded UTF-8 range to its supporting source fragments.
+    ///
+    /// # Errors
+    /// Rejects invalid ranges and matches consisting only of synthetic separators.
+    pub fn occurrence(&self, range: Range<usize>) -> Result<Occurrence, ProseError> {
+        if range.start >= range.end || self.text.get(range.clone()).is_none() {
+            return Err(ProseError("invalid prose range".into()));
+        }
+        let mut spans: Vec<Range<usize>> = Vec::new();
+        let first = self
+            .segments
+            .partition_point(|segment| segment.text.end <= range.start);
+        for segment in &self.segments[first..] {
+            if segment.text.start >= range.end {
+                break;
+            }
+            let span = if segment.literal {
+                segment.source.start + range.start.saturating_sub(segment.text.start)
+                    ..segment.source.start + range.end.min(segment.text.end) - segment.text.start
+            } else {
+                segment.source.clone()
+            };
+            if let Some(previous) = spans
+                .last_mut()
+                .filter(|previous| previous.start <= span.start && previous.end >= span.start)
+            {
+                previous.end = previous.end.max(span.end);
+            } else {
+                spans.push(span);
+            }
+        }
+        if spans.is_empty() {
+            return Err(ProseError("occurrence has no source text".into()));
+        }
+        Ok(Occurrence { text: range, spans })
+    }
+
+    /// Map an edit's decoded prose range to the single source byte range it
+    /// should replace when applying a fix (ADR 0019). Unlike [`Self::occurrence`],
+    /// which grounds a finding and widens a partially matched non-literal fragment
+    /// to its whole source spelling, this demands a byte-exact target: a
+    /// non-literal (entity- or escape-decoded) fragment maps only when the edit
+    /// covers it whole, since replacing part of one would overwrite more source
+    /// than the decoded range intended. A zero-width range is an insertion point,
+    /// mapped through an adjacent literal fragment.
+    ///
+    /// Returns `None` when no exact, single, contiguous source range exists; the
+    /// caller drops the fix and keeps the finding. A returned range is always in
+    /// bounds and on source character boundaries.
+    #[must_use]
+    pub fn edit_target(&self, range: Range<usize>) -> Option<Range<usize>> {
+        if range.start > range.end
+            || range.end > self.text.len()
+            || !self.text.is_char_boundary(range.start)
+            || !self.text.is_char_boundary(range.end)
+        {
+            return None;
+        }
+        if range.start == range.end {
+            return self.map_point(range.start).map(|point| point..point);
+        }
+        let mut mapped: Option<Range<usize>> = None;
+        let first = self
+            .segments
+            .partition_point(|segment| segment.text.end <= range.start);
+        for segment in &self.segments[first..] {
+            if segment.text.start >= range.end {
+                break;
+            }
+            let piece = if segment.literal {
+                let start = segment.source.start + range.start.saturating_sub(segment.text.start);
+                let end =
+                    segment.source.start + (range.end.min(segment.text.end) - segment.text.start);
+                start..end
+            } else {
+                // A non-literal fragment has no interior byte mapping, so an edit
+                // that covers it only in part has no exact target.
+                if range.start > segment.text.start || range.end < segment.text.end {
+                    return None;
+                }
+                segment.source.clone()
+            };
+            match &mut mapped {
+                None => mapped = Some(piece),
+                Some(current) if current.end == piece.start => current.end = piece.end,
+                // A source gap (intervening markup) means the edit is not one
+                // contiguous range.
+                Some(_) => return None,
+            }
+        }
+        mapped
+    }
+
+    /// Map a zero-width prose point to the source offset an insertion there should
+    /// target, when the point lies on a literal fragment. Returns `None` for a
+    /// point strictly inside a non-literal fragment or in a synthetic separator
+    /// with no literal neighbor, since no byte-exact source point exists. A point
+    /// on a fragment boundary binds to the following literal fragment's start,
+    /// falling back to the preceding literal fragment's end.
+    fn map_point(&self, point: usize) -> Option<usize> {
+        let mut preceding = None;
+        for segment in &self.segments {
+            if segment.text.start > point {
+                break;
+            }
+            if !segment.literal {
+                if segment.text.start < point && point < segment.text.end {
+                    return None;
+                }
+                continue;
+            }
+            if point < segment.text.end {
+                return Some(segment.source.start + (point - segment.text.start));
+            }
+            // A literal fragment ending exactly at the point is the answer only if
+            // no later fragment starts there; the loop returns eagerly above once a
+            // following literal does, so this is consulted only as the fallback.
+            if point == segment.text.end {
+                preceding = Some(segment.source.end);
+            }
+        }
+        preceding
+    }
+
+    /// Find non-overlapping literal matches in decoded prose.
+    ///
+    /// # Errors
+    /// Rejects an empty pattern. Matches with no source evidence are omitted.
+    pub fn find(&self, pattern: &str) -> Result<Vec<Occurrence>, ProseError> {
+        if pattern.is_empty() {
+            return Err(ProseError("pattern must be nonempty".into()));
+        }
+        Ok(self
+            .text
+            .match_indices(pattern)
+            .filter_map(|(start, value)| self.occurrence(start..start + value.len()).ok())
+            .collect())
+    }
+
+    /// Evaluate custom matches against this view's word count.
+    /// Duplicate ranges count once; distinct overlapping matches count separately.
+    ///
+    /// # Errors
+    /// Rejects invalid occurrence ranges.
+    pub fn frequency(
+        &self,
+        ranges: impl IntoIterator<Item = Range<usize>>,
+        policy: FrequencyPolicy,
+    ) -> Result<FrequencyResult, ProseError> {
+        let mut ranges: Vec<_> = ranges.into_iter().collect();
+        ranges.sort_unstable_by_key(|range| (range.start, range.end));
+        ranges.dedup();
+        let occurrences = ranges
+            .into_iter()
+            .map(|range| self.occurrence(range))
+            .collect::<Result<Vec<_>, _>>()?;
+        #[allow(clippy::cast_precision_loss)]
+        // Counts are bounded by addressable text; rates are approximate f64 values.
+        let rate = if self.words == 0 {
+            0.0
+        } else {
+            let count = occurrences.len() as f64;
+            let words = self.words as f64;
+            let scaled = count * policy.per;
+            if scaled.is_finite() {
+                scaled / words
+            } else {
+                // Avoid intermediate overflow when the normalized rate is finite.
+                count / words * policy.per
+            }
+        };
+        Ok(FrequencyResult {
+            exceeded: self.words > 0 && rate > policy.maximum,
+            rate,
+            words: self.words,
+            policy,
+            occurrences,
+        })
+    }
+}
+
+/// A strict maximum per a positive number of words. Equality passes.
+#[derive(Clone, Copy, Debug)]
+pub struct FrequencyPolicy {
+    per: f64,
+    maximum: f64,
+}
+impl FrequencyPolicy {
+    /// Validate the normalization scale and maximum.
+    ///
+    /// # Errors
+    /// Rejects non-finite values, nonpositive scales, and negative maxima.
+    pub fn new(per: f64, maximum: f64) -> Result<Self, ProseError> {
+        if !per.is_finite() || per <= 0.0 || !maximum.is_finite() || maximum < 0.0 {
+            return Err(ProseError(
+                "scale must be finite and positive; maximum must be finite and non-negative".into(),
+            ));
+        }
+        Ok(Self { per, maximum })
+    }
+    /// Number of words used to normalize the rate.
+    #[must_use]
+    pub fn per(self) -> f64 {
+        self.per
+    }
+    /// Maximum allowed normalized rate.
+    #[must_use]
+    pub fn maximum(self) -> f64 {
+        self.maximum
+    }
+}
+
+/// Aggregate evidence. Empty word denominators produce rate zero and do not fail.
+#[derive(Clone, Debug)]
+pub struct FrequencyResult {
+    /// Source-backed matches, sorted and deduplicated by prose range.
+    pub occurrences: Vec<Occurrence>,
+    /// Eligible word count.
+    pub words: usize,
+    /// Unrounded normalized rate.
+    pub rate: f64,
+    /// Applied policy.
+    pub policy: FrequencyPolicy,
+    /// Whether the rate strictly exceeds the maximum.
+    pub exceeded: bool,
+}

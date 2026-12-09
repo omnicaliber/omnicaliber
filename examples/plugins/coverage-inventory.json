@@ -1,0 +1,40 @@
+{
+  "scope": "requirements",
+  "complete": true,
+  "declarations": [
+    {
+      "kind": "acme.verifies",
+      "owner": "acme",
+      "revision": "1",
+      "source_role": "verification",
+      "target_role": "requirement",
+      "attributes_schema": {
+        "type": "object"
+      },
+      "assertion_shape": "json-pointer",
+      "coverage_contract": "explicit-inventory"
+    }
+  ],
+  "requirements": [
+    {
+      "id": "REQ-1"
+    },
+    {
+      "id": "REQ-2"
+    }
+  ],
+  "verifications": [
+    {
+      "id": "review-1",
+      "approved": true,
+      "reviewer": "alice"
+    }
+  ],
+  "links": [
+    {
+      "verification": "review-1",
+      "requirement": "REQ-1",
+      "kind": "acme.verifies"
+    }
+  ]
+}

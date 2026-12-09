@@ -1,0 +1,21 @@
+openapi: 3.1.0
+info:
+  title: Example service
+  version: 1.0.0
+paths:
+  /pets:
+    get:
+      operationId: listPets
+      summary: List pets
+      description: List pets—include archived records.
+      tags: [pets, search]
+      responses:
+        '200':
+          description: Success
+    post:
+      operationId: createPet
+      description: ''
+      tags: [pets]
+      responses:
+        '201':
+          description: Created

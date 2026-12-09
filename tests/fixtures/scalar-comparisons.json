@@ -1,0 +1,24 @@
+{
+  "valid": [
+    { "kind": "decimal", "left": "25", "right": "25.00", "ordering": 0 },
+    { "kind": "decimal", "left": "9007199254740993", "right": "9007199254740992", "ordering": 1 },
+    { "kind": "decimal", "left": "-0", "right": "0.0", "ordering": 0 },
+    { "kind": "decimal", "left": "1e10000", "right": "9e9999", "ordering": 1 },
+    { "kind": "decimal", "left": "-0.001", "right": "0", "ordering": -1 },
+    { "kind": "date", "left": "2024-02-29", "right": "2024-03-01", "ordering": -1 },
+    { "kind": "date", "left": "2000-02-29", "right": "2000-02-29", "ordering": 0 },
+    { "kind": "date", "left": "9999-12-31", "right": "0001-01-01", "ordering": 1 }
+  ],
+  "invalid": [
+    { "kind": "decimal", "value": "NaN" },
+    { "kind": "decimal", "value": "Infinity" },
+    { "kind": "decimal", "value": "01" },
+    { "kind": "decimal", "value": "1e10001" },
+    { "kind": "decimal", "value": " 1" },
+    { "kind": "date", "value": "1900-02-29" },
+    { "kind": "date", "value": "2027-02-30" },
+    { "kind": "date", "value": "0000-01-01" },
+    { "kind": "date", "value": "01/15/2027" },
+    { "kind": "date", "value": "2027-1-15" }
+  ]
+}

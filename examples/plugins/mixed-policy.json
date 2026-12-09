@@ -1,0 +1,12 @@
+{
+  "protocol": 1,
+  "plugins": [{ "manifest": "multi-artifact.json", "version": "1.0.0" }],
+  "sources": { "catalog": "approved-catalog.json" },
+  "rules": {
+    "omnicaliber/json-schema": { "options": { "schema": {
+        "type": "object",
+        "required": ["sku", "currency", "unit_price"]
+      } } },
+    "multi-artifact/price-floor": {}
+  }
+}

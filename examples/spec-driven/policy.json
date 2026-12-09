@@ -1,0 +1,20 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "plugin.json",
+      "version": "1.0.0"
+    },
+    {
+      "manifest": "../plugins/reports.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "spec/review": {}
+  },
+  "reporter": {
+    "id": "reports/json",
+    "options": {}
+  }
+}

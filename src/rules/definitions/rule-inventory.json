@@ -1,0 +1,7 @@
+[
+  {
+    "definition": "Definition",
+    "module": "unused_suppression",
+    "source": "src/rules/definitions/unused_suppression.rs"
+  }
+]

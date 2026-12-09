@@ -1,0 +1,44 @@
+{
+  "protocol": 1,
+  "id": "tree-sitter",
+  "version": "0.1.0",
+  "command": [
+    "uv",
+    "run",
+    "--locked",
+    "--project",
+    "./",
+    "python",
+    "./extractor.py"
+  ],
+  "adapters": {
+    "comments": {
+      "provides": [
+        "prose",
+        "omnicaliber/code-comments@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "required": [
+          "language"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "language": {
+            "enum": [
+              "rust",
+              "javascript",
+              "typescript",
+              "tsx"
+            ]
+          },
+          "context_bytes": {
+            "type": "integer",
+            "minimum": 256,
+            "maximum": 65536
+          }
+        }
+      }
+    }
+  }
+}

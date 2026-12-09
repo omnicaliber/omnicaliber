@@ -1,0 +1,38 @@
+{
+  "protocol": 1,
+  "id": "multi-artifact",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./multi_artifact.py"
+  ],
+  "rules": {
+    "price-floor": {
+      "requires": [
+        "omnicaliber/plan-inputs@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "margin-floor": {
+      "requires": [
+        "omnicaliber/plan-inputs@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "required": [
+          "minimum_margin"
+        ],
+        "properties": {
+          "minimum_margin": {
+            "type": "string",
+            "pattern": "^(0(\\.[0-9]+)?|1(\\.0+)?)$"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

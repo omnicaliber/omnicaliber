@@ -1,0 +1,129 @@
+name: Code and bindings
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-code-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  dco:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require Developer Certificate of Origin sign-off
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Assign first so an unresolvable range fails the job instead of checking nothing.
+          commits="$(git rev-list --no-merges "$BASE..$HEAD")"
+          status=0
+          for commit in $commits; do
+            email="$(git show -s --format=%ae "$commit" | tr '[:upper:]' '[:lower:]')"
+            # Compare the last <email> of each sign-off exactly, like import_pr.py.
+            if ! git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$commit" \
+              | tr '[:upper:]' '[:lower:]' | sed -n 's/.*<\([^<>]*\)>[[:space:]]*$/\1/p' \
+              | grep -Fxq "$email"; then
+              echo "::error::Commit $commit needs 'Signed-off-by: <name> <$email>'. See CONTRIBUTING.md."
+              status=1
+            fi
+          done
+          exit "$status"
+
+  rust:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      PYTHONPATH: ${{ github.workspace }}/python
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.12.0"
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: mirror-rust
+      - run: cargo fmt --package omnicaliber-core --package omnicaliber-cli --package rules-unslop --package rules-standard --package rule-codegen --package omnicaliber-python --package omnicaliber-javascript --package omnicaliber-browser --check
+      - run: cargo clippy --locked --package omnicaliber-core --package omnicaliber-cli --package rules-unslop --package rules-standard --package rule-codegen --package omnicaliber-python --package omnicaliber-javascript --package omnicaliber-browser --all-targets --no-deps -- -D warnings
+      - run: bash tools/rule-codegen/generate.sh --check
+      - run: cargo build --locked -p omnicaliber-core --example plugin_rule
+      - run: cargo test --locked --workspace
+
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: mirror-python
+      - run: uv run --locked --only-group dev ruff check .
+      - run: uv run --locked --only-group dev ruff format --check .
+      - run: uv run --locked --only-group dev ty check
+      - run: uv build --config-setting=build-args="--profile dev"
+      - run: uv sync --locked
+      - run: uv run --locked python -m unittest discover -s python/tests -v
+
+  javascript:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.12.0"
+          cache: npm
+          cache-dependency-path: javascript/package-lock.json
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.3.14"
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: mirror-javascript
+      - run: npm --prefix javascript ci
+      - run: npm --prefix javascript run lint
+      - run: npm --prefix javascript run build
+      - run: npm --prefix javascript run check
+      - run: npm --prefix javascript test
+      - run: npm --prefix javascript run test:bun
+      - run: npx --prefix javascript playwright install --with-deps chromium
+      - run: cargo build --locked -p omnicaliber-cli --bin omnicaliber
+      - run: npm --prefix javascript run test:website
+        env:
+          OMNICALIBER_BIN: ${{ github.workspace }}/target/debug/omnicaliber

@@ -1,0 +1,8 @@
+{
+  "rules": {
+    "omnicaliber/svg-viewbox": {},
+    "omnicaliber/svg-aspect-ratio": {},
+    "omnicaliber/svg-unique-ids": {},
+    "omnicaliber/no-em-dash": {}
+  }
+}

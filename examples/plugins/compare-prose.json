@@ -1,0 +1,32 @@
+{
+  "protocol": 1,
+  "id": "compare-prose",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./compare_prose.py"
+  ],
+  "rules": {
+    "comparison": {
+      "requires": [
+        "omnicaliber/fact-inputs@1"
+      ],
+      "services": [
+        "omnicaliber/decisions@1"
+      ],
+      "inputs": {
+        "statement": {
+          "capability": "omnicaliber/mapped-prose@1"
+        },
+        "reference": {
+          "capability": "omnicaliber/mapped-prose@1",
+          "source": "reference"
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

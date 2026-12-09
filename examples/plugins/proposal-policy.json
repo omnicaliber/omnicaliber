@@ -1,0 +1,23 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "proposal.json",
+      "version": "1.0.0"
+    }
+  ],
+  "sources": {
+    "catalog": "capabilities.json"
+  },
+  "rules": {
+    "omnicaliber/json-schema": { "options": { "schema": {
+        "type": "object",
+        "required": [
+          "product",
+          "plan",
+          "claim"
+        ]
+      } } },
+    "proposal/capabilities": {}
+  }
+}

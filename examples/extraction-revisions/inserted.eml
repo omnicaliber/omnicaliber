@@ -1,0 +1,13 @@
+From: author@example.com
+To: reviewer@example.com
+Subject: Service review
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+An unrelated paragraph added during review.
+
+Service response review
+
+Requirement REQ-001: The service shall respond promptly.
+
+Verification REQ-001: Check response latency.

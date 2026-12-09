@@ -1,0 +1,31 @@
+{
+  "rules": {
+    "omnicaliber/no-em-dash": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "omnicaliber/repeated-sentence": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "omnicaliber/html-placeholder-link": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "omnicaliber/image-alt-jev": {
+      "enabled": true,
+      "severity": "error"
+    },
+    "axe-core/button-name": {},
+    "axe-core/color-contrast": {},
+    "axe-core/region": {},
+    "axe-core/image-alt": {}
+  },
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "../../javascript/plugins/axe-core/omnicaliber.json",
+      "version": "0.1.0"
+    }
+  ]
+}

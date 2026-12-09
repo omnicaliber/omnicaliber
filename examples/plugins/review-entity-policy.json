@@ -1,0 +1,35 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "proposal.json",
+      "version": "1.0.0"
+    }
+  ],
+  "sources": {
+    "approved": "review-entity-catalog.json"
+  },
+  "rules": {
+    "proposal/review-local": {
+      "targets": [
+        {
+          "id": "seats",
+          "kind": "number",
+          "records": "$.claims[*]",
+          "match": [
+            "entity",
+            "plan"
+          ],
+          "references": [
+            {
+              "source": "approved",
+              "records": "$.products[*]"
+            }
+          ],
+          "authority": "Product owner approved catalog",
+          "scope": "Current customer contract"
+        }
+      ]
+    }
+  }
+}

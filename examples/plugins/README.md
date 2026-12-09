@@ -1,0 +1,745 @@
+# Local plugin examples
+
+Run these commands from the repository root. Python examples require Python 3.10
+or later on `PATH`; the Rust example uses the project's Rust toolchain. They
+make no network calls and need no published packages.
+
+Plugins communicate with the host through the
+[Plugin Communication Protocol](../../schemas/worker-protocol/README.md), currently
+version 1. Its JSON requests select an `adapt`, `check`, or `report` operation;
+workers return a result or an error. The `protocol` field identifies the contract
+version separately from the plugin package version.
+
+These are the **trusted** tier ([ADR 0008](../../docs/decisions/0008-worker-plugins.md)):
+workers run as local processes with the host's permissions and environment. For
+an **untrusted** plugin, the capability-sandboxed WebAssembly prototype in
+[`wasm-sandbox`](../../wasm-sandbox/README.md) ([ADR 0010](../../docs/decisions/0010-sandboxed-plugin-tier.md))
+runs the same phrase rule and `.notes` adapter as a Wasm component with no
+filesystem, network, or environment access.
+
+```sh
+cargo build --locked --bin omnicaliber --example plugin_rule
+target/debug/omnicaliber plugins --config examples/plugins/policy.json \
+  examples/plugins/sample.md examples/plugins/sample.html examples/plugins/sample.notes
+```
+
+The JSON reporter receives three findings and the process exits 1. Each finding
+matches `Café & tea`. Markdown and HTML decode `&amp;` and join text across
+emphasis; their evidence retains the entity spelling and separate source
+fragments. The `.notes` adapter exposes only lines beginning with `text:` followed by a space.
+
+Use `--text` for the built-in text reporter, `--inspect` to see resolved versions
+and effective rule options, or `--plan` to report selected work without reading
+inputs or running adapters and rules. Planning may run the configured reporter.
+
+```sh
+target/debug/omnicaliber plugins --config examples/plugins/policy.json \
+  --text examples/plugins/sample.html
+target/debug/omnicaliber plugins --config examples/plugins/policy.json \
+  --inspect examples/plugins/sample.notes
+target/debug/omnicaliber plugins --config examples/plugins/policy.json \
+  --plan examples/plugins/sample.md
+target/debug/omnicaliber plugins --config examples/plugins/policy.json \
+  examples/plugins/clean.md
+target/debug/omnicaliber plugins --config examples/plugins/rust-policy.json \
+  examples/plugins/sample.md examples/plugins/sample.html examples/plugins/sample.notes
+```
+
+The Rust policy uses the compiled `examples/plugin_rule.rs` worker. It implements
+the same phrase check as `rule.py`, and reuses the same adapter and reporter.
+Its executable path assumes Cargo's default `target` directory; update the
+manifest if you set `CARGO_TARGET_DIR`. A missing file beside a valid input
+produces a partial report, retains the valid input's findings, and exits 2.
+
+`rule.mjs` is the same phrase check in plain JavaScript, run by `node` through
+`js-policy.json`. It reads a `check` request from stdin and writes the response
+to stdout. It uses native string matching and `LocatedText.span()` to produce
+UTF-8 byte offsets. It needs Node.js 24.12 or later on `PATH` and no installed
+packages.
+
+```sh
+target/debug/omnicaliber plugins --config examples/plugins/js-policy.json \
+  examples/plugins/sample.md examples/plugins/sample.html examples/plugins/sample.notes
+```
+
+For an application of prose workers to requirement identity, lifecycle, and
+acceptance links, see the [spec-driven example](../spec-driven/README.md).
+
+TypeScript authors can use the [worker SDK and runnable examples](../../javascript/README.md)
+to declare scalar inputs, collect findings and inconclusive outcomes, and request
+host-managed decisions. The deployment example shares the Python release fixture;
+the prose comparison uses separately captured statement and reference inputs.
+
+## Native string ranges
+
+Python workers can import `LocatedText` from `omnicaliber_worker.prose` with
+`python/` on their import path. JavaScript workers import it from
+`javascript/src/located-text.ts`. Neither helper loads the native parser.
+Construct one helper for the decoded prose that the host supplies, then pass
+native search or regex indexes to `span(start, end)`:
+
+```python
+located = LocatedText(text)
+for match in re.finditer(r"TODO", text):
+    span = wire.Span(**located.span(*match.span()))
+```
+
+```javascript
+const located = new LocatedText(text);
+for (const match of text.matchAll(/TODO/gu)) {
+  const span = located.span(match.index, match.index + match[0].length);
+}
+```
+
+The returned `start` and `end` are UTF-8 byte offsets into decoded prose.
+Python accepts character indexes; JavaScript accepts UTF-16 indexes. Each
+constructor builds an offset table in linear time and space, so subsequent
+conversions take constant time. Keep using the same text for searches.
+
+Both helpers reject empty, reversed, fractional, negative, or out-of-bounds
+ranges. Python also rejects boolean indexes. JavaScript rejects ranges that
+split a surrogate pair and rejects unpaired surrogates anywhere in its input.
+Python rejects surrogate code points during construction with
+`UnicodeEncodeError`, including explicitly spelled surrogate pairs. Python
+range errors raise `ValueError`; JavaScript errors raise `RangeError`.
+
+The phrase examples reject empty phrases and advance to each match's end, so
+matches don't overlap. The Python example uses the same converted span for a
+finding and its replacement. The host maps these decoded ranges to original
+source evidence and checks edit safety. A range across inline markup can have
+several source fragments; it must not become a contiguous replacement.
+
+## Test a rule
+
+`plugins --test` runs a rule-test suite: a sidecar JSON case table that drives a
+worker's `check` through the real adapter and asserts its findings
+([ADR 0012](../../docs/decisions/0012-rule-testing-harness.md)). A suite names a
+`policy`, the qualified `rule` under test, and `cases`; each case gives either a
+`fixture` path or inline `text` with a `format`, plus the complete `expect`ed
+findings. An empty `expect` asserts silence, and every suite must declare at
+least one such negative case. Each expectation is a stable `finding` id and a
+`substring` the finding must cover; message text is never asserted.
+
+The same case table runs against the Python, Rust, and JavaScript workers,
+because the harness drives the process `check` seam rather than any one
+language's test runner. Build the Rust worker first; the Python and JavaScript
+suites need only `python3` and `node`.
+
+```sh
+cargo build --locked --bin omnicaliber --example plugin_rule
+target/debug/omnicaliber plugins --test examples/plugins/phrases.cases.json
+target/debug/omnicaliber plugins --test examples/plugins/rust-phrases.cases.json
+target/debug/omnicaliber plugins --test examples/plugins/js-phrases.cases.json
+```
+
+Each case prints `ok` or `FAIL` with the rule and case name; a failure reports
+the missing and unexpected findings, and the command exits non-zero when any
+case fails. The harness tests a rule in isolation; the host-side contract tests
+in [`tests/plugins.rs`](../../omnicaliber-cli/tests/plugins.rs) remain the integration backstop.
+
+A case may also carry a `fixed` field: the expected source after the rule's fixes
+reach a fixed point (ADR 0019). The harness applies the rule's fixes and fails the
+case unless the result equals `fixed`, the loop converged, and no finding survives
+on the fixed source. `phrases-fix.cases.json` configures the phrase rule with a
+`replacement` and asserts the fixed output:
+
+```sh
+target/debug/omnicaliber plugins --test examples/plugins/phrases-fix.cases.json
+```
+
+## Fix findings
+
+`plugins --fix` applies worker-declared fixes and rewrites changed files in place;
+`--fix-dry-run` prints a diff and writes nothing (ADR 0019). Only the `safe` tier
+is applied by default; `--unsafe-fixes` adds the `unsafe` tier, and `display`-tier
+fixes are never applied. `fix-policy.json` enables the phrase rule with a
+`replacement`, so the finding carries a safe fix:
+
+```sh
+echo 'Please utilise the tool.' > /tmp/draft.md
+target/debug/omnicaliber plugins --config examples/plugins/fix-policy.json \
+  --fix-dry-run /tmp/draft.md
+target/debug/omnicaliber plugins --config examples/plugins/fix-policy.json \
+  --fix /tmp/draft.md
+```
+
+The dry run prints a unified-style diff; the write rewrites the file and re-checks
+it. A fixed finding does not fail the run, so a `--fix` run that resolves every
+finding exits 0; findings that survive still exit 1.
+
+## Code comments
+
+The [Tree-sitter plugin](../../plugins/tree-sitter/README.md) extracts Rust and
+JS/TS comments, retains nearby syntax, and supplies evidence to semantic workers.
+It also supports built-in prose checks. The `code-comments` example reuses ADR,
+file-reference, and URL checks on comment bodies. See its guide for runnable
+policies, dogfood results, and current limitations.
+
+## Author a plugin
+
+A manifest declares `protocol: 1`, `id`, `version` as `MAJOR.MINOR.PATCH`, and a
+nonempty `command` array. It exports any combination of `rules`, `adapters`, and
+`reporters`. See `phrases.json`, `notes.json`, and `reports.json`. Export names
+and plugin IDs use ASCII letters, digits, dots, underscores, or hyphens. A
+qualified identity is `plugin-id/export-name`.
+
+Rules declare `requires: ["prose"]` and `options_schema`. Adapters declare
+`provides: ["prose"]` and `options_schema`. Reporter entries are option schemas.
+Schemas use the host's JSON Schema validator; external references are not
+fetched. Unknown manifest fields and invalid schemas fail during loading.
+
+Manifest paths resolve relative to the policy file. Executable paths containing
+a slash resolve relative to the manifest directory; bare names use `PATH`.
+Arguments beginning with `./` also resolve relative to the manifest directory.
+Other arguments are literal, without shell expansion. Workers inherit the host
+working directory. Use explicit arguments rather than assuming the manifest
+directory is the working directory.
+
+For an installed package, set `manifest` to its installed manifest path, for
+example `node_modules/team-policy/plugin.json`, and pin its declared version.
+The host does not install dependencies, search packages, or resolve version
+ranges. Commit the package manager's lockfile and install dependencies before
+running lint. A version pin checks metadata; it is not a signature or content
+checksum.
+
+## Select policy
+
+`policy.json` shows the complete convention. `plugins` lists manifest paths and
+exact versions. `rules` selects qualified IDs with full option objects; omitted
+rules and entries with `null` are disabled. Loading a new plugin version never
+enables an unlisted rule. The policy file is the version-controlled bundle of
+selected rules; there are no implicit presets.
+
+`formats` maps lowercase suffixes to adapter IDs and options. Built-in Markdown
+and HTML suffixes cannot be replaced. `reporter` selects a reporter with options;
+omitting it selects text output. `--text` overrides only reporter selection.
+
+`overrides` applies in array order to paths relative to the policy directory.
+Each matching entry replaces the entire option value for its named rules;
+other rules retain their earlier values. `null` disables a rule. All configured
+options, including unmatched overrides, are validated before any artifact is
+read. `--rule` restricts the effective enabled selection; it cannot enable a
+disabled or unknown rule. `--inspect FILE...` shows that final selection and
+applicability without reading files or starting workers. With no files, `--inspect` shows
+the base rules, format selections, and ordered overrides; it does not claim
+that the base options are the effective options for every path.
+
+## Wire messages
+
+The host writes one UTF-8 JSON object to stdin and closes it. The worker writes
+one JSON response to stdout, closes its pipes, and exits 0. Logs belong on
+stderr. Async implementations must await their work before responding; see
+`rule.py`. Every request contains `protocol`, `operation`, `export`, and
+`options`. Every response contains `protocol`, `id`, `version`, and `result`.
+The host checks response metadata against the pinned manifest. An `error` field,
+nonzero exit, invalid JSON, or missing result is a failed invocation.
+
+| Operation | Request data                                | Result                                                       |
+| --------- | ------------------------------------------- | ------------------------------------------------------------ |
+| `check`   | `prose: {text, words}`, original `snapshot` | `findings: [{span: {start, end}, message, fix?}]`            |
+| `adapt`   | original UTF-8 `source`, `snapshot`         | echoed `snapshot`, `fragments: [{text, span: {start, end}}]` |
+| `report`  | completed `report`                          | `text` string                                                |
+
+Rule spans are nonempty, half-open UTF-8 byte ranges in decoded prose. Python
+string indices count Unicode code points, so the example searches encoded
+bytes. Rust string indices already count UTF-8 bytes. The host rejects ranges
+that split a code point, exceed the prose, or have no source evidence.
+
+A finding may also carry an optional `fix: {safety, edits}` (ADR 0019): a
+`safety` of `safe`, `unsafe`, or `display`, and `edits` of `{span, replacement}`
+whose spans are prose byte ranges like the finding's own. The host remaps each
+edit to a contiguous original-source span and drops the fix, keeping the finding,
+when an edit cannot be mapped. `rule.py` emits one when a `replacement` option is
+configured; see the next section.
+
+Adapter spans address the original source. Every text fragment must have a
+nonempty, valid source span; a `null` fragment inserts an unmapped block
+separator. Transformed fragments map as a whole; literal fragments map byte for
+byte. The host checks the echoed snapshot and builds the existing `ProseView`.
+This validates coordinates and provenance, not the adapter's interpretation of
+the format. Adapters are trusted to choose eligible text honestly. An adapter
+result carries only fragments; edits and extra adapter fields are rejected, and an
+adapter's source mapping never authorizes an autofix. Fixes come from rules, not
+adapters (see the `check` result above).
+
+The library report includes `version`, `artifacts`, `completion`, and `gate`. Artifacts
+retain their path, original snapshot, selected and completed rule IDs, findings,
+and failures. Findings contain original fragments with typed evidence, excerpts,
+and locations. Completion is `complete`, `planned`, or `partial`; the gate is
+`clean`, `findings`, `not_evaluated`, or `error`. A failed rule can leave findings
+from other rules or files. Planning has no original snapshot or completed rules.
+A reporter must display the supplied state rather than infer success from an
+empty findings list. See `src/execution/run_results.rs` for every field.
+
+Exit statuses are 0 for clean or planned, 1 for findings, and 2 for errors.
+Planning's `not_evaluated` gate distinguishes it from a clean evaluation.
+Reporter failures return 2 and fall back to text. Reporters cannot alter the
+host's gate through their response.
+
+## Lifecycle, trust, and compatibility
+
+`timeout_ms` defaults to 30000 and allows 1 through 86400000. Each invocation has
+its own deadline, including pipe I/O. Ctrl-C cancels pending checks and returns
+partial results. Library callers can use `Cancellation` for the same behavior.
+The host kills the direct worker process; detached descendants are outside this
+guarantee. Report rendering has a separate deadline so cancellation does not
+prevent completed findings from being printed. Ctrl-C during rendering cancels
+the reporter and falls back to the captured text report with status 2.
+
+Workers run with the user's filesystem, environment, and network permissions.
+Only load code you trust. No provider credentials are injected by the host,
+but workers can read inherited environment variables. The host accounts for
+calls through its decision service, but cannot account for network calls made by
+workers themselves.
+
+The protocol number is the host compatibility declaration. Breaking message or
+completion semantics require a new number, author migration instructions, and
+updated contract tests and examples. Release versions identify plugin changes;
+the policy must explicitly accept a new version. Existing Python and JavaScript
+`check(document)` SDK contracts remain synchronous and unchanged.
+
+## Structural facts
+
+[facts.py](facts.py) implements omnicaliber/heading-increment and omnicaliber/date-interval using host
+facts. It requires only Python's standard library and never reads the artifact.
+Run both consumers with the same policy:
+
+```sh
+target/debug/omnicaliber plugins --config examples/plugins/facts-policy.json \
+  --text examples/plugins/headings.html examples/plugins/dates.json
+```
+
+Each fixture produces one finding with both original witnesses; the command
+exits 1. Use `--inspect` to see available capabilities and manifest projections.
+The policy enables heading checks for Markdown/HTML and date checks for JSON/YAML.
+
+Fixed structural exports declare `"requires": ["omnicaliber/fact-inputs@1"]` and an
+`inputs` map. The heading example names its input `document` with capability
+`omnicaliber/headings@1`. The date example uses the same input name with
+`omnicaliber/structured-fields@1` and a `fields` map such as
+`{"lower": "$.lower", "upper": "$.upper"}`. Field IDs are local to their input.
+Selectors may address nested scalar values within the single root record and
+are validated when loading the manifest. Predicate options do not change extraction.
+
+All structural exports receive `operation: "check-inputs@1"`. Every input carries
+`identity`, `capability`, `snapshot`, and `complete: true`. Heading facts contain
+ordered `headings`; scalar facts contain named `fields`. Scalar values distinguish
+`string`, `boolean`, `decimal`, `null`, and `missing`. Decimals travel as exact
+strings. Dates remain strings until the rule validates their format and calendar
+value. Missing fields have no source location; the date example treats missing
+and null operands as errors.
+
+Return an `inputs` map echoing every supplied input's `identity`, `capability`,
+and `snapshot`, even for a clean result. Each finding has a `message` and `facts`
+references with `input`, `identity`, and `fact`. The first reference is primary;
+others provide related evidence. The host validates each reference against its
+supplied projection and resolves original locations. Do not return byte offsets
+or fixes.
+
+The host rejects unknown capabilities and unsupported adapters before extraction. Malformed
+input, ambiguous selectors, and unavailable exact numeric spelling fail extraction.
+Worker errors, stale snapshots, and invalid evidence make the run incomplete and
+exit 2. Independent findings remain reportable, including valid siblings of an
+invalid finding when the response identity is valid. The example's date rule matches
+the native default missing/null error behavior and inclusive bounds; it also
+supports `allow_equal: false`. It does not implement the native skip options.
+
+The host shares identical requested projections within a source evaluation and
+recomputes them after source changes. Prose exports use a separate `check` callback. See the [generated schemas and bindings](../../schemas/worker-protocol/README.md)
+and [golden contract](../../docs/requirements/rules.md#structural-worker-capabilities)
+for supported formats, completeness, and compatibility rules.
+
+## Sale price comparison
+
+A storefront should not advertise a sale price equal to or greater than the
+regular price. `facts/sale-price` checks that condition using two named projections
+from one product record. Both projections call their local field `value`; the
+input names `regular` and `sale` keep their evidence separate.
+
+```sh
+cargo run -p omnicaliber-cli -- plugins \
+  --config examples/plugins/sale-price-policy.json examples/plugins/product.json
+```
+
+The fixture has a regular price of 24.99 USD and a sale price of 29.99 USD. The
+finding points to the sale price with the regular price as related evidence.
+Changing the sale price to 19.99 makes the rule pass. The worker compares Python
+`Decimal` values without float rounding. Missing, null, negative, or nonnumeric
+prices fail evaluation. The example assumes both prices use the product's single
+currency and that both include the same taxes; it does not convert currencies.
+Select this rule for products with an active sale and both prices present.
+
+The manifest in [facts.json](facts.json) declares the inputs. The `sale_price`
+function in [facts.py](facts.py) contains the comparison. Authors can use ordinary
+functions and combinators there. There is no predicate DSL in the manifest.
+
+### Image and caption relevance
+
+A publishing rule could ask whether a figure's caption describes its image. That
+rule belongs with these composition examples once workers can receive captured
+image content and validated image evidence. Its inputs would be `image` and
+`caption`; its code would submit both to a visual judgment provider and report
+the caption with the image as related evidence.
+
+This is a future example, not a runnable worker feature. A scalar image URL only
+supplies a string; it does not supply pixels or prove that the image was captured.
+The host would need to bind the caption to the intended captured image, preserve
+both evidence identities, and report capture or judgment failures as incomplete
+checks. External image fetching would also cross this increment's single-source
+boundary. The decision callback accepts text evidence; it has no image payload
+capability.
+
+## Reuse a date check across record layouts
+
+[configured-dates-policy.json](configured-dates-policy.json) uses the installed
+`facts/date-interval` export for a campaign's start/end dates and a subscription's
+effective/expiry dates. No worker code or manifest edits are needed per layout.
+
+```sh
+cargo run -p omnicaliber-cli -- plugins \
+  --config examples/plugins/configured-dates-policy.json \
+  examples/plugins/campaign.json examples/plugins/subscription.yaml
+```
+
+Both fixtures have reversed dates, so the command reports two findings with exit
+status 1. The manifest allows selector overrides for `document` through
+`configurable_inputs`. Policy `projections` supplies its `lower` and `upper`
+selectors. A file override selects the subscription layout. Aliases must match
+the manifest defaults exactly; `allow_equal` remains a predicate option.
+Use this mechanism when only field locations change.
+
+## Gate a production release on deployment attestations
+
+A release may pass tests in one environment while another still has results for
+an earlier build. An approval may also expire before the planned deployment.
+`planning/release-readiness` checks both conditions across the environments named
+in its options.
+
+```sh
+cargo run -p omnicaliber-cli -- plugins \
+  --config examples/plugins/release-readiness-policy.json \
+  examples/plugins/release.json
+```
+
+The US environment passes. The EU environment tested `sha256:candidate41`, while
+the release names `sha256:candidate42`; its approval also expires the day before
+deployment. The command exits 1 with two findings that point to the attestation
+fields and related release fields. Set the EU tested build to
+`sha256:candidate42` and its expiry to `2026-12-12` to pass.
+
+The policy names environments, and the Python planner derives their fact
+requests. Adding a target changes the required dependencies without duplicating
+field paths in policy or changing the installed manifest. The evaluator compares
+build identity, approval status, and dates in ordinary Python. This example
+checks a captured deployment record; signature verification and live approval
+retrieval are outside its scope. A missing attestation is an evaluation error,
+not a passing release.
+
+## Protect marketplace contribution margins
+
+A product can have a healthy list price and still lose its required margin in
+one market after marketplace fees and fulfillment costs. `planning/marketplace-margin`
+checks each configured market against its own margin floor.
+
+```sh
+cargo run -p omnicaliber-cli -- plugins \
+  --config examples/plugins/marketplace-margin-policy.json \
+  examples/plugins/marketplace.json
+```
+
+The US offer contributes 27 on a price of 100, above its 20% floor. The EU offer
+contributes 12 after a 20% marketplace fee, a unit cost of 50, and fulfillment of
+18\. It misses its 25% floor. The command exits 1 with a finding referencing all
+four operands. Raising the EU price to 150 makes the example pass.
+
+The planner derives four scalar requests per configured market. The evaluator
+uses exact rational arithmetic over the decimal input spellings and compares
+contribution against `price * minimum_margin`. All money within a market must use
+the same currency and tax basis. This example assumes per-unit costs and fees;
+returns, advertising, fixed overhead, and currency conversion are excluded.
+
+## Planning contract
+
+Both domain checks live in [planning.py](planning.py), with schemas in
+[planning.json](planning.json). Their variable dependency sets need code-driven
+planning beyond fixed selector overrides. The manifest opts into
+`omnicaliber/plan-inputs@1`. The host calls `plan-inputs@1` once with validated
+options, capability descriptions and availability, the captured snapshot, and
+request limits. The planner returns named capability requests. It receives no
+artifact contents and cannot inspect facts to request another round.
+
+The host validates every request before extracting any facts. Evaluation then
+uses `check-inputs@1`, with a `plan` digest that the result must echo as well as
+all input identities. Unknown versions, unsupported adapters, duplicate names,
+malformed selectors, and excessive requests fail the rule. Missing required
+operands, extraction errors, timeouts, and cancellation remain errors, with exit
+2\. Independent successful rules retain their findings.
+
+Each plan allows 32 inputs and 128 total scalar selectors, with 16384 selector
+bytes and 64 bytes per name. Source captures use `source_memory_mib`; each request,
+stdout, and stderr is limited to 8 MiB. Workers are trusted local programs, not
+sandboxed plugins. `--inspect` and `--plan` do not launch them, so dynamic
+requirements remain unresolved in those modes. See the
+[golden contract](../../docs/requirements/rules.md#bounded-worker-planning).
+
+## Code-first business checks
+
+The Python worker SDK keeps request construction and predicates in ordinary code.
+The host owns extraction, caching, and evidence validation. See the
+comparison research for the design
+and its limits. The package `omnicaliber_worker` ships with the Python
+library and can also run directly from this checkout without building its native
+extension. From the repository root:
+
+```sh
+export PYTHONPATH="$PWD/python${PYTHONPATH:+:$PYTHONPATH}"
+```
+
+[`code_first.py`](code_first.py) registers six functions as three pairs of rules.
+Each pair shares an input-declaration function. The manifest declares the planning
+capability and validates business options; it contains no selectors or predicates.
+For example:
+
+```python
+from omnicaliber_worker import Facts, Rule, Scalars
+
+
+def inputs(options: dict) -> dict[str, Scalars]:
+    return {
+        market: Scalars({"fee": f"$.markets.{market}.fee_rate"})
+        for market in options["markets"]
+    }
+
+
+def check(facts: Facts, options: dict) -> None:
+    for market in options["markets"]:
+        with facts.results.independent(market, catch=(ValueError, ArithmeticError)):
+            fee = facts.field(market, "fee")
+            if fee.decimal() > 0:
+                facts.results.add(facts.finding(f"{market}: expected no fee", fee))
+
+
+rule = Rule(inputs, check)
+```
+
+The input function must be deterministic and depend only on options. It runs once
+to plan extraction and again to validate supplied facts before evaluation. The
+SDK handles protocol JSON and identity echoes. The host validates all evidence
+references, including those produced by custom workers that bypass the SDK.
+
+`facts.results.add()` validates and retains each finding immediately. Invalid
+evidence records an error while valid siblings remain reportable. Checks can
+return `None` after collecting results, or return/yield findings for the same
+validation. A local list cannot preserve findings if the function raises before
+returning it.
+
+Use `facts.results.independent(name, catch=(ValueError,))` only when the next target can
+be evaluated without the failed target. List the expected exception types
+explicitly. A handled exception skips the rest of that block, records the target
+name in an error message, and lets the loop continue. An unexpected exception
+propagates; the boundary does not silently treat arbitrary errors as target
+failures. Scalar names are diagnostic labels, not registered protocol targets.
+Any error leaves the rule incomplete and makes the host gate an error, even when
+findings survive. The collector does not infer which targets remain unvisited.
+
+Validate shared prerequisites before entering independent blocks. For example,
+parse the deployment date before checking environment approvals. Keep dependent
+work in the same block so it stops when its prerequisite fails. The
+[multi-artifact example](multi_artifact.py) collects SKU and currency mismatches
+before parsing the effective period; a parsing failure preserves those findings
+and prevents price comparisons. Even a successfully parsed but unsuitable
+reference prevents price comparisons by returning `False` from
+`validate_reference`.
+
+### Date conversion
+
+SDK rules use `Field.date()` to convert strict `YYYY-MM-DD` strings into
+`datetime.date` values. Dates must be valid Gregorian dates in years 0001 through 9999.
+Conversion errors name the input and field alias; the original field remains
+available for findings. Rules own comparisons, expiry policy, and evidence.
+
+`facts.py` and `planning.py` demonstrate the raw wire protocol with local
+transport. They share a local strict date parser with the same tested contract
+as the SDK. The omnicaliber/date-interval and release-readiness predicates remain explicit.
+
+### Deployment readiness
+
+A release must deploy the tested build and have approval valid on its deployment
+date. Two rules use the same release and environment facts. In the fixture, the
+EU environment tested an older build and its approval expires too early.
+
+```sh
+cargo run -p omnicaliber-cli -- plugins \
+  --config examples/plugins/code-first-deployment-policy.json \
+  examples/plugins/release.json
+```
+
+Expected: two findings, exit 1. Set the EU tested build to `sha256:candidate42`
+and approval expiry to `2027-01-01` for a clean result. Six projection requests
+across two rules require three extractions within this source evaluation.
+
+### Marketplace profitability
+
+A marketplace's advertised price can hide an unprofitable order after regional
+fees and fulfillment costs. One rule computes exact contribution against the
+margin floor; another checks the negotiated fee ceiling. Both use the same
+market facts. The EU fixture violates both constraints.
+
+```sh
+cargo run -p omnicaliber-cli -- plugins \
+  --config examples/plugins/code-first-commerce-policy.json \
+  examples/plugins/marketplace.json
+```
+
+Expected: two findings, exit 1. Set the EU price to `150` and fee rate to `0.15`
+for a clean result. Four projection requests require two extractions. All amounts
+must already use the same currency; this check performs no currency conversion.
+
+### Supplier compliance before delivery
+
+A purchase order needs adequate insurance through delivery and a passing audit
+that remains valid. The southern supplier's insurance is insufficient and expires
+too early; its audit also expires before delivery. Independent rules reuse the
+order and supplier facts.
+
+```sh
+cargo run -p omnicaliber-cli -- plugins \
+  --config examples/plugins/code-first-supplier-policy.json \
+  examples/plugins/suppliers.json
+```
+
+Expected: two findings, exit 1. Copy the northern supplier's fields to the southern
+supplier for a clean result. Six requests require three extractions. If coverage
+is missing or null, insurance evaluation fails while the audit finding survives.
+An invalid non-scalar field instead fails extraction for both dependent rules.
+
+These are checks over captured records, not verification of their authenticity.
+The examples make no live requests. The operation counts demonstrate extraction
+reuse, not a wall-clock speedup: each rule still starts two worker processes.
+
+## Offer checks across separate files
+
+`multi_artifact.py` supplies two deterministic rules. `price-floor` compares an
+[offer](offer.json) with an [approved catalog record](approved-catalog.json).
+`margin-floor` compares that offer with [costs and fees](approved-costs.json),
+using exact rational arithmetic for the margin threshold. Both verify SKU,
+currency, and the reference record's effective dates before comparing amounts.
+Missing operands and invalid types are errors. Neither rule calls Jev or another
+provider.
+
+The [policy](multi-artifact-policy.json) binds `catalog` and `costs` to separate
+local files. `Scalars(..., source="catalog")` declares a dependency; ordinary
+Python implements the predicate. The host preserves evidence in each original
+file, and JSON results retain dependencies even when a check passes.
+
+```sh
+export PYTHONPATH="$PWD/python${PYTHONPATH:+:$PYTHONPATH}"
+cargo run -p omnicaliber-cli -- plugins \
+  --config examples/plugins/multi-artifact-policy.json \
+  examples/plugins/offer.json
+```
+
+The supplied offer fails both checks. Changing `unit_price` from 80 to 120 passes
+both. Reference dates are checked against `effective_on`, not the machine clock;
+the example does not authenticate the reference records.
+
+Policy `jobs` defaults to four concurrent artifacts (range 1–16). Source buffers
+are shared within the active evaluations and released as work finishes. Individual
+sources share a configurable `source_memory_mib` budget (default 256), independent
+of the smaller fact-payload limits. A 3 MB JSON or JSON-LD file can supply small
+scalar projections; large sources may reduce concurrency. The budget limits
+active buffers, not total project bytes. JSON-LD uses JSON selectors without
+remote context expansion. See
+[ADR 0036](../../docs/decisions/0036-multi-artifact-worker-sources.md) for memory
+accounting, alternatives, and why a hash alone cannot preserve evidence.
+
+## Mixed built-in and custom checks
+
+`mixed-policy.json` combines native JSON Schema validation with the Python
+price-floor worker. Both use one report and baseline:
+
+```sh
+PYTHONPATH=python cargo run -p omnicaliber-cli -- plugins \
+  --config examples/plugins/mixed-policy.json --output-format json \
+  --write-baseline accepted.json examples/plugins/offer.json
+PYTHONPATH=python cargo run -p omnicaliber-cli -- plugins \
+  --config examples/plugins/mixed-policy.json --output-format json \
+  --baseline accepted.json examples/plugins/offer.json
+```
+
+Built-in IDs use `builtin/`; worker IDs use their manifest's identity. A baseline
+accepts findings, never failed checks. JSON retains accepted findings and the
+complete execution coverage; text hides accepted findings. External tools can
+pair this output with Git SHAs to manage history.
+
+## Sales promises against approved capabilities
+
+For a multi-target policy with numbers, dates, contextual terms, and explicit
+authority, use the [document consistency workflow](document-consistency.md).
+
+`proposal-policy.json` combines a JSON schema check with a semantic check of a
+sales promise against a product's approved capabilities. The proposal and catalog
+must identify the same product and plan. A contradiction produces a finding with
+both sources; unsupported or ambiguous promises leave the check incomplete.
+
+Preview selected coverage without credentials or paid calls:
+
+```sh
+cargo run --locked --bin omnicaliber -- plugins \
+  --config examples/plugins/proposal-policy.json --plan \
+  examples/plugins/proposal-contradiction.json
+```
+
+To evaluate, configure the workspace decision model and `OPENROUTER_API_KEY`.
+Replace the synthetic prices in `proposal-budget.json5` with your provider's
+prices before running this paid command:
+
+```sh
+PYTHONPATH=python cargo run --locked --bin omnicaliber -- plugins \
+  --config examples/plugins/proposal-policy.json \
+  --budget examples/plugins/proposal-budget.json5 \
+  --accounting-report /tmp/proposal-accounting.json --output-format json \
+  examples/plugins/proposal-contradiction.json \
+  examples/plugins/proposal-supported.json \
+  examples/plugins/proposal-unknown.json
+```
+
+The example uses the configured decision model, two yes/no questions, and
+provisional thresholds. No live model evaluation has established its accuracy.
+The offline regression suite exercises support, contradiction, uncertainty,
+shared admission, reuse, retries, cancellation, and deadlines:
+
+```sh
+cargo test --locked -p omnicaliber-core --test worker_models
+```
+
+Worker manifests declare `services: ["omnicaliber/decisions@1"]`. Python rules
+call `facts.decide(text, questions)`; TypeScript workers can use `WorkerDecisions`
+with their JSON-lines transport. Credentials stay out of messages. The host owns
+attribution and the shared budget, but trusted workers still have ambient network
+and environment access. Only host-managed calls appear in this account.
+
+## Shared services for prose, graph, and comment checks
+
+`compare_prose.py`, `coverage.py`, and
+[`comment_rules.py`](../../plugins/tree-sitter/comment_rules.py) use `InputRule`
+and `Invocation` for fixed manifest inputs. Install the Python package or set
+`PYTHONPATH=python` from the repository root before running these workers.
+`proposal.py` uses scalar `Facts`; both APIs call the same `Decisions` client.
+
+Rules yield `invocation.finding(message, *evidence)` or
+`invocation.outcome(input_name, target, reason)`. Obtain evidence with
+`invocation.evidence(input_name, fact_id)`. The SDK validates ownership, echoes
+input identities, and retains valid results alongside evaluation failures.
+`invocation.inputs` exposes captured projections for ordinary traversal and
+comparison. Changing that dictionary cannot change the echoed identities.
+
+The coverage example counts distinct approved reviewers and decides absence
+using `absence_complete`. Comment policies distinguish syntax completeness from
+factual sufficiency. Prose comparisons retain incomplete extraction and uncertain
+judgments; their prompts and thresholds stay in the example code.
+
+`facts.py` and `planning.py` deliberately retain explicit protocol messages to
+illustrate fixed-input and planning exchanges for authors implementing another
+language's SDK. They are low-level protocol examples. Adapters and reporters also
+retain their own protocol handling; this invocation API is for named-input rules.

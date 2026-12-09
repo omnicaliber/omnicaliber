@@ -1,0 +1,2095 @@
+[
+  {
+    "analysis": "structured",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Correct the start and end dates or the inclusive boundary policy.",
+    "fix_safety": null,
+    "id": "omnicaliber/date-interval",
+    "options_schema": {
+      "$defs": {
+        "AbsentPolicy": {
+          "description": "Explicit handling of an operand absent from the comparison domain.",
+          "oneOf": [
+            {
+              "const": "error",
+              "description": "Make evaluation incomplete.",
+              "type": "string"
+            },
+            {
+              "const": "skip",
+              "description": "Exclude this record after validating its other present operands.",
+              "type": "string"
+            }
+          ]
+        },
+        "Bounds": {
+          "additionalProperties": false,
+          "description": "Operand selection and boundary policy; the comparison itself is Rust code.",
+          "properties": {
+            "allow_equal": {
+              "default": true,
+              "description": "Accept equal values; defaults to true.",
+              "type": "boolean"
+            },
+            "lower": {
+              "description": "Selector for the lower bound or interval start.",
+              "type": "string"
+            },
+            "missing": {
+              "$ref": "#/$defs/AbsentPolicy",
+              "default": "error",
+              "description": "Missing-field policy, independent of explicit nulls."
+            },
+            "null": {
+              "$ref": "#/$defs/AbsentPolicy",
+              "default": "error",
+              "description": "Explicit-null policy."
+            },
+            "numeric_strings": {
+              "default": false,
+              "description": "Permit numeric strings, including CSV. Invalid for date intervals.",
+              "type": "boolean"
+            },
+            "upper": {
+              "description": "Selector for the upper bound or interval end.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "lower",
+            "upper"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "bounds": {
+          "$ref": "#/$defs/Bounds"
+        }
+      },
+      "required": [
+        "bounds"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Calendar-valid dates can still describe a reversed or disallowed empty interval.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "A selected YYYY-MM-DD interval starts after its end, or on an exclusive end date.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "markdown-structure",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Correct the source or supply a narrowly justified exception. Review omitted checks before claiming conformance.",
+    "fix_safety": null,
+    "id": "omnicaliber/documentation",
+    "options_schema": {
+      "$defs": {
+        "Dictionary": {
+          "additionalProperties": false,
+          "description": "Caller-owned vocabulary with edition and provenance.",
+          "properties": {
+            "edition": {
+              "description": "Must match the policy edition.",
+              "type": "string"
+            },
+            "entries": {
+              "description": "Explicit approved forms. Inflections are never inferred.",
+              "items": {
+                "$ref": "#/$defs/VocabularyEntry"
+              },
+              "type": "array"
+            },
+            "permission": {
+              "description": "License or permission under which the caller supplies the data.",
+              "type": "string"
+            },
+            "source": {
+              "description": "Source and version of the supplied vocabulary.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "edition",
+            "permission",
+            "source",
+            "entries"
+          ],
+          "type": "object"
+        },
+        "DocumentType": {
+          "description": "Declared page purpose. This declaration is not evidence of actual purpose.",
+          "oneOf": [
+            {
+              "const": "tutorial",
+              "description": "Learning through a fixed exercise.",
+              "type": "string"
+            },
+            {
+              "const": "how-to",
+              "description": "Completing a task.",
+              "type": "string"
+            },
+            {
+              "const": "reference",
+              "description": "Looking up facts within a stated scope.",
+              "type": "string"
+            },
+            {
+              "const": "explanation",
+              "description": "Reasons and relationships.",
+              "type": "string"
+            },
+            {
+              "const": "navigation",
+              "description": "Cross-type navigation.",
+              "type": "string"
+            },
+            {
+              "const": "technical",
+              "description": "Specifications and other technical prose outside Diátaxis site placement.",
+              "type": "string"
+            }
+          ]
+        },
+        "DocumentationPolicy": {
+          "additionalProperties": false,
+          "description": "Documentation policy. Dictionary permissions never imply approved usage.",
+          "properties": {
+            "atoms": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "description": "Exact multiword atoms under rule 8.6, with a reason for each.",
+              "type": "object"
+            },
+            "dictionary": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Dictionary"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional caller-supplied general vocabulary. No ASD dictionary is bundled."
+            },
+            "document_type": {
+              "$ref": "#/$defs/DocumentType",
+              "description": "Declared reader need, independent of file placement."
+            },
+            "edition": {
+              "description": "Policy edition; only ASD-STE100 Issue 9 is implemented.",
+              "type": "string"
+            },
+            "exceptions": {
+              "default": [],
+              "description": "Narrow, exact quoted exceptions, with their reason and category.",
+              "items": {
+                "$ref": "#/$defs/Exception"
+              },
+              "type": "array"
+            },
+            "mode": {
+              "$ref": "#/$defs/TextMode",
+              "description": "Default sentence mode. Override by exact section heading when necessary."
+            },
+            "roles": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "description": "Role to exact heading text; an empty selector means the introduction.",
+              "type": "object"
+            },
+            "section_modes": {
+              "additionalProperties": {
+                "$ref": "#/$defs/TextMode"
+              },
+              "default": {},
+              "description": "Exact heading text to sentence mode.",
+              "type": "object"
+            },
+            "structure": {
+              "default": false,
+              "description": "Check declared content roles as well as prose.",
+              "type": "boolean"
+            },
+            "technical_terms": {
+              "default": [],
+              "description": "Technical vocabulary, separate from general approved vocabulary.",
+              "items": {
+                "$ref": "#/$defs/VocabularyEntry"
+              },
+              "type": "array"
+            },
+            "threshold": {
+              "default": 0.85,
+              "description": "Inclusive semantic violation threshold; scores are uncalibrated.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "edition",
+            "document_type",
+            "mode"
+          ],
+          "type": "object"
+        },
+        "Exception": {
+          "additionalProperties": false,
+          "description": "A narrowly scoped exception. Only exact quoted text is exempted from lexical checks.",
+          "properties": {
+            "category": {
+              "$ref": "#/$defs/ExceptionCategory",
+              "description": "Policy category: UI label, diagnostic, invalid example, or attributed evidence."
+            },
+            "reason": {
+              "description": "Attribution, expected violation, or reason that the literal must be retained.",
+              "type": "string"
+            },
+            "text": {
+              "description": "Exact decoded text, without quotation marks.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "category",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "ExceptionCategory": {
+          "description": "Permitted lexical exception categories.",
+          "oneOf": [
+            {
+              "const": "ui-label",
+              "description": "Exact user interface label.",
+              "type": "string"
+            },
+            {
+              "const": "diagnostic",
+              "description": "Exact diagnostic.",
+              "type": "string"
+            },
+            {
+              "const": "invalid-example",
+              "description": "Deliberately invalid example, identified by its expected finding.",
+              "type": "string"
+            },
+            {
+              "const": "attributed-evidence",
+              "description": "Attributed quotation.",
+              "type": "string"
+            }
+          ]
+        },
+        "TextMode": {
+          "description": "Sentence limits must follow the text's declared use, not its directory.",
+          "oneOf": [
+            {
+              "const": "procedural",
+              "description": "Maximum 20 words.",
+              "type": "string"
+            },
+            {
+              "const": "descriptive",
+              "description": "Maximum 25 words.",
+              "type": "string"
+            }
+          ]
+        },
+        "VocabularyEntry": {
+          "additionalProperties": false,
+          "description": "One form, meaning, part of speech, and permitted context.",
+          "properties": {
+            "context": {
+              "description": "Permitted context or technical category.",
+              "type": "string"
+            },
+            "meaning": {
+              "description": "Approved meaning.",
+              "type": "string"
+            },
+            "part_of_speech": {
+              "description": "Approved part of speech.",
+              "type": "string"
+            },
+            "spelling": {
+              "description": "Literal approved spelling or multiword term.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spelling",
+            "part_of_speech",
+            "meaning",
+            "context"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "documentation": {
+          "$ref": "#/$defs/DocumentationPolicy"
+        }
+      },
+      "required": [
+        "documentation"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Declared deterministic checks cannot establish approved meanings or page purpose.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "Check scoped Markdown sentence and paragraph limits, punctuation, vocabulary spelling, and structure under Issue 9.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "markdown-structure",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Review retained source evidence and uncalibrated scores. Supply missing context or correct the prose.",
+    "fix_safety": null,
+    "id": "omnicaliber/documentation-jev",
+    "options_schema": {
+      "$defs": {
+        "Dictionary": {
+          "additionalProperties": false,
+          "description": "Caller-owned vocabulary with edition and provenance.",
+          "properties": {
+            "edition": {
+              "description": "Must match the policy edition.",
+              "type": "string"
+            },
+            "entries": {
+              "description": "Explicit approved forms. Inflections are never inferred.",
+              "items": {
+                "$ref": "#/$defs/VocabularyEntry"
+              },
+              "type": "array"
+            },
+            "permission": {
+              "description": "License or permission under which the caller supplies the data.",
+              "type": "string"
+            },
+            "source": {
+              "description": "Source and version of the supplied vocabulary.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "edition",
+            "permission",
+            "source",
+            "entries"
+          ],
+          "type": "object"
+        },
+        "DocumentType": {
+          "description": "Declared page purpose. This declaration is not evidence of actual purpose.",
+          "oneOf": [
+            {
+              "const": "tutorial",
+              "description": "Learning through a fixed exercise.",
+              "type": "string"
+            },
+            {
+              "const": "how-to",
+              "description": "Completing a task.",
+              "type": "string"
+            },
+            {
+              "const": "reference",
+              "description": "Looking up facts within a stated scope.",
+              "type": "string"
+            },
+            {
+              "const": "explanation",
+              "description": "Reasons and relationships.",
+              "type": "string"
+            },
+            {
+              "const": "navigation",
+              "description": "Cross-type navigation.",
+              "type": "string"
+            },
+            {
+              "const": "technical",
+              "description": "Specifications and other technical prose outside Diátaxis site placement.",
+              "type": "string"
+            }
+          ]
+        },
+        "DocumentationPolicy": {
+          "additionalProperties": false,
+          "description": "Documentation policy. Dictionary permissions never imply approved usage.",
+          "properties": {
+            "atoms": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "description": "Exact multiword atoms under rule 8.6, with a reason for each.",
+              "type": "object"
+            },
+            "dictionary": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Dictionary"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional caller-supplied general vocabulary. No ASD dictionary is bundled."
+            },
+            "document_type": {
+              "$ref": "#/$defs/DocumentType",
+              "description": "Declared reader need, independent of file placement."
+            },
+            "edition": {
+              "description": "Policy edition; only ASD-STE100 Issue 9 is implemented.",
+              "type": "string"
+            },
+            "exceptions": {
+              "default": [],
+              "description": "Narrow, exact quoted exceptions, with their reason and category.",
+              "items": {
+                "$ref": "#/$defs/Exception"
+              },
+              "type": "array"
+            },
+            "mode": {
+              "$ref": "#/$defs/TextMode",
+              "description": "Default sentence mode. Override by exact section heading when necessary."
+            },
+            "roles": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "description": "Role to exact heading text; an empty selector means the introduction.",
+              "type": "object"
+            },
+            "section_modes": {
+              "additionalProperties": {
+                "$ref": "#/$defs/TextMode"
+              },
+              "default": {},
+              "description": "Exact heading text to sentence mode.",
+              "type": "object"
+            },
+            "structure": {
+              "default": false,
+              "description": "Check declared content roles as well as prose.",
+              "type": "boolean"
+            },
+            "technical_terms": {
+              "default": [],
+              "description": "Technical vocabulary, separate from general approved vocabulary.",
+              "items": {
+                "$ref": "#/$defs/VocabularyEntry"
+              },
+              "type": "array"
+            },
+            "threshold": {
+              "default": 0.85,
+              "description": "Inclusive semantic violation threshold; scores are uncalibrated.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "edition",
+            "document_type",
+            "mode"
+          ],
+          "type": "object"
+        },
+        "Exception": {
+          "additionalProperties": false,
+          "description": "A narrowly scoped exception. Only exact quoted text is exempted from lexical checks.",
+          "properties": {
+            "category": {
+              "$ref": "#/$defs/ExceptionCategory",
+              "description": "Policy category: UI label, diagnostic, invalid example, or attributed evidence."
+            },
+            "reason": {
+              "description": "Attribution, expected violation, or reason that the literal must be retained.",
+              "type": "string"
+            },
+            "text": {
+              "description": "Exact decoded text, without quotation marks.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "category",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "ExceptionCategory": {
+          "description": "Permitted lexical exception categories.",
+          "oneOf": [
+            {
+              "const": "ui-label",
+              "description": "Exact user interface label.",
+              "type": "string"
+            },
+            {
+              "const": "diagnostic",
+              "description": "Exact diagnostic.",
+              "type": "string"
+            },
+            {
+              "const": "invalid-example",
+              "description": "Deliberately invalid example, identified by its expected finding.",
+              "type": "string"
+            },
+            {
+              "const": "attributed-evidence",
+              "description": "Attributed quotation.",
+              "type": "string"
+            }
+          ]
+        },
+        "TextMode": {
+          "description": "Sentence limits must follow the text's declared use, not its directory.",
+          "oneOf": [
+            {
+              "const": "procedural",
+              "description": "Maximum 20 words.",
+              "type": "string"
+            },
+            {
+              "const": "descriptive",
+              "description": "Maximum 25 words.",
+              "type": "string"
+            }
+          ]
+        },
+        "VocabularyEntry": {
+          "additionalProperties": false,
+          "description": "One form, meaning, part of speech, and permitted context.",
+          "properties": {
+            "context": {
+              "description": "Permitted context or technical category.",
+              "type": "string"
+            },
+            "meaning": {
+              "description": "Approved meaning.",
+              "type": "string"
+            },
+            "part_of_speech": {
+              "description": "Approved part of speech.",
+              "type": "string"
+            },
+            "spelling": {
+              "description": "Literal approved spelling or multiword term.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spelling",
+            "part_of_speech",
+            "meaning",
+            "context"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "documentation": {
+          "$ref": "#/$defs/DocumentationPolicy"
+        }
+      },
+      "required": [
+        "documentation"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Missing dictionaries, uncertain judgments, and provider failures remain incomplete checks.",
+    "requires_async_service": true,
+    "requires_decision_model": true,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "Opt-in judgments of page purpose, required content, instruction voice, vocabulary usage, and uncertainty language.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "prose",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Reduce em-dash usage below the configured rate, or raise the limit if the density is intended.",
+    "fix_safety": null,
+    "id": "omnicaliber/em-dash-frequency",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "max_per_1000_words": {
+          "format": "double",
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "max_per_1000_words"
+      ],
+      "title": "FrequencyOptions",
+      "type": "object"
+    },
+    "rationale": "An occasional em dash may be fine while a high density signals machine-generated or over-punctuated prose.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "info",
+    "summary": "Em dashes exceed the configured rate per 1,000 prose words. One finding per document.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "email",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Correct the address syntax. This rule performs no DNS or mailbox-existence check.",
+    "fix_safety": null,
+    "id": "omnicaliber/email-address-valid",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Malformed addresses bounce or are silently dropped; catching the syntax before send avoids a failed delivery.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "An address header (From, Sender, To, Cc, Bcc, or Reply-To) contains a syntactically invalid mailbox.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "email",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Add inline text, HTML prose, or an image to the body. This is a static content check, not a rendered-visibility guarantee.",
+    "fix_safety": null,
+    "id": "omnicaliber/email-body-required",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "An empty body reads as a mistake or a broken template to the recipient.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "The message has no visible plain text, HTML prose, or image content.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "email",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Reference an existing Content-ID, or embed the part the link names.",
+    "fix_safety": null,
+    "id": "omnicaliber/email-broken-cid",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A broken content-ID reference shows the recipient a missing inline image.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "A cid: link names an identifier that is empty, malformed, or absent from the message's Content-ID inventory.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "email",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Add an alt attribute; use empty alt for a purely decorative image.",
+    "fix_safety": null,
+    "id": "omnicaliber/email-img-alt",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Alt text is what screen-reader users and clients that block images see in place of the image.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "An HTML image has no alt attribute.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "email",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Point the anchor at a real destination, or remove it.",
+    "fix_safety": null,
+    "id": "omnicaliber/email-placeholder-link",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A placeholder link does nothing when clicked, a sign an unfinished draft was sent.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "An HTML anchor's href trims to empty or to exactly '#'.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "email",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Add a nonempty text/plain alternative alongside the HTML body in a shared multipart/alternative part.",
+    "fix_safety": null,
+    "id": "omnicaliber/email-plain-text-alternative",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Clients that will not render HTML fall back to plain text; without it they show the recipient nothing.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "An HTML body has no plain-text alternative within the same multipart/alternative part.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "email",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Add at least one valid recipient, or disable this rule when recipients come only from the envelope.",
+    "fix_safety": null,
+    "id": "omnicaliber/email-recipient-required",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A message whose header carries no recipient has nowhere to go unless the SMTP envelope supplies one.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "No valid mailbox appears in the To, Cc, or Bcc headers.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "email",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Add a From header. Address syntax is checked separately by omnicaliber/email-address-valid.",
+    "fix_safety": null,
+    "id": "omnicaliber/email-sender-required",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A message with no sender is ambiguous to recipients and likely to be filtered or rejected.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "The message has no From header, or the From value is whitespace only.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "email",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Add a nonblank Subject header.",
+    "fix_safety": null,
+    "id": "omnicaliber/email-subject-required",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A blank subject hurts deliverability and gives recipients nothing to scan, so the message is easy to ignore.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "The message has no Subject header, or the subject is whitespace only.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "email",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Keep a single instance of each singleton header.",
+    "fix_safety": null,
+    "id": "omnicaliber/email-unique-headers",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Duplicate singleton headers are ambiguous and are resolved inconsistently across mail clients.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "A header that should appear once (such as Subject, From, or Date) is repeated.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "email",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Render or remove the placeholders before sending; use a profile without this rule for template previews.",
+    "fix_safety": null,
+    "id": "omnicaliber/email-unresolved-template",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "An unrendered placeholder means a personalization step was skipped, so recipients see raw tokens.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "A template placeholder (curly-brace or merge token) remains in a header, body text, or link attribute.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "prose",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Correct or remove a contradicted claim, or cite a source. Raise salience_floor to check fewer, higher-value claims; a withheld claim was judged internal and never sent.",
+    "fix_safety": null,
+    "id": "omnicaliber/fact-check",
+    "options_schema": {
+      "$defs": {
+        "FactCheckPolicy": {
+          "additionalProperties": false,
+          "description": "Fact-check policy: how much salience is worth paying for, which verifier\nbacks the call, and the probability thresholds the judgments map through.",
+          "properties": {
+            "salience_floor": {
+              "default": 0.0,
+              "description": "Minimum salience a claim must score to reach the paid verifier, in\n`0.0..=1.0`. `0.0` (the default) filters nothing; raising it trades\ncoverage for cost. Model-specific, like every decision threshold.",
+              "format": "double",
+              "type": "number"
+            },
+            "suitability_threshold": {
+              "default": 0.5,
+              "description": "Inclusive probability at or above which a claim is open-world-suitable.",
+              "format": "double",
+              "type": "number"
+            },
+            "verdict_threshold": {
+              "default": 0.5,
+              "description": "Inclusive probability at or above which a `supported`/`contradicted`\njudgment counts toward the verdict quadrant.",
+              "format": "double",
+              "type": "number"
+            },
+            "verifier": {
+              "$ref": "#/$defs/Verifier",
+              "default": "jev",
+              "description": "Which verifier dialect to use."
+            }
+          },
+          "type": "object"
+        },
+        "Verifier": {
+          "description": "Which verifier dialect backs the paid verification call.",
+          "oneOf": [
+            {
+              "const": "jev",
+              "description": "Jev gives an ungrounded reaction from the data it was trained on, with no\ncitations. The default, and the only verifier a default run can reach.",
+              "type": "string"
+            },
+            {
+              "const": "parallel",
+              "description": "Parallel Decisions grounds the verdict in retrieved web evidence and\nreturns citations. Requires a web-grounded provider (ADR 0023).",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "fact_check": {
+          "$ref": "#/$defs/FactCheckPolicy",
+          "default": {
+            "salience_floor": 0.0,
+            "suitability_threshold": 0.5,
+            "verdict_threshold": 0.5,
+            "verifier": "jev"
+          }
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A document can state confident facts that are wrong or unverifiable; checking them catches errors a style or schema rule never could, while the local egress gate keeps internal content off the external verifier.",
+    "requires_async_service": true,
+    "requires_decision_model": true,
+    "semantics": "1",
+    "severity": "info",
+    "summary": "Extracts verifiable claims, withholds any that reference internal information, and reports a verdict (supported, contradicted, insufficient, or ambiguous) for each remaining claim, checked against the model's training data (Jev) or live web evidence with citations (Parallel).",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "markdown-metadata",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Correct the front matter to satisfy the schema, or update the schema.",
+    "fix_safety": null,
+    "id": "omnicaliber/front-matter-schema",
+    "options_schema": {
+      "$defs": {
+        "SchemaDocument": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "additionalProperties": true,
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "$ref": "#/$defs/SchemaDocument"
+        }
+      },
+      "required": [
+        "schema"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Front matter drives downstream tooling; schema drift produces silent breakage far from the file.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "A Markdown document's YAML front matter does not satisfy the configured JSON Schema.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "headings",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Review the outline and adjust heading levels manually. The first level is unrestricted.",
+    "fix_safety": null,
+    "id": "omnicaliber/heading-increment",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Skipped levels obscure the hierarchy of a document.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "A heading increases by more than one level from the previous heading in its scope.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "html",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Shorten the description below the configured limit.",
+    "fix_safety": null,
+    "id": "omnicaliber/html-description-length",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "max_chars": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_chars"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "An overlong description is truncated in search snippets and share cards.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "The meta description is longer than the configured max_chars.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "html",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Add a meta description with nonblank content.",
+    "fix_safety": null,
+    "id": "omnicaliber/html-description-required",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "The meta description is the summary many search engines and share cards display.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "The page has no meta description, or its content is empty.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "html",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Keep a single description meta element.",
+    "fix_safety": null,
+    "id": "omnicaliber/html-description-single",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Multiple descriptions are ambiguous about which one applies.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "The page has more than one meta description element.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "html",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Add an alt attribute; use empty alt for a decorative image.",
+    "fix_safety": null,
+    "id": "omnicaliber/html-img-alt",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Alt text is the accessible and fallback representation of an image.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "An HTML image has no alt attribute. Empty alt passes.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "html",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Point the anchor at a real destination, or remove it.",
+    "fix_safety": null,
+    "id": "omnicaliber/html-placeholder-link",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A placeholder link does nothing when clicked, a sign of unfinished markup.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "An HTML anchor's href trims to empty or to exactly '#'.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "html",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Shorten the title below the configured limit.",
+    "fix_safety": null,
+    "id": "omnicaliber/html-title-length",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "max_chars": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_chars"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "An overlong title is truncated in tabs and search snippets, hiding its end.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "The title is longer than the configured max_chars.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "html",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Add a nonblank title element as a direct child of the head.",
+    "fix_safety": null,
+    "id": "omnicaliber/html-title-required",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "The title is the page's primary label in browser tabs, bookmarks, and search results.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "The HTML head has no title, or the title text is whitespace only.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "html",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Keep a single title element.",
+    "fix_safety": null,
+    "id": "omnicaliber/html-title-single",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Multiple titles are ambiguous and are handled inconsistently by browsers and crawlers.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "The HTML head contains more than one title element.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "image-alt",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Review the captured image and its purpose, then correct the alternative. Uncertain comparisons require human review; no automatic rewrite is supplied.",
+    "fix_safety": null,
+    "id": "omnicaliber/image-alt-jev",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Presence checks cannot detect an alternative that describes an unrelated image. Captured pixels and local page context supply the required evidence.",
+    "requires_async_service": true,
+    "requires_decision_model": true,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "A nonempty image alternative contradicts the displayed image or its page function.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "image-pixels",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Regenerate or edit the image to remove the flagged defect. This is an experimental review threshold.",
+    "fix_safety": null,
+    "id": "omnicaliber/image-visual-jev",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "These are visible defects in generated or captured images that OCR and markup checks cannot see.",
+    "requires_async_service": true,
+    "requires_decision_model": true,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "A decision model reviews PNG pixels for overlapping text, clipped text, or malformed anatomy.",
+    "supports_confidence_threshold": true
+  },
+  {
+    "analysis": "structured",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Correct the data to satisfy the schema, or update the schema.",
+    "fix_safety": null,
+    "id": "omnicaliber/json-schema",
+    "options_schema": {
+      "$defs": {
+        "SchemaDocument": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "additionalProperties": true,
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "$ref": "#/$defs/SchemaDocument"
+        }
+      },
+      "required": [
+        "schema"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Schema validation catches malformed or out-of-contract data before it reaches a consumer.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "A structured document (JSON, JSONL, or YAML) does not satisfy the configured JSON Schema.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "prose",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Replace the em dash with a hyphen, comma, parentheses, or a reworded sentence.",
+    "fix_safety": null,
+    "id": "omnicaliber/no-em-dash",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "EmptyOptions",
+      "type": "object"
+    },
+    "rationale": "The em dash is a common AI-writing tell and a house-style choice many teams ban; the rule name alone does not convey that intent.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "An em dash appears in prose. Numeric ranges such as '10-20' are exempt.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "structured",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Correct the selected bounds. Enable numeric_strings explicitly for CSV or other numeric text.",
+    "fix_safety": null,
+    "id": "omnicaliber/numeric-bound",
+    "options_schema": {
+      "$defs": {
+        "AbsentPolicy": {
+          "description": "Explicit handling of an operand absent from the comparison domain.",
+          "oneOf": [
+            {
+              "const": "error",
+              "description": "Make evaluation incomplete.",
+              "type": "string"
+            },
+            {
+              "const": "skip",
+              "description": "Exclude this record after validating its other present operands.",
+              "type": "string"
+            }
+          ]
+        },
+        "Bounds": {
+          "additionalProperties": false,
+          "description": "Operand selection and boundary policy; the comparison itself is Rust code.",
+          "properties": {
+            "allow_equal": {
+              "default": true,
+              "description": "Accept equal values; defaults to true.",
+              "type": "boolean"
+            },
+            "lower": {
+              "description": "Selector for the lower bound or interval start.",
+              "type": "string"
+            },
+            "missing": {
+              "$ref": "#/$defs/AbsentPolicy",
+              "default": "error",
+              "description": "Missing-field policy, independent of explicit nulls."
+            },
+            "null": {
+              "$ref": "#/$defs/AbsentPolicy",
+              "default": "error",
+              "description": "Explicit-null policy."
+            },
+            "numeric_strings": {
+              "default": false,
+              "description": "Permit numeric strings, including CSV. Invalid for date intervals.",
+              "type": "boolean"
+            },
+            "upper": {
+              "description": "Selector for the upper bound or interval end.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "lower",
+            "upper"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "bounds": {
+          "$ref": "#/$defs/Bounds"
+        }
+      },
+      "required": [
+        "bounds"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Individually valid numbers can form an invalid interval; exact comparison avoids rounding boundary values.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "A selected numeric lower bound exceeds its upper bound, or equals an exclusive upper bound.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "pdf",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Apply a true content redaction that deletes the underlying glyphs instead of overlaying a shape.",
+    "fix_safety": null,
+    "id": "omnicaliber/pdf-covered-text",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A box drawn over text hides it on screen but leaves the original characters in the file, leaking the data the redaction was meant to remove.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "An opaque rectangle fully covers earlier text glyphs, the shape of a visual-only redaction.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "pdf",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Remove the embedded attachments, or disable this rule where attachments are intended.",
+    "fix_safety": null,
+    "id": "omnicaliber/pdf-no-embedded-files",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Embedded files travel with the document and can carry stale or unexpected payloads a published PDF should not ship.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "The PDF carries an embedded file stream or a file-attachment annotation.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "pdf",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Set a nonblank title in the document Info metadata. An XMP-only title does not satisfy this rule.",
+    "fix_safety": null,
+    "id": "omnicaliber/pdf-title-required",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "The title labels the document for accessibility tools, window tabs, and search results; a missing one degrades all three.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "info",
+    "summary": "The document Info metadata has no nonblank title.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "pdf",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Apply (burn in) every redaction before publishing so the marked content is actually removed.",
+    "fix_safety": null,
+    "id": "omnicaliber/pdf-unapplied-redaction",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Marking a region for redaction does not remove anything; the sensitive content stays in the file until the redaction is applied.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "A redaction annotation is still marked on a page rather than applied.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "prose",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Use the configured preferred wording. Exact source replacements require unsafe-fixes.",
+    "fix_safety": "unsafe",
+    "id": "omnicaliber/preferred-terms",
+    "options_schema": {
+      "$defs": {
+        "ProseScope": {
+          "additionalProperties": false,
+          "description": "Each occurrence must fit one inclusion; exclusions always take precedence.",
+          "properties": {
+            "exclude": {
+              "default": [],
+              "description": "Regions in which occurrences and edits are forbidden.",
+              "items": {
+                "$ref": "#/$defs/ProseSelector"
+              },
+              "type": "array"
+            },
+            "include": {
+              "default": [],
+              "description": "Empty means all eligible prose.",
+              "items": {
+                "$ref": "#/$defs/ProseSelector"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "ProseSelector": {
+          "description": "A bounded structural selector; section names match decoded headings exactly.",
+          "oneOf": [
+            {
+              "const": "quotation",
+              "description": "Markdown block quotes and HTML blockquote or q elements.",
+              "type": "string"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A heading and its descendants, ending at the next same-or-higher rank.",
+              "properties": {
+                "section": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "section"
+              ],
+              "type": "object"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "Scoped terminology policy. Replacements are literal, with no case transfer.",
+      "properties": {
+        "allow": {
+          "default": [],
+          "description": "Exact mapping keys to exempt, under the configured case policy.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "case_sensitive": {
+          "default": false,
+          "description": "Match case exactly; defaults to Unicode case-insensitive matching.",
+          "type": "boolean"
+        },
+        "scope": {
+          "$ref": "#/$defs/ProseScope",
+          "default": {
+            "exclude": [],
+            "include": []
+          },
+          "description": "Structural input selection; omitted means all eligible prose."
+        },
+        "terms": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Disallowed spelling to preferred spelling.",
+          "type": "object"
+        },
+        "whole_words": {
+          "default": true,
+          "description": "Require Unicode regex word boundaries on both ends.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "terms"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Explicit terminology mappings keep project wording consistent.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "Prose contains a configured disallowed term.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "prose",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Render or remove the placeholder, or target this rule only at the conceptual types where templating applies.",
+    "fix_safety": null,
+    "id": "omnicaliber/prose-placeholder",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A placeholder left in finished prose means a personalization or templating step was skipped, so the reader sees a raw token. Gating it on the email genre (ADR 0026) keeps it off documents where braces are legitimate syntax.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "An unresolved placeholder token (a {{mustache}}, *|merge|*, or %percent% tag) remains in prose.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "prose",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Remove or reword the duplicate sentence.",
+    "fix_safety": "unsafe",
+    "id": "omnicaliber/repeated-sentence",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "EmptyOptions",
+      "type": "object"
+    },
+    "rationale": "Verbatim repetition is usually an editing or generation artifact that wastes the reader's time.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "A sentence of at least eight words repeats an earlier sentence verbatim.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "svg",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Use a valid preserveAspectRatio value and supply the viewBox it requires.",
+    "fix_safety": null,
+    "id": "omnicaliber/svg-aspect-ratio",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A malformed aspect-ratio setting distorts or mis-fits the drawing in its viewport.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "A preserveAspectRatio value is invalid, or a same-element viewBox it requires is missing.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "svg",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Make every id unique within the document.",
+    "fix_safety": null,
+    "id": "omnicaliber/svg-unique-ids",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Duplicate ids break the references, styling, and scripting that assume a unique target.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "An id attribute repeats a value used earlier in the document.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "svg",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Add a valid root viewBox with positive width and height.",
+    "fix_safety": null,
+    "id": "omnicaliber/svg-viewbox",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Without a valid viewBox an SVG does not scale predictably across sizes and viewers.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "The SVG has no root viewBox, or a viewBox is not four finite numbers with positive width and height.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "svg-pixels",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Adjust layout, sizing, or the viewport so text is neither overlapped nor clipped. This is an experimental review threshold.",
+    "fix_safety": null,
+    "id": "omnicaliber/svg-visual-jev",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Overlapping or cut-off labels are legibility defects that markup-only checks cannot see.",
+    "requires_async_service": true,
+    "requires_decision_model": true,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "A decision model reviews the rendered SVG and reports overlapping or clipped text.",
+    "supports_confidence_threshold": true
+  },
+  {
+    "analysis": "prose",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Use the glossary's preferred term, or update the glossary if the usage is intended.",
+    "fix_safety": null,
+    "id": "omnicaliber/ubiquitous-language-jev",
+    "options_schema": {
+      "$defs": {
+        "LanguagePolicy": {
+          "additionalProperties": false,
+          "description": "Glossary text and the minimum model score that produces a finding.",
+          "properties": {
+            "glossary": {
+              "description": "Definitions and exceptions supplied by the project.",
+              "type": "string"
+            },
+            "threshold": {
+              "description": "Inclusive threshold in (0, 1]; this score is not calibrated confidence.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "required": [
+            "glossary",
+            "threshold"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "language": {
+          "$ref": "#/$defs/LanguagePolicy"
+        }
+      },
+      "required": [
+        "language"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Inconsistent terminology confuses readers and erodes the shared vocabulary a project's docs depend on.",
+    "requires_async_service": true,
+    "requires_decision_model": true,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "A decision model judges prose against a configured glossary and flags misused project terminology.",
+    "supports_confidence_threshold": true
+  },
+  {
+    "analysis": "structured",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Correct duplicate values. Configure unique.key independently of structured.record_id; missing and null default to errors, with explicit skip available.",
+    "fix_safety": null,
+    "id": "omnicaliber/unique-values",
+    "options_schema": {
+      "$defs": {
+        "AbsentPolicy": {
+          "description": "Explicit handling of an operand absent from the comparison domain.",
+          "oneOf": [
+            {
+              "const": "error",
+              "description": "Make evaluation incomplete.",
+              "type": "string"
+            },
+            {
+              "const": "skip",
+              "description": "Exclude this record after validating its other present operands.",
+              "type": "string"
+            }
+          ]
+        },
+        "Unique": {
+          "additionalProperties": false,
+          "description": "Select a business key independently of record identity.",
+          "properties": {
+            "key": {
+              "description": "`JSONPath` selecting at most one scalar within each record.",
+              "type": "string"
+            },
+            "missing": {
+              "$ref": "#/$defs/AbsentPolicy",
+              "default": "error",
+              "description": "Missing values make evaluation incomplete unless explicitly skipped."
+            },
+            "null": {
+              "$ref": "#/$defs/AbsentPolicy",
+              "default": "error",
+              "description": "Nulls make evaluation incomplete unless explicitly skipped."
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "unique": {
+          "$ref": "#/$defs/Unique"
+        }
+      },
+      "required": [
+        "unique"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Duplicate business keys can make joins and lookups ambiguous.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "Find duplicate scalar keys across selected structured records.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "prose",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Rewrite the flagged sentence. Each sub-check has its own stable ID to target.",
+    "fix_safety": null,
+    "id": "omnicaliber/unslop-jev",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "These patterns leave prose vague and padded; catching them tightens writing in ways a deterministic rule cannot judge.",
+    "requires_async_service": true,
+    "requires_decision_model": true,
+    "semantics": "1",
+    "severity": "info",
+    "summary": "A decision model judges each sentence against the unslop checks, flagging AI-writing patterns such as stacked nouns and hollow phrasing.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "prose",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Remove the dead directive, or the dead rule id from it; --fix deletes a wholly dead directive.",
+    "fix_safety": "safe",
+    "id": "omnicaliber/unused-suppression",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A suppression that protects nothing is drift: the finding it was written for is gone, so the directive only hides future ones and misleads the next reader.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "An omnicaliber-disable directive (or a rule it names) suppressed no finding on this run.",
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "markdown-structure",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Point the link at a live destination, or remove it. Widen failed_status_codes for stricter checking; suppress a link a backend cannot reach without authentication.",
+    "fix_safety": null,
+    "id": "omnicaliber/url-reachability",
+    "options_schema": {
+      "$defs": {
+        "UrlReachabilityPolicy": {
+          "additionalProperties": false,
+          "description": "Reachability status policy and cache freshness.",
+          "properties": {
+            "cache_ttl_seconds": {
+              "default": 300,
+              "description": "Maximum cached observation age in seconds. Default 300; zero bypasses caching.",
+              "format": "uint64",
+              "maximum": 31536000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "failed_status_codes": {
+              "default": [
+                404,
+                410
+              ],
+              "description": "Status codes that count as a failure. Default `[404, 410]`. Any other\nstatus (including the `401`, `403`, `405`, `429`, `503`, and `999` a bot\nwall returns) is treated as reachable, since the free HTTP backend cannot\ntell a wall from a genuine block (ADR 0028). Widen the set for stricter\nchecking; an empty set reports nothing.",
+              "items": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "ignore_patterns": {
+              "default": [],
+              "description": "Regular expressions matching URLs to skip before retrieval. Default empty.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "retry_count": {
+              "default": 1,
+              "description": "Additional attempts after transport failures. Default 1; zero disables retries.",
+              "format": "uint32",
+              "maximum": 10,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "strict": {
+              "default": false,
+              "description": "Report transport failures as execution errors. Default false.",
+              "type": "boolean"
+            },
+            "timeout_seconds": {
+              "default": 10,
+              "description": "Maximum duration of each retrieval attempt in seconds. Default 10.",
+              "format": "uint64",
+              "maximum": 3600,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "url_reachability": {
+          "$ref": "#/$defs/UrlReachabilityPolicy",
+          "default": {
+            "cache_ttl_seconds": 300,
+            "failed_status_codes": [
+              404,
+              410
+            ],
+            "ignore_patterns": [],
+            "retry_count": 1,
+            "strict": false,
+            "timeout_seconds": 10
+          }
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Dead links decay a document's credibility and strand readers; checking them before publication catches rot and typos a text rule cannot. Bot-wall statuses like 403 and 429 are tolerated by default because the built-in fetcher cannot distinguish a wall from a genuine block.",
+    "requires_async_service": true,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "A URL in a Markdown link, autolink, or image destination returns a failing HTTP status (by default 404 or 410) when fetched.",
+    "supports_confidence_threshold": false
+  }
+]

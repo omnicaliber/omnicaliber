@@ -1,0 +1,12 @@
+{
+  "rules": {
+    "omnicaliber/no-em-dash": {},
+    "omnicaliber/unslop-jev": {}
+  },
+  "decisions": {
+    "model": "typesafe/jev-1.14",
+    "concurrency": 4,
+    "max_retries": 3,
+    "timeout_seconds": 120
+  }
+}

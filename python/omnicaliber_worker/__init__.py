@@ -1,0 +1,726 @@
+"""Code-written rules over host-managed, evidence-bearing projections."""
+
+from __future__ import annotations
+
+import copy
+import datetime
+import json
+import math
+import re
+import sys
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from decimal import Decimal
+from types import MappingProxyType
+
+from ._limits import MAX_RECORDS
+
+CAPABILITY = "omnicaliber/structured-fields@1"
+RECORD_CAPABILITY = "omnicaliber/structured-records@1"
+
+
+class Decisions:
+    """Sequential host callbacks; the host owns budgets and cancellation."""
+
+    def __init__(self, exchange: Callable[[dict], object] | None = None) -> None:
+        self._exchange = exchange or self._stdio
+        self._next_id = 0
+
+    @staticmethod
+    def _stdio(message: dict) -> dict:
+        print(json.dumps(message), flush=True)  # noqa: T201 - worker transport
+        return json.loads(sys.stdin.readline())
+
+    def decide(self, state: str, questions: Mapping[str, str]) -> dict[str, float]:
+        self._next_id += 1
+        identity = str(self._next_id)
+        reply = self._exchange(
+            {
+                "operation": "decide@1",
+                "id": identity,
+                "state": state,
+                "questions": dict(questions),
+            }
+        )
+        if not isinstance(reply, dict) or reply.get("id") != identity:
+            raise ValueError("model callback identity mismatch")
+        if "error" in reply:
+            raise ValueError(str(reply["error"]))
+        result = reply.get("result")
+        answers = result.get("answers") if isinstance(result, dict) else None
+        if not isinstance(answers, dict) or set(answers) != set(questions):
+            raise ValueError("model answer set mismatch")
+        if any(
+            type(value) not in (int, float)
+            or not 0 <= value <= 1
+            or not math.isfinite(value)
+            for value in answers.values()
+        ):
+            raise ValueError("model answers must be finite probabilities")
+        return answers
+
+
+@dataclass(frozen=True)
+class Evidence:
+    input: str
+    identity: str
+    alias: str
+
+
+@dataclass(frozen=True)
+class Outcome:
+    input: str
+    identity: str
+    target: str
+    status: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class ExtractionOutcome:
+    target: str
+    status: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class ProseSegment:
+    id: str
+    text: str
+    confidence: float | None
+    evidence: Field | Evidence
+
+
+@dataclass(frozen=True)
+class ProseView:
+    format: str
+    complete: bool
+    segments: tuple[ProseSegment, ...]
+    outcomes: tuple[ExtractionOutcome, ...]
+
+
+@dataclass(frozen=True)
+class RecordView:
+    id: str
+    pointer: str
+    fields: Mapping[str, Field]
+    errors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CommentContext:
+    text: str
+    evidence: Field | Evidence
+
+
+@dataclass(frozen=True)
+class Comment:
+    id: str
+    text: str
+    documentation: bool
+    context_complete: bool
+    context: CommentContext | None
+    evidence: Field | Evidence
+
+
+@dataclass(frozen=True)
+class CommentsView:
+    complete: bool
+    comments: tuple[Comment, ...]
+    errors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RelationshipNode:
+    id: str
+    role: str
+    attributes: Mapping[str, object]
+    absence_complete: bool
+    evidence: Field | Evidence
+
+
+@dataclass(frozen=True)
+class RelationshipEdge:
+    source: str
+    target: str
+    kind: str
+    evidence: Field | Evidence
+
+
+@dataclass(frozen=True)
+class RelationshipsView:
+    complete: bool
+    nodes: tuple[RelationshipNode, ...]
+    edges: tuple[RelationshipEdge, ...]
+    outcomes: tuple[ExtractionOutcome, ...]
+
+
+class Invocation:
+    """Identity, evidence, and result services for fixed named-input rules."""
+
+    def __init__(self, inputs: dict, decisions: Decisions | None = None) -> None:
+        self._initialize(inputs, decisions)
+        for name, projection in self._inputs.items():
+            capability = projection["capability"]
+            if capability in {
+                "omnicaliber/mapped-prose@1",
+                "omnicaliber/relationships@1",
+                "omnicaliber/code-diagnostics@1",
+                "omnicaliber/code-dependencies@1",
+            } and not isinstance(projection.get("outcomes"), list):
+                raise ValueError("projection outcomes must be an array")
+            if capability == "omnicaliber/mapped-prose@1":
+                ids = [item["id"] for item in projection["segments"]]
+                targets = ids + [
+                    item["target"] for item in projection.get("outcomes", [])
+                ]
+            elif capability == "omnicaliber/code-diagnostics@1":
+                ids = [item["id"] for item in projection["diagnostics"]]
+                targets = ids + [
+                    item["target"] for item in projection.get("outcomes", [])
+                ]
+            elif capability == "omnicaliber/code-dependencies@1":
+                ids = [item["evidence"] for item in projection["edges"]]
+                targets = ids + [item["id"] for item in projection["nodes"]]
+                targets += [item["target"] for item in projection.get("outcomes", [])]
+            elif capability == "omnicaliber/relationships@1":
+                ids = [
+                    item["evidence"]
+                    for item in projection["nodes"] + projection["edges"]
+                ]
+                targets = ids + [item["id"] for item in projection["nodes"]]
+            elif capability == "omnicaliber/code-comments@1":
+                ids = [
+                    fact
+                    for item in projection["comments"]
+                    for fact in (item["id"], item.get("context_id"))
+                    if fact
+                ]
+                targets = ids
+            elif capability in {CAPABILITY, RECORD_CAPABILITY}:
+                ids = [field["id"] for field in projection["fields"]]
+                targets = [
+                    field["id"]
+                    for field in projection["fields"]
+                    if field.get("location") is not None
+                ]
+                for field in projection["fields"]:
+                    self._evidence[name, field["id"]] = Field(
+                        name,
+                        projection["identity"],
+                        field["id"],
+                        field["value"]["kind"],
+                        field["value"].get("value"),
+                        field.get("location") is not None,
+                    )
+            else:
+                raise ValueError(f"unsupported invocation capability: {capability}")
+            self._targets[name] = set(targets)
+            for fact in ids:
+                self._evidence.setdefault(
+                    (name, fact), Evidence(name, projection["identity"], fact)
+                )
+
+    def _initialize(self, inputs: dict, decisions: Decisions | None = None) -> None:
+        self.results = ResultCollector(self)
+        self.inputs = copy.deepcopy(inputs)
+        self._inputs = copy.deepcopy(inputs)
+        self._decisions = decisions or Decisions()
+        self._evidence: dict[tuple[str, str], Field | Evidence] = {}
+        self._targets: dict[str, set[str]] = {}
+        self._outcomes: list[Outcome] = []
+
+    def decide(self, state: str, questions: Mapping[str, str]) -> dict[str, float]:
+        return self._decisions.decide(state, questions)
+
+    def evidence(self, input_name: str, fact: str) -> Field | Evidence:
+        return self._evidence[input_name, fact]
+
+    def _projection(self, name: str, capability: str) -> dict:
+        projection = self._inputs[name]
+        if projection["capability"] != capability:
+            raise ValueError(f"{name}: expected {capability}")
+        return projection
+
+    def records(self, input_name: str) -> tuple[RecordView, ...]:
+        projection = self._projection(input_name, RECORD_CAPABILITY)
+        return tuple(
+            RecordView(
+                row["id"],
+                row["pointer"],
+                MappingProxyType(
+                    {
+                        alias: self.field(input_name, identity)
+                        for alias, identity in row["fields"].items()
+                    }
+                ),
+                tuple(row["errors"]),
+            )
+            for row in projection["records"]
+        )
+
+    def prose(self, name: str) -> ProseView:
+        projection = self._projection(name, "omnicaliber/mapped-prose@1")
+        for item in projection["segments"]:
+            confidence = item.get("confidence")
+            if not isinstance(item.get("text"), str) or (
+                "confidence" in item
+                and (
+                    type(confidence) not in (int, float)
+                    or not math.isfinite(confidence)
+                    or not 0 <= confidence <= 1
+                )
+            ):
+                raise ValueError("invalid prose segment")
+        return ProseView(
+            projection["format"],
+            projection["complete"],
+            tuple(
+                ProseSegment(
+                    item["id"],
+                    item["text"],
+                    item.get("confidence"),
+                    self.evidence(name, item["id"]),
+                )
+                for item in projection["segments"]
+            ),
+            tuple(ExtractionOutcome(**item) for item in projection.get("outcomes", [])),
+        )
+
+    def comments(self, name: str) -> CommentsView:
+        projection = self._projection(name, "omnicaliber/code-comments@1")
+        return CommentsView(
+            projection["complete"],
+            tuple(
+                Comment(
+                    item["id"],
+                    item["text"],
+                    item["documentation"],
+                    item["context_complete"],
+                    CommentContext(
+                        item["context"], self.evidence(name, item["context_id"])
+                    )
+                    if item.get("context_id") is not None
+                    else None,
+                    self.evidence(name, item["id"]),
+                )
+                for item in projection["comments"]
+            ),
+            tuple(projection["errors"]),
+        )
+
+    def relationships(self, name: str) -> RelationshipsView:
+        projection = self._projection(name, "omnicaliber/relationships@1")
+        return RelationshipsView(
+            projection["complete"],
+            tuple(
+                RelationshipNode(
+                    item["id"],
+                    item["role"],
+                    MappingProxyType(copy.deepcopy(item["attributes"])),
+                    item["absence_complete"],
+                    self.evidence(name, item["evidence"]),
+                )
+                for item in projection["nodes"]
+            ),
+            tuple(
+                RelationshipEdge(
+                    item["source"],
+                    item["target"],
+                    item["kind"],
+                    self.evidence(name, item["evidence"]),
+                )
+                for item in projection["edges"]
+            ),
+            tuple(ExtractionOutcome(**item) for item in projection.get("outcomes", [])),
+        )
+
+    def field(self, input_name: str, alias: str) -> Field:
+        field = self.evidence(input_name, alias)
+        if not isinstance(field, Field):
+            raise ValueError("expected scalar field")
+        return field
+
+    def finding(self, message: str, *evidence: Field | Evidence) -> Finding:
+        return Finding(message, evidence)
+
+    def outcome(
+        self, input_name: str, target: str, reason: str, status: str = "inconclusive"
+    ) -> Outcome:
+        if target not in self._targets[input_name]:
+            raise ValueError("unknown outcome target")
+        if status not in {"failed", "inconclusive"} or not reason.strip():
+            raise ValueError("invalid outcome status or reason")
+        outcome = Outcome(
+            input_name, self._inputs[input_name]["identity"], target, status, reason
+        )
+        self._outcomes.append(outcome)
+        return outcome
+
+    def encode(self, finding: Finding) -> dict:
+        if not isinstance(finding.message, str):
+            raise ValueError("a finding message must be a string")
+        if not finding.evidence:
+            raise ValueError("a finding needs original evidence")
+        for evidence in finding.evidence:
+            if isinstance(evidence, Field) and not evidence.has_location:
+                raise ValueError("a missing field cannot anchor a finding")
+            if self._evidence.get((evidence.input, evidence.alias)) is not evidence:
+                raise ValueError("evidence belongs to another invocation")
+        return {
+            "message": finding.message,
+            "facts": [
+                {"input": item.input, "identity": item.identity, "fact": item.alias}
+                for item in finding.evidence
+            ],
+        }
+
+    def result(
+        self, items: Iterable[Finding | Outcome], plan: str | None = None
+    ) -> dict:
+        findings = self.results._findings
+        outcomes = self.results._outcomes
+        errors = self.results._errors
+        for name, projection in self._inputs.items():
+            errors.extend(f"{name}: {error}" for error in projection.get("errors", []))
+            if (
+                projection["capability"]
+                in {"omnicaliber/code-comments@1", "omnicaliber/mapped-prose@1"}
+                and projection["complete"] is not True
+            ):
+                errors.append(f"{name}: incomplete projection")
+        try:
+            for item in items:
+                try:
+                    self.results.add(item)
+                except Exception as error:
+                    self.results._fail(error)
+        except Exception as error:
+            self.results._fail(error)
+        return {
+            "inputs": {
+                name: {
+                    key: value[key] for key in ("identity", "capability", "snapshot")
+                }
+                for name, value in self._inputs.items()
+            },
+            "findings": findings,
+            "outcomes": outcomes,
+            "errors": errors,
+            "plan": plan,
+        }
+
+
+@dataclass(frozen=True)
+class InputRule:
+    """Check fixed projections declared in the manifest with ordinary Python."""
+
+    check: Callable[[Invocation, dict], Iterable[Finding | Outcome] | None]
+
+
+@dataclass(frozen=True)
+class Scalars:
+    """A request for named scalar fields from one captured source role."""
+
+    fields: Mapping[str, str]
+    source: str = "primary"
+    records: str | None = None
+
+    @property
+    def capability(self) -> str:
+        return RECORD_CAPABILITY if self.records is not None else CAPABILITY
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
+
+
+@dataclass(frozen=True)
+class Field:
+    """A scalar state and its host-issued evidence identity."""
+
+    input: str
+    identity: str
+    alias: str
+    kind: str
+    value: str | bool | None
+    has_location: bool
+
+    def text(self) -> str:
+        if self.kind != "string" or not isinstance(self.value, str):
+            raise ValueError(
+                f"{self.input}/{self.alias}: expected string, got {self.kind}"
+            )
+        return self.value
+
+    def date(self) -> datetime.date:
+        """Convert a strict ASCII YYYY-MM-DD string in years 0001 through 9999."""
+        text = self.text()
+        error = (
+            f"{self.input}/{self.alias}: expected a valid YYYY-MM-DD date "
+            "in years 0001..9999"
+        )
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+            raise ValueError(error)
+        try:
+            return datetime.date.fromisoformat(text)
+        except ValueError as exc:
+            raise ValueError(error) from exc
+
+    def boolean(self) -> bool:
+        if self.kind != "boolean" or not isinstance(self.value, bool):
+            raise ValueError(
+                f"{self.input}/{self.alias}: expected boolean, got {self.kind}"
+            )
+        return self.value
+
+    def decimal(self) -> Decimal:
+        if (
+            self.kind != "decimal"
+            or not isinstance(self.value, str)
+            or not re.fullmatch(
+                r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", self.value
+            )
+        ):
+            raise ValueError(
+                f"{self.input}/{self.alias}: expected finite decimal, got {self.kind}"
+            )
+        result = Decimal(self.value)
+        if not result.is_finite():
+            raise ValueError("expected a finite decimal")
+        return result
+
+
+@dataclass(frozen=True)
+class Finding:
+    message: str
+    evidence: tuple[Field | Evidence, ...]
+
+
+class Facts(Invocation):
+    """Validated fields for one invocation; missing and null stay distinct."""
+
+    def __init__(self, inputs: dict, requests: Mapping[str, Scalars]) -> None:
+        if set(inputs) != set(requests):
+            raise ValueError("supplied inputs differ from declared requests")
+        self._initialize(inputs)
+        self._fields: dict[tuple[str, str], Field] = {}
+        snapshots: dict[str, dict] = {}
+        for name, request in requests.items():
+            facts = inputs[name]
+            if (
+                facts["capability"] != request.capability
+                or facts["complete"] is not True
+            ):
+                raise ValueError(f"{name}: unsupported or incomplete projection")
+            identity, snapshot = facts["identity"], facts["snapshot"]
+            if not re.fullmatch(r"[0-9a-f]{64}", identity) or not re.fullmatch(
+                r"[0-9a-f]{64}", snapshot["digest"]
+            ):
+                raise ValueError("invalid projection or snapshot identity")
+            length = snapshot["byte_length"]
+            if type(length) is not int or length < 0:
+                raise ValueError("invalid snapshot length")
+            if facts["source"]["role"] != request.source:
+                raise ValueError("input belongs to a different source role")
+            if request.source in snapshots and snapshots[request.source] != {
+                "digest": snapshot["digest"],
+                "byte_length": length,
+            }:
+                raise ValueError(
+                    "inputs belong to different snapshots of the same source"
+                )
+            snapshots[request.source] = {
+                "digest": snapshot["digest"],
+                "byte_length": length,
+            }
+            expected = dict(request.fields)
+            if request.records is not None:
+                if facts["selector"] != request.records:
+                    raise ValueError("record selector differs from request")
+                expected = {}
+                rows = facts["records"]
+                if (
+                    not rows
+                    or len(rows) > MAX_RECORDS
+                    or len({row["id"] for row in rows}) != len(rows)
+                ):
+                    raise ValueError("invalid record enumeration")
+                for row in rows:
+                    if set(row["fields"]) != set(request.fields):
+                        raise ValueError("record aliases differ from request")
+                    for alias, field_id in row["fields"].items():
+                        if field_id in expected:
+                            raise ValueError("duplicate record field ID")
+                        expected[field_id] = request.fields[alias]
+            fields = facts["fields"]
+            if (
+                len(fields) != len(expected)
+                or {field["id"]: field["selector"] for field in fields} != expected
+            ):
+                raise ValueError(f"{name}: supplied selectors differ from requests")
+            for field in fields:
+                cell, location = field["value"], field.get("location")
+                kind = cell["kind"]
+                if kind not in {"missing", "null", "string", "decimal", "boolean"}:
+                    raise ValueError("unknown scalar state")
+                if (kind == "missing") != (location is None):
+                    raise ValueError(
+                        "missing fields have no evidence; present fields require it"
+                    )
+                if location is not None:
+                    start, end = location["span"]["start"], location["span"]["end"]
+                    if (
+                        type(start) is not int
+                        or type(end) is not int
+                        or not 0 <= start <= end <= length
+                    ):
+                        raise ValueError("invalid original evidence span")
+                self._fields[name, field["id"]] = Field(
+                    name,
+                    identity,
+                    field["id"],
+                    kind,
+                    cell.get("value"),
+                    location is not None,
+                )
+
+        self._evidence = dict(self._fields)
+        for name in inputs:
+            self._targets[name] = {
+                field.alias
+                for field in self._fields.values()
+                if field.input == name and field.has_location
+            }
+
+
+class ResultCollector:
+    """Retain validated findings and explicitly handled evaluation failures."""
+
+    def __init__(self, facts: Invocation) -> None:
+        self._facts = facts
+        self._findings: list[dict] = []
+        self._outcomes: list[dict] = []
+        self._errors: list[str] = []
+        self._target: str | None = None
+        self._contexts: dict[int, tuple[Exception, str]] = {}
+
+    def _fail(self, error: Exception) -> None:
+        context = self._contexts.pop(id(error), None)
+        target = context[1] if context is not None else self._target
+        message = str(error) or type(error).__name__
+        self._errors.append(f"{target}: {message}" if target is not None else message)
+
+    def add(self, finding: Finding | Outcome) -> None:
+        """Collect findings or outcomes; retain invalid evidence as an error."""
+        try:
+            if isinstance(finding, Outcome):
+                if not any(finding is owned for owned in self._facts._outcomes):
+                    raise ValueError("outcome belongs to another invocation")
+                self._outcomes.append(vars(finding))
+            else:
+                self._findings.append(self._facts.encode(finding))
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            self._fail(error)
+
+    @contextmanager
+    def independent(
+        self, target: str, *, catch: tuple[type[Exception], ...]
+    ) -> Generator[None]:
+        """Abort this target on a declared failure, allowing independent siblings."""
+        previous = self._target
+        label = target if previous is None else f"{previous}/{target}"
+        self._target = label
+        try:
+            yield
+        except catch as error:
+            self._fail(error)
+        except Exception as error:
+            # Preserve the innermost label for an outer error handler.
+            self._contexts.setdefault(id(error), (error, label))
+            raise
+        finally:
+            self._target = previous
+
+
+@dataclass(frozen=True)
+class Rule:
+    """Pure input declaration and ordinary predicate code, run in separate callbacks."""
+
+    inputs: Callable[[dict], Mapping[str, Scalars]]
+    check: Callable[[Facts, dict], Iterable[Finding | Outcome] | None]
+
+
+class Worker:
+    def __init__(
+        self, identity: str, version: str, rules: Mapping[str, Rule | InputRule]
+    ) -> None:
+        self.identity = identity
+        self.version = version
+        self.rules = dict(rules)
+
+    def handle(self, request: dict) -> dict:
+        if request["protocol"] != 1:
+            raise ValueError("unsupported protocol")
+        if request["export"] not in self.rules:
+            raise ValueError("unknown rule export")
+        rule = self.rules[request["export"]]
+        options = request["options"]
+        if isinstance(rule, InputRule):
+            if request["operation"] != "check-inputs@1":
+                raise ValueError("fixed input rules require check-inputs@1")
+            invocation = Invocation(request["inputs"])
+
+            def evaluate() -> Iterable[Finding | Outcome]:
+                returned = rule.check(invocation, options)
+                if returned is not None:
+                    yield from returned
+
+            return invocation.result(evaluate(), request.get("plan"))
+        declared = dict(rule.inputs(options))
+        operation = request["operation"]
+        if operation == "plan-inputs@1":
+            if not declared:
+                raise ValueError("a scalar rule must request at least one input")
+            for projection in declared.values():
+                if projection.capability not in request["sources"].get(
+                    projection.source, {}
+                ).get("capabilities", []):
+                    raise ValueError("this rule requires structured scalar fields")
+            return {
+                "request_identity": request["request_identity"],
+                "requests": [
+                    {
+                        "name": name,
+                        "source": projection.source,
+                        "capability": projection.capability,
+                        **(
+                            {"records": projection.records}
+                            if projection.records is not None
+                            else {}
+                        ),
+                        "fields": dict(projection.fields),
+                    }
+                    for name, projection in sorted(declared.items())
+                ],
+            }
+        if operation != "check-inputs@1":
+            raise ValueError("unsupported operation")
+        inputs = request["inputs"]
+        facts = Facts(inputs, declared)
+
+        def evaluate() -> Iterable[Finding | Outcome]:
+            returned = rule.check(facts, options)
+            if returned is not None:
+                yield from returned
+
+        return facts.result(evaluate(), request.get("plan"))
+
+    def serve(self) -> None:
+        """Read one host request and write one protocol response to stdout."""
+        response = {"protocol": 1, "id": self.identity, "version": self.version}
+        try:
+            response["result"] = self.handle(json.loads(sys.stdin.readline()))
+        except Exception as error:
+            response["error"] = f"{type(error).__name__}: {error}"
+        print(json.dumps(response))  # noqa: T201 - stdout is the worker transport.

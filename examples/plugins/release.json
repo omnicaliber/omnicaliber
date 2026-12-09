@@ -1,0 +1,18 @@
+{
+  "release": {
+    "build": "sha256:candidate42",
+    "deploy_on": "2026-12-10"
+  },
+  "environments": {
+    "production_us": {
+      "tested_build": "sha256:candidate42",
+      "approved": true,
+      "approval_expires": "2026-12-12"
+    },
+    "production_eu": {
+      "tested_build": "sha256:candidate41",
+      "approved": true,
+      "approval_expires": "2026-12-09"
+    }
+  }
+}

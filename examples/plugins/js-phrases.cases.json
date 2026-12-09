@@ -1,0 +1,32 @@
+{
+  "policy": "js-policy.json",
+  "rule": "js-phrases/avoid",
+  "cases": [
+    {
+      "name": "fires on the phrase in Markdown",
+      "fixture": "sample.md",
+      "expect": [{ "finding": "js-phrases/avoid", "substring": "Café" }]
+    },
+    {
+      "name": "fires on the phrase in HTML",
+      "fixture": "sample.html",
+      "expect": [{ "finding": "js-phrases/avoid", "substring": "Café" }]
+    },
+    {
+      "name": "fires on the phrase in a .notes file",
+      "fixture": "sample.notes",
+      "expect": [{ "finding": "js-phrases/avoid", "substring": "Café" }]
+    },
+    {
+      "name": "silent on a clean fixture",
+      "fixture": "clean.md",
+      "expect": []
+    },
+    {
+      "name": "silent on inline text without the phrase",
+      "text": "Ordinary prose.",
+      "format": "md",
+      "expect": []
+    }
+  ]
+}

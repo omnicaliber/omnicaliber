@@ -1,0 +1,40 @@
+{
+  "rules": {
+    "omnicaliber/json-schema": { "options": { "schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "allOf": [
+          {
+            "$comment": "chart-no-pie: reject pie, doughnut, and polar-area chart types.",
+            "properties": {
+              "type": {"not": {"enum": ["pie", "doughnut", "polarArea"]}}
+            }
+          },
+          {
+            "$comment": "chart-zero-baseline: a bar chart must keep beginAtZero true so bar length is proportional.",
+            "if": {
+              "required": ["type"],
+              "properties": {"type": {"const": "bar"}}
+            },
+            "then": {
+              "properties": {
+                "options": {
+                  "properties": {
+                    "scales": {
+                      "properties": {
+                        "y": {
+                          "properties": {
+                            "beginAtZero": {"not": {"const": false}}
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      } } }
+  }
+}

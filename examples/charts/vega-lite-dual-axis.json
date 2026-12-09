@@ -1,0 +1,22 @@
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Revenue and headcount on independent scales",
+  "data": {"url": "data/company.csv"},
+  "resolve": {"scale": {"y": "independent"}},
+  "layer": [
+    {
+      "mark": "line",
+      "encoding": {
+        "x": {"field": "year", "type": "ordinal"},
+        "y": {"field": "revenue", "type": "quantitative"}
+      }
+    },
+    {
+      "mark": "line",
+      "encoding": {
+        "x": {"field": "year", "type": "ordinal"},
+        "y": {"field": "headcount", "type": "quantitative"}
+      }
+    }
+  ]
+}

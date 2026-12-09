@@ -1,0 +1,75 @@
+//! Definition and configuration for `omnicaliber/documentation`.
+use omnicaliber_core::execution::rule_executor::PreparedMarkdown;
+use omnicaliber_core::rule_definition::{Metadata, RuleDefinition};
+use std::sync::Arc;
+
+#[derive(Clone, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Options {
+    pub documentation: crate::evaluation::documentation::DocumentationPolicy,
+}
+
+pub(crate) struct Definition;
+omnicaliber_core::rule_definition!(Definition);
+impl RuleDefinition for Definition {
+    type Options = Options;
+    type Prepared = PreparedMarkdown;
+    fn metadata() -> Metadata {
+        Metadata {
+            id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/documentation"),
+            docs: omnicaliber_core::rules::catalog::RuleDoc {
+                summary: "Check scoped Markdown sentence and paragraph limits, punctuation, vocabulary spelling, and structure under Issue 9.",
+                rationale: "Declared deterministic checks cannot establish approved meanings or page purpose.",
+                fix: "Correct the source or supply a narrowly justified exception. Review omitted checks before claiming conformance.",
+            },
+            analysis: omnicaliber_core::rules::catalog::Analysis::MarkdownStructure,
+            requires_provider: false,
+            needs_decision_model: false,
+            requires_web_grounding: false,
+            fix_safety: None,
+            severity: omnicaliber_core::severity::Severity::Warning,
+            locality: omnicaliber_core::rules::Locality::Document,
+            confidence_threshold: None,
+            supports_confidence_threshold: false,
+            available_in_browser: false,
+            supports_comment_bodies: false,
+            semantics: "1".into(),
+        }
+    }
+
+    fn validate(options: &mut Self::Options) -> Result<(), String> {
+        options
+            .documentation
+            .validate()
+            .map_err(|error| format!("documentation: {error}"))
+    }
+    fn prepare(options: Self::Options) -> Result<Self::Prepared, String> {
+        let policy = options.documentation;
+        Ok(PreparedMarkdown(Arc::new(move |document, suppressions| {
+            let mut result = match policy.check(document) {
+                Ok(findings) => omnicaliber_core::rules::CheckResult {
+                    findings,
+                    ..Default::default()
+                },
+                Err(error) => omnicaliber_core::rules::CheckResult {
+                    errors: vec![error.to_string().into()],
+                    ..Default::default()
+                },
+            };
+            result.findings.retain(|finding| {
+                !suppressions.suppressed(document, "omnicaliber/documentation", finding.span.start)
+            });
+            result
+        })))
+    }
+}
+
+/// Build this rule from typed settings using its registered validator.
+///
+/// # Errors
+/// Rejects invalid settings or an unavailable execution stage.
+pub fn build(
+    documentation: crate::evaluation::documentation::DocumentationPolicy,
+) -> Result<omnicaliber_core::rules::Rule, String> {
+    omnicaliber_core::rule_definition::configure_typed::<Definition>(Options { documentation })
+}

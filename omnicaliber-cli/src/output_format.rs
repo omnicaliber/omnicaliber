@@ -1,0 +1,581 @@
+//! Machine-readable renderings of a whole run's reportable findings.
+//!
+//! The built-in runner streams text per file, but a document format (JSON or
+//! SARIF) is one document for the run. Both serialize the combined report. Format
+//! selection is a pure view: it never changes which rules run, the baseline, or
+//! the exit code, matching the display-filter discipline of `--min-severity`.
+//!
+//! See the machine-readable output survey
+//! and [ADR 0032](../../docs/decisions/0032-machine-readable-output.md).
+
+use omnicaliber_core::execution::run_results::Producer;
+use omnicaliber_core::rule_definition::Metadata;
+use serde_json::{Value, json};
+
+/// Serialization chosen for the run's findings. Text is the human default and is
+/// rendered elsewhere, per file; JSON and SARIF are aggregated here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum OutputFormat {
+    /// Human-readable diagnostics, streamed per file (the existing reporter).
+    #[default]
+    Text,
+    /// A stable, versioned omnicaliber JSON document.
+    Json,
+    /// SARIF 2.1.0, for GitHub code scanning and CI dashboards.
+    Sarif,
+}
+
+impl OutputFormat {
+    /// Whether findings are buffered into one document rather than streamed as
+    /// text. JSON and SARIF both emit a single value for the whole run.
+    pub(crate) const fn is_aggregate(self) -> bool {
+        matches!(self, Self::Json | Self::Sarif)
+    }
+}
+
+fn sarif_rule_descriptor(id: &str, builtin: Option<&Metadata>) -> Value {
+    let mut descriptor = json!({"id": id});
+    if let Some(rule) = builtin {
+        let docs = rule.docs();
+        descriptor["shortDescription"] = json!({"text": docs.summary});
+        descriptor["help"] = json!({"text": format!(
+            "Trigger: {}\n\nWhy it matters: {}\n\nHow to address it: {}",
+            docs.summary, docs.rationale, docs.fix
+        )});
+    }
+    descriptor
+}
+
+/// Add producer details to verbose text output.
+pub(crate) fn write_producers(
+    output: &mut dyn std::io::Write,
+    report: &omnicaliber_core::execution::run_results::RunReport,
+    filter: omnicaliber_core::reporting::FindingFilter,
+) -> std::io::Result<()> {
+    for artifact in report.artifacts() {
+        for finding in artifact
+            .findings()
+            .iter()
+            .filter(|f| !f.accepted && filter.includes(f))
+        {
+            write!(
+                output,
+                "{}: {}: producer: {}",
+                artifact.path(),
+                finding.rule_id,
+                finding.producer.runner()
+            )?;
+            if let Producer::Worker { name, version } = &finding.producer {
+                write!(output, " {name}@{version}")?;
+            }
+            writeln!(output)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn write_run(
+    format: OutputFormat,
+    output: &mut dyn std::io::Write,
+    report: &omnicaliber_core::execution::run_results::RunReport,
+    filter: omnicaliber_core::reporting::FindingFilter,
+) -> std::io::Result<()> {
+    if format == OutputFormat::Text {
+        return omnicaliber_core::reporting::write_run(output, report, filter);
+    }
+    let mut ordered = report.clone();
+    ordered.sort_artifacts_by_path();
+    let report = &ordered;
+    if format == OutputFormat::Json {
+        serde_json::to_writer_pretty(
+            &mut *output,
+            &filter.project(report).map_err(std::io::Error::other)?,
+        )
+        .map_err(std::io::Error::other)?;
+    } else {
+        let mut rule_ids: Vec<&str> = Vec::new();
+        for finding in report
+            .artifacts()
+            .iter()
+            .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::findings)
+            .filter(|finding| !finding.accepted && filter.includes(finding))
+        {
+            if !matches!(finding.producer, Producer::Worker { .. })
+                && !rule_ids.contains(&finding.rule_id.as_str())
+            {
+                rule_ids.push(&finding.rule_id);
+            }
+        }
+        let registry = crate::composition::registry().map_err(std::io::Error::other)?;
+        let rules: Vec<_> = rule_ids
+            .iter()
+            .map(|id| {
+                sarif_rule_descriptor(
+                    id,
+                    registry
+                        .get(id)
+                        .map(omnicaliber_core::rule_definition::Descriptor::metadata),
+                )
+            })
+            .collect();
+        let mut extensions = Vec::new();
+        let mut results = Vec::new();
+        for artifact in report.artifacts() {
+            for finding in artifact
+                .findings()
+                .iter()
+                .filter(|f| !f.accepted && filter.includes(f))
+            {
+                let rule_index = rule_ids.iter().position(|id| *id == finding.rule_id);
+                results.push(
+                    run_result(finding, artifact.path(), rule_index, &mut extensions)
+                        .map_err(std::io::Error::other)?,
+                );
+            }
+        }
+        let notifications: Vec<_> = report.artifacts().iter().flat_map(|artifact| artifact.failures().iter().map(|failure| {
+            json!({"level": "error", "message": {"text": format!("{}: {}: {}", artifact.path(), failure.extension, failure.message)}})
+        })).collect();
+        let document = json!({"version": "2.1.0", "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "runs": [{
+            "tool": {"driver": {"name": "omnicaliber", "version": env!("CARGO_PKG_VERSION"), "rules": rules}, "extensions": extensions}, "results": results,
+            "invocations": [{"executionSuccessful": report.completion() == omnicaliber_core::execution::run_results::Completion::Complete,
+                "toolExecutionNotifications": notifications}],
+            "properties": {"completion": report.completion(), "gate": report.gate()}
+        }]});
+        serde_json::to_writer_pretty(&mut *output, &document).map_err(std::io::Error::other)?;
+    }
+    writeln!(output)
+}
+
+fn run_result(
+    finding: &omnicaliber_core::execution::run_results::Diagnostic,
+    path: &str,
+    rule_index: Option<usize>,
+    extensions: &mut Vec<Extension>,
+) -> Result<Value, String> {
+    let locations: Vec<_> = finding
+        .fragments
+        .iter()
+        .map(|fragment| run_location(fragment, path))
+        .collect();
+    let mut detail = json!(finding);
+    if let Some(object) = detail.as_object_mut() {
+        object.remove("producer");
+    }
+    let mut result = json!({
+        "ruleId": finding.rule_id,
+        "kind": "fail",
+        "level": finding.severity.sarif_level(),
+        "message": {"text": finding.message},
+        "locations": locations.first().into_iter().collect::<Vec<_>>(),
+        "relatedLocations": locations.iter().skip(1).collect::<Vec<_>>(),
+        "partialFingerprints": {"omnicaliberEvidence/v1": omnicaliber_core::finding_management::baseline::diagnostic_digest(finding)?},
+        "properties": {"finding": detail, "runner": finding.producer.runner()},
+    });
+    if let Producer::Worker { name, version } = &finding.producer {
+        let (component, rule) = extension_rule(extensions, name, version, &finding.rule_id);
+        result["rule"] = json!({"id": finding.rule_id, "index": rule, "toolComponent": {"name": name, "index": component}});
+    } else {
+        result["ruleIndex"] = json!(rule_index);
+    }
+    if let Some(confidence) = finding.confidence {
+        result["rank"] = json!(confidence * 100.0);
+        result["properties"]["confidence"] = json!(confidence);
+    }
+    Ok(result)
+}
+
+#[derive(serde::Serialize)]
+struct Extension {
+    name: String,
+    version: String,
+    rules: Vec<Value>,
+}
+
+fn extension_rule(
+    extensions: &mut Vec<Extension>,
+    name: &str,
+    version: &str,
+    id: &str,
+) -> (usize, usize) {
+    let component = extensions
+        .iter()
+        .position(|entry| entry.name == name && entry.version == version)
+        .unwrap_or_else(|| {
+            extensions.push(Extension {
+                name: name.into(),
+                version: version.into(),
+                rules: Vec::new(),
+            });
+            extensions.len() - 1
+        });
+    let rules = &mut extensions[component].rules;
+    let rule = rules
+        .iter()
+        .position(|rule| rule["id"] == id)
+        .unwrap_or_else(|| {
+            rules.push(sarif_rule_descriptor(id, None));
+            rules.len() - 1
+        });
+    (component, rule)
+}
+
+fn run_location(
+    fragment: &omnicaliber_core::execution::run_results::Fragment,
+    path: &str,
+) -> Value {
+    use omnicaliber_core::artifacts::evidence::{Location, RepresentationKind};
+    let mut location = json!({"physicalLocation": {"artifactLocation": {
+        "uri": fragment.path.as_deref().unwrap_or(path)}}});
+    if fragment.evidence.representation().kind() == RepresentationKind::Source {
+        location["physicalLocation"]["region"] = json!({"byteOffset": fragment.span.start,
+            "byteLength": fragment.span.len(), "startLine": fragment.line});
+    } else {
+        location["properties"] = json!({"evidence": fragment.evidence});
+        location["logicalLocations"] = json!(
+            fragment
+                .evidence
+                .locations()
+                .iter()
+                .filter_map(|l| match l {
+                    Location::DerivedNode { node, .. } =>
+                        Some(json!({"fullyQualifiedName": node.pointer})),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        );
+    }
+    location
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "test fixtures and assertions")]
+    use super::*;
+
+    use omnicaliber_core::{Severity, execution::run_results::*};
+
+    fn report(ids: &[&str]) -> RunReport {
+        report_with(ids, |_| Producer::Builtin)
+    }
+
+    fn report_with(ids: &[&str], producer: impl Fn(&str) -> Producer) -> RunReport {
+        let selected: Vec<String> = ids
+            .iter()
+            .map(|id| (*id).into())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut artifact = omnicaliber_core::execution::run_results::ArtifactAccumulator::new(
+            "example.md".into(),
+            "source-check-v1".into(),
+            selected.clone(),
+        );
+        artifact.capture_snapshot(omnicaliber_core::artifacts::evidence::Snapshot::new(
+            b"example",
+        ));
+        let findings: Vec<_> = ids
+            .iter()
+            .map(|id| Diagnostic {
+                producer: producer(id),
+                rule_id: (*id).into(),
+                check_id: None,
+                severity: Severity::Warning,
+                confidence: None,
+                accepted: false,
+                low_confidence: false,
+                origin: None,
+                related: vec![],
+                frequency: None,
+                message: "Example finding".into(),
+                fragments: vec![
+                    omnicaliber_core::execution::capture::fragment("example", 0..1).unwrap(),
+                ],
+                fix: None,
+            })
+            .collect();
+        for id in selected {
+            artifact.record(
+                &id,
+                findings
+                    .iter()
+                    .filter(|finding| finding.rule_id == id)
+                    .cloned()
+                    .map(Ok),
+            );
+        }
+        RunReport::new(vec![artifact.finish()], false)
+    }
+
+    #[test]
+    fn producers_are_metadata_and_workers_use_extension_rules() {
+        use omnicaliber_core::finding_management::baseline::Baseline;
+        let ids = [
+            "omnicaliber/no-em-dash",
+            "example/one",
+            "example/two",
+            "other/one",
+            "example/one",
+        ];
+        let plain = report(&ids);
+        let attributed = report_with(&ids, |id| match id.split('/').next().unwrap() {
+            "omnicaliber" => Producer::Builtin,
+            name => Producer::Worker {
+                name: name.into(),
+                version: "1.2.3".into(),
+            },
+        });
+        assert_eq!(
+            serde_json::to_value(Baseline::from_report(&plain).unwrap()).unwrap(),
+            serde_json::to_value(Baseline::from_report(&attributed).unwrap()).unwrap()
+        );
+        let document = render_run(&attributed);
+        let run = &document["runs"][0];
+        assert_eq!(run["tool"]["driver"]["rules"].as_array().unwrap().len(), 1);
+        let extensions = run["tool"]["extensions"].as_array().unwrap();
+        assert_eq!(extensions.len(), 2);
+        for result in run["results"].as_array().unwrap() {
+            if result["properties"]["runner"] == "worker" {
+                assert!(result.get("ruleIndex").is_none());
+                let reference = &result["rule"];
+                let extension = &extensions[usize::try_from(
+                    reference["toolComponent"]["index"].as_u64().unwrap(),
+                )
+                .unwrap()];
+                let rule = &extension["rules"]
+                    [usize::try_from(reference["index"].as_u64().unwrap()).unwrap()];
+                assert_eq!(rule["id"], result["ruleId"]);
+                assert_eq!(extension["version"], "1.2.3");
+                assert!(result["properties"]["finding"].get("producer").is_none());
+            }
+        }
+        let plain_sarif = render_run(&plain);
+        for (before, after) in plain_sarif["runs"][0]["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(run["results"].as_array().unwrap())
+        {
+            assert_eq!(before["partialFingerprints"], after["partialFingerprints"]);
+        }
+        let json = serde_json::to_value(&attributed).unwrap();
+        assert_eq!(
+            json["artifacts"][0]["findings"][1]["producer"]["runner"],
+            "worker"
+        );
+    }
+
+    fn render_run(report: &RunReport) -> Value {
+        let mut bytes = Vec::new();
+        write_run(
+            OutputFormat::Sarif,
+            &mut bytes,
+            report,
+            omnicaliber_core::reporting::FindingFilter::default(),
+        )
+        .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn assert_references(document: &Value, count: usize) {
+        let run = &document["runs"][0];
+        let rules = run["tool"]["driver"]["rules"].as_array().unwrap();
+        assert_eq!(rules.len(), count);
+        for result in run["results"].as_array().unwrap() {
+            let index = usize::try_from(result["ruleIndex"].as_u64().unwrap()).unwrap();
+            assert_eq!(result["ruleId"], rules[index]["id"]);
+        }
+    }
+
+    #[test]
+    fn derived_nodes_never_become_original_file_byte_ranges() {
+        use omnicaliber_core::artifacts::{
+            evidence::Snapshot,
+            mapped_text::{MappedText, NodeLocation},
+            text::TextSource,
+        };
+        let mut mapped = MappedText::new(Snapshot::new(b"docx package"), "provider-v1".into());
+        mapped.push(
+            "example",
+            NodeLocation {
+                pointer: "/document/nodes/2".into(),
+                node_id: "node".into(),
+                story: "body".into(),
+                ordinal: 3,
+                headings: vec![],
+                cell: None,
+                cell_extent: None,
+                approximate_page: Some(1),
+            },
+        );
+        let mut finding = report(&["example/check"]).artifacts()[0].findings()[0].clone();
+        finding.fragments[0].evidence = mapped.resolve_evidence(0..1).unwrap();
+        let mut artifact = omnicaliber_core::execution::run_results::ArtifactAccumulator::new(
+            "example.docx".into(),
+            "test".into(),
+            vec!["example/check".into()],
+        );
+        artifact.record("example/check", [Ok(finding)]);
+        let report = RunReport::new(vec![artifact.finish()], false);
+        let json = render_run(&report);
+        let location = &json["runs"][0]["results"][0]["locations"][0];
+        assert!(location["physicalLocation"].get("region").is_none());
+        assert_eq!(
+            location["logicalLocations"][0]["fullyQualifiedName"],
+            "/document/nodes/2"
+        );
+        let mut text = Vec::new();
+        omnicaliber_core::reporting::write_run(
+            &mut text,
+            &report,
+            omnicaliber_core::reporting::FindingFilter::default(),
+        )
+        .unwrap();
+        let text = String::from_utf8(text).unwrap();
+        assert!(text.contains("derived UTF-8 bytes"));
+        assert!(!text.contains("example.docx:1:1"));
+    }
+
+    #[test]
+    fn sarif_catalog_descriptors_retain_help() {
+        let registry = crate::composition::registry().unwrap();
+        for descriptor in registry.definitions() {
+            let rule = descriptor.metadata();
+            let shared = render_run(&report(&[rule.id(), rule.id()]));
+            assert_references(&shared, 1);
+            let descriptor = &shared["runs"][0]["tool"]["driver"]["rules"][0];
+            assert_eq!(descriptor["shortDescription"]["text"], rule.docs().summary);
+            let help = descriptor["help"]["text"].as_str().unwrap();
+            for text in [rule.docs().summary, rule.docs().rationale, rule.docs().fix] {
+                assert!(help.contains(text));
+            }
+            assert!(descriptor.get("helpUri").is_none());
+        }
+    }
+
+    #[test]
+    fn sarif_unknown_and_custom_rules_keep_their_identity() {
+        let shared = render_run(&report(&[
+            "custom/no-em-dash",
+            "omnicaliber/no-em-dash",
+            "omnicaliber/unknown",
+            "custom/no-em-dash",
+        ]));
+        for (document, count) in [(shared, 3)] {
+            assert_references(&document, count);
+            for descriptor in document["runs"][0]["tool"]["driver"]["rules"]
+                .as_array()
+                .unwrap()
+            {
+                if descriptor["id"] == "omnicaliber/no-em-dash" {
+                    assert!(descriptor.get("help").is_some());
+                } else {
+                    assert_eq!(descriptor.as_object().unwrap().len(), 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sarif_empty_and_accepted_runs_have_no_descriptors() {
+        assert_references(&render_run(&report(&[])), 0);
+        let mut accepted = report(&["omnicaliber/no-em-dash"]);
+        omnicaliber_core::finding_management::baseline::Baseline::from_report(&accepted)
+            .unwrap()
+            .apply(&mut accepted)
+            .unwrap();
+        let document = render_run(&accepted);
+        assert_references(&document, 0);
+        assert_eq!(document["runs"][0]["results"], json!([]));
+    }
+
+    #[test]
+    fn sarif_partial_runs_keep_findings_and_failures() {
+        let mut partial = report(&["omnicaliber/no-em-dash"]);
+        let artifact = partial.into_artifacts().remove(0).with_failure(Failure {
+            extension: "custom/check".into(),
+            message: "failed".into(),
+        });
+        partial = RunReport::new(vec![artifact], false);
+        let document = render_run(&partial);
+        assert_references(&document, 1);
+        let run = &document["runs"][0];
+        assert_eq!(run["results"].as_array().unwrap().len(), 1);
+        assert_eq!(run["invocations"][0]["executionSuccessful"], false);
+        assert_eq!(
+            run["invocations"][0]["toolExecutionNotifications"][0]["message"]["text"],
+            "example.md: custom/check: failed"
+        );
+    }
+
+    #[test]
+    fn embedded_image_findings_keep_parent_provenance_without_text_coordinates()
+    -> std::io::Result<()> {
+        use omnicaliber_core::{
+            artifacts::{evidence::Snapshot, image::BoundingBox},
+            visual::VisualFinding,
+        };
+        let visual = VisualFinding {
+            snapshot: Snapshot::new(b"normalized PNG"),
+            rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/image-visual-jev"),
+            check_id: "pie_chart",
+            description: "Review the pie chart".into(),
+            probability: 0.95,
+            bounds: BoundingBox {
+                x: 0,
+                y: 0,
+                width: 20,
+                height: 10,
+            },
+        };
+        let image =
+            crate::OcrBackend::recognize(&crate::tests::RecognizedText, b"normalized PNG", "eng")
+                .and_then(|document| document.with_snapshot(b"normalized PNG", "test OCR"))
+                .map_err(std::io::Error::other)?;
+        let raw = omnicaliber_core::execution::Finding {
+            rule_id: visual.rule_id,
+            check_id: Some(visual.check_id),
+            structured: None,
+            message: "review image".into(),
+            span: 0..1,
+            related: vec![],
+            frequency: None,
+            confidence: Some(visual.probability),
+            fix: None,
+        };
+        let mut finding =
+            omnicaliber_core::execution::capture::diagnostic_for(&image, &raw, Severity::Warning)
+                .map_err(std::io::Error::other)?;
+        finding.origin = Some(
+            json!({"parent": Snapshot::new(b"original PDF"), "location": {"kind":"pdf", "page":2, "image":0}, "image":visual.snapshot}),
+        );
+        let mut artifact = ArtifactAccumulator::new(
+            "report.pdf".into(),
+            "test".into(),
+            vec![finding.rule_id.clone()],
+        );
+        artifact.record("omnicaliber/image-visual-jev", [Ok(finding)]);
+        let report = RunReport::new(vec![artifact.finish()], false);
+        let mut bytes = Vec::new();
+        write_run(
+            OutputFormat::Json,
+            &mut bytes,
+            &report,
+            omnicaliber_core::reporting::FindingFilter::default(),
+        )?;
+        let document: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(document["artifacts"][0]["path"], "report.pdf");
+        let record = &document["artifacts"][0]["findings"][0];
+        assert_eq!(record["origin"]["location"]["page"], 2);
+        assert!(record.get("line").is_none());
+        assert!(record.get("span").is_none());
+        assert_ne!(record["origin"]["parent"], record["origin"]["image"]);
+        let sarif = render_run(&report);
+        assert!(
+            sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]
+                .get("region")
+                .is_none()
+        );
+        Ok(())
+    }
+}

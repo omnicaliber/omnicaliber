@@ -1,0 +1,516 @@
+/* eslint-disable */
+
+export type AdaptRequest = Request & {
+  operation: 'adapt';
+  source: string;
+  snapshot: Snapshot;
+};
+export type CheckRequest = Request & {
+  operation: 'check';
+  prose: Prose;
+  snapshot: Snapshot;
+};
+export type ReportRequest = Request & {
+  operation: 'report';
+  report: RecordUnknown;
+};
+export type FixSafety = 'safe' | 'unsafe' | 'display';
+export type CheckResponse = Response & {
+  result: Checked;
+};
+export type AdaptResponse = Response & {
+  result: Adapted;
+};
+export type ReportResponse = Response & {
+  result: ReportResult;
+};
+export type ErrorResponse = Response & {
+  error: string;
+};
+export type InputCheckRequest = Request & {
+  operation: 'check-inputs@1';
+  plan?: string;
+  inputs: {
+    [k: string]:
+      | HeadingFacts
+      | StructuredFields
+      | StructuredRecords
+      | CodeComments
+      | RelationshipFacts
+      | DependencyFacts
+      | CodeDiagnostics
+      | MappedProse;
+  };
+};
+export type InputCheckResponse = Response & {
+  result: InputsChecked;
+};
+export type InputPlanRequest = Request & {
+  operation: 'plan-inputs@1';
+  request_identity: string;
+  snapshot: Snapshot;
+  capabilities: FactCapability[];
+  limits: PlanLimits;
+  sources: RecordAvailableSource;
+};
+export type InputPlanResponse = Response & {
+  result: InputsPlanned;
+};
+export type ExtractCommentsRequest = Request & {
+  operation: 'extract-comments@1';
+  source: string;
+  snapshot: Snapshot;
+};
+export type ExtractCommentsResponse = Response & {
+  result: ExtractedComments;
+};
+export type ExtractDependenciesRequest = Request & {
+  operation: 'extract-dependencies@1';
+  request_identity: string;
+  files: RecordDependencySource;
+  terminals: string[];
+};
+export type ExtractDependenciesResponse = Response & {
+  result: ExtractedDependencies;
+};
+export type ExtractCodeDiagnosticsRequest = Request & {
+  operation: 'extract-code-diagnostics@1';
+  request_identity: string;
+  files: RecordDependencySource;
+  terminals: string[];
+};
+export type ExtractCodeDiagnosticsResponse = Response & {
+  result: ExtractedCodeDiagnostics;
+};
+
+export interface Span {
+  /**
+   * Inclusive start, as a UTF-8 byte offset.
+   */
+  start: number;
+  /**
+   * Exclusive end, as a UTF-8 byte offset.
+   */
+  end: number;
+}
+export interface Snapshot {
+  /**
+   * Lowercase hex SHA-256 of the captured bytes.
+   */
+  digest: string;
+  /**
+   * Length of the captured bytes.
+   */
+  byte_length: number;
+}
+export interface Prose {
+  text: string;
+  /**
+   * Word count of the decoded prose.
+   */
+  words: number;
+}
+export interface Request {
+  /**
+   * Protocol version; always 1 for this schema.
+   */
+  protocol: 1;
+  /**
+   * Exported adapter, rule, or reporter name within the worker.
+   */
+  export: string;
+  options: RecordUnknown;
+  /**
+   * Discriminator property for Request.
+   */
+  operation: string;
+}
+export interface RecordUnknown {
+  [k: string]: unknown;
+}
+export interface Edit {
+  span: Span;
+  replacement: string;
+}
+export interface Fix {
+  safety: FixSafety;
+  edits: Edit[];
+}
+export interface Finding {
+  span: Span;
+  message: string;
+  fix?: Fix;
+}
+export interface Checked {
+  findings: Finding[];
+}
+export interface MappedText {
+  text: string;
+  span: Span;
+}
+export interface Adapted {
+  snapshot: unknown;
+  /**
+   * Fragments in document order; `null` marks a block separator.
+   */
+  fragments: (MappedText | null)[];
+}
+export interface ReportResult {
+  text: string;
+}
+export interface Response {
+  protocol: 1;
+  id: string;
+  version: string;
+}
+export interface HeadingFact {
+  id: string;
+  scope: string;
+  level: number;
+  span: Span;
+}
+export interface SourceIdentity {
+  role: string;
+  path: string;
+}
+export interface AvailableSource {
+  path: string;
+  capabilities: string[];
+}
+export interface HeadingFacts {
+  source: SourceIdentity;
+  /**
+   * SHA-256 of the canonical host payload before adding this identity.
+   */
+  identity: string;
+  capability: 'omnicaliber/headings@1';
+  snapshot: Snapshot;
+  complete: true;
+  headings: HeadingFact[];
+}
+export interface StringValue {
+  kind: 'string';
+  value: string;
+}
+export interface DecimalValue {
+  kind: 'decimal';
+  value: string;
+}
+export interface BooleanValue {
+  kind: 'boolean';
+  value: boolean;
+}
+export interface NullValue {
+  kind: 'null';
+}
+export interface MissingValue {
+  kind: 'missing';
+}
+export interface FieldLocation {
+  pointer: string;
+  span: Span;
+  coarse: boolean;
+}
+export interface ScalarField {
+  id: string;
+  selector: string;
+  value: StringValue | DecimalValue | BooleanValue | NullValue | MissingValue;
+  location?: FieldLocation;
+}
+export interface StructuredFields {
+  source: SourceIdentity;
+  /**
+   * Includes selectors and aliases, so different projections have different identities.
+   */
+  identity: string;
+  capability: 'omnicaliber/structured-fields@1';
+  snapshot: Snapshot;
+  complete: true;
+  fields: ScalarField[];
+}
+export interface ProjectedRecord {
+  id: string;
+  pointer: string;
+  fields: RecordString;
+  errors: string[];
+}
+export interface RecordString {
+  [k: string]: string;
+}
+export interface StructuredRecords {
+  source: SourceIdentity;
+  identity: string;
+  capability: 'omnicaliber/structured-records@1';
+  snapshot: Snapshot;
+  complete: true;
+  selector: string;
+  /**
+   * @maxItems 256
+   */
+  records: ProjectedRecord[];
+  fields: ScalarField[];
+  errors: string[];
+}
+export interface CodeComments {
+  source: SourceIdentity;
+  identity: string;
+  capability: 'omnicaliber/code-comments@1';
+  snapshot: Snapshot;
+  complete: boolean;
+  errors: string[];
+  comments: CommentFact[];
+}
+export interface CommentFact {
+  id: string;
+  text: string;
+  context_id?: string;
+  context: string;
+  context_complete: boolean;
+  documentation: boolean;
+}
+export interface RelationshipFacts {
+  source: SourceIdentity;
+  identity: string;
+  snapshot: Snapshot;
+  capability: 'omnicaliber/relationships@1';
+  selection: GraphRequest;
+  scope: string;
+  complete: boolean;
+  declarations: RecordRelationshipDeclaration;
+  nodes: RelationshipNode[];
+  edges: RelationshipEdge[];
+  outcomes: ExtractionOutcome[];
+}
+export interface GraphRequest {
+  scope: string;
+  kinds: string[];
+}
+export interface RecordRelationshipDeclaration {
+  [k: string]: RelationshipDeclaration;
+}
+export interface RelationshipDeclaration {
+  kind: string;
+  owner: string;
+  revision: string;
+  source_role: string;
+  target_role: string;
+  attributes_schema: RecordUnknown;
+  assertion_shape: string;
+  coverage_contract: string;
+}
+export interface RelationshipNode {
+  id: string;
+  role: string;
+  attributes: RecordUnknown;
+  evidence: string;
+  absence_complete: boolean;
+}
+export interface RelationshipEdge {
+  source: string;
+  target: string;
+  kind: string;
+  evidence: string;
+}
+export interface ExtractionOutcome {
+  target: string;
+  status: 'failed' | 'inconclusive';
+  reason: string;
+}
+export interface DependencyFacts {
+  source: SourceIdentity;
+  identity: string;
+  snapshot: Snapshot;
+  capability: 'omnicaliber/code-dependencies@1';
+  complete: boolean;
+  coverage: string;
+  extraction: RecordUnknown;
+  nodes: DependencyNode[];
+  edges: RelationshipEdge[];
+  outcomes: ExtractionOutcome[];
+}
+export interface DependencyNode {
+  id: string;
+  file?: string;
+  kind: 'module' | 'stdlib' | 'terminal' | 'unresolved';
+}
+export interface CodeDiagnostics {
+  source: SourceIdentity;
+  identity: string;
+  snapshot: Snapshot;
+  capability: 'omnicaliber/code-diagnostics@1';
+  complete: boolean;
+  coverage: string;
+  extraction: RecordUnknown;
+  diagnostics: DiagnosticFact[];
+  outcomes: ExtractionOutcome[];
+}
+export interface DiagnosticFact {
+  id: string;
+  message: string;
+}
+export interface MappedProse {
+  source: SourceIdentity;
+  identity: string;
+  snapshot: Snapshot;
+  capability: 'omnicaliber/mapped-prose@1';
+  representation: Snapshot;
+  extraction: RecordUnknown;
+  format: string;
+  provider: string;
+  complete: boolean;
+  segments: ProseSegment[];
+  outcomes: ExtractionOutcome[];
+}
+export interface ProseSegment {
+  id: string;
+  text: string;
+  span: Span;
+  confidence?: number;
+}
+export interface InputIdentity {
+  identity: string;
+  capability:
+    | 'omnicaliber/code-diagnostics@1'
+    | 'omnicaliber/code-dependencies@1'
+    | 'omnicaliber/structured-records@1'
+    | 'omnicaliber/mapped-prose@1'
+    | 'omnicaliber/relationships@1'
+    | 'omnicaliber/headings@1'
+    | 'omnicaliber/structured-fields@1'
+    | 'omnicaliber/code-comments@1';
+  snapshot: Snapshot;
+}
+export interface InputReference {
+  span?: Span;
+  input: string;
+  identity: string;
+  fact: string;
+}
+export interface InputFinding {
+  /**
+   * @minItems 1
+   */
+  facts: [InputReference, ...InputReference[]];
+  message: string;
+}
+export interface TargetOutcome {
+  input: string;
+  identity: string;
+  target: string;
+  status: 'failed' | 'inconclusive';
+  reason: string;
+}
+export interface InputsChecked {
+  outcomes?: TargetOutcome[];
+  /**
+   * Evaluation failures make the rule incomplete without discarding valid findings.
+   */
+  errors?: string[];
+  plan?: string;
+  inputs: RecordInputIdentity;
+  findings: InputFinding[];
+}
+export interface RecordInputIdentity {
+  [k: string]: InputIdentity;
+}
+export interface FactCapability {
+  capability: string;
+  supported: boolean;
+  selection: string;
+}
+export interface PlanLimits {
+  inputs: number;
+  fields: number;
+  selector_bytes: number;
+  name_bytes: number;
+}
+export interface RecordAvailableSource {
+  [k: string]: AvailableSource;
+}
+export interface PlannedInput {
+  records?: string;
+  graph?: GraphRequest;
+  source?: string;
+  name: string;
+  capability: string;
+  fields: RecordString;
+}
+export interface InputsPlanned {
+  request_identity: string;
+  /**
+   * @minItems 1
+   * @maxItems 32
+   */
+  requests: [PlannedInput, ...PlannedInput[]];
+}
+export interface DecisionCall {
+  operation: 'decide@1';
+  /**
+   * Unique within this check. Billing identity comes from the host.
+   */
+  id: string;
+  /**
+   * Text evidence, never provider credentials.
+   */
+  state: string;
+  questions: RecordString;
+}
+export interface DecisionResult {
+  model: string;
+  answers: RecordFloat;
+}
+export interface RecordFloat {
+  [k: string]: number;
+}
+export interface DecisionReply {
+  id: string;
+  result?: DecisionResult;
+  error?: string;
+}
+export interface CodeComment {
+  span: Span;
+  fragments: MappedText[];
+  context: Span | null;
+  context_complete: boolean;
+  documentation: boolean;
+}
+export interface ExtractedComments {
+  snapshot: Snapshot;
+  comments: CodeComment[];
+  errors: string[];
+}
+export interface DependencySource {
+  source: string;
+  snapshot: Snapshot;
+}
+export interface RecordDependencySource {
+  [k: string]: DependencySource;
+}
+export interface DependencyImport {
+  source: string;
+  target: string;
+  file: string;
+  span: Span;
+  kind: 'runtime' | 'type-only';
+}
+export interface ExtractedDependencies {
+  request_identity: string;
+  producer: string;
+  scanned: string[];
+  nodes: DependencyNode[];
+  imports: DependencyImport[];
+  outcomes: ExtractionOutcome[];
+}
+export interface CodeDiagnostic {
+  file: string;
+  span: Span;
+  message: string;
+}
+export interface ExtractedCodeDiagnostics {
+  request_identity: string;
+  producer: string;
+  coverage: string;
+  scanned: string[];
+  diagnostics: CodeDiagnostic[];
+  outcomes: ExtractionOutcome[];
+}

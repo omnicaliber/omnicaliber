@@ -1,0 +1,179 @@
+{
+  "valid": [
+    {
+      "name": "empty",
+      "source": "",
+      "start": 0,
+      "end": 0,
+      "line": 1,
+      "column": 1,
+      "context": "",
+      "prefix": "",
+      "source_text": ""
+    },
+    {
+      "name": "eof",
+      "source": "Café",
+      "start": 5,
+      "end": 5,
+      "line": 1,
+      "column": 6,
+      "context": "Café",
+      "prefix": "Café",
+      "source_text": ""
+    },
+    {
+      "name": "empty at start",
+      "source": "abc",
+      "start": 0,
+      "end": 0,
+      "line": 1,
+      "column": 1,
+      "context": "abc",
+      "prefix": "",
+      "source_text": ""
+    },
+    {
+      "name": "multiline",
+      "source": "one\ntwo\nthree",
+      "start": 2,
+      "end": 9,
+      "line": 1,
+      "column": 3,
+      "context": "one",
+      "prefix": "on",
+      "source_text": "e\ntwo\nt"
+    },
+    {
+      "name": "lf",
+      "source": "a\n\t😀é!\n",
+      "start": 7,
+      "end": 10,
+      "line": 2,
+      "column": 6,
+      "context": "\t😀é!",
+      "prefix": "\t😀",
+      "source_text": "é"
+    },
+    {
+      "name": "lf eof",
+      "source": "a\n\t😀é!\n",
+      "start": 12,
+      "end": 12,
+      "line": 3,
+      "column": 1,
+      "context": "",
+      "prefix": "",
+      "source_text": ""
+    },
+    {
+      "name": "crlf",
+      "source": "a\r\n\t😀é!\r\n",
+      "start": 8,
+      "end": 11,
+      "line": 2,
+      "column": 6,
+      "context": "\t😀é!",
+      "prefix": "\t😀",
+      "source_text": "é"
+    },
+    {
+      "name": "crlf eof",
+      "source": "a\r\n\t😀é!\r\n",
+      "start": 14,
+      "end": 14,
+      "line": 3,
+      "column": 1,
+      "context": "",
+      "prefix": "",
+      "source_text": ""
+    },
+    {
+      "name": "cr",
+      "source": "a\r\t😀é!\r",
+      "start": 7,
+      "end": 10,
+      "line": 2,
+      "column": 6,
+      "context": "\t😀é!",
+      "prefix": "\t😀",
+      "source_text": "é"
+    },
+    {
+      "name": "cr eof",
+      "source": "a\r\t😀é!\r",
+      "start": 12,
+      "end": 12,
+      "line": 3,
+      "column": 1,
+      "context": "",
+      "prefix": "",
+      "source_text": ""
+    },
+    {
+      "name": "between cr and lf",
+      "source": "a\r\nb",
+      "start": 2,
+      "end": 3,
+      "line": 1,
+      "column": 3,
+      "context": "a",
+      "prefix": "a\r",
+      "source_text": "\n"
+    },
+    {
+      "name": "newline span",
+      "source": "a\nb",
+      "start": 1,
+      "end": 2,
+      "line": 1,
+      "column": 2,
+      "context": "a",
+      "prefix": "a",
+      "source_text": "\n"
+    },
+    {
+      "name": "entity",
+      "source": "**A &eacute; &amp; 😀**",
+      "start": 13,
+      "end": 18,
+      "line": 1,
+      "column": 14,
+      "context": "**A &eacute; &amp; 😀**",
+      "prefix": "**A &eacute; ",
+      "source_text": "&amp;"
+    }
+  ],
+  "invalid": [
+    {
+      "source": "😀é",
+      "start": 1,
+      "end": 4
+    },
+    {
+      "source": "😀é",
+      "start": 0,
+      "end": 3
+    },
+    {
+      "source": "😀é",
+      "start": 4,
+      "end": 5
+    },
+    {
+      "source": "😀é",
+      "start": 6,
+      "end": 4
+    },
+    {
+      "source": "😀é",
+      "start": 0,
+      "end": 7
+    },
+    {
+      "source": "😀é",
+      "start": 7,
+      "end": 7
+    }
+  ]
+}

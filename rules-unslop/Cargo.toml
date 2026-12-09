@@ -1,0 +1,19 @@
+[package]
+name = "rules-unslop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license = "Apache-2.0"
+description = "First-party anti-AI-slop prose rules, compiled into omnicaliber (ADR 0023)"
+
+[dependencies]
+futures-util = "0.3"
+omnicaliber-core = { path = ".." }
+regex = "1.13.2"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+schemars = "1.2.3"
+
+[lints]
+workspace = true

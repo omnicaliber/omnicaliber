@@ -1,0 +1,19 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "multi-artifact.json",
+      "version": "1.0.0"
+    }
+  ],
+  "sources": {
+    "catalog": "approved-catalog.json",
+    "costs": "approved-costs.json"
+  },
+  "rules": {
+    "multi-artifact/price-floor": {},
+    "multi-artifact/margin-floor": {
+      "minimum_margin": "0.20"
+    }
+  }
+}

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200">
+<text x="20" y="30">Service response review</text>
+<text x="20" y="60">Requirement REQ-001: The service shall respond promptly.</text>
+<text x="20" y="90">Verification REQ-001: Check response latency under load.</text>
+</svg>

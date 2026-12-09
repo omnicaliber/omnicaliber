@@ -1,0 +1,12 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "facts.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "facts/sale-price": {}
+  }
+}

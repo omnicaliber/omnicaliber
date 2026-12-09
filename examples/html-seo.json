@@ -1,0 +1,11 @@
+{
+  "rules": {
+    "omnicaliber/html-title-required": {},
+    "omnicaliber/html-title-single": {},
+    "omnicaliber/html-title-length": { "options": { "max_chars": 60 } },
+    "omnicaliber/html-description-required": {},
+    "omnicaliber/html-description-single": {},
+    "omnicaliber/html-description-length": { "options": { "max_chars": 160 } },
+    "omnicaliber/html-img-alt": {}
+  }
+}

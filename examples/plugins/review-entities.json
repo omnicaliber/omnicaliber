@@ -1,0 +1,54 @@
+{
+  "claims": [
+    {
+      "product": "Acme Cloud",
+      "plan": "Growth",
+      "context": "contract",
+      "unit": "seats",
+      "qualification": "licensed",
+      "complete": true,
+      "entity": "alpha",
+      "value": 30
+    },
+    {
+      "product": "Acme Cloud",
+      "plan": "Growth",
+      "context": "contract",
+      "unit": "seats",
+      "qualification": "licensed",
+      "complete": true,
+      "entity": "beta",
+      "value": 10
+    },
+    {
+      "product": "Acme Cloud",
+      "plan": "Growth",
+      "context": "contract",
+      "unit": "seats",
+      "qualification": "licensed",
+      "complete": true,
+      "entity": "missing",
+      "value": 5
+    },
+    {
+      "product": "Acme Cloud",
+      "plan": "Growth",
+      "context": "contract",
+      "unit": "seats",
+      "qualification": "licensed",
+      "complete": true,
+      "entity": "duplicate",
+      "value": 7
+    },
+    {
+      "product": "Acme Cloud",
+      "plan": "Growth",
+      "context": "contract",
+      "unit": "seats",
+      "qualification": "licensed",
+      "complete": true,
+      "entity": "bad-value",
+      "value": 8
+    }
+  ]
+}

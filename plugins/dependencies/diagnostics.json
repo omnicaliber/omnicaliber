@@ -1,0 +1,25 @@
+{
+  "protocol": 1,
+  "id": "code-diagnostics",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./diagnostics.py"
+  ],
+  "rules": {
+    "ownership": {
+      "requires": [
+        "omnicaliber/fact-inputs@1"
+      ],
+      "inputs": {
+        "diagnostics": {
+          "capability": "omnicaliber/code-diagnostics@1"
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

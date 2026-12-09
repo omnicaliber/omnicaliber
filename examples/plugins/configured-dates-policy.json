@@ -1,0 +1,34 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "facts.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "facts/date-interval": {}
+  },
+  "projections": {
+    "facts/date-interval": {
+      "document": {
+        "lower": "$.campaign.starts_on",
+        "upper": "$.campaign.ends_on"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "files": "**/subscription.yaml",
+      "rules": {},
+      "projections": {
+        "facts/date-interval": {
+          "document": {
+            "lower": "$.term.effective",
+            "upper": "$.term.expires"
+          }
+        }
+      }
+    }
+  ]
+}

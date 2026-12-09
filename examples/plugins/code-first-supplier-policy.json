@@ -1,0 +1,23 @@
+{
+  "protocol": 1,
+  "plugins": [
+    {
+      "manifest": "code-first.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "code-first/supplier-insurance": {
+      "suppliers": {
+        "north": "1000000",
+        "south": "1000000"
+      }
+    },
+    "code-first/supplier-audit": {
+      "suppliers": {
+        "north": "1000000",
+        "south": "1000000"
+      }
+    }
+  }
+}

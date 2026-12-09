@@ -1,0 +1,72 @@
+{
+  "storage": {
+    "product": "Acme Cloud",
+    "plan": "Growth",
+    "entity": "customer account",
+    "context": "storage",
+    "unit": "text",
+    "qualification": "current Growth contract",
+    "complete": true,
+    "value": "Primary data can be stored in the EU. Backups remain in the US."
+  },
+  "login": {
+    "product": "Acme Cloud",
+    "plan": "Growth",
+    "entity": "customer account",
+    "context": "login",
+    "unit": "text",
+    "qualification": "current Growth contract",
+    "complete": true,
+    "value": "Growth includes SAML login. Automated provisioning requires Enterprise."
+  },
+  "seats": {
+    "product": "Acme Cloud",
+    "plan": "Growth",
+    "entity": "customer account",
+    "context": "seat limit",
+    "unit": "seats",
+    "qualification": "current Growth contract",
+    "complete": true,
+    "value": 25
+  },
+  "delivery": {
+    "product": "Acme Cloud",
+    "plan": "Growth",
+    "entity": "customer account",
+    "context": "delivery",
+    "unit": "calendar date",
+    "qualification": "current Growth contract",
+    "complete": true,
+    "value": "2027-01-15"
+  },
+  "term": {
+    "product": "Acme Cloud",
+    "plan": "Growth",
+    "entity": "customer account",
+    "context": "customer UI",
+    "unit": "text",
+    "qualification": "current Growth contract",
+    "complete": true,
+    "value": "workspace"
+  },
+  "exception": {
+    "product": "Acme Cloud",
+    "plan": "Growth",
+    "entity": "customer account",
+    "context": "API identifier",
+    "unit": "text",
+    "qualification": "current Growth contract",
+    "complete": true,
+    "value": "tenant"
+  },
+  "conflicting_seats": {
+    "product": "Acme Cloud",
+    "plan": "Growth",
+    "entity": "customer account",
+    "context": "seat limit",
+    "unit": "seats",
+    "qualification": "current Growth contract",
+    "complete": true,
+    "value": 50
+  }
+}

@@ -1,0 +1,137 @@
+//! Local checks over browser-selected records and explicitly derived text.
+use omnicaliber_core::formats::Format;
+use omnicaliber_core::{
+    artifacts::{
+        prose::{ProseBuilder, ProseView},
+        structured::{Document, Input},
+        text::{ProseArtifact, SourceComment, TextSource},
+    },
+    config::Config,
+};
+use serde_json::{Value, json};
+
+fn bounded(source: &str) -> Result<(), String> {
+    if source.len() > super::MAX_BYTES {
+        return Err("input exceeds the 256 KiB UTF-8 limit".into());
+    }
+    Ok(())
+}
+
+/// Check selected records using the shared deterministic runner.
+/// # Errors
+/// Rejects oversized inputs, unsupported formats, and unsupported policies.
+pub async fn lint_records_json(
+    source: &str,
+    format: &str,
+    config: &str,
+    options: &super::RunOptions,
+) -> Result<Value, String> {
+    options.validate()?;
+    bounded(source)?;
+    bounded(config)?;
+    let config: Config = serde_json::from_str(config).map_err(|error| error.to_string())?;
+    super::validate_config(&config)?;
+    let registry = super::rule_registry()?;
+    let rules = config.select(&registry, &[])?;
+    for rule in &rules {
+        if !rule.metadata().available_in_browser()
+            || rule.metadata().requires_provider()
+            || !omnicaliber_core::execution::applicability::Runner::synchronous(
+                omnicaliber_core::formats::InputKind::Structured,
+            )
+            .supports(rule.metadata())
+        {
+            return Err(format!(
+                "{} is unavailable in browser record checks",
+                rule.id()
+            ));
+        }
+    }
+    let selection = config.structured.compile()?;
+    let input = match Format::from_name(format) {
+        Some(Format::Jsonl) => Input::parse_jsonl(source),
+        Some(Format::Csv) => Input::parse_csv(source),
+        Some(Format::Json) => Input::from_document(Document::parse_json(source)?),
+        Some(Format::Yaml) => Input::from_document(Document::parse_yaml(source)?),
+        _ => return Err("choose JSON, JSONL, YAML, or CSV".into()),
+    };
+    let report =
+        omnicaliber_core::execution::lint_structured(&input, &selection, &rules, None).await;
+    super::output::serialize(
+        source,
+        report,
+        &rules,
+        &config.finding_policy(&registry),
+        options,
+    )
+}
+
+pub(super) struct Transcript<'a> {
+    source: &'a str,
+    prose: ProseView,
+}
+impl<'a> Transcript<'a> {
+    pub(super) fn new(source: &'a str) -> Result<Self, String> {
+        let mut prose = ProseBuilder::new(source);
+        if !source.is_empty() {
+            prose
+                .push(source, 0..source.len())
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(Self {
+            source,
+            prose: prose.finish(),
+        })
+    }
+}
+impl TextSource for Transcript<'_> {
+    fn source(&self) -> &str {
+        self.source
+    }
+    fn resolve_evidence(
+        &self,
+        span: std::ops::Range<usize>,
+    ) -> Result<omnicaliber_core::artifacts::evidence::Evidence, String> {
+        omnicaliber_core::artifacts::evidence::source(self.source, span)
+    }
+}
+impl ProseArtifact for Transcript<'_> {
+    fn prose(&self) -> ProseView {
+        self.prose.clone()
+    }
+    fn comments(&self) -> Vec<SourceComment> {
+        Vec::new()
+    }
+}
+
+/// Check literal extracted text. The browser host owns its original-source map.
+/// # Errors
+/// Rejects oversized text and invalid prose representations.
+pub fn lint_extracted_json(
+    source: &str,
+    config: &str,
+    options: &super::RunOptions,
+) -> Result<Value, String> {
+    options.validate()?;
+    bounded(source)?;
+    let document = Transcript::new(source)?;
+    let config: Config = serde_json::from_str(config).map_err(|error| error.to_string())?;
+    let (_, rules, policy) = super::prepare(source, config)?;
+    let report = omnicaliber_core::execution::lint_prose_sync(&document, &rules);
+    serialize_extracted(&document, report, &rules, &policy, options)
+}
+
+pub(super) fn serialize_extracted(
+    document: &Transcript<'_>,
+    report: omnicaliber_core::execution::run_results::RunReport,
+    rules: &[omnicaliber_core::rules::Rule],
+    policy: &omnicaliber_core::finding_management::FindingPolicy,
+    options: &super::RunOptions,
+) -> Result<Value, String> {
+    let captures = super::claim_captures(document, &report);
+    let overlay = super::inspection::inspect_claims(document.source(), &captures);
+    let mut output = super::output::serialize(document.source(), report, rules, policy, options)?;
+    output["representation"] = json!("extracted-text");
+    output["overlay"] = overlay;
+    Ok(output)
+}
