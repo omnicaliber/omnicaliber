@@ -32,6 +32,18 @@ header {
   color: inherit;
   font-size: 1.2rem;
 }
+.header-links {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+}
+.github-link {
+  display: inline-flex;
+  color: inherit;
+}
+.github-link:hover {
+  color: #52646c;
+}
 .wordmark span {
   font-weight: 400;
   color: #52646c;

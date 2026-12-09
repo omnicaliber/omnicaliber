@@ -36,6 +36,7 @@ These rules run locally. No model provider or API key is necessary.
 This table gives information about only the two em dash rules.
 
 [Select rules for a file](/omnicaliber/docs/how-to/configure-rules/) gives the
-procedure. The full
+procedure. [Rules](/omnicaliber/docs/reference/rules/) gives the list of all
+first-party rules. The
 [rule specification](https://github.com/omnicaliber/omnicaliber/blob/main/docs/requirements/rules.md)
-is in the private repository. Repository access is necessary.
+gives the full contract.

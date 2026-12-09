@@ -10,6 +10,13 @@ export default defineConfig({
       title: 'OmniCaliber',
       description:
         'Check documents with local rules and optional model judgments.',
+      social: [
+        {
+          icon: 'github',
+          label: 'GitHub',
+          href: 'https://github.com/omnicaliber/omnicaliber',
+        },
+      ],
       sidebar: [
         { label: 'Overview', slug: '' },
         {
@@ -35,6 +42,7 @@ export default defineConfig({
           label: 'Reference',
           items: [
             { label: 'Configuration', slug: 'reference/configuration' },
+            { label: 'Rules', slug: 'reference/rules' },
             { label: 'Integrations', slug: 'reference/integrations' },
             { label: 'Terms', slug: 'reference/terms' },
             { label: 'Project documents', slug: 'reference/project-documents' },

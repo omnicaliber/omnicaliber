@@ -1,6 +1,10 @@
-# First-party rules
+---
+documentation-type: reference
+title: Rules
+description: First-party rules, their default severity, and their required analysis.
+---
 
-Generated from rule definitions by `bash tools/rule-codegen/generate.sh`.
+<!-- Generated from rule definitions by `bash tools/rule-codegen/generate.sh`. Do not edit. -->
 
 ## `omnicaliber/acronym-expansion`
 
@@ -174,11 +178,11 @@ Default severity: `info`. Required analysis: `prose`.
 
 ## `omnicaliber/front-matter-schema`
 
-A Markdown document's YAML front matter does not satisfy the configured JSON Schema.
+A Markdown document's YAML frontmatter does not satisfy the configured JSON Schema.
 
-Front matter drives downstream tooling; schema drift produces silent breakage far from the file.
+Frontmatter drives downstream tooling; schema drift produces silent breakage far from the file.
 
-Correct the front matter to satisfy the schema, or update the schema.
+Correct the frontmatter to satisfy the schema, or update the schema.
 
 Default severity: `error`. Required analysis: `markdown-metadata`.
 
@@ -374,7 +378,7 @@ Default severity: `warning`. Required analysis: `prose`.
 
 ## `omnicaliber/prose-placeholder`
 
-An unresolved placeholder token (a {{mustache}}, *|merge|*, or %percent% tag) remains in prose.
+An unresolved placeholder token (a {{mustache}}, \*|merge|\*, or %percent% tag) remains in prose.
 
 A placeholder left in finished prose means a personalization or templating step was skipped, so the reader sees a raw token. Gating it on the email genre (ADR 0026) keeps it off documents where braces are legitimate syntax.
 

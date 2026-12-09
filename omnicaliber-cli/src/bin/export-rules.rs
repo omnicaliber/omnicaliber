@@ -41,6 +41,19 @@ fn relocate_refs(value: &mut Value, prefix: &str) {
     }
 }
 
+/// Rule docs are plain text, so Markdown syntax in them (such as a `*|merge|*`
+/// token) must render literally on the docs site.
+fn markdown_text(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if matches!(character, '\\' | '`' | '*' | '[' | ']' | '<') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
 fn pointer_key(value: &str) -> String {
     value.replace('~', "~0").replace('/', "~1")
 }
@@ -164,7 +177,7 @@ fn run() -> Result<(), String> {
         check,
     )?;
     let mut documentation = String::from(
-        "# First-party rules\n\nGenerated from rule definitions by `bash tools/rule-codegen/generate.sh`.\n",
+        "---\ndocumentation-type: reference\ntitle: Rules\ndescription: First-party rules, their default severity, and their required analysis.\n---\n\n<!-- Generated from rule definitions by `bash tools/rule-codegen/generate.sh`. Do not edit. -->\n",
     );
     for descriptor in registry.definitions() {
         let metadata = descriptor.metadata();
@@ -173,15 +186,19 @@ fn run() -> Result<(), String> {
             &mut documentation,
             "\n## `{}`\n\n{}\n\n{}\n\n{}\n\nDefault severity: `{}`. Required analysis: `{}`.",
             metadata.id(),
-            docs.summary,
-            docs.rationale,
-            docs.fix,
+            markdown_text(docs.summary),
+            markdown_text(docs.rationale),
+            markdown_text(docs.fix),
             metadata.default_severity().id(),
             metadata.analysis().id()
         )
         .map_err(|error| error.to_string())?;
     }
-    update(&root.join("docs/generated/rules.md"), &documentation, check)
+    update(
+        &root.join("docs-site/src/content/docs/reference/rules.md"),
+        &documentation,
+        check,
+    )
 }
 
 fn main() {

@@ -4,8 +4,7 @@ title: Check a local file
 description: Build the CLI and check a file on your computer.
 ---
 
-Access to the private repository is necessary. Git and Rust with rustup are
-also necessary.
+Git and Rust with rustup are necessary.
 
 ## Build the CLI
 

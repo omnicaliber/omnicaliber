@@ -16,7 +16,7 @@ fails generation. Malformed declarations and duplicate registrations also fail.
 
 The exporter reads the assembled registry without preparing evaluators. It writes
 native and browser catalogs, rule option schemas, the complete configuration
-schema, and [rule documentation](../../docs/generated/rules.md). Edit engine
+schema, and [rule documentation](../../docs-site/src/content/docs/reference/rules.md). Edit engine
 configuration fields in
 [`omnicaliber-base.schema.json`](../../schemas/omnicaliber-base.schema.json).
 Rule option schemas come from their typed definitions.

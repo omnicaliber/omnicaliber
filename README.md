@@ -28,7 +28,7 @@ Ordinary local tests do not require model credentials.
 
 For rule changes, run `bash tools/rule-codegen/generate.sh`, then
 `bash tools/rule-codegen/generate.sh --check`. Commit the generated registrations,
-schemas, catalogs, and [rule reference](docs/generated/rules.md) with your changes.
+schemas, catalogs, and [rule reference](docs-site/src/content/docs/reference/rules.md) with your changes.
 See the [rule authoring guide](tools/rule-codegen/README.md).
 
 ## Contributions

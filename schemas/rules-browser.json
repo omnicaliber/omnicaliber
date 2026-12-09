@@ -1076,7 +1076,7 @@
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
     },
-    "fix": "Correct the front matter to satisfy the schema, or update the schema.",
+    "fix": "Correct the frontmatter to satisfy the schema, or update the schema.",
     "fix_safety": null,
     "id": "omnicaliber/front-matter-schema",
     "options_schema": {
@@ -1106,12 +1106,12 @@
       "title": "Options",
       "type": "object"
     },
-    "rationale": "Front matter drives downstream tooling; schema drift produces silent breakage far from the file.",
+    "rationale": "Frontmatter drives downstream tooling; schema drift produces silent breakage far from the file.",
     "requires_async_service": false,
     "requires_decision_model": false,
     "semantics": "1",
     "severity": "error",
-    "summary": "A Markdown document's YAML front matter does not satisfy the configured JSON Schema.",
+    "summary": "A Markdown document's YAML frontmatter does not satisfy the configured JSON Schema.",
     "supports_confidence_threshold": false
   },
   {

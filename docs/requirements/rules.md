@@ -121,7 +121,7 @@ The fix engine now exists
 deletion of a contiguous duplicate; see [Repeated sentences](#repeated-sentences)).
 The research note records the full contract and tracks the remaining open items.
 
-[Generated rule documentation](../generated/rules.md) and the
+[Generated rule documentation](../../docs-site/src/content/docs/reference/rules.md) and the
 [documentation self-check](../../omnicaliber-cli/tests/applicability.rs) define and verify this
 contract.
 
@@ -2083,7 +2083,7 @@ shall not establish equivalent evaluations.
 Rule authors shall be able to run `bash tools/rule-codegen/generate.sh` in any
 fresh checkout. The command shall regenerate source
 registrations, inventories, native and browser catalogs, option and configuration
-schemas, and `docs/generated/rules.md`. Its `--check` mode shall fail on missing
+schemas, and `docs-site/src/content/docs/reference/rules.md`. Its `--check` mode shall fail on missing
 or stale outputs without rewriting them. Repeated generation with unchanged
 inputs shall leave the tree clean. Just recipes shall use the same script, and
 CI shall check its outputs.

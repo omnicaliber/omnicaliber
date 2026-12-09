@@ -48,7 +48,7 @@ js: javascript-build
     npm --prefix javascript run lint
     npm --prefix javascript run check
 
-# Regenerate rule registrations, catalogs, schemas, and docs/generated/rules.md.
+# Regenerate rule registrations, catalogs, schemas, and docs-site/src/content/docs/reference/rules.md.
 rules-generate:
     bash tools/rule-codegen/generate.sh
 

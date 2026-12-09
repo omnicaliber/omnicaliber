@@ -221,6 +221,31 @@
     },
     {
       "files": [
+        "docs-site/src/content/docs/reference/rules.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "enabled": false,
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "reference",
+              "mode": "descriptive",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "scope": ""
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
         "docs-site/src/content/docs/explanation/**/*.md"
       ],
       "rules": {

@@ -19,9 +19,9 @@ impl RuleDefinition for Definition {
         Metadata {
             id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/front-matter-schema"),
             docs: omnicaliber_core::rules::catalog::RuleDoc {
-                summary: "A Markdown document's YAML front matter does not satisfy the configured JSON Schema.",
-                rationale: "Front matter drives downstream tooling; schema drift produces silent breakage far from the file.",
-                fix: "Correct the front matter to satisfy the schema, or update the schema.",
+                summary: "A Markdown document's YAML frontmatter does not satisfy the configured JSON Schema.",
+                rationale: "Frontmatter drives downstream tooling; schema drift produces silent breakage far from the file.",
+                fix: "Correct the frontmatter to satisfy the schema, or update the schema.",
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::MarkdownMetadata,
             requires_provider: false,

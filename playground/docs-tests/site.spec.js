@@ -21,5 +21,6 @@ test('documentation navigation and search work at the Pages subpath', async ({pa
   await page.locator('.pagefind-ui__result-link').filter({hasText: 'Configuration'}).first().click();
   await expect(page.getByRole('heading', {level: 1})).toHaveText('Configuration');
   await expect(page.getByRole('link', {name: 'Browser playground', exact: true})).toHaveAttribute('href', 'https://omnicaliber.github.io/omnicaliber/');
+  await expect(page.getByRole('link', {name: 'GitHub', exact: true}).first()).toHaveAttribute('href', 'https://github.com/omnicaliber/omnicaliber');
   expect(failures).toEqual([]);
 });

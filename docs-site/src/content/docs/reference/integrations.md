@@ -31,7 +31,7 @@ The Language Server Protocol, or LSP, server gives diagnostics for editors.
 
 ## Source documentation
 
-Access to the private repository is necessary for these links:
+These documents are in the source repository:
 
 - [Obsidian installation](https://github.com/omnicaliber/omnicaliber/blob/main/obsidian/README.md)
 - [SDK specification](https://github.com/omnicaliber/omnicaliber/blob/main/docs/requirements/bindings.md)
