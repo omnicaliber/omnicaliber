@@ -21,12 +21,12 @@ the machine-readable output research.
 
 Three forces shape the choice. SARIF and a plain JSON are what every CI consumer
 and the project's own agent surface need. A reporter *plugin* slot already exists
-(#80) for bespoke formats. And `--format` is already taken: it selects the
+(internal/80) for bespoke formats. And `--format` is already taken: it selects the
 *input* format, so the output selector cannot reuse that name.
 
 ## Options
 
-- **Ship SARIF/JSON only through the #80 reporter-plugin slot.** Keeps the core
+- **Ship SARIF/JSON only through the internal/80 reporter-plugin slot.** Keeps the core
   small, but puts a tablestake behind an install step, and (unlike ESLint, which
   could delegate SARIF to a Microsoft-maintained package) speaking SARIF is this
   project's own job.

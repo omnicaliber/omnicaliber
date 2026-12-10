@@ -1,6 +1,7 @@
 //! Cross-format policy, extraction boundaries, and non-text evidence.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
+use common::Primary;
 use omnicaliber_core::execution::Services;
 use rules_standard::evaluation::headings::evaluate;
 use std::{fmt::Write, num::NonZeroU32};
@@ -12,7 +13,6 @@ use omnicaliber_core::{
         headings::{Heading, HeadingArtifact, HeadingError, HeadingFacts, HeadingLocation},
         html,
     },
-    rules::{self},
 };
 
 #[test]
@@ -42,7 +42,7 @@ fn equivalent_sequences_have_equivalent_findings() {
             assert_eq!(actual, expected);
         }
         assert_eq!(
-            rules::lint(
+            common::lint(
                 &md,
                 &[common::rule(
                     "omnicaliber/heading-increment",
@@ -54,7 +54,7 @@ fn equivalent_sequences_have_equivalent_findings() {
             expected.len()
         );
         assert_eq!(
-            rules::html::lint(
+            common::lint_html(
                 &html,
                 &[common::rule(
                     "omnicaliber/heading-increment",
@@ -82,7 +82,7 @@ fn markdown_extracts_atx_setext_and_container_headings_with_original_evidence() 
         [1, 3, 4]
     );
     assert_eq!(facts.snapshot(), &Snapshot::new(source.as_bytes()));
-    let findings = rules::lint(
+    let findings = common::lint(
         &document,
         &[common::rule(
             "omnicaliber/heading-increment",
@@ -91,12 +91,12 @@ fn markdown_extracts_atx_setext_and_container_headings_with_original_evidence() 
     )
     .unwrap();
     assert_eq!(findings.len(), 1);
-    assert!(source[findings[0].span.clone()].contains("### Quoted"));
+    assert!(source[findings[0].span().clone()].contains("### Quoted"));
     assert!(source[related_span(&findings[0])].contains("Title é\n======="));
     assert!(findings[0].fix.is_none());
     let setext = Document::parse("Top\n===\n\nSub\n---\n\n#### Jump\n");
     assert_eq!(
-        rules::lint(
+        common::lint(
             &setext,
             &[common::rule(
                 "omnicaliber/heading-increment",
@@ -122,7 +122,7 @@ fn html_eligibility_is_static_and_sections_do_not_reset() {
             .collect::<Vec<_>>(),
         [1, 3, 4, 5]
     );
-    let findings = rules::html::lint(
+    let findings = common::lint_html(
         &document,
         &[common::rule(
             "omnicaliber/heading-increment",
@@ -131,7 +131,7 @@ fn html_eligibility_is_static_and_sections_do_not_reset() {
     )
     .unwrap();
     assert_eq!(findings.len(), 1);
-    assert_eq!(&source[findings[0].span.clone()], "<h3>é &amp; jump</h3>");
+    assert_eq!(&source[findings[0].span().clone()], "<h3>é &amp; jump</h3>");
     assert_eq!(&source[related_span(&findings[0])], "<h1>Top</h1>");
 }
 
@@ -211,7 +211,7 @@ fn unsupported_and_incomplete_extraction_are_errors() {
         .is_err()
     );
     assert!(
-        rules::lint_prose(
+        common::lint_prose(
             &Document::parse("# Top"),
             &[common::rule(
                 "omnicaliber/heading-increment",
@@ -226,7 +226,7 @@ fn unsupported_and_incomplete_extraction_are_errors() {
 fn suppressions_do_not_remove_heading_context() {
     let source = "# Top\n\n<!-- omnicaliber-disable-next-line omnicaliber/heading-increment -->\n### Suppressed\n\n##### Still invalid\n";
     let document = Document::parse(source);
-    let findings = rules::lint(
+    let findings = common::lint(
         &document,
         &[common::rule(
             "omnicaliber/heading-increment",
@@ -261,7 +261,9 @@ async fn async_markdown_runner_dispatches_shared_heading_policy() {
     );
 }
 
-fn related_span(finding: &omnicaliber_core::execution::Finding) -> std::ops::Range<usize> {
+fn related_span(
+    finding: &omnicaliber_core::execution::run_results::Diagnostic,
+) -> std::ops::Range<usize> {
     let omnicaliber_core::execution::RelatedLocation::SameArtifact(span) = &finding.related[0]
     else {
         panic!("expected same artifact")

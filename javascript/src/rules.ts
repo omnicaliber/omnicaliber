@@ -23,61 +23,32 @@ export interface Rule {
   check(document: Document): Iterable<Finding>;
 }
 
-function* emDashFindings(
-  document: Document,
-  maximum?: number,
-): Iterable<Finding> {
-  for (const finding of document.emDashFindings(maximum)) {
-    const stats = finding.frequency;
-    const locations = stats?.spans.map((span) => document.location(...span));
-    yield {
-      ruleId: finding.ruleId,
-      message: finding.message,
-      location: document.location(finding.start, finding.end),
-      ...(stats &&
-        locations && {
-          frequency: Object.freeze({
-            count: locations.length,
-            words: stats.words,
-            per1000Words: stats.rate,
-            maxPer1000Words: stats.maximum,
-            locations: Object.freeze(locations),
-          }),
-        }),
-    };
-  }
-}
+const builtinRules = new WeakMap<object, { id: string; options: object }>();
 
-export function* emDashLocations(document: Document): Iterable<Location> {
-  for (const finding of emDashFindings(document)) {
-    yield finding.location;
-  }
-}
-
-const builtinRules = new WeakMap<Rule, { id: string; options: object }>();
-
-export function builtinRuleId(rule: Rule): string | undefined {
+export function builtinRuleId(rule: object): string | undefined {
   return builtinRules.get(rule)?.id;
 }
 
-export function builtinRuleOptions(rule: Rule): object | undefined {
+export function builtinRuleOptions(rule: object): object | undefined {
   return builtinRules.get(rule)?.options;
 }
 
-export class NoEmDash implements Rule {
+/**
+Select Rust's prose em-dash ban, except numeric ranges, for `run`.
+*/
+export class NoEmDash {
   constructor() {
     if (new.target === NoEmDash) {
       builtinRules.set(this, { id: 'omnicaliber/no-em-dash', options: {} });
     }
     Object.freeze(this);
   }
-
-  *check(document: Document): Iterable<Finding> {
-    yield* emDashFindings(document);
-  }
 }
 
-export class EmDashFrequency implements Rule {
+/**
+Select Rust's per-1,000-word em-dash frequency limit for `run`.
+*/
+export class EmDashFrequency {
   readonly maxPer1000Words: number;
 
   constructor(maxPer1000Words: number) {
@@ -91,17 +62,6 @@ export class EmDashFrequency implements Rule {
     }
     Object.freeze(this);
   }
-
-  *check(document: Document): Iterable<Finding> {
-    yield* emDashFindings(document, this.maxPer1000Words);
-  }
 }
 
-export function lint(document: Document, rules: Iterable<Rule>): Finding[] {
-  return [...rules]
-    .flatMap((rule) => [...rule.check(document)])
-    .toSorted(
-      (a, b) =>
-        a.location.start - b.location.start || a.ruleId.localeCompare(b.ruleId),
-    );
-}
+export type BuiltinRule = NoEmDash | EmDashFrequency;

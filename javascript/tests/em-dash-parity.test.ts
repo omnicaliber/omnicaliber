@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { Document, EmDashFrequency, lint, NoEmDash } from '../src/index.ts';
+import { Document, EmDashFrequency, NoEmDash, run } from '../src/index.ts';
 
 const cases = JSON.parse(
   readFileSync(
@@ -11,27 +11,41 @@ const cases = JSON.parse(
 );
 for (const c of cases) {
   test(`shared em-dash findings: ${c.name}`, () => {
-    const document = new Document(c.source);
-    const actual = lint(document, [
-      new NoEmDash(),
-      new EmDashFrequency(c.maximum),
-    ]).map((finding) => {
-      const stats = finding.frequency;
-      return {
-        rule_id: finding.ruleId,
-        message: finding.message,
-        span: [finding.location.start, finding.location.end],
-        frequency: stats
-          ? {
-              count: stats.count,
-              words: stats.words,
-              rate: stats.per1000Words,
-              maximum: stats.maxPer1000Words,
-              spans: stats.locations.map((loc) => [loc.start, loc.end]),
-            }
-          : null,
-      };
-    });
+    const result = run(
+      new Document(c.source),
+      {
+        'omnicaliber/no-em-dash': new NoEmDash(),
+        'omnicaliber/em-dash-frequency': new EmDashFrequency(c.maximum),
+      },
+      { path: 'input.md' },
+    );
+    const [artifact] = result.report.artifacts;
+    assert.deepEqual(artifact.failures, []);
+    const actual = artifact.findings
+      .map((finding) => {
+        const stats = finding.frequency;
+        const spans = finding.fragments.map(({ span }) => [
+          span.start,
+          span.end,
+        ]);
+        return {
+          rule_id: finding.rule_id,
+          message: finding.message,
+          span: spans[0],
+          frequency: stats
+            ? {
+                count: stats.count,
+                words: stats.words,
+                rate: stats.rate,
+                maximum: stats.maximum,
+                spans,
+              }
+            : null,
+        };
+      })
+      .toSorted(
+        (a, b) => a.span[0] - b.span[0] || a.rule_id.localeCompare(b.rule_id),
+      );
     assert.deepEqual(actual, c.findings);
   });
 }

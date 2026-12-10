@@ -15,7 +15,7 @@ Format answers *what parser/extractor does this need*; it cannot answer *what
 kind of thing is this*, which is what most useful policy wants to target. Every
 Markdown file is "prose plus front matter" whether it is a spec, a blog post, a
 README, or a changelog; every image is just an image whether it is a chart, a
-portrait, or a logo. Issue #184 asks to close that gap: determine an artifact's
+portrait, or a logo. internal/184 asks to close that gap: determine an artifact's
 conceptual (semantic) type, and let a ruleset target artifacts *by that type*
 instead of hand-mapping it onto paths.
 
@@ -26,9 +26,9 @@ The owner names a kind of artifact (`chart`, `documentation`), not a glob or a
 format. Any artifact the classifier labels a chart inherits the Tufte ruleset; a
 logo in the same directory does not. Two surveys bracket this: the
 conceptual-artifact-type-classification survey
-(#180) studies how to *produce* the type, and the
+(internal/180) studies how to *produce* the type, and the
 composable-rules-by-semantic-type survey
-(#91) studies what to do with it. Both are research only; this ADR fixes the
+(internal/91) studies what to do with it. Both are research only; this ADR fixes the
 **categories and contracts** so the capability can be built, and like
 [ADR 0016](0016-relationship-overlay.md), [ADR 0022](0022-relationship-check-contract.md),
 and [ADR 0023](0023-open-world-fact-checking.md) before it, it does not wire the
@@ -111,7 +111,7 @@ converge on one shape, and the alternatives below are the ones they warn against
 
 5. **How does a ruleset bind to a type, and what happens when nothing can emit
    it:** bind to a format adapter, or to the type, and on an unsatisfiable
-   requirement fail loud or pass silently? The composable-rules survey and #183
+   requirement fail loud or pass silently? The composable-rules survey and internal/183
    are explicit that a ruleset whose required type no provider/classifier can emit
    must be reported as a skipped capability, never a silent pass. The inverse
    failure, a ruleset that quietly does nothing, is the one that erodes trust.
@@ -196,7 +196,7 @@ classification model, not one overloaded taxonomy. Dispatch semantics start at
 the simplest coherent point the composable-rules survey names: **every ruleset
 whose target type is present runs independently, and findings union.** Defer
 typed-feature unification and conflict models until a real conflict appears.
-This settles #184's single-label-vs-facets question: single-label per facet,
+This settles internal/184's single-label-vs-facets question: single-label per facet,
 multi-label by composing facets, union dispatch.
 
 ### Classification is a deterministic-first cascade; the model is the last resort
@@ -251,14 +251,14 @@ not an adapter or format; any artifact carrying that type activates it. Dispatch
 runs a rule only on artifacts whose facets carry its target type. A ruleset whose
 required type **no deterministic signal and no enabled classifier can emit** is
 **rejected and reported as a skipped capability**, never a silent pass,
-consistent with #183 and the composable-rules "reject, don't silently pass"
+consistent with internal/183 and the composable-rules "reject, don't silently pass"
 contract. The inverse (a ruleset that quietly matches nothing) is the failure
 that erodes trust.
 
 ### Routing is inspectable and overridable
 
 Classification is a routing hint, not an immovable truth. Extend the
-`describe`-command surface ([ADR 0024](0024-describe-effective-ruleset.md), #181,
+`describe`-command surface ([ADR 0024](0024-describe-effective-ruleset.md), internal/181,
 which already reports the effective ruleset for files/globs) with an
 `--explain`-style trace showing, per artifact, **which
 signal set each facet value** (declared / path / filename / model+calibrated
@@ -384,12 +384,12 @@ Where it diverges, and why:
   taxonomy or adopting heavyweight unification up front.
 - **Unsatisfiable ruleset requirements fail loud.** SonarQube silently applies
   whatever profile matches the language; we reject a ruleset whose target type
-  nothing can emit and report it as a skipped capability (#183), because a ruleset
+  nothing can emit and report it as a skipped capability (internal/183), because a ruleset
   that quietly matches nothing is the failure mode that reads as "clean."
 
-## Implementation (PR for #188)
+## Implementation (PR for internal/188)
 
-The follow-on PR for #188 builds the mechanism end to end, as worked examples
+The follow-on PR for internal/188 builds the mechanism end to end, as worked examples
 over both modalities (the vision classifier for images, deferred in the original
 ADR body, is included):
 

@@ -1,6 +1,6 @@
 //! Node-API projection of the borrowed Rust document tree.
 use napi_derive::napi;
-use omnicaliber_core::artifacts::text::{ProseArtifact, SourceComment, SourceSnapshot, TextSource};
+use omnicaliber_core::artifacts::text::SourceSnapshot;
 use omnicaliber_core::{Document, FrequencyPolicy, NodeKind, ProseView, TextIndex};
 
 #[derive(Clone)]
@@ -113,52 +113,6 @@ pub struct Evaluation {
 
 #[napi]
 impl Snapshot {
-    #[napi]
-    /// Evaluate the installed em-dash rule against this snapshot without suppressions.
-    ///
-    /// # Errors
-    /// Rejects invalid limits, missing providers, mappings, and offsets exceeding u32.
-    pub fn em_dash_findings(&self, maximum: Option<f64>) -> napi::Result<Vec<RuleFinding>> {
-        let registry = rule_registry().map_err(error)?;
-        let (id, options) = maximum.map_or_else(
-            || ("omnicaliber/no-em-dash", serde_json::json!({})),
-            |maximum| {
-                (
-                    "omnicaliber/em-dash-frequency",
-                    serde_json::json!({"max_per_1000_words": maximum}),
-                )
-            },
-        );
-        let rule = registry.configure(id, options).map_err(error)?;
-        let findings = omnicaliber_core::rules::lint_prose(self, &[rule]).map_err(error)?;
-        findings
-            .into_iter()
-            .map(|finding| {
-                Ok(RuleFinding {
-                    rule_id: finding.rule_id.to_string(),
-                    message: finding.message,
-                    start: u32::try_from(finding.span.start).map_err(error)?,
-                    end: u32::try_from(finding.span.end).map_err(error)?,
-                    frequency: finding
-                        .frequency
-                        .map(|frequency| {
-                            Ok::<_, napi::Error>(RuleFrequency {
-                                words: u32::try_from(frequency.words).map_err(error)?,
-                                rate: frequency.rate,
-                                maximum: frequency.policy.maximum(),
-                                spans: frequency
-                                    .occurrences
-                                    .into_iter()
-                                    .map(|occurrence| pair(occurrence.spans[0].clone()))
-                                    .collect::<napi::Result<_>>()?,
-                            })
-                        })
-                        .transpose()?,
-                })
-            })
-            .collect()
-    }
-
     #[napi(constructor)]
     /// Parse once and retain prose measurements.
     ///
@@ -383,40 +337,6 @@ pub fn search_corpus(sources_json: String, query: String, limit: u32) -> napi::R
 pub fn select_corpus(sources_json: String, passages: Vec<u32>) -> napi::Result<String> {
     let ids: Vec<_> = passages.into_iter().map(|id| id as usize).collect();
     omnicaliber_core::retrieval::select_json(&sources_json, &ids).map_err(error)
-}
-
-impl TextSource for Snapshot {
-    fn source(&self) -> &str {
-        self.source.source()
-    }
-}
-
-impl ProseArtifact for Snapshot {
-    fn prose(&self) -> ProseView {
-        self.prose.clone()
-    }
-
-    // Native SDK callbacks do not interpret inline suppression directives.
-    fn comments(&self) -> Vec<SourceComment> {
-        Vec::new()
-    }
-}
-
-#[napi(object)]
-pub struct RuleFinding {
-    pub rule_id: String,
-    pub message: String,
-    pub start: u32,
-    pub end: u32,
-    pub frequency: Option<RuleFrequency>,
-}
-
-#[napi(object)]
-pub struct RuleFrequency {
-    pub words: u32,
-    pub rate: f64,
-    pub maximum: f64,
-    pub spans: Vec<Vec<u32>>,
 }
 
 fn rule_registry() -> Result<omnicaliber_core::rule_definition::Registry, String> {

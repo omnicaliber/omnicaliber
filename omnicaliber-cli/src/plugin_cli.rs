@@ -15,9 +15,9 @@ pub(crate) enum Command {
     Plugins(Options),
     /// Serve a local stdio MCP server exposing read-only lint tools to AI agents.
     Mcp(crate::mcp::Options),
-    /// Report the effective ruleset for files or globs, for agents (ADR 0024).
+    /// Report the effective ruleset for files or globs, for agents.
     Describe(crate::describe_cli::Options),
-    /// Serve a local stdio LSP server for in-editor diagnostics (ADR 0027).
+    /// Serve a local stdio LSP server for in-editor diagnostics.
     Server(crate::lsp::Options),
 }
 #[derive(clap::Args)]
@@ -35,12 +35,8 @@ pub(crate) struct Options {
     /// Write host-managed model attempts, usage, and reuse as JSON.
     #[arg(long, requires = "budget", conflicts_with_all = ["plan", "inspect", "test"])]
     accounting_report: Option<PathBuf>,
-    /// Display findings at or above this severity; does not change the gate or baseline.
-    #[arg(long, value_parser = ["info", "warning", "error"], default_value = "info")]
-    min_severity: String,
-    /// Hide finding details while retaining failures and the gate summary.
-    #[arg(long)]
-    quiet: bool,
+    #[command(flatten)]
+    output: crate::output_args::OutputArguments,
     /// Compare findings against an explicitly supplied baseline.
     #[arg(long, conflicts_with_all = ["write_baseline", "plan", "inspect", "test"])]
     baseline: Option<PathBuf>,
@@ -66,10 +62,10 @@ pub(crate) struct Options {
     /// Return planned coverage without reading inputs or evaluating checks.
     #[arg(long, conflicts_with = "inspect")]
     plan: bool,
-    /// Run author rule-test suites; FILES are case files, not artifacts (ADR 0012).
+    /// Run author rule-test suites; FILES are case files, not artifacts.
     #[arg(long, conflicts_with_all = ["inspect", "plan", "config"])]
     test: bool,
-    /// Apply safe fixes in place and re-check, rewriting changed files (ADR 0019).
+    /// Apply safe fixes in place and re-check, rewriting changed files.
     #[arg(long, conflicts_with_all = ["inspect", "plan", "test"])]
     fix: bool,
     /// Compute fixes and print a diff without writing any file.
@@ -109,6 +105,7 @@ fn inspect_policy(options: &Options, host: &Host) -> Result<bool, String> {
 pub(crate) async fn run(
     options: Options,
     urls: std::sync::Arc<omnicaliber_core::url_fetch::UrlRetrieval>,
+    args: &crate::Arguments,
 ) -> Result<u8, String> {
     if options.watch {
         return watch::run(&options, urls).await;
@@ -154,9 +151,10 @@ pub(crate) async fn run(
             .budget
             .as_deref()
             .ok_or("selected model checks require --budget with price assumptions")?;
-        let (provider, shared) = crate::build_budget_provider(
+        let (provider, shared) = crate::server_context::build_budget_provider(
             &std::env::current_dir().map_err(|e| e.to_string())?,
             budget,
+            args,
         )
         .await?;
         host = host.with_models(omnicaliber_core::execution::model_calls::ModelService::new(
@@ -207,14 +205,8 @@ async fn render(
     report: omnicaliber_core::execution::run_results::RunReport,
     baseline_error: Option<String>,
 ) -> Result<u8, String> {
-    let minimum = match options.min_severity.as_str() {
-        "warning" => omnicaliber_core::severity::Severity::Warning,
-        "error" => omnicaliber_core::severity::Severity::Error,
-        _ => omnicaliber_core::severity::Severity::Info,
-    };
     let filter = omnicaliber_core::reporting::FindingFilter {
-        minimum,
-        quiet: options.quiet,
+        minimum: options.output.min_severity(),
         ..Default::default()
     };
     if options.output_format.is_aggregate() {

@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-[Issue #168](https://example.org/contribution) asks how rules
+internal/168 asks how rules
 compare related material without losing evidence or reusing stale results.
 A comment/code comparison needs two operands, but does not need a content graph.
 A coverage check needs a known requirement and a complete inventory of potential

@@ -3,7 +3,7 @@
 #[path = "../../tests/common/mod.rs"]
 mod common;
 
-use omnicaliber_core::{artifacts::pdf::Document, config::Config, rules::pdf};
+use omnicaliber_core::{artifacts::pdf::Document, config::Config};
 use rules_standard::evaluation::pdf::PdfRule;
 use std::{
     fmt::Write as _,
@@ -172,7 +172,7 @@ fn native_pdf_geometry_and_policies() {
             "omnicaliber/pdf-covered-text",
             serde_json::json!({}),
         ));
-        let findings = pdf::lint(&doc, &rules).unwrap();
+        let findings = common::lint_pdf(&doc, &rules).unwrap();
         assert_eq!(
             findings
                 .iter()
@@ -183,7 +183,7 @@ fn native_pdf_geometry_and_policies() {
         );
         assert!(findings.iter().all(|f| !f.message.contains("SECRET")));
         assert!(
-            pdf::lint(
+            common::lint_pdf(
                 &doc,
                 &[common::rule(
                     "omnicaliber/no-em-dash",
@@ -296,14 +296,13 @@ fn pdf_evidence_identifies_original_snapshot_and_content_free_locations() {
         }
     )));
     assert!(document.resolve_evidence(1..1).is_err());
-    let findings = omnicaliber_core::rules::pdf::lint(
-        &document,
-        &[common::rule(
-            "omnicaliber/pdf-unapplied-redaction",
-            serde_json::json!({}),
-        )],
-    )
-    .unwrap();
+    let rule = common::rule("omnicaliber/pdf-unapplied-redaction", serde_json::json!({}));
+    let omnicaliber_core::execution::rule_executor::Executor::Pdf { check, .. } = rule.executor()
+    else {
+        panic!("expected a PDF check");
+    };
+    // Grounding and reporting consume uncaptured rule output.
+    let findings = check(&document).findings;
     let grounded = GroundedFinding::capture(&document, findings[0].clone()).unwrap();
     let mut output = Vec::new();
     omnicaliber_core::reporting::write_finding(
@@ -341,7 +340,7 @@ fn selected_pdf_analyses_retain_independent_results() {
         let report = lint_pdf(&document, std::slice::from_ref(&title));
         assert!(report.artifacts()[0].execution_errors().is_empty());
         assert_eq!(report.artifacts()[0].findings().len(), count);
-        assert!(pdf::lint(&document, std::slice::from_ref(&cover)).is_err());
+        assert!(common::lint_pdf(&document, std::slice::from_ref(&cover)).is_err());
         assert_eq!(
             lint_pdf(&document, std::slice::from_ref(&cover)).artifacts()[0]
                 .execution_errors()

@@ -1,0 +1,2 @@
+notes.md:1:7 omnicaliber/no-em-dash Avoid em dashes in prose; use a comma, colon, or parentheses.
+notes.md:1:11 project/no-todo Resolve the TODO.

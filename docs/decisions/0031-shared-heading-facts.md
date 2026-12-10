@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-[#204](https://example.org/contribution) needs one
+internal/204 needs one
 heading-increment policy for Markdown and HTML, with a future path for DOCX.
 Parser-specific node types and UTF-8 transcripts would prevent that reuse.
 The implementation comparison also
@@ -67,7 +67,7 @@ and scripts do not compute additional outlines. Future eligibility changes can
 change findings and need a documented migration, even if the Rust types remain
 compatible. We introduce no relationship kinds and no Plugin Communication Protocol
 fields.
-Issue #205 can serialize this contract separately after settling negotiation.
+internal/205 can serialize this contract separately after settling negotiation.
 
 DOCX extraction remains future work. Resolve paragraph outline properties and
 inherited styles before producing ranks. Keep evidence in the original package

@@ -2,10 +2,8 @@
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
 
-use omnicaliber_core::{
-    Document,
-    rules::{Locality, lint, locality::IncrementalLint},
-};
+use common::{Primary, lint};
+use omnicaliber_core::{Document, execution::incremental::IncrementalLint, rules::Locality};
 
 fn check(old: &str, new: &str, diff: Option<&str>) -> IncrementalLint {
     let rules = vec![
@@ -14,9 +12,9 @@ fn check(old: &str, new: &str, diff: Option<&str>) -> IncrementalLint {
         common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
     ];
     let mut runner = IncrementalLint::new(rules.clone()).unwrap();
-    runner.lint(&Document::parse(old), None).unwrap();
+    common::findings(runner.lint(&Document::parse(old), None)).unwrap();
     let document = Document::parse(new);
-    let actual = runner.lint(&document, diff).unwrap();
+    let actual = common::findings(runner.lint(&document, diff)).unwrap();
     let expected = lint(&document, &rules).unwrap();
     assert_eq!(
         format!("{actual:?}"),
@@ -166,9 +164,9 @@ fn parsing_mode_and_suppressions_are_current_even_with_empty_diff() {
         serde_json::json!({}),
     )];
     let mut runner = IncrementalLint::new(rules.clone()).unwrap();
-    runner.lint(&Document::parse(source), None).unwrap();
+    common::findings(runner.lint(&Document::parse(source), None)).unwrap();
     let document = Document::parse_with_front_matter(source).unwrap();
-    let actual = runner.lint(&document, Some("")).unwrap();
+    let actual = common::findings(runner.lint(&document, Some(""))).unwrap();
     assert_eq!(
         format!("{actual:?}"),
         format!("{:?}", lint(&document, &rules).unwrap())
@@ -193,12 +191,15 @@ fn deleting_clean_words_can_fail_an_unchanged_frequency_anchor() {
     let new = "a—b\n";
     let rules = vec![common::frequency(100.0).unwrap()];
     let mut runner = IncrementalLint::new(rules).unwrap();
-    assert!(runner.lint(&Document::parse(old), None).unwrap().is_empty());
-    let findings = runner
-        .lint(&Document::parse(new), Some("@@ -2 +1,0 @@\n"))
-        .unwrap();
+    assert!(
+        common::findings(runner.lint(&Document::parse(old), None))
+            .unwrap()
+            .is_empty()
+    );
+    let findings =
+        common::findings(runner.lint(&Document::parse(new), Some("@@ -2 +1,0 @@\n"))).unwrap();
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].span, 1..4);
+    assert_eq!(findings[0].span(), 1..4);
     assert_eq!(runner.counts().reused, 1);
     assert_eq!(runner.counts().documents, 1);
 }
@@ -215,20 +216,33 @@ fn failed_runs_preserve_the_last_successful_snapshot() {
         ),
     ];
     let mut runner = IncrementalLint::new(rules).unwrap();
-    runner.lint(&Document::parse("a—b\n"), None).unwrap();
+    common::findings(runner.lint(&Document::parse("a—b\n"), None)).unwrap();
     let counts = runner.counts();
+    let failed = runner.lint(&Document::parse("---\nvalue: .nan\n---\nx—y\n"), None);
+    assert_eq!(
+        failed.completion(),
+        omnicaliber_core::execution::run_results::Completion::Partial
+    );
+    let artifact = &failed.artifacts()[0];
+    // The valid em-dash finding survives beside the schema rule's failure.
     assert!(
-        runner
-            .lint(&Document::parse("---\nvalue: .nan\n---\nx—y\n"), None)
-            .is_err()
+        artifact
+            .findings()
+            .iter()
+            .any(|finding| finding.rule_id == "omnicaliber/no-em-dash")
+    );
+    assert!(
+        artifact
+            .failures()
+            .iter()
+            .any(|failure| failure.extension == "omnicaliber/front-matter-schema")
     );
     assert_eq!(runner.counts(), counts);
-    let findings = runner
-        .lint(
-            &Document::parse("intro\na—b\n"),
-            Some("@@ -0,0 +1 @@\n+intro\n"),
-        )
-        .unwrap();
+    let findings = common::findings(runner.lint(
+        &Document::parse("intro\na—b\n"),
+        Some("@@ -0,0 +1 @@\n+intro\n"),
+    ))
+    .unwrap();
     assert_eq!(findings.len(), 1);
     assert_eq!(runner.counts().reused, 1);
     assert_eq!(runner.counts().checked, 0);

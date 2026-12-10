@@ -1,6 +1,7 @@
 //! Email checks operate on decoded fields and retain original message evidence.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
+use common::Primary;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use omnicaliber_core::{
@@ -9,12 +10,12 @@ use omnicaliber_core::{
         text::{ProseArtifact, TextSource},
     },
     config::Config,
-    rules::{self, email},
+    execution::run_results::Diagnostic,
 };
 use rules_standard::evaluation::email::EmailRule;
 
-fn check(source: &str, selected: &[EmailRule]) -> Vec<rules::Finding> {
-    email::lint(
+fn check(source: &str, selected: &[EmailRule]) -> Vec<Diagnostic> {
+    common::lint_email(
         &Document::parse(source).unwrap(),
         &selected
             .iter()
@@ -48,7 +49,7 @@ fn required_headers_and_body_have_independent_findings() {
     ];
     let findings = check("", &rules);
     assert_eq!(findings.len(), 4);
-    assert!(findings.iter().all(|finding| finding.span == (0..0)));
+    assert!(findings.iter().all(|finding| finding.span() == (0..0)));
     assert_eq!(
         check("Subject: \r\n\t \r\n\r\n", &[EmailRule::SubjectRequired]).len(),
         1
@@ -96,7 +97,7 @@ fn singleton_headers_are_case_insensitive_and_trace_headers_can_repeat() {
     let source = "Subject: first\r\nsUbJeCt: second\r\nReceived: trace one\r\nReceived: trace two\r\n\r\nBody";
     let findings = check(source, &[EmailRule::UniqueHeaders]);
     assert_eq!(findings.len(), 1);
-    assert_eq!(&source[findings[0].span.clone()], "second");
+    assert_eq!(&source[findings[0].span().clone()], "second");
 }
 
 #[test]
@@ -110,13 +111,16 @@ fn literal_placeholders_keep_exact_unicode_and_crlf_coordinates() {
     assert_eq!(
         findings
             .iter()
-            .map(|finding| &source[finding.span.clone()])
+            .map(|finding| &source[finding.span().clone()])
             .collect::<Vec<_>>(),
         ["{{first_name}}", "*|FNAME|*", "{{{value}}}"]
     );
     let document = Document::parse(source).unwrap();
-    assert_eq!(document.position(findings[1].span.start).unwrap().line, 4);
-    assert_eq!(document.position(findings[1].span.start).unwrap().column, 7);
+    assert_eq!(document.position(findings[1].span().start).unwrap().line, 4);
+    assert_eq!(
+        document.position(findings[1].span().start).unwrap().column,
+        7
+    );
     assert!(
         check(
             "Subject: [First name]\n\nHello ,",
@@ -136,7 +140,7 @@ fn encoded_and_folded_headers_keep_their_original_envelope() {
         let source = format!("Subject: {value}\r\n\r\nBody");
         let findings = check(&source, &[EmailRule::UnresolvedTemplate]);
         assert_eq!(findings.len(), 1, "{value}");
-        assert_eq!(&source[findings[0].span.clone()], value);
+        assert_eq!(&source[findings[0].span().clone()], value);
     }
 }
 
@@ -151,7 +155,7 @@ fn encoded_bodies_decode_before_checking_and_preserve_evidence() {
         );
         let findings = check(&source, &[EmailRule::UnresolvedTemplate]);
         assert_eq!(findings.len(), 1);
-        assert_eq!(&source[findings[0].span.clone()], body);
+        assert_eq!(&source[findings[0].span().clone()], body);
     }
     let source = "Content-Type: text/plain; charset=iso-8859-1\nContent-Transfer-Encoding: quoted-printable\n\nCaf=E9 {{name}}";
     assert!(
@@ -172,12 +176,12 @@ fn html_checks_decode_entities_and_inspect_preheaders_and_attributes() {
     assert!(
         findings
             .iter()
-            .any(|finding| source[finding.span.clone()].contains("&#123;"))
+            .any(|finding| source[finding.span().clone()].contains("&#123;"))
     );
     assert!(
         findings
             .iter()
-            .any(|finding| &source[finding.span.clone()] == "alt=\"{{description}}\"")
+            .any(|finding| &source[finding.span().clone()] == "alt=\"{{description}}\"")
     );
 }
 
@@ -186,7 +190,7 @@ fn html_link_and_alt_checks_allow_decorative_images_and_real_fragments() {
     let source = "Content-Type: text/html\n\n<a href=\"&#35;\">unfinished</a><a href=\"\">empty</a><a href=\"#section\">section</a><a>no href</a><img src=\"logo\"><img alt=\"\">";
     let findings = check(source, &[EmailRule::PlaceholderLink, EmailRule::ImageAlt]);
     assert_eq!(findings.len(), 3);
-    assert_eq!(&source[findings[0].span.clone()], "href=\"&#35;\"");
+    assert_eq!(&source[findings[0].span().clone()], "href=\"&#35;\"");
     assert_eq!(
         findings
             .iter()
@@ -283,7 +287,7 @@ fn cid_checks_use_attachment_inventory_and_percent_decode_identifiers() {
     );
     let findings = check(&source, &[EmailRule::BrokenCid]);
     assert_eq!(findings.len(), 1);
-    assert_eq!(&source[findings[0].span.clone()], "src=\"cid:missing\"");
+    assert_eq!(&source[findings[0].span().clone()], "src=\"cid:missing\"");
 }
 
 #[test]
@@ -302,7 +306,7 @@ fn malformed_mime_and_unknown_encodings_fail_instead_of_passing() {
 fn shared_prose_maps_html_entities_and_rejects_other_format_rules() {
     let source = "Subject: Hello\nContent-Type: text/html; charset=utf-8\n\n<p>one&mdash;two</p>";
     let document = Document::parse(source).unwrap();
-    let findings = email::lint(
+    let findings = common::lint_email(
         &document,
         &[common::rule(
             "omnicaliber/no-em-dash",
@@ -311,9 +315,9 @@ fn shared_prose_maps_html_entities_and_rejects_other_format_rules() {
     )
     .unwrap();
     assert_eq!(findings.len(), 1);
-    assert_eq!(&source[findings[0].span.clone()], "&mdash;");
+    assert_eq!(&source[findings[0].span().clone()], "&mdash;");
     assert!(
-        email::lint(
+        common::lint_email(
             &document,
             &[common::rule(
                 "omnicaliber/svg-viewbox",
@@ -323,7 +327,7 @@ fn shared_prose_maps_html_entities_and_rejects_other_format_rules() {
         .is_err()
     );
     assert!(
-        rules::lint(
+        common::lint(
             &omnicaliber_core::Document::parse("text"),
             &[common::email(EmailRule::SubjectRequired)]
         )

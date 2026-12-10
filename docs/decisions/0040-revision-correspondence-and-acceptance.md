@@ -12,7 +12,7 @@ A paragraph insertion changes DOCX text offsets and Xberg node IDs. A new PDF
 page changes page coordinates; markup edits move source ranges. None of these
 coordinates identifies a finding across revisions. A baseline must also distinguish
 accepting one occurrence from accepting every occurrence with the same words.
-The research, merged in PR #290, identifies
+The research, merged in internal/290, identifies
 that distinction as a condition for safe acceptance transfer.
 
 This decision supersedes the version-3 multiset matching portion of

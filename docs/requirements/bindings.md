@@ -50,16 +50,18 @@ UTF-16 coordinate contract; this operation adds no browser API.
 
 Each document shall return the same prose view across calls. Custom rules shall
 use `check(document)` to yield findings in Python or return findings in
-JavaScript. The runners are synchronous. They shall expose `NoEmDash` and
-`EmDashFrequency` with the [local rule semantics](rules.md), plus shared
-[prose matching and frequency measurements](prose.md).
+JavaScript. `run` is the only SDK evaluation entry point; the SDKs provide no
+separate `lint` helper. Runs are synchronous. The SDKs shall expose `NoEmDash`
+and `EmDashFrequency` handles with the [local rule semantics](rules.md), plus
+shared [prose matching and frequency measurements](prose.md).
 
-The native bindings shall compose the first-party suites and evaluate their em-dash rules
-against the retained prose snapshot. SDK classes and occurrence-location helpers
-shall only adapt those findings to host objects. Numeric-range exemptions,
-messages, and frequency decisions shall come from the Rust rule crate. Frequency
-messages shall retain Rust's full-precision number formatting. Inline suppression
-comments shall remain ignored by these SDK helpers.
+Built-in handles carry only configuration and have no `check` method. `run`
+passes them to the native binding, which composes the first-party suites. Rust
+evaluates them against the submitted source and records them in the same report
+as callback results. Numeric-range exemptions, messages, and frequency decisions
+shall come from the Rust rule crate. Frequency messages shall retain Rust's
+full-precision number formatting. SDK runs shall ignore inline suppression
+comments for built-in and custom rules alike.
 
 [Shared em-dash fixtures](../../tests/fixtures/em-dash-rules.json) shall check
 Rust, Python, and TypeScript messages, original spans, and frequency measurements,
@@ -82,14 +84,17 @@ capability the SDKs do not expose today.
 
 Python `run(document, rules, path=..., baseline=..., generate_baseline=...)` and
 TypeScript `run(document, rules, {path, baseline, generateBaseline})` shall accept
-an explicit map of qualified rule IDs to callbacks. They shall invoke each
-callback once and pass captured results to Rust for source validation, baseline
-matching, and gate computation. Baselines shall be JSON strings; callers own
-storage. Existing `lint` helpers remain low-level callback conveniences.
+an explicit map of qualified rule IDs to custom callbacks or built-in handles.
+They shall invoke each callback once and pass captured results to Rust for source
+validation, baseline matching, and gate computation. Built-in handles shall be
+evaluated by Rust in the same run. Reserved `omnicaliber/` IDs require the
+matching SDK-owned handle; subclasses do not inherit that provenance. Baselines
+shall be JSON strings; callers own storage.
 
 The return value shall contain `report`, `baseline`, and `baseline_error`.
 Reports shall retain evidence, failures, selected/completed coverage, and
-acceptance flags. Each SDK run finding shall include `producer: {"runner": "sdk"}`.
+acceptance flags. Each SDK callback finding shall include `producer: {"runner": "sdk"}`;
+findings from built-in handles shall include `producer: {"runner": "builtin"}`.
 Browser JSON findings, including extracted text and structured records, shall
 include `producer: {"runner": "browser"}`. Producer metadata shall not affect
 rule identity or baseline matching. Callback failures shall preserve already-yielded
@@ -108,16 +113,10 @@ Evidence: [shared capture and policy](../../src/execution/sdk.rs),
 [TypeScript wrapper](../../javascript/src/run.ts), and
 [parity tests](../../tests/unified_runs.rs).
 
-## CLI scope
+## Command-line scope
 
-The Python and JavaScript demonstration CLIs shall accept one file and default
-to `NoEmDash`. `--max-em-dashes-per-1000-words LIMIT` shall select frequency
-checking instead. They shall print source context, original byte spans, and
-all supporting locations for frequency findings.
-
-Both shall exit 0 for clean input, 1 for findings, and 2 for invalid input or
-options. Invalid UTF-8 shall be an input error. These CLIs do not expose Rust's
-JSON configuration, inline suppression handling, baselines, or remote decisions.
+The SDKs shall not provide command-line interfaces. Projects check files with
+the Rust CLI and add Python or JavaScript rules to it as workers.
 
 ## Evidence
 
@@ -807,7 +806,7 @@ original UTF-8 coordinates.
 
 ## Composed rule registries
 
-Driving issue: [#414](https://example.org/contribution).
+Driving issue: internal/414.
 [ADR 0047](../decisions/0047-self-contained-rule-definitions.md) defines explicit
 composition for native and browser hosts. The [rule contract](rules.md#self-contained-rule-definitions) owns
 identity, construction, availability and failure semantics.

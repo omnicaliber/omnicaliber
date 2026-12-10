@@ -11,8 +11,9 @@ use crate::{
     decision_cache::digest,
     decisions::DecisionOutcome,
     execution::{
-        ExecutionError, Finding,
+        ExecutionError,
         fix::{Edit, Fix, FixSafety},
+        run_results::Diagnostic,
     },
 };
 
@@ -42,7 +43,7 @@ pub struct ProposalRequest<'a> {
     /// Editable source-byte span, at most 4,096 bytes.
     pub editable: Range<usize>,
     /// Existing finding to resolve. The validator must reproduce it.
-    pub finding: &'a Finding,
+    pub finding: &'a Diagnostic,
     /// Explicit style policy, including any required domain context.
     pub style: &'a str,
     /// Complete configuration and revision of the selected validators.
@@ -175,7 +176,7 @@ impl ProposalClient {
         validate: F,
     ) -> Result<DecisionOutcome<Proposal>, ExecutionError>
     where
-        F: Fn(&str) -> Result<Vec<Finding>, String>,
+        F: Fn(&str) -> Result<Vec<Diagnostic>, String>,
     {
         let work = self.run(context, request, &validate);
         tokio::select! {
@@ -199,7 +200,7 @@ impl ProposalClient {
         validate: &F,
     ) -> Result<DecisionOutcome<Proposal>, String>
     where
-        F: Fn(&str) -> Result<Vec<Finding>, String>,
+        F: Fn(&str) -> Result<Vec<Diagnostic>, String>,
     {
         let original = request
             .source
@@ -216,9 +217,11 @@ impl ProposalClient {
                 .validation_scope
                 .iter()
                 .any(|id| id == request.finding.rule_id.as_str())
-            || request.finding.span.start < request.editable.start
-            || request.finding.span.end > request.editable.end
-            || request.finding.span.is_empty()
+            || !primary(request.finding).is_some_and(|span| {
+                request.editable.start <= span.start
+                    && span.end <= request.editable.end
+                    && !span.is_empty()
+            })
         {
             return Err("proposal requires bounded source, style, configuration, scope, and a contained finding".into());
         }
@@ -272,8 +275,8 @@ impl ProposalClient {
             self.cache.write(&key, &candidate).await?;
         }
         Ok(DecisionOutcome::Evaluated(Proposal {
-            rule_id: request.finding.rule_id.to_string(),
-            finding_span: request.finding.span.clone(),
+            rule_id: request.finding.rule_id.clone(),
+            finding_span: primary(request.finding).unwrap_or_default(),
             source_digest: digest(request.source.as_bytes()),
             requested_model: self.config.model.clone(),
             reported_model: candidate.model,
@@ -302,7 +305,7 @@ impl ProposalClient {
                     "editable_text": &request.source[request.editable.clone()],
                     "editable_span": request.editable,
                     "finding": {"rule": request.finding.rule_id, "check": request.finding.check_id,
-                        "span": request.finding.span, "message": request.finding.message},
+                        "span": primary(request.finding), "message": request.finding.message},
                     "style_policy": request.style, "rule_config": request.rule_config,
                     "validation_scope": request.validation_scope,
                 }).to_string()}
@@ -349,13 +352,24 @@ fn replace(source: &str, span: &Range<usize>, replacement: &str) -> Result<Strin
     Ok(output)
 }
 
-fn same_finding(a: &Finding, b: &Finding) -> bool {
-    a.rule_id == b.rule_id && a.check_id == b.check_id && a.span == b.span && a.message == b.message
+/// Primary source-byte span; diagnostics always carry at least one fragment.
+fn primary(finding: &Diagnostic) -> Option<Range<usize>> {
+    finding
+        .fragments
+        .first()
+        .map(|fragment| fragment.span.clone())
+}
+
+fn same_finding(a: &Diagnostic, b: &Diagnostic) -> bool {
+    a.rule_id == b.rule_id
+        && a.check_id == b.check_id
+        && primary(a) == primary(b)
+        && a.message == b.message
 }
 
 fn compare(
-    before: &[Finding],
-    after: &[Finding],
+    before: &[Diagnostic],
+    after: &[Diagnostic],
     span: &Range<usize>,
     length: usize,
 ) -> Validation {
@@ -367,10 +381,13 @@ fn compare(
     let end = span.start + length;
     let mut remaining = before.to_vec();
     for finding in after {
-        let mapped = if finding.span.end <= span.start {
-            finding.span.clone()
-        } else if finding.span.start >= end {
-            (finding.span.start - end + span.end)..(finding.span.end - end + span.end)
+        let Some(found) = primary(finding) else {
+            return Validation::Incomplete("a finding has no source fragment".into());
+        };
+        let mapped = if found.end <= span.start {
+            found
+        } else if found.start >= end {
+            (found.start - end + span.end)..(found.end - end + span.end)
         } else {
             return Validation::Rejected(
                 "a finding remains or was introduced inside the edited span".into(),
@@ -379,7 +396,7 @@ fn compare(
         let Some(index) = remaining.iter().position(|old| {
             old.rule_id == finding.rule_id
                 && old.check_id == finding.check_id
-                && old.span == mapped
+                && primary(old).as_ref() == Some(&mapped)
                 && old.message == finding.message
         }) else {
             return Validation::Rejected(
@@ -391,8 +408,10 @@ fn compare(
     Validation::Passed
 }
 
-fn simple_findings(findings: &[Finding]) -> bool {
+fn simple_findings(findings: &[Diagnostic]) -> bool {
     findings.iter().all(|finding| {
-        finding.related.is_empty() && finding.structured.is_none() && finding.frequency.is_none()
+        finding.related.is_empty()
+            && finding.frequency.is_none()
+            && matches!(finding.fragments.as_slice(), [fragment] if fragment.structured.is_none())
     })
 }

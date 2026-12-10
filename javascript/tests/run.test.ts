@@ -4,31 +4,58 @@ import test from 'node:test';
 import {
   Document,
   EmDashFrequency,
+  type Finding,
   listRules,
   NoEmDash,
   run,
 } from '../src/index.ts';
 
+// A custom callback finding for the first em dash.
+function emDashFinding(document: Document): Finding {
+  const start = Buffer.from(document.source).indexOf('—');
+  return {
+    ruleId: 'custom/dash',
+    message: 'Avoid em dashes.',
+    location: document.location(start, start + 3),
+  };
+}
+
 test('Rust owns baseline matching and preserves partial callback findings', () => {
   const document = new Document('An example—aside.');
-  const rules = { 'omnicaliber/no-em-dash': new NoEmDash() };
+  // Built-in em-dash findings are warnings; the callback's error gates.
+  const rules = {
+    'omnicaliber/no-em-dash': new NoEmDash(),
+    'custom/dash': {
+      *check(source: Document) {
+        yield emDashFinding(source);
+      },
+    },
+  };
   const initial = run(document, rules, {
     path: 'input.md',
     generateBaseline: true,
   });
   assert.equal(initial.report.gate, 'findings');
+  assert.deepEqual(
+    initial.report.artifacts[0].findings
+      .map((finding) => finding.severity)
+      .toSorted((a, b) => a.localeCompare(b)),
+    ['error', 'warning'],
+  );
   const accepted = run(document, rules, {
     path: 'input.md',
     baseline: JSON.stringify(initial.baseline),
   });
   assert.equal(accepted.report.gate, 'clean');
-  assert.equal(accepted.report.artifacts[0].findings[0].accepted, true);
+  assert.ok(
+    accepted.report.artifacts[0].findings.every((finding) => finding.accepted),
+  );
   const partial = run(
     document,
     {
       'custom/partial': {
         *check(source: Document) {
-          yield* new NoEmDash().check(source);
+          yield emDashFinding(source);
           throw new Error('failed after yielding');
         },
       },
@@ -44,7 +71,7 @@ test('Rust owns baseline matching and preserves partial callback findings', () =
 
 test('invalid numeric confidence preserves valid siblings and prevents baselines', () => {
   const document = new Document('a—b');
-  const [original] = [...new NoEmDash().check(document)];
+  const original = emDashFinding(document);
   for (const confidence of [NaN, Infinity, -Infinity]) {
     const result = run(
       document,
@@ -70,23 +97,56 @@ test('invalid numeric confidence preserves valid siblings and prevents baselines
 
 test('frequency measurements survive shared result capture', () => {
   const document = new Document('a—b');
-  const rule = new EmDashFrequency(0);
-  const [original] = [...rule.check(document)];
-  assert.ok(original.frequency);
+  const location = document.location(1, 4);
   const result = run(
     document,
-    { 'omnicaliber/em-dash-frequency': rule },
+    {
+      'custom/frequency': {
+        *check() {
+          yield {
+            ruleId: 'custom/frequency',
+            message: 'Too frequent.',
+            location,
+            frequency: {
+              count: 1,
+              words: 2,
+              per1000Words: 500,
+              maxPer1000Words: 0,
+              locations: [location],
+            },
+          };
+        },
+      },
+    },
     { path: 'input.md' },
   );
   assert.deepEqual(result.report.artifacts[0].findings[0].frequency, {
-    count: original.frequency.count,
-    words: original.frequency.words,
-    rate: original.frequency.per1000Words,
+    count: 1,
+    words: 2,
+    rate: 500,
     per: 1000,
-    maximum: original.frequency.maxPer1000Words,
+    maximum: 0,
     exceeded: true,
     occurrences: null,
   });
+});
+
+test('Rust evaluates built-in frequency handles', () => {
+  const result = run(
+    new Document('a—b'),
+    { 'omnicaliber/em-dash-frequency': new EmDashFrequency(0) },
+    { path: 'input.md' },
+  );
+  const [finding, ...extra] = result.report.artifacts[0].findings;
+  assert.deepEqual(extra, []);
+  assert.deepEqual(finding.producer, { runner: 'builtin' });
+  assert.ok(finding.frequency);
+  assert.deepEqual(
+    [finding.frequency.count, finding.frequency.per, finding.frequency.maximum],
+    [1, 1000, 0],
+  );
+  assert.equal(finding.frequency.rate, 1000 / finding.frequency.words);
+  assert.equal(finding.frequency.exceeded, true);
 });
 
 test('semantic revisions and duplicates prevent acceptance transfer', () => {
@@ -124,7 +184,7 @@ test('reserved identities require the matching SDK-owned handle before callbacks
   const callback = {
     *check() {
       wasCalled = true;
-      yield* new NoEmDash().check(document);
+      yield emDashFinding(document);
     },
   };
   for (const id of [
@@ -151,8 +211,8 @@ test('reserved identities require the matching SDK-owned handle before callbacks
 
 test('subclass callbacks cannot inherit first-party provenance', () => {
   class Custom extends NoEmDash {
-    override *check(document: Document) {
-      yield* super.check(document);
+    *check() {
+      yield* [];
       throw new Error('must not execute');
     }
   }

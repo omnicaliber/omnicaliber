@@ -15,6 +15,13 @@ pub struct CheckResult {
 }
 
 impl CheckResult {
+    /// Retain another check's findings, failures, and claim evidence.
+    pub(crate) fn merge(&mut self, additional: Self) {
+        self.findings.extend(additional.findings);
+        self.errors.extend(additional.errors);
+        self.claim_analyses.extend(additional.claim_analyses);
+    }
+
     /// Evaluate an independent target, preserving earlier findings on failure.
     pub fn evaluate(
         &mut self,

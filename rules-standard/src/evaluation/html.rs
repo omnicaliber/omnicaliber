@@ -109,7 +109,7 @@ fn field(element: Element<'_>) -> Option<omnicaliber_core::artifacts::text::Text
 impl HtmlRule {
     /// Emit this policy's findings over the extracted structure: the rule is its
     /// own evaluator, so `lint` dispatches by looping over selected rules rather
-    /// than matching them against a central table (#161).
+    /// than matching them against a central table (internal/161).
     fn evaluate(
         self,
         elements: &[Element<'_>],

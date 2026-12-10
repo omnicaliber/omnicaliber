@@ -2,7 +2,8 @@
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
 
-use omnicaliber_core::{Document, config::Config, rules::lint};
+use common::lint;
+use omnicaliber_core::{Document, config::Config};
 use std::path::Path;
 
 fn findings(config: &str, path: Option<&str>) -> Vec<String> {
@@ -14,7 +15,7 @@ fn findings(config: &str, path: Option<&str>) -> Vec<String> {
     lint(&Document::parse("one—two"), &rules)
         .unwrap()
         .into_iter()
-        .map(|finding| finding.rule_id.to_string())
+        .map(|finding| finding.rule_id.clone())
         .collect()
 }
 

@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-[Issue #270](https://example.org/contribution) needs a
+internal/270 needs a
 semantic custom rule to consume the same provider capacity and spending allowance
 as built-in checks. The first rule compares a sales promise with approved product
 capabilities. It reports contradictions and leaves unsupported or ambiguous

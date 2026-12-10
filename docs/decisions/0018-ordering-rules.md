@@ -13,7 +13,7 @@ asks "is this title too long?"; a [relationship rule](0016-relationship-overlay.
 asks "does this link resolve to a heading that exists?" Neither can express a
 constraint on *order*: that one thing must appear **before** or **after**
 another. The temporal/ordering research
-(issue #132) found that this is a large, coherent rule family, not a set of
+(internal/132) found that this is a large, coherent rule family, not a set of
 one-offs. The user-posed examples, "an acronym must be expanded before its first
 bare use" and "a term must be defined before it is used," are literally the
 oldest property in temporal reasoning (*S precedes P*), and so are checks the

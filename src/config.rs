@@ -554,7 +554,7 @@ impl Config {
 
     /// Reject a type-constrained rule whose required type no deterministic signal
     /// and no enabled classifier can emit (ADR 0026): a ruleset that can never run
-    /// is a skipped capability, reported loud, never a silent pass (#183).
+    /// is a skipped capability, reported loud, never a silent pass (internal/183).
     fn validate_facets(&self) -> Result<(), String> {
         let plan = self.facet_plan()?;
         for (id, required) in plan.requires() {

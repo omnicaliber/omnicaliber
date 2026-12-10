@@ -1,7 +1,7 @@
-# Sandboxed plugin tier (prototype)
+# Sandboxed plugin tier
 
-A capability-sandboxed WebAssembly plugin tier for OmniCaliber, the measured
-prototype behind [ADR 0010](../docs/decisions/0010-sandboxed-plugin-tier.md). It
+A capability-sandboxed WebAssembly plugin tier for OmniCaliber, as described in
+[ADR 0010](../docs/decisions/0010-sandboxed-plugin-tier.md). It
 runs a rule and adapter as a WebAssembly component under Wasmtime, using
 [Plugin Communication Protocol](../schemas/worker-protocol/README.md) version 1,
 with every host capability denied unless the host explicitly grants it.
@@ -9,9 +9,9 @@ with every host capability denied unless the host explicitly grants it.
 It sits **alongside** the trusted process-worker tier
 ([ADR 0008](../docs/decisions/0008-worker-plugins.md)), not in place of it. The
 process tier is for local code you already trust; this tier is for a plugin a
-third party wrote. It is a prototype: self-contained, with its own lockfile, and
-excluded from the core workspace so the wasmtime dependency tree stays out of
-the main build.
+third party wrote. It is self-contained, with its own lockfile, and excluded
+from the core workspace so the wasmtime dependency tree stays out of the main
+build. The CLI does not load sandboxed plugins yet.
 
 ## What it demonstrates
 
@@ -109,7 +109,7 @@ plugin you think you are. This tier therefore requires, and the host enforces:
 - **A pinned version plus a content checksum.** A version pin checks metadata;
   it is not a signature or a content checksum. The host re-hashes the component
   bytes at load time and refuses a mismatch (`harness::verify_supply_chain`).
-  In this prototype the checksum lock is build-local: `build-guest.sh` writes it
+  Here the checksum lock is build-local: `build-guest.sh` writes it
   from the bytes it just built, so it demonstrates the mechanism but cannot
   detect substitution on its own. A real pin needs an author-published, committed
   (and ideally signed) expected hash that a tampered rebuild cannot regenerate.
@@ -119,7 +119,7 @@ plugin you think you are. This tier therefore requires, and the host enforces:
   tier does not offer. There is no path to widen a bound from inside the guest.
 
 Sigstore-style provenance is a prerequisite before any plugin registry, and is
-out of scope for this prototype. There is no marketplace, registry, or signing
+out of scope for this crate. There is no marketplace, registry, or signing
 pipeline here; those controls are documented, not built.
 
 ## Layout

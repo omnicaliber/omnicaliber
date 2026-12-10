@@ -110,7 +110,7 @@ constructors remain Markdown-only; this addition exposes the Rust adapter and
 CLI path.
 
 [Adapter](../../src/artifacts/email.rs),
-[rule runner](../../src/rules/email.rs),
+[rule runner](../../src/execution/markup.rs),
 [email tests](../../tests/email.rs), and
 [CLI tests](../../omnicaliber-cli/tests/cli.rs) cover MIME decoding, required fields, mailbox
 syntax, alternatives, attachments, HTML attributes, CID references, evidence,

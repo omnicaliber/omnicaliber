@@ -132,11 +132,15 @@ pub trait ProseCheck: Send + Sync {
     ) -> CheckResult;
 }
 
+/// Engine-owned suppression finalization rather than a no-op prose callback.
+#[derive(Clone)]
+pub struct PreparedSuppressionFinalizer;
+
 /// Typed authoring contract; serialized options stop at this boundary.
 /// A factory's associated prepared type fixes its input stage at compile time.
 ///
 /// ```compile_fail
-/// use omnicaliber_core::execution::rule_executor::{PreparedProse, PreparedSuppressionFinalizer};
+/// use omnicaliber_core::{execution::rule_executor::PreparedProse, rule_definition::PreparedSuppressionFinalizer};
 /// fn prose_factory() -> Result<PreparedProse, String> {
 ///     Ok(PreparedSuppressionFinalizer)
 /// }

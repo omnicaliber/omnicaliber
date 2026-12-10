@@ -6,7 +6,7 @@
 //! `finding_policy`) and reports them without reading artifacts, calling a
 //! model, or spending budget. Because the projection runs the enforcement
 //! resolver rather than a parallel description, agent guidance built from it
-//! cannot drift from what is enforced (ADR 0024, issue #179).
+//! cannot drift from what is enforced (ADR 0024, internal/179).
 //!
 //! Every value is *effective*: severity is post-override, the confidence
 //! threshold includes a rule's declared default, and parameters are pulled off

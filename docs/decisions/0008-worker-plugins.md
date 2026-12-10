@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-[Issue #80](https://example.org/contribution) requires local
+internal/80 requires local
 rules, format adapters, and reporters that work without rebuilding the CLI.
 The phrase rule in `examples/plugins` must inspect decoded prose in Markdown,
 HTML, and a separately supplied `.notes` adapter. A reporter must consume the

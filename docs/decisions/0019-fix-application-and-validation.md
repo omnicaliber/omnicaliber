@@ -116,7 +116,7 @@ evidence: [`src/execution/fix.rs`](../../src/execution/fix.rs),
 [protocol schema](../../schemas/worker-protocol/main.tsp), and the
 [`phrases-fix` suite](../../examples/plugins/phrases-fix.cases.json).
 
-## Update: the `check`-surface extension landed (issue #147)
+## Update: the `check`-surface extension landed (internal/147)
 
 The decision above lands fixes on the worker surface and lists the
 baseline-bearing `check` command as a follow-up. That follow-up has since landed:

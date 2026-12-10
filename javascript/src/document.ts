@@ -42,13 +42,6 @@ export class Document {
     Object.freeze(this);
   }
 
-  /**
-  @internal Native built-in rule projection.
-  */
-  emDashFindings(maximum?: number) {
-    return checked(() => this.#snapshot.emDashFindings(maximum));
-  }
-
   prose(): ProseView {
     return this.#prose;
   }

@@ -22,6 +22,10 @@ impl Client {
     }
 
     fn launch(name: &str, config: &Value, budgeted: bool) -> Self {
+        Self::launch_with_options(name, config, budgeted, &[])
+    }
+
+    fn launch_with_options(name: &str, config: &Value, budgeted: bool, options: &[&str]) -> Self {
         let root = std::env::temp_dir().join(format!("lint-mcp-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
@@ -42,11 +46,23 @@ impl Client {
                 .to_string(),
             )
             .unwrap();
+            std::fs::write(
+                root.join("credentials.env"),
+                "OPENROUTER_API_KEY=test-no-spend\n",
+            )
+            .unwrap();
             command
-                .arg("--budget")
-                .arg(budget)
-                .env("OPENROUTER_API_KEY", "test-no-spend");
+                .args([
+                    "--budget",
+                    "budget.json",
+                    "--env-file",
+                    "credentials.env",
+                    "--cache-dir",
+                    "custom-cache",
+                ])
+                .env_remove("OPENROUTER_API_KEY");
         }
+        command.args(options);
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -304,4 +320,92 @@ fn fix_applies_path_overrides_and_keeps_unfixable_findings() {
     let unknown = client.fix(&json!({"paths": ["a.md"], "rules": ["missing-rule"]}));
     assert!(unknown["files"][0]["proposal"].is_null());
     assert_eq!(unknown["incomplete"], true);
+}
+
+#[test]
+fn budgeted_server_uses_workspace_credentials_and_selected_cache() {
+    let client = Client::launch("cache-options", &json!({"rules": {}}), true);
+    assert!(client.root.join("custom-cache/decisions.sqlite3").is_file());
+    assert!(!client.root.join(".omnicaliber-cache").exists());
+}
+
+#[test]
+fn cache_bypass_keeps_budgeted_server_storage_free() {
+    let client =
+        Client::launch_with_options("cache-bypass", &json!({"rules": {}}), true, &["--no-cache"]);
+    assert!(!client.root.join("custom-cache").exists());
+    assert!(!client.root.join(".omnicaliber-cache").exists());
+}
+
+#[test]
+fn no_env_file_prevents_budgeted_startup_from_using_workspace_credentials() {
+    let client = Client::launch("no-env", &json!({"rules": {}}), true);
+    std::fs::write(
+        client.root.join(".env"),
+        "OPENROUTER_API_KEY=test-no-spend\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .args(["mcp", "--no-env-file", "--root"])
+        .arg(&client.root)
+        .args(["--budget", "budget.json", "--no-cache"])
+        .env_remove("OPENROUTER_API_KEY")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("OPENROUTER_API_KEY"));
+}
+
+#[test]
+fn lint_reads_workspace_files_and_retains_relative_identity() {
+    let mut client = Client::new(
+        "lint-root",
+        &json!({
+            "rules": {"omnicaliber/no-em-dash": {"severity": "warning"}}
+        }),
+    );
+    std::fs::write(client.root.join("draft.md"), "a — b").unwrap();
+    let response = client.request(
+        "tools/call",
+        &json!({
+            "name": "lint", "arguments": {"paths": ["draft.md"]}
+        }),
+    );
+    let result = &response["result"]["structuredContent"];
+    assert_eq!(result["incomplete"], false, "{response}");
+    assert!(
+        result["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["path"] == "draft.md"
+                && finding["rule"] == "omnicaliber/no-em-dash"),
+        "{response}"
+    );
+}
+
+#[test]
+fn docx_failures_retain_workspace_relative_identity() {
+    let mut client = Client::launch(
+        "docx-root",
+        &json!({"rules": {"omnicaliber/image-visual-jev": {}}}),
+        true,
+    );
+    std::fs::write(client.root.join("broken.docx"), b"invalid archive").unwrap();
+    let response = client.request(
+        "tools/call",
+        &json!({
+            "name": "lint", "arguments": {"paths": ["broken.docx"]}
+        }),
+    );
+    let result = &response["result"]["structuredContent"];
+    assert_eq!(result["incomplete"], true, "{response}");
+    assert!(
+        result["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|error| error.as_str().unwrap().starts_with("broken.docx:")),
+        "{response}"
+    );
 }

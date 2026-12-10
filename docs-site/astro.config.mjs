@@ -36,6 +36,19 @@ export default defineConfig({
               label: 'Select rules for a file',
               slug: 'how-to/configure-rules',
             },
+            {
+              label: 'Use OmniCaliber in a Python or JavaScript project',
+              slug: 'how-to/python-javascript-projects',
+            },
+            { label: 'Write a rule in Python', slug: 'how-to/python-rule' },
+            {
+              label: 'Write a rule in JavaScript',
+              slug: 'how-to/javascript-rule',
+            },
+            {
+              label: 'Run OmniCaliber from Python or JavaScript',
+              slug: 'how-to/run-from-code',
+            },
           ],
         },
         {

@@ -2413,7 +2413,7 @@ fn discovers_directories_globs_and_ignores() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
-/// Wire `--fix` into the built-in `check` command (ADR 0019, issue #147). The
+/// Wire `--fix` into the built-in `check` command (ADR 0019, internal/147). The
 /// only built-in rule that declares a fix today is `omnicaliber/repeated-sentence`, whose
 /// fix is `unsafe` (deleting prose is a surprising bulk change), so these tests
 /// drive it with `--unsafe-fixes` and confirm the safe default leaves it be.

@@ -1,6 +1,7 @@
 //! Shared native, worker, and SDK baseline and completion semantics.
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test fixtures")]
 mod common;
+use common::Primary;
 
 use omnicaliber_core::{
     Document,
@@ -10,7 +11,6 @@ use omnicaliber_core::{
     },
     finding_management::baseline::Baseline,
     plugins::{Cancellation, Host},
-    rules::{self},
 };
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -180,18 +180,17 @@ async fn plans_cancellation_and_empty_selections_remain_distinct() {
 fn sdk_baselines_match_native_findings_and_preserve_partial_callback_results() {
     let source = "An example—aside.";
     let document = Document::parse(source);
-    let findings = rules::lint(
+    let findings = common::raw_prose(
         &document,
         &[common::rule(
             "omnicaliber/no-em-dash",
             serde_json::json!({}),
         )],
-    )
-    .unwrap();
+    );
     let mut native = Baseline::empty();
     native.record("input.md", &document, &findings[0], "source-check-v1");
     let request = json!({"path": "input.md", "source": source, "checks": [{
-        "id": "omnicaliber/no-em-dash", "findings": [{"message": "custom wording", "spans": [{"start": findings[0].span.start, "end": findings[0].span.end}]}], "failures": []
+        "id": "omnicaliber/no-em-dash", "findings": [{"message": "custom wording", "spans": [{"start": findings[0].span().start, "end": findings[0].span().end}]}], "failures": []
     }]});
     let baseline = String::from_utf8(native.to_json().unwrap()).unwrap();
     let result: Value = serde_json::from_str(
@@ -331,7 +330,7 @@ fn mixed_preflight_rejects_unknown_selection_and_reserves_builtin_namespace() {
 #[test]
 fn sdk_and_native_frequency_reports_preserve_the_same_measurements() {
     let document = Document::parse("a—b");
-    let findings = rules::lint(&document, &[common::frequency(0.0).unwrap()]).unwrap();
+    let findings = common::raw_prose(&document, &[common::frequency(0.0).unwrap()]);
     let native = omnicaliber_core::execution::capture::diagnostic(
         "a—b",
         &findings[0],

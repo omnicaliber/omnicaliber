@@ -1,6 +1,6 @@
 """Sandboxed protocol-1 guest: a phrase rule and the `.notes` adapter.
 
-This is the guest half of the ADR 0010 prototype. It is the byte-for-byte
+This is the guest half of the ADR 0010 sandboxed tier. It is the byte-for-byte
 behavioural twin of the trusted process workers in `examples/plugins/rule.py`
 and `examples/plugins/adapter.py`, but it runs as a WebAssembly component with
 no filesystem, network, or environment. Offsets on the wire are UTF-8 bytes.

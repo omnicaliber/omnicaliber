@@ -198,3 +198,62 @@ fn receive_until(
         }
     }
 }
+
+#[test]
+fn quiet_and_min_severity_retain_error_findings_in_watch_reports() {
+    let root = Temp::new();
+    fs::write(root.path().join("input.md"), "one—two—three\n").unwrap();
+    fs::write(
+        root.path().join("policy.json"),
+        json!({
+            "protocol": 1,
+            "rules": {
+                "omnicaliber/no-em-dash": {"severity": "error"},
+                "omnicaliber/em-dash-frequency": {"options": {"max_per_1000_words": 0}}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    for flags in [vec!["--quiet"], vec!["--min-severity", "error"]] {
+        let mut child = Child(
+            Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(root.path())
+                .args([
+                    "plugins",
+                    "--config",
+                    "policy.json",
+                    "--watch",
+                    "--output-format",
+                    "json",
+                    "input.md",
+                ])
+                .args(flags)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let output = child.0.stdout.take().unwrap();
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let first = serde_json::Deserializer::from_reader(output)
+                .into_iter::<Value>()
+                .next();
+            let _ = sender.send(first);
+        });
+        let report = receiver
+            .recv_timeout(Duration::from_secs(20))
+            .expect("initial report")
+            .unwrap()
+            .unwrap();
+        assert_eq!(report["gate"], "findings");
+        let findings = report["artifacts"][0]["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 2);
+        assert!(
+            findings
+                .iter()
+                .all(|finding| finding["rule_id"] == "omnicaliber/no-em-dash")
+        );
+    }
+}

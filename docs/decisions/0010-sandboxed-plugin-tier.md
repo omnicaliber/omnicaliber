@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-[Issue #96](https://example.org/contribution) asks whether
+internal/96 asks whether
 OmniCaliber can run an untrusted, community-contributed plugin safely. The
 trusted worker tier ([ADR 0008](0008-worker-plugins.md)) runs Plugin Communication
 Protocol version 1 workers

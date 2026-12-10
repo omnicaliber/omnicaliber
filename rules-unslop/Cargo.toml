@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.94"
 publish = false
 license = "Apache-2.0"
-description = "First-party anti-AI-slop prose rules, compiled into omnicaliber (ADR 0023)"
+description = "First-party OmniCaliber prose rules that flag formulaic writing patterns"
 
 [dependencies]
 futures-util = "0.3"

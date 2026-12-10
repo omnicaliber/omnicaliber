@@ -18,19 +18,6 @@ class Evaluation:
     exceeded: bool
     ranges: list[tuple[int, int]]
 
-class RuleFrequency:
-    words: int
-    rate: float
-    maximum: float
-    spans: list[tuple[int, int]]
-
-class RuleFinding:
-    rule_id: str
-    message: str
-    start: int
-    end: int
-    frequency: RuleFrequency | None
-
 class Snapshot:
     def __init__(self, source: str) -> None: ...
     @property
@@ -39,7 +26,6 @@ class Snapshot:
     def text(self) -> str: ...
     @property
     def words(self) -> int: ...
-    def em_dash_findings(self, maximum: float | None = None) -> list[RuleFinding]: ...
     def source_text(self, start: int, end: int) -> str: ...
     def location(self, start: int, end: int) -> tuple[int, int, str, str, str]: ...
     def find(self, pattern: str) -> list[tuple[int, int]]: ...

@@ -1,13 +1,11 @@
 //! Image transcript evidence and reusable prose policy.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
+use common::{Primary, lint_prose};
 
-use omnicaliber_core::{
-    artifacts::{
-        image::{Document, contrast_ratio},
-        text::{ProseArtifact, TextSource},
-    },
-    rules::lint_prose,
+use omnicaliber_core::artifacts::{
+    image::{Document, contrast_ratio},
+    text::{ProseArtifact, TextSource},
 };
 const HEADER: &str = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n";
 fn fixture() -> String {
@@ -23,17 +21,16 @@ fn unicode_findings_map_to_word_rectangles() {
         .unwrap();
     assert_eq!(document.dimensions(), (200, 100));
     assert_eq!(document.source(), "café—tea\nNext");
-    let findings = lint_prose(
+    let findings = common::raw_prose(
         &document,
         &[common::rule(
             "omnicaliber/no-em-dash",
             serde_json::json!({}),
         )],
-    )
-    .unwrap();
+    );
     assert_eq!(findings.len(), 1);
-    assert_eq!(document.source_text(findings[0].span.clone()), Some("—"));
-    let evidence = document.evidence(findings[0].span.clone());
+    assert_eq!(document.source_text(findings[0].span().clone()), Some("—"));
+    let evidence = document.evidence(findings[0].span().clone());
     assert_eq!(evidence.len(), 1);
     assert_eq!(evidence[0].bounds.x, 10);
     assert_eq!(evidence[0].bounds.y, 20);
@@ -58,12 +55,15 @@ fn unicode_findings_map_to_word_rectangles() {
 #[test]
 fn frequency_evidence_preserves_both_word_boxes() {
     let tsv = fixture().replace("Next", "Next—word");
-    let document = Document::from_tesseract_tsv(&tsv).unwrap();
+    let document = Document::from_tesseract_tsv(&tsv)
+        .unwrap()
+        .with_snapshot(b"image", "fixture")
+        .unwrap();
     let findings = lint_prose(&document, &[common::frequency(0.0).unwrap()]).unwrap();
     assert_eq!(findings.len(), 1);
     let result = findings[0].frequency.as_ref().unwrap();
-    assert_eq!(result.occurrences.len(), 2);
-    for occurrence in &result.occurrences {
+    assert_eq!(result.count, 2);
+    for occurrence in result.occurrences.iter().flatten() {
         assert_eq!(document.evidence(occurrence.spans[0].clone()).len(), 1);
     }
 }
@@ -83,6 +83,8 @@ fn invalid_ocr_is_an_error_and_empty_page_is_valid() {
     }
     let empty =
         Document::from_tesseract_tsv(&format!("{HEADER}1\t1\t0\t0\t0\t0\t0\t0\t20\t10\t-1\t\n"))
+            .unwrap()
+            .with_snapshot(b"image", "fixture")
             .unwrap();
     assert!(empty.source().is_empty());
     assert!(

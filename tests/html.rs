@@ -1,6 +1,7 @@
 //! HTML and Markdown share prose policy while retaining original evidence.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
+use common::{Primary, lint, lint_prose};
 
 use omnicaliber_core::{
     Document,
@@ -9,7 +10,6 @@ use omnicaliber_core::{
         prose::{ProseBuilder, ProseView},
         text::{ProseArtifact, SourceComment, TextSource},
     },
-    rules::{lint, lint_prose},
 };
 
 fn evidence(source: &str) -> Vec<String> {
@@ -23,7 +23,7 @@ fn evidence(source: &str) -> Vec<String> {
     )
     .unwrap()
     .into_iter()
-    .map(|finding| source[finding.span].to_owned())
+    .map(|finding| source[finding.span()].to_owned())
     .collect()
 }
 
@@ -41,7 +41,7 @@ fn literal_and_entities_have_exact_evidence() {
     )
     .unwrap();
     assert_eq!(
-        document.position(findings[0].span.start).unwrap().column,
+        document.position(findings[0].span().start).unwrap().column,
         14
     );
 }
@@ -119,6 +119,19 @@ fn same_rule_handles_markdown_html_and_a_custom_adapter() {
         fn source(&self) -> &str {
             self.0
         }
+        fn original_snapshot(
+            &self,
+        ) -> Result<omnicaliber_core::artifacts::evidence::Snapshot, String> {
+            Ok(omnicaliber_core::artifacts::evidence::Snapshot::new(
+                self.0.as_bytes(),
+            ))
+        }
+        fn resolve_evidence(
+            &self,
+            span: std::ops::Range<usize>,
+        ) -> Result<omnicaliber_core::artifacts::evidence::Evidence, String> {
+            omnicaliber_core::artifacts::evidence::source(self.0, span)
+        }
     }
     impl ProseArtifact for Plain<'_> {
         fn prose(&self) -> ProseView {
@@ -144,7 +157,7 @@ fn same_rule_handles_markdown_html_and_a_custom_adapter() {
         )
         .unwrap();
         assert_eq!(findings.len(), 1);
-        assert_eq!(document.source_text(findings[0].span.clone()), Some("—"));
+        assert_eq!(document.source_text(findings[0].span().clone()), Some("—"));
     }
     assert_eq!(
         lint(
@@ -155,7 +168,7 @@ fn same_rule_handles_markdown_html_and_a_custom_adapter() {
             )]
         )
         .unwrap()[0]
-            .span,
+            .span(),
         lint_prose(
             &markdown,
             &[common::rule(
@@ -164,7 +177,7 @@ fn same_rule_handles_markdown_html_and_a_custom_adapter() {
             )]
         )
         .unwrap()[0]
-            .span
+            .span()
     );
 }
 
@@ -198,10 +211,10 @@ fn suppression_lines_are_original_lines() {
     .unwrap();
     assert_eq!(findings.len(), 1);
     assert_eq!(
-        document.source_text(findings[0].span.clone()),
+        document.source_text(findings[0].span().clone()),
         Some("&#8212;")
     );
-    assert_eq!(document.position(findings[0].span.start).unwrap().line, 3);
+    assert_eq!(document.position(findings[0].span().start).unwrap().line, 3);
     assert_eq!(
         evidence("<p data-x='<!-- omnicaliber-disable -->'>yes—aside</p>"),
         ["—"]
@@ -233,6 +246,30 @@ fn frequency_uses_shared_counts_and_suppressions() {
     let findings = lint_prose(&html, &[common::frequency(0.0).unwrap()]).unwrap();
     let result = findings[0].frequency.as_ref().unwrap();
     assert_eq!(result.words, 4);
-    assert_eq!(result.occurrences.len(), 1);
+    assert_eq!(result.count, 1);
     assert!((result.rate - 250.0).abs() < f64::EPSILON);
+}
+
+#[test]
+fn unsupported_rule_fails_alone_beside_valid_html_findings() {
+    let document = html::Document::parse("<p>A useful—aside.</p>").unwrap();
+    let report = omnicaliber_core::execution::lint_html(
+        &document,
+        &[
+            common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
+            common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
+        ],
+    );
+    let artifact = &report.artifacts()[0];
+    assert_eq!(artifact.findings().len(), 1);
+    assert_eq!(artifact.findings()[0].rule_id, "omnicaliber/no-em-dash");
+    assert_eq!(
+        artifact
+            .failures()
+            .iter()
+            .map(|failure| failure.extension.as_str())
+            .collect::<Vec<_>>(),
+        ["omnicaliber/unslop-jev"]
+    );
+    assert_eq!(artifact.completed(), ["omnicaliber/no-em-dash"]);
 }

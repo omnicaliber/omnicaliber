@@ -1,6 +1,11 @@
 import { createRequire } from 'node:module';
 import type { Document } from './document.ts';
-import { builtinRuleId, builtinRuleOptions, type Rule } from './rules.ts';
+import {
+  type BuiltinRule,
+  builtinRuleId,
+  builtinRuleOptions,
+  type Rule,
+} from './rules.ts';
 
 const require = createRequire(import.meta.url);
 const native = require('../native.node') as {
@@ -12,10 +17,11 @@ const native = require('../native.node') as {
   ): string;
 };
 
-// Evaluate callbacks once; Rust owns evidence, baseline matching, and the gate.
+// Rust evaluates built-in handles and owns evidence, baseline matching, and the gate.
+// Custom rule callbacks run once here.
 export function run(
   document: Document,
-  rules: Readonly<Record<string, Rule>>,
+  rules: Readonly<Record<string, Rule | BuiltinRule>>,
   options: {
     path: string;
     baseline?: string;
@@ -42,11 +48,15 @@ export function run(
       );
     }
   }
-  const checks = entries.map(([id, rule]) => {
+  const custom = entries.filter(
+    ([, rule]) => builtinRuleId(rule) === undefined,
+  );
+  const checks = custom.map(([id, rule]) => {
     const findings = [];
     const failures: string[] = [];
     try {
-      for (const finding of rule.check(document)) {
+      // Subclassed handles carry no provenance; without check they fail here.
+      for (const finding of (rule as Rule).check(document)) {
         try {
           if (
             finding.confidence != null &&
@@ -103,6 +113,20 @@ export function run(
   ) as RunResult;
 }
 
+export interface RunFragment {
+  path: string | null;
+  source: string;
+  evidence: unknown;
+  excerpt: string;
+  context: string;
+  context_occurrences: number;
+  context_span: { start: number; end: number };
+  // Half-open UTF-8 byte range in the run's source.
+  span: { start: number; end: number };
+  line: number;
+  column: number;
+}
+
 export interface RunResult {
   report: {
     version: number;
@@ -116,13 +140,13 @@ export interface RunResult {
       selected: string[];
       completed: string[];
       findings: {
-        producer: { runner: 'sdk' };
+        producer: { runner: 'sdk' | 'builtin' };
         rule_id: string;
         message: string;
         accepted: boolean;
         severity: string;
         confidence: number | null;
-        fragments: unknown[];
+        fragments: RunFragment[];
         frequency: {
           count: number;
           words: number;

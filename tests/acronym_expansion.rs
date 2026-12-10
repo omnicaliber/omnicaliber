@@ -2,18 +2,19 @@
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
 
-use omnicaliber_core::{Document, execution::Finding, rules};
+use common::Primary;
+use omnicaliber_core::{Document, execution::run_results::Diagnostic as Finding};
 
 fn lint(source: &str, options: serde_json::Value) -> Vec<Finding> {
-    rules::lint(
+    common::lint(
         &Document::parse(source),
         &[common::rule("omnicaliber/acronym-expansion", options)],
     )
     .unwrap()
 }
 
-fn summary<'a>(source: &'a str, finding: &Finding) -> (Option<&'static str>, &'a str) {
-    (finding.check_id, &source[finding.span.clone()])
+fn summary<'a>(source: &'a str, finding: &'a Finding) -> (Option<&'a str>, &'a str) {
+    (finding.check_id.as_deref(), &source[finding.span()])
 }
 
 #[test]
@@ -44,7 +45,7 @@ fn a_never_expanded_acronym_is_one_finding_with_every_use_related() {
     let findings = lint(source, serde_json::json!({}));
     assert_eq!(findings.len(), 1);
     assert!(findings[0].message.contains("never expanded"));
-    assert_eq!(&source[findings[0].span.clone()], "SARIF");
+    assert_eq!(&source[findings[0].span().clone()], "SARIF");
     assert_eq!(findings[0].related.len(), 1);
 }
 
@@ -104,6 +105,6 @@ fn a_suppressed_first_use_moves_the_finding_to_the_next_use() {
     let source = "<!-- omnicaliber-disable-next-line omnicaliber/acronym-expansion -->\nUse SARIF.\n\nSARIF again.";
     let findings = lint(source, serde_json::json!({}));
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].span.start, source.rfind("SARIF").unwrap());
+    assert_eq!(findings[0].span().start, source.rfind("SARIF").unwrap());
     assert!(findings[0].related.is_empty());
 }

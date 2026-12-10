@@ -1,13 +1,13 @@
-"""Shared Rust results, baseline matching, and completion for Python callbacks."""
+"""Shared Rust results, baseline matching, and completion for Python rules."""
 
 import json
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from . import _native
 from .document import Document
-from .rules import EmDashFrequency, Finding, Rule, _builtin_rule_id
+from .rules import BuiltinRule, EmDashFrequency, Finding, Rule, _builtin_rule_id
 
 
 def _capture(finding: Finding) -> dict[str, Any]:
@@ -36,7 +36,7 @@ def _capture(finding: Finding) -> dict[str, Any]:
 
 def run(
     document: Document,
-    rules: Mapping[str, Rule],
+    rules: Mapping[str, Rule | BuiltinRule],
     *,
     path: str,
     baseline: str | None = None,
@@ -47,6 +47,7 @@ def run(
     """Evaluate named rules once and return report, baseline, and baseline_error.
 
     Keys are qualified IDs, such as omnicaliber/no-em-dash or project/terminology.
+    Rust evaluates built-in handles; custom rules' check methods run once here.
     Callback exceptions preserve findings already yielded and make work incomplete.
     Baselines are JSON strings; persistence belongs to the caller.
     """
@@ -63,11 +64,20 @@ def run(
                 f"reserved identity requires its SDK-owned handle: {identity}"
             )
     checks = []
+    builtin_rules: dict[str, dict[str, float]] = {}
     for identity, rule in rules.items():
+        if _builtin_rule_id(rule) is not None:
+            builtin_rules[identity] = (
+                {"max_per_1000_words": rule.max_per_1000_words}
+                if isinstance(rule, EmDashFrequency)
+                else {}
+            )
+            continue
         findings = []
         failures = []
         try:
-            for finding in rule.check(document):
+            # Subclassed handles carry no provenance; without check they fail here.
+            for finding in cast(Rule, rule).check(document):
                 try:
                     findings.append(_capture(finding))
                 except Exception as error:
@@ -80,13 +90,7 @@ def run(
             "path": path,
             "source": document.source,
             "checks": checks,
-            "builtin_rules": {
-                identity: {"max_per_1000_words": rule.max_per_1000_words}
-                if isinstance(rule, EmDashFrequency)
-                else {}
-                for identity, rule in rules.items()
-                if _builtin_rule_id(rule) is not None
-            },
+            "builtin_rules": builtin_rules,
             "semantics": semantics,
             "revision": revision,
         }

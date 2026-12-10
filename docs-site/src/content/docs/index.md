@@ -7,8 +7,9 @@ description: Check documents with local rules and model checks.
 OmniCaliber checks documents against rules. It gives findings with locations
 in the source. A finding is a problem that a rule identifies.
 
-The project is experimental. Commands and configuration can change between
-revisions.
+OmniCaliber is alpha software. Some features are not hardened yet, and
+commands, configuration, APIs, and plugin protocols can change in breaking ways
+between revisions.
 
 ## Tutorials
 
@@ -19,6 +20,10 @@ browser. No installation or API key is necessary for this lesson.
 
 - [Check a local file](/omnicaliber/docs/how-to/check-local-files/)
 - [Select rules for a file](/omnicaliber/docs/how-to/configure-rules/)
+- [Use OmniCaliber in a Python or JavaScript project](/omnicaliber/docs/how-to/python-javascript-projects/)
+- [Write a rule in Python](/omnicaliber/docs/how-to/python-rule/)
+- [Write a rule in JavaScript](/omnicaliber/docs/how-to/javascript-rule/)
+- [Run OmniCaliber from Python or JavaScript](/omnicaliber/docs/how-to/run-from-code/)
 
 ## Reference
 

@@ -10,7 +10,7 @@ use omnicaliber_core::{
     artifacts::{html, structured},
     config::Config,
     execution::{self, applicability::Runner, lint_image},
-    rules::{self, Rule},
+    rules::Rule,
 };
 use serde_json::json;
 use std::{collections::BTreeSet, process::Command};
@@ -215,8 +215,6 @@ fn validate_rejects_every_unsupported_pair_with_an_attributed_reason() {
                 assert_rejection_is_explicit(runner, identity, &rule, &format!("{input:?} {mode}"));
             }
         }
-        // The SVG markup-only runner is a distinct capability with the same contract.
-        assert_rejection_is_explicit(Runner::svg_markup(), identity, &rule, "svg_markup");
     }
 }
 
@@ -290,7 +288,7 @@ async fn entry_points_reject_before_remote_work_or_ocr() {
     let report = report.into_artifacts().remove(0);
     assert_eq!(report.execution_errors().len(), 1);
     assert!(
-        rules::html::lint(
+        common::lint_html(
             &html::Document::parse("<p>Hi</p>").unwrap(),
             &[common::rule(
                 "omnicaliber/unslop-jev",
@@ -366,7 +364,7 @@ fn cli_rejects_missing_fields_before_credentials_or_reading_input() {
 #[test]
 fn synchronous_entry_points_agree_with_preflight_for_every_rule() {
     // Registry-dispatched rules (omnicaliber/no-em-dash et al.) only succeed once their
-    // provider is installed; otherwise the entry point fails loudly (issue #183)
+    // provider is installed; otherwise the entry point fails loudly (internal/183)
     // and would disagree with `supports`. The CLI installs at startup; mirror it.
 
     let markdown = Document::parse_with_front_matter("---\ntitle: Example\n---\nHello.").unwrap();
@@ -378,18 +376,14 @@ fn synchronous_entry_points_agree_with_preflight_for_every_rule() {
         "Subject: Example\r\nFrom: a@example.com\r\nTo: b@example.com\r\n\r\nHello.",
     )
     .unwrap();
-    let svg = omnicaliber_core::artifacts::svg::Document::parse(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>"#,
-    )
-    .unwrap();
     for descriptor in common::registry().definitions() {
         let identity = descriptor.metadata();
         let rules = [configured(identity.id())];
         for (kind, result) in [
-            (InputKind::Markdown, rules::lint(&markdown, &rules)),
-            (InputKind::Prose, rules::lint_prose(&markdown, &rules)),
-            (InputKind::Html, rules::html::lint(&html, &rules)),
-            (InputKind::Email, rules::email::lint(&email, &rules)),
+            (InputKind::Markdown, common::lint(&markdown, &rules)),
+            (InputKind::Prose, common::lint_prose(&markdown, &rules)),
+            (InputKind::Html, common::lint_html(&html, &rules)),
+            (InputKind::Email, common::lint_email(&email, &rules)),
         ] {
             assert_eq!(
                 result.is_ok(),
@@ -398,12 +392,6 @@ fn synchronous_entry_points_agree_with_preflight_for_every_rule() {
                 identity.id()
             );
         }
-        assert_eq!(
-            rules::svg::lint_markup(&svg, &rules).is_ok(),
-            Runner::svg_markup().supports(identity),
-            "{}",
-            identity.id()
-        );
     }
 }
 

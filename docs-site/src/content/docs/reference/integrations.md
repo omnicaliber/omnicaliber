@@ -21,8 +21,11 @@ its source location.
 
 ## Python and JavaScript
 
-The native software development kits, or SDKs, give document snapshots and
-source locations. They support synchronous custom rules.
+Python and JavaScript projects use the CLI to check their documents. Workers in
+Python or JavaScript add project rules to the CLI. The native software
+development kits, or SDKs, give document snapshots and source locations to
+programs. They support synchronous custom rules. See
+[Use OmniCaliber in a Python or JavaScript project](/omnicaliber/docs/how-to/python-javascript-projects/).
 
 ## Agent and editor protocols
 

@@ -55,7 +55,7 @@ Adopt the **registry seam**. Concretely:
   `OnceLock`-backed registry keyed by `BuiltinRule` (`src/registry.rs`).
   `Rule::evaluate_prose` delegates its `no-em-dash | repeated-sentence | em-dash-frequency` arm to the installed evaluator, returning no findings if
   none is installed. The arm stays enumerated, not a catch-all, so adding a rule
-  still forces a compile-time prose/non-prose decision (issue #161).
+  still forces a compile-time prose/non-prose decision (internal/161).
 - `rules-unslop` is a workspace member that depends on `omnicaliber-core`
   and implements the three evaluators. It exposes an idempotent `install()`.
 - Because the binary must call `install()` while `rules-unslop` depends on the
@@ -83,7 +83,7 @@ Adopt the **registry seam**. Concretely:
   forgets to call `rules_unslop::install()`) observes the moved rules producing
   no findings. The CLI always installs them; in-process library tests call the
   idempotent `install()`. This is the main ergonomic cost of the direction.
-- **Update (issue #183): the missing-provider path now fails loud.** The
+- **Update (internal/183): the missing-provider path now fails loud.** The
   silent-empty behavior recorded above was the direction's main ergonomic cost:
   an unprovisioned run looked identical to a clean one, against the project's
   "surface the failure and coverage gap rather than reporting a clean check"
@@ -105,4 +105,4 @@ Adopt the **registry seam**. Concretely:
   data-and-dispatch layer, not a policy or reporting one.
 - Evidence: `src/registry.rs` (seam and the loud `require_prose_evaluator`),
   `rules-unslop/`, `omnicaliber-cli/`, `src/rules.rs` (delegation), `pup.ron`,
-  and for the issue #183 contract `tests/common/mod.rs` and `tests/registry.rs`.
+  and for the internal/183 contract `tests/common/mod.rs` and `tests/registry.rs`.

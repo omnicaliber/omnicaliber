@@ -33,19 +33,18 @@ pub(crate) async fn evaluate_markdown(
         sink.error(error.clone().into());
     }
     let prose = document.prose();
-    let prepared = crate::rules::prepare_occurrences(document, rules, &prose);
+    let prepared = crate::execution::synchronous::prepare_occurrences(document, rules, &prose);
     let mut complete =
         suppressions.errors().is_empty() && !provider.is_some_and(OpenRouter::planning);
-    let mut seen = std::collections::HashSet::new();
-    for rule in rules {
-        if !seen.insert(rule.id()) {
-            continue;
-        }
+    for rule in crate::execution::rule_executor::distinct(rules) {
         let result = match rule.executor() {
-            Executor::Prose(check) => match prepared.for_check(check.as_ref()) {
-                Ok(occurrences) => check.evaluate(document, &prose, occurrences, &suppressions),
-                Err(error) => crate::execution::rule_executor::mapped(Err(error)),
-            },
+            Executor::Prose(check) => crate::execution::synchronous::evaluate_prose_check(
+                check.as_ref(),
+                document,
+                &prose,
+                &prepared,
+                &suppressions,
+            ),
             Executor::Headings(check) => check(document, document, &suppressions),
             Executor::Markdown(check) => check(document, &suppressions),
             Executor::AsyncProse(check) => check(document, provider, &suppressions).await,
@@ -135,21 +134,20 @@ pub(crate) async fn lint_prose_async_with(
     sink: &mut CheckSink<'_>,
 ) -> bool {
     let prose = document.prose();
-    let prepared = crate::rules::prepare_occurrences(document, rules, &prose);
+    let prepared = crate::execution::synchronous::prepare_occurrences(document, rules, &prose);
     for error in suppressions.errors() {
         sink.error(error.clone().into());
     }
     let mut complete = suppressions.errors().is_empty();
-    let mut seen = std::collections::HashSet::new();
-    for rule in rules {
-        if !seen.insert(rule.id()) {
-            continue;
-        }
+    for rule in crate::execution::rule_executor::distinct(rules) {
         let result = match rule.executor() {
-            Executor::Prose(check) => match prepared.for_check(check.as_ref()) {
-                Ok(occurrences) => check.evaluate(document, &prose, occurrences, suppressions),
-                Err(error) => crate::execution::rule_executor::mapped(Err(error)),
-            },
+            Executor::Prose(check) => crate::execution::synchronous::evaluate_prose_check(
+                check.as_ref(),
+                document,
+                &prose,
+                &prepared,
+                suppressions,
+            ),
             Executor::AsyncProse(check) => check(document, provider, suppressions).await,
             Executor::SuppressionFinalizer => continue,
             _ => {

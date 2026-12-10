@@ -121,7 +121,7 @@ and partially contained glyphs. Optional-content visibility follows Hayro.
 
 Implementation: [snapshot](../../src/artifacts/pdf.rs),
 [inspection device](../../src/artifacts/pdf/device.rs),
-[rules](../../src/rules/pdf.rs),
+[runner](../../src/execution/pdf.rs),
 [selected execution](../../src/execution/pdf.rs).
 Tests: [native fixtures and CLI regressions](../../omnicaliber-cli/tests/pdf.rs).
 Run `cargo test --test pdf`; all PDF tests run without external tools.

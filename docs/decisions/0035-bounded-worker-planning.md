@@ -8,9 +8,9 @@ visibility: public
 
 ## Context
 
-[Issue #251](https://example.org/contribution) asks whether
+internal/251 asks whether
 reusable workers need to compute their dependencies. Its prerequisite,
-[#250](https://example.org/contribution), needs only policy
+internal/250, needs only policy
 selectors: the same date comparison should work on campaign and subscription
 records without changing its manifest.
 

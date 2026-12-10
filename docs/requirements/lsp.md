@@ -23,7 +23,11 @@ rules only and makes no remote model call, so an editing session cannot spend.
   standard error.
 - `--root DIR` shall set the workspace root used to discover configuration and
   resolve path-scoped overrides, defaulting to the current directory. The server
-  shall resolve it to an absolute path once at startup.
+  shall resolve it to an absolute path once at startup without changing the
+  process working directory.
+- Shared cache and credential flags, including `--cache-dir`, `--env-file`,
+  and `--no-env-file`, shall be accepted after `server`. Local-only
+  diagnostics shall not read credentials or create a persistent cache.
 - The server shall run only local, deterministic rules. A rule that needs a
   remote model shall be dropped from every file's effective selection rather
   than run, so no editing session spends. The opt-in paid path is out of scope
@@ -118,7 +122,7 @@ rules only and makes no remote model call, so an editing session cannot spend.
 ## Evidence
 
 [Server host](../../omnicaliber-cli/src/lsp.rs),
-[buffer lint entry](../../omnicaliber-cli/src/main.rs), and
+[buffer lint entry](../../omnicaliber-cli/src/server_context.rs), and
 [LSP tests](../../omnicaliber-cli/src/lsp.rs). The protocol-and-implementation
 rationale is the
 language-server study.

@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-Issue #354 adds accessibility checks to a live website capture. Axe needs the
+internal/354 adds accessibility checks to a live website capture. Axe needs the
 rendered browser document: saved HTML cannot reproduce layout, accessibility
 semantics, or the state observed by the screenshot. Other linters can consume
 files or projected facts through existing workers. Both need the same rule

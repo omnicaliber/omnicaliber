@@ -159,7 +159,7 @@ See the [format examples](../../examples/extraction-revisions/README.md).
 ## Evidence for managed cross-format inputs
 
 Implemented under [ADR 0042](../decisions/0042-managed-relationship-inputs.md) for
-[#168](https://example.org/contribution). Named
+internal/168. Named
 `omnicaliber/mapped-prose@1` inputs support DOCX nodes, PDF native words, audio
 cues, and plain UTF-8 text. [Worker tests](../../tests/worker_mapped.rs) exercise
 the shared reporting path with offline extraction fixtures.

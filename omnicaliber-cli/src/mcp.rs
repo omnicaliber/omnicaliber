@@ -49,27 +49,17 @@ pub(crate) struct Options {
 }
 
 /// Serve the stdio MCP server until the client disconnects.
-pub(crate) async fn run(
-    options: Options,
-    urls: std::sync::Arc<omnicaliber_core::url_fetch::UrlRetrieval>,
-) -> Result<u8, String> {
-    // Enter the workspace root so every path resolution agrees: up-front rule
-    // selection joins against it, and the lint runner's internal `current_dir()`
-    // (which resolves path-scoped config) must see the same directory, or a
-    // `--root` that differs from the launch directory would scope config against
-    // the wrong path (ADR 0017). Re-read the now-current directory so the stored
-    // root is absolute regardless of how `--root` was spelled.
-    if let Some(root) = &options.root {
-        std::env::set_current_dir(root)
-            .map_err(|error| format!("cannot enter workspace root {}: {error}", root.display()))?;
-    }
-    let workspace_root = std::env::current_dir().map_err(|error| error.to_string())?;
+pub(crate) async fn run(options: Options, args: &crate::Arguments) -> Result<u8, String> {
+    let workspace = crate::server_context::Workspace::load(options.root.as_deref())?;
+    let workspace_root = workspace.root;
+    let urls = crate::url_retrieval_at(args, &workspace_root)?;
     // Build the paid path once, at launch: a single account and provider, reused
     // across `lint` and `fix` calls, so the budget is one cumulative ceiling over the
     // whole session rather than a per-call limit (ADR 0020).
     let (provider, account) = match &options.budget {
         Some(path) => {
-            let (provider, account) = crate::build_budget_provider(&workspace_root, path).await?;
+            let (provider, account) =
+                crate::server_context::build_budget_provider(&workspace_root, path, args).await?;
             (Some(provider), Some(account))
         }
         None => (None, None),
@@ -387,7 +377,7 @@ impl LintServer {
         // best-effort attribution and can over-count if another `lint` call runs
         // concurrently, which a sequential agent loop does not do.
         let skipped_before = self.budget_skipped()?;
-        let report = crate::run_structured_lint(
+        let report = crate::server_context::run_structured_lint(
             &self.workspace_root,
             &paths,
             &params.rules,

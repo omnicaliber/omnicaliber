@@ -104,7 +104,7 @@ impl EmailRule {
 impl EmailRule {
     /// Emit this policy's findings for `document`: the rule is its own evaluator,
     /// so `lint` dispatches by looping over selected rules rather than matching
-    /// them against a central table (#161).
+    /// them against a central table (internal/161).
     fn evaluate(self, document: &Document<'_>, emit: &mut impl FnMut(String, Range<usize>)) {
         match self {
             EmailRule::SubjectRequired

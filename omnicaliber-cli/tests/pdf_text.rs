@@ -3,13 +3,10 @@
 #[path = "../../tests/common/mod.rs"]
 mod common;
 
-use omnicaliber_core::{
-    artifacts::{
-        evidence::Location,
-        pdf::text::Document,
-        text::{ProseArtifact, TextSource},
-    },
-    rules,
+use omnicaliber_core::artifacts::{
+    evidence::Location,
+    pdf::text::Document,
+    text::{ProseArtifact, TextSource},
 };
 use std::{path::Path, process::Command};
 
@@ -95,7 +92,7 @@ fn unusable_pages_are_errors_without_losing_valid_pages() {
         assert!(extracted.errors[0].contains("page 1"));
         assert!(extracted.document.words().iter().all(|word| word.page == 2));
         assert!(
-            !rules::lint_prose(
+            !common::lint_prose(
                 &extracted.document,
                 &[common::rule(
                     "omnicaliber/prose-placeholder",
@@ -109,7 +106,7 @@ fn unusable_pages_are_errors_without_losing_valid_pages() {
     let empty = Document::from_bbox(b"pdf", &bbox(&[""]), &[0]).unwrap();
     assert!(empty.errors[0].contains("OCR was not performed"));
     assert!(
-        rules::lint_prose(
+        common::lint_prose(
             &empty.document,
             &[common::rule(
                 "omnicaliber/prose-placeholder",

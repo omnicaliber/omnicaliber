@@ -1,6 +1,6 @@
 //! `describe` subcommand: report the effective ruleset for files or globs.
 //!
-//! The read-only inverse of a check (ADR 0024, issue #179). It resolves the
+//! The read-only inverse of a check (ADR 0024, internal/179). It resolves the
 //! same rules `check` would run, through the shared `ScopedConfig::describe`
 //! resolver, and reports them with resolved parameters, documentation, and the
 //! blocks-vs-warns flag, without reading artifacts, calling a model, or

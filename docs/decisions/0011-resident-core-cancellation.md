@@ -16,7 +16,7 @@ at the [async-decision](0003-async-decisions.md) boundary, but local extraction
 was not: an OCR subprocess (Tesseract or an external `--ocr-command`) or
 in-process PDF parsing ran to its deadline on the watcher's single runtime
 thread, deferring both the superseding edit and Ctrl-C until it returned
-([issue #99](https://example.org/contribution)).
+(internal/99).
 
 Fixing this means running each file's check off the watcher thread and
 signalling cancellation into work that sits *before* the async-decision

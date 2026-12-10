@@ -1,16 +1,14 @@
 //! SVG source evidence, markup rules, and offline render contracts.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
+use common::{Primary, lint_prose, lint_svg as lint_markup};
 
 use omnicaliber_core::{
     artifacts::{
         svg::Document,
         text::{ProseArtifact, TextSource},
     },
-    rules::{
-        lint_prose,
-        svg::{lint_async, lint_markup},
-    },
+    execution::lint_svg as lint_async,
     visual::render_svg,
 };
 
@@ -43,7 +41,7 @@ fn drawing_text_and_metadata_have_distinct_exact_source_maps() {
     assert_eq!(
         findings
             .iter()
-            .map(|finding| &source[finding.span.clone()])
+            .map(|finding| &source[finding.span().clone()])
             .collect::<Vec<_>>(),
         ["—", "&#x2014;", "—"]
     );
@@ -126,7 +124,7 @@ fn viewbox_checks_full_grammar_and_dimensions() {
         )
         .unwrap();
         assert_eq!(findings.len(), 1, "{value}");
-        assert!(source[findings[0].span.clone()].starts_with("viewBox="));
+        assert!(source[findings[0].span().clone()].starts_with("viewBox="));
     }
     let source = "<svg xmlns='http://www.w3.org/2000/svg'/>";
     assert_eq!(

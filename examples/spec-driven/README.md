@@ -2,7 +2,7 @@
 
 Run a local requirements review using version 1 of the
 [Plugin Communication Protocol](../../schemas/worker-protocol/README.md) and the
-reference resolver. This example follows [#84](https://example.org/contribution)
+reference resolver. This example follows internal/84
 and the semantic concepts survey.
 It adds no core rules or semantic-provider API. Python 3.10 or later and the
 project's Rust toolchain are required. Checks make no network or model calls.
@@ -40,22 +40,20 @@ The ordinary prose rule selects a cheap local check alongside references.
 
 ## Concepts and conventions
 
-| Concept               | Encoding                            | Policy                                                                              |
-| --------------------- | ----------------------------------- | ----------------------------------------------------------------------------------- |
-| Architecture decision | `ADR-0002`                          | Resolve to `docs/decisions/0002-*.md`; leading zeros matter                         |
-| GitHub reference      | `#84`                               | Refers to an issue or PR in `omnicaliber/omnicaliber`; check syntax locally |
-| Requirement identity  | `REQ-001`                           | Unique within the input document, including drafts                                  |
-| Lifecycle             | `current`, `draft`, `someday`       | Drafts need a driving GitHub reference; current requirements reject placeholders    |
-| Verification relation | `AC-001` or comma-separated IDs     | Current requirements need at least one uniquely resolved acceptance case            |
-| Acceptance case       | `AC-001` with Given/When/Then prose | Require nonempty context, event, and outcome in order                               |
-| Deferred marker       | `TBD`, `TODO`, `FIXME`              | Located within a record; reported at the marker, rejected only in current behavior  |
+| Concept               | Encoding                            | Policy                                                                                |
+| --------------------- | ----------------------------------- | ------------------------------------------------------------------------------------- |
+| Architecture decision | `ADR-0002`                          | Resolve to `docs/decisions/0002-*.md`; leading zeros matter                           |
+| GitHub reference      | `#84`                               | An issue or PR number in the repository that holds the document; check syntax locally |
+| Requirement identity  | `REQ-001`                           | Unique within the input document, including drafts                                    |
+| Lifecycle             | `current`, `draft`, `someday`       | Drafts need a driving GitHub reference; current requirements reject placeholders      |
+| Verification relation | `AC-001` or comma-separated IDs     | Current requirements need at least one uniquely resolved acceptance case              |
+| Acceptance case       | `AC-001` with Given/When/Then prose | Require nonempty context, event, and outcome in order                                 |
+| Deferred marker       | `TBD`, `TODO`, `FIXME`              | Located within a record; reported at the marker, rejected only in current behavior    |
 
-`#84` means the repository's shared issue/PR namespace, not a GitHub Projects
-board item. Its canonical link is <https://example.org/contribution>;
-GitHub redirects PR numbers to their pull request. A syntactically valid number
-is not evidence that the issue exists. The example does not query GitHub or
-check issue state. The fixtures use #84 as research provenance, not as a claim
-that it implemented the synthetic requirements.
+A `#N` reference names an issue or pull request in the repository that holds
+the document. GitHub Projects board items are out of scope. A syntactically
+valid number is not evidence that the issue exists. The example does not query
+GitHub or check issue state. The fixtures use `#84` only as example syntax.
 
 An ADR explains a major architectural choice. A requirement defines observable
 behavior, and an acceptance case describes evidence to collect. We allow a

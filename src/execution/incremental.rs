@@ -5,28 +5,33 @@
 //! stale, or unsupported diff causes a full check, never a partial report.
 //!
 //! ```
-//! use omnicaliber_core::{Document, rules::locality::IncrementalLint};
+//! use omnicaliber_core::{Document, execution::incremental::IncrementalLint};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let registry = omnicaliber_core::rule_definition::Registry::new(rules_unslop::suite())?;
 //! let rule = registry.configure("omnicaliber/no-em-dash", serde_json::json!({}))?;
 //! let mut runner = IncrementalLint::new(vec![rule])?;
-//! runner.lint(&Document::parse("a—b\n"), None)?;
-//! let findings = runner.lint(
+//! runner.lint(&Document::parse("a—b\n"), None);
+//! let report = runner.lint(
 //!     &Document::parse("intro\na—b\n"),
 //!     Some("@@ -0,0 +1 @@\n+intro\n"),
-//! )?;
+//! );
 //! assert_eq!(runner.counts().reused, 1);
-//! assert_eq!(findings[0].span, 7..10);
+//! assert_eq!(report.artifacts()[0].findings()[0].fragments[0].span, 7..10);
 //! # Ok(())
 //! # }
 //! ```
-use crate::execution::applicability::Runner;
+use super::{
+    applicability::Runner,
+    rule_executor::Executor,
+    run_results::{Completion, RunReport},
+    synchronous::{OccurrenceGroup, PreparedOccurrences},
+};
 use crate::formats::InputKind;
 use std::{collections::HashMap, ops::Range};
 
 use crate::{
     Document, ProseError,
-    rules::{Finding, Rule},
+    rules::{Locality, Rule},
 };
 
 /// Work performed by the last successful incremental run.
@@ -91,47 +96,17 @@ impl IncrementalLint {
     /// prefixes and suffixes are retained; interior context can cause extra checks. Both indexed and
     /// working-tree edits must be included. No Git process or repository is required.
     ///
-    /// # Errors
-    /// Propagates mapping or schema failures. Failed runs do not replace state.
-    pub fn lint(
-        &mut self,
-        document: &Document<'_>,
-        diff: Option<&str>,
-    ) -> Result<Vec<Finding>, ProseError> {
+    /// Failed checks remain in the report beside valid findings. Only complete runs
+    /// replace the retained state, so a failed run never becomes a reuse baseline.
+    pub fn lint(&mut self, document: &Document<'_>, diff: Option<&str>) -> RunReport {
         let source = document.source();
-        let mapping = self
-            .source
-            .as_deref()
-            .zip(diff)
-            .and_then(|(old, diff)| unchanged_ranges(old, source, diff));
-        let reusable: HashMap<_, _> = mapping
-            .as_ref()
-            .map(|mapping| {
-                self.candidates
-                    .iter()
-                    .filter_map(|candidate| {
-                        let span = translate(&candidate.span, mapping)?;
-                        let dependency = translate(&candidate.dependency, mapping)?;
-                        Some((
-                            (
-                                candidate.policy,
-                                span.start,
-                                span.end,
-                                dependency.start,
-                                dependency.end,
-                            ),
-                            candidate.eligible,
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let reusable = self.reusable(source, diff);
         let mut counts = CheckCounts::default();
         let prose = document.prose();
         let mut candidates = Vec::new();
-        let mut prepared = super::PreparedOccurrences { groups: Vec::new() };
+        let mut prepared = PreparedOccurrences { groups: Vec::new() };
         for rule in &self.rules {
-            let crate::execution::rule_executor::Executor::Prose(check) = rule.executor() else {
+            let Executor::Prose(check) = rule.executor() else {
                 continue;
             };
             let Some(policy) = check.occurrence_policy() else {
@@ -145,8 +120,18 @@ impl IncrementalLint {
                 continue;
             }
             let policy_index = prepared.groups.len();
+            let found = match prose.find(policy.pattern) {
+                Ok(found) => found,
+                Err(error) => {
+                    prepared.groups.push(OccurrenceGroup {
+                        policy,
+                        occurrences: Err(error),
+                    });
+                    continue;
+                }
+            };
             let mut occurrences = Vec::new();
-            for occurrence in prose.find(policy.pattern)? {
+            for occurrence in found {
                 let span = occurrence.spans[0].clone();
                 let dependency = policy.dependency(document, &occurrence);
                 let key = (
@@ -173,7 +158,7 @@ impl IncrementalLint {
                     occurrences.push(occurrence);
                 }
             }
-            prepared.groups.push(super::OccurrenceGroup {
+            prepared.groups.push(OccurrenceGroup {
                 policy,
                 occurrences: Ok(occurrences),
             });
@@ -181,22 +166,51 @@ impl IncrementalLint {
         counts.documents = self
             .rules
             .iter()
-            .filter(|rule| rule.locality() == super::Locality::Document)
+            .filter(|rule| rule.locality() == Locality::Document)
             .map(Rule::id)
             .collect::<std::collections::HashSet<_>>()
             .len();
-        let suppressions = crate::suppressions::Suppressions::new(document);
-        if !suppressions.errors().is_empty() {
-            return Err(ProseError("invalid suppression directive".into()));
+        let report =
+            super::synchronous::lint_document_prepared(document, &self.rules, &prose, &prepared);
+        if report.completion() == Completion::Complete {
+            self.source = Some(source.to_owned());
+            self.candidates = candidates;
+            self.counts = counts;
         }
-        let findings =
-            super::lint_prepared(document, &self.rules, &prose, &prepared, &suppressions)?;
-        self.source = Some(source.to_owned());
-        self.candidates = candidates;
-        self.counts = counts;
-        Ok(findings)
+        report
+    }
+
+    /// Retained eligibility judgments keyed by their current policy, span, and dependency.
+    fn reusable(&self, source: &str, diff: Option<&str>) -> HashMap<CandidateKey, bool> {
+        let Some(mapping) = self
+            .source
+            .as_deref()
+            .zip(diff)
+            .and_then(|(old, diff)| unchanged_ranges(old, source, diff))
+        else {
+            return HashMap::new();
+        };
+        self.candidates
+            .iter()
+            .filter_map(|candidate| {
+                let span = translate(&candidate.span, &mapping)?;
+                let dependency = translate(&candidate.dependency, &mapping)?;
+                Some((
+                    (
+                        candidate.policy,
+                        span.start,
+                        span.end,
+                        dependency.start,
+                        dependency.end,
+                    ),
+                    candidate.eligible,
+                ))
+            })
+            .collect()
     }
 }
+
+type CandidateKey = (usize, usize, usize, usize, usize);
 
 fn translate(
     span: &Range<usize>,

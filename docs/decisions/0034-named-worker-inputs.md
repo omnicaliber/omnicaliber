@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-[Issue #249](https://example.org/contribution) needs rules
+internal/249 needs rules
 that compare several projections from one captured source. A product price check
 needs regular and sale prices without confusing their local field identities.
 [ADR 0033](0033-worker-fact-capabilities.md) limits each export to one capability.

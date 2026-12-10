@@ -1,24 +1,10 @@
 import { createRequire } from 'node:module';
 import type { Location, Node } from './document.ts';
 
-export interface NativeRuleFinding {
-  ruleId: string;
-  message: string;
-  start: number;
-  end: number;
-  frequency?: {
-    words: number;
-    rate: number;
-    maximum: number;
-    spans: [number, number][];
-  } | null;
-}
-
 export interface NativeSnapshot {
   readonly nodes: Node[];
   readonly text: string;
   readonly words: number;
-  emDashFindings(maximum?: number): NativeRuleFinding[];
   sourceText(start: number, end: number): string;
   location(start: number, end: number): Omit<Location, 'start' | 'end'>;
   findLiteral(pattern: string): [number, number][];

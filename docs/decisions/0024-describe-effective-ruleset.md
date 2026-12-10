@@ -12,7 +12,7 @@ The tool is built for agent-generated content, but an agent discovers what is
 enforced only reactively, when a finding fires. Hand-written agent guidance
 (CLAUDE.md, AGENTS.md, Cursor rules) then drifts from what the tool enforces,
 because nothing derives that guidance from the enforcement configuration. The
-rule-introspection survey (#178)
+rule-introspection survey (internal/178)
 found the fix in two conventions that recur across tools: an *effective
 configuration* resolved for a target (ESLint `--print-config`, Ruff
 `--show-settings`, the cloud "effective policy" APIs), and the agent-specific

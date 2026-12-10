@@ -17,7 +17,7 @@ purpose-built `StaleReferenceReport` instead of `Finding`s, because
 `Finding.related` carried only same-snapshot spans and a cross-artifact finding
 had nowhere to go. 0016's own consequences named the three pieces of the
 follow-on, and the cross-fragment research
-(issue #113) recommended designing them now, "while the rule-execution contract
+(internal/113) recommended designing them now, "while the rule-execution contract
 and [Plugin Communication Protocol] can still accommodate it."
 
 This ADR settles those three, and nothing wider:

@@ -8,8 +8,8 @@ use omnicaliber_core::{
     cancellation::Cancellation,
     decisions::DecisionOutcome,
     execution::fix::{FixSafety, Tier, apply_pass},
+    execution::run_results::Diagnostic as Finding,
     proposals::{ProposalCache, ProposalClient, ProposalConfig, ProposalRequest, Validation},
-    rules::{Finding, lint},
 };
 use serde_json::{Value, json};
 use std::{
@@ -43,14 +43,14 @@ fn account(budget: f64, planning: bool) -> Account {
     .unwrap()
 }
 fn check(source: &str) -> Result<Vec<Finding>, String> {
-    lint(
+    common::lint(
         &Document::parse(source),
         &[common::rule(
             "omnicaliber/no-em-dash",
             serde_json::json!({}),
         )],
     )
-    .map_err(|e| e.to_string())
+    .map_err(|failures| failures.join("; "))
 }
 fn request(finding: &Finding) -> ProposalRequest<'_> {
     ProposalRequest {
@@ -466,7 +466,7 @@ async fn cache_hits_are_revalidated_and_new_distant_findings_reject() {
                 let mut result = check(source)?;
                 if source != SOURCE {
                     let mut extra = result[0].clone();
-                    extra.span = source.len() - 1..source.len();
+                    extra.fragments[0].span = source.len() - 1..source.len();
                     result.push(extra);
                 }
                 Ok(result)

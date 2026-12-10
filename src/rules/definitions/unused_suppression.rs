@@ -1,6 +1,5 @@
 //! Definition and configuration for `omnicaliber/unused-suppression`.
-use crate::execution::rule_executor::{self, PreparedSuppressionFinalizer};
-use crate::rule_definition::{Metadata, RuleDefinition};
+use crate::rule_definition::{Metadata, PreparedSuppressionFinalizer, RuleDefinition};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -38,6 +37,6 @@ impl RuleDefinition for Definition {
         Ok(())
     }
     fn prepare(_options: Self::Options) -> Result<Self::Prepared, String> {
-        Ok(rule_executor::finalizer())
+        Ok(PreparedSuppressionFinalizer)
     }
 }

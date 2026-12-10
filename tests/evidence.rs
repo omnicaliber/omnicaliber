@@ -11,7 +11,6 @@ use omnicaliber_core::{
         text::TextSource,
     },
     execution::{Finding, GroundedFinding, RelatedLocation},
-    rules::{self},
 };
 
 fn finding(span: std::ops::Range<usize>) -> Finding {
@@ -164,7 +163,7 @@ fn decoded_fragments_and_related_evidence_survive_composition() {
 #[test]
 fn frequency_retains_every_occurrence_and_whole_artifact_is_explicit() {
     let document = Document::parse("a—b c—d");
-    let findings = rules::lint_prose(&document, &[common::frequency(0.0).unwrap()]).unwrap();
+    let findings = common::raw_prose(&document, &[common::frequency(0.0).unwrap()]);
     let grounded = GroundedFinding::capture(&document, findings[0].clone()).unwrap();
     let json = serde_json::to_value(grounded.evidence()).unwrap();
     assert_eq!(json["occurrences"].as_array().unwrap().len(), 2);

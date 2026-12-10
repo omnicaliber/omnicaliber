@@ -79,9 +79,11 @@ match. A rule outside an entry point's capability contributes nothing there; the
 runner above has already rejected it. Dispatch therefore cannot disagree with
 applicability, so an unsupported rule is a rejected selection, never a panic.
 
-The SVG `lint_markup` helper shall return a `Result` and reject selections
-outside the three local SVG markup rules. Callers that need prose or visual
-checks shall use `svg::lint_async`.
+Every runner shall live in `execution` and return a `RunReport` that keeps
+each failed or unsupported check beside the findings of the others. A
+selection evaluates each rule once, in selection order. `rules::*` defines
+checks and shall not import `execution::rule_executor`; the `pup.ron` rule
+`rules_do_not_run_rules` enforces this boundary.
 
 [Rule definitions](../../src/rule_definition.rs),
 [runner contract](../../src/execution/applicability.rs), and
@@ -179,7 +181,7 @@ The conservative default is `Document`.
 | `omnicaliber/front-matter-schema` | `Document`   | Parsed metadata and compiled schema                                                             |
 | `omnicaliber/unslop-jev`          | `Document`   | Sentence judgments, segmentation, suppressions, word count, provider settings                   |
 
-`rules::locality::IncrementalLint` retains occurrence judgments for one document
+`execution::incremental::IncrementalLint` retains occurrence judgments for one document
 and a fixed set of synchronous rules. A host must create a new runner when rule
 configuration changes. The initial run performs all checks. Later runs may
 supply a single-file Git unified diff from the last successful snapshot to the
@@ -265,7 +267,7 @@ shall remove its finding. Adding a code fence or suppression shall update
 findings beyond the changed lines. Stale diffs shall produce the same results as
 a full run.
 
-[Incremental implementation](../../src/rules/locality.rs) and
+[Incremental implementation](../../src/execution/incremental.rs) and
 [parity tests](../../tests/locality.rs) cover these cases, including actual Git
 patches with and without context, Unicode entities, CRLF, and absent final
 newlines.
@@ -549,15 +551,15 @@ per-input metadata parsing, and avoiding credentials for unmatched remote rules.
 ## Format-independent prose rules
 
 `omnicaliber/no-em-dash` and `omnicaliber/em-dash-frequency` shall share their detector and policy across
-Markdown and HTML through `rules::lint_prose` and `ProseArtifact`. Numeric-range
+Markdown and HTML through `ProseArtifact` and the shared execution runners. Numeric-range
 exceptions shall inspect original source immediately around the mapped dash.
 For example, `10&mdash;20` passes, while `1<em>&mdash;</em>2` reports a finding
 because markup interrupts source adjacency. This retains Markdown semantics.
 
 Format adapters supply decoded prose, evidence, and parsed comments. Rule
 implementations shall not inspect a filename or branch on Markdown versus HTML.
-The existing `rules::lint` entry point shall retain Markdown-specific checks and
-its public calling convention. See the [shared prose contract](prose.md).
+`execution::lint_document_sync` shall add Markdown-specific checks to the
+shared prose stages. See the [shared prose contract](prose.md).
 
 ## Fact-checking
 
@@ -1936,7 +1938,7 @@ execution boundary and rejected scanner integration designs.
 
 ## Self-contained rule definitions
 
-Driving issue: [#414](https://example.org/contribution).
+Driving issue: internal/414.
 Architecture: [ADR 0047](../decisions/0047-self-contained-rule-definitions.md).
 Definitions in `rules-standard` and `rules-unslop` own the content contracts.
 Core provides the authoring interfaces, immutable registry and typed execution

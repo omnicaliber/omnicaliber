@@ -343,7 +343,7 @@ Documentation-only PRs use the documentation job; other changes use the Rust job
 ## Evidence
 
 [CLI implementation](../../omnicaliber-cli/src/main.rs) and [CLI tests](../../omnicaliber-cli/tests/cli.rs).
-Python and JavaScript have separate [proof-of-concept interfaces](bindings.md).
+Python and JavaScript have separate [binding interfaces](bindings.md).
 
 ## Rust composition and reporting
 
@@ -510,6 +510,12 @@ shall default to 1,209,600 and accept integers from one through 31,536,000.
 `--cache-namespace` shall default to `default`; a changed value shall force misses.
 `--no-cache` shall bypass cache initialization, reads, writes, and coalescing.
 
+Subcommands accept the shared cache and dotenv flags after the command name.
+The [MCP server](mcp.md#transport-and-invocation) resolves their relative paths
+against its workspace root. The [language server](lsp.md#invocation) accepts
+these flags but performs only local checks, without credentials or persistent
+caching.
+
 URL reachability uses the same directory and SQLite database, with a separate
 `url_fetches_v1` table. The CLI owns one retrieval service per invocation and
 shares it across files and watch generations; client-construction failures
@@ -664,8 +670,12 @@ results for baselines and reporting; a dry run shall not write a baseline.
 `--output-format text|json|sarif` shall render captured results. JSON shall expose
 the library report with `version: 2`, independently of worker protocol envelopes.
 Accepted findings shall remain present with `accepted: true` in JSON. Text and
-SARIF shall omit accepted findings. `--quiet` and `--min-severity` shall filter
-only displayed findings after baseline handling and gate computation. Fix output
+SARIF shall omit accepted findings. Both CLI runners, including watch mode, shall
+share the same visibility flags. `--min-severity info|warning|error` shall default
+to `info`. `--quiet` shall mean `--min-severity error` and conflict with an
+explicit `--min-severity`. Invalid severity values shall fail argument parsing.
+These flags shall filter only displayed findings after baseline handling and
+gate computation, retaining error details and execution failures. Fix output
 shall require text format. An explicit JSON/SARIF format shall override a
 configured worker reporter.
 
@@ -801,7 +811,7 @@ part of the current contract.
 
 ## Canonical rule selection and description
 
-Driving issue: [#414](https://example.org/contribution).
+Driving issue: internal/414.
 This section follows the
 [rule-definition contract](rules.md#self-contained-rule-definitions).
 

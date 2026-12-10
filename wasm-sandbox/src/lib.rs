@@ -1,6 +1,6 @@
 //! A capability-sandboxed WebAssembly plugin tier for omnicaliber.
 //!
-//! This crate is the measured prototype behind [ADR 0010]. It runs a protocol-1
+//! This crate implements the tier described in [ADR 0010]. It runs a protocol-1
 //! rule or adapter as a WebAssembly component under Wasmtime, with capabilities
 //! granted **deny-by-default**:
 //!

@@ -19,11 +19,7 @@ pub async fn lint(
     if let Err(error) = Runner::asynchronous(InputKind::Website).validate(rules, false, false) {
         sink.error(error.to_string().into());
     } else {
-        let mut seen = std::collections::HashSet::new();
-        for rule in rules {
-            if !seen.insert(rule.id()) {
-                continue;
-            }
+        for rule in super::rule_executor::distinct(rules) {
             if let super::rule_executor::Executor::Website(check) = rule.executor() {
                 sink.append(super::rule_executor::attribute(
                     check(document, provider).await,

@@ -15,7 +15,7 @@ They must agree on what counts as the same accepted occurrence and what a remova
 means. A separate matching algorithm in a reporter could disagree with the policy
 that actually transfers acceptance.
 
-[Issue #303](https://example.org/contribution) requests this
+internal/303 requests this
 review workflow. The comparison research
 examines tool implementations, release histories, and academic evidence. This
 record extends [ADR 0040](0040-revision-correspondence-and-acceptance.md) and the

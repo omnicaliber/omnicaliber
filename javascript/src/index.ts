@@ -7,17 +7,17 @@ export {
 } from './prose.ts';
 export { searchCorpus, selectCorpus } from './retrieval.ts';
 export {
+  type BuiltinRule,
   EmDashFrequency,
-  emDashLocations,
   type Finding,
   type Frequency,
-  lint,
   NoEmDash,
   type Rule,
 } from './rules.ts';
 export {
   listRules,
   type RuleCatalogEntry,
+  type RunFragment,
   type RunResult,
   run,
 } from './run.ts';

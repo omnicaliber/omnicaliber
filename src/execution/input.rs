@@ -119,18 +119,10 @@ impl InputDocument<'_> {
                 super::lint_document(document, rules, services, references, cancel).await
             }
             Self::Website(document) => super::website::lint(document, rules, provider).await,
-            Self::Svg(document) => crate::rules::svg::lint_async(document, rules, provider).await,
+            Self::Svg(document) => super::lint_svg(document, rules, provider).await,
             Self::Pdf(document) => super::lint_pdf(document, rules),
-            Self::Email(document) => capture_result(
-                document,
-                rules,
-                crate::rules::email::evaluate(document, rules),
-            ),
-            Self::Html(document) => capture_result(
-                document,
-                rules,
-                crate::rules::html::evaluate(document, rules),
-            ),
+            Self::Email(document) => super::lint_email(document, rules),
+            Self::Html(document) => super::lint_html(document, rules),
         }
     }
 }
@@ -147,17 +139,5 @@ fn capture_local(
         Ok(findings) => sink.findings(findings),
         Err(error) => sink.error(error.into()),
     }
-    super::capture::finish(artifact, false)
-}
-
-fn capture_result(
-    document: &impl TextSource,
-    rules: &[Rule],
-    result: crate::rules::CheckResult,
-) -> RunReport {
-    let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
-        .with_finding_policy(super::capture::rule_policy(rules))
-        .with_evaluation_semantics(super::evaluation_identity(rules));
-    super::capture::CheckSink::new(document, &mut artifact).append(result);
     super::capture::finish(artifact, false)
 }

@@ -1,9 +1,13 @@
 {
-  "name": "omnicaliber-javascript-poc",
+  "name": "omnicaliber-javascript",
   "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./worker": "./src/worker.ts"
+  },
   "engines": {
     "node": ">=24.12.0"
   },
@@ -12,10 +16,8 @@
     "check": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "test:bun": "bun test tests/*.test.ts",
-    "demo": "node src/cli.ts ../examples/em-dashes.md",
-    "demo:bun": "bun src/cli.ts ../examples/em-dashes.md",
-    "lint": "biome check --error-on-warnings .. && cd .. && javascript/node_modules/.bin/eslint --max-warnings 0 javascript examples/*.mjs eslint.config.mjs playground/src playground/vite.config.ts",
-    "lint:fix": "biome check --write .. && cd .. && javascript/node_modules/.bin/eslint --fix --max-warnings 0 javascript examples/*.mjs eslint.config.mjs playground/src playground/vite.config.ts && javascript/node_modules/.bin/biome check --write .",
+    "lint": "biome check --error-on-warnings .. && cd .. && javascript/node_modules/.bin/eslint --max-warnings 0 javascript examples/*.mjs examples/docs eslint.config.mjs playground/src playground/vite.config.ts",
+    "lint:fix": "biome check --write .. && cd .. && javascript/node_modules/.bin/eslint --fix --max-warnings 0 javascript examples/*.mjs examples/docs eslint.config.mjs playground/src playground/vite.config.ts && javascript/node_modules/.bin/biome check --write .",
     "format": "biome format --write ..",
     "format:check": "biome format ..",
     "test:website": "node --test tests/website.test.mjs tests/accessibility.test.mjs"

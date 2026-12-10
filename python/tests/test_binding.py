@@ -1,15 +1,22 @@
-import subprocess
-import sys
-import tempfile
 import unittest
-from pathlib import Path
 
-from omnicaliber import Document, Finding, NoEmDash, _native, lint
+from omnicaliber import Document, Finding, NoEmDash, _native, run
 
 
-class PocTests(unittest.TestCase):
+def spans(result):
+    (artifact,) = result["report"]["artifacts"]
+    return [
+        [(item["span"]["start"], item["span"]["end"]) for item in finding["fragments"]]
+        for finding in artifact["findings"]
+    ]
+
+
+class BindingTests(unittest.TestCase):
     def findings(self, source):
-        return lint(Document(source), [NoEmDash()])
+        """Locate each finding's primary fragment in the run report."""
+        document = Document(source)
+        result = run(document, {NoEmDash.rule_id: NoEmDash()}, path="input.md")
+        return [document.location(*fragments[0]) for fragments in spans(result)]
 
     def test_native_binding_and_tree(self):
         nodes = _native.parse("# Hello **world**\n")
@@ -23,8 +30,7 @@ class PocTests(unittest.TestCase):
 
     def test_unicode_and_surrounding_markdown(self):
         source = "# Title\r\n\r\nCafé **word**—aside.\r\n"
-        (finding,) = self.findings(source)
-        loc = finding.location
+        (loc,) = self.findings(source)
         self.assertEqual((loc.line, loc.column), (3, 15))
         self.assertEqual(loc.context, "Café **word**—aside.")
         self.assertEqual(source.encode()[loc.start : loc.end], "—".encode())
@@ -46,18 +52,17 @@ class PocTests(unittest.TestCase):
         source = "Café &amp; tea &mdash; prose &#8212; more &#x2014; done."
         findings = self.findings(source)
         self.assertEqual(
-            [f.location.source_text for f in findings],
+            [loc.source_text for loc in findings],
             ["&mdash;", "&#8212;", "&#x2014;"],
         )
-        for finding in findings:
-            loc = finding.location
+        for loc in findings:
             self.assertEqual(
                 source.encode()[loc.start : loc.end].decode(), loc.source_text
             )
         self.assertEqual(self.findings(r"Escaped \&mdash; and &amp;mdash;"), [])
 
         findings = self.findings(r"Escaped \&mdash; followed by —")
-        self.assertEqual([f.location.source_text for f in findings], ["—"])
+        self.assertEqual([loc.source_text for loc in findings], ["—"])
 
     def test_skip_code_html_and_destinations(self):
         source = (
@@ -72,8 +77,8 @@ class PocTests(unittest.TestCase):
         for ending in ("\n", "\r\n", "\r"):
             with self.subTest(ending=ending):
                 findings = self.findings(f"intro{ending}one—two—three")
-                self.assertEqual([f.location.line for f in findings], [2, 2])
-                self.assertEqual([f.location.column for f in findings], [4, 10])
+                self.assertEqual([loc.line for loc in findings], [2, 2])
+                self.assertEqual([loc.column for loc in findings], [4, 10])
         self.assertEqual(self.findings(""), [])
 
     def test_invalid_spans_and_eof(self):
@@ -90,32 +95,19 @@ class PocTests(unittest.TestCase):
                 for node in document.nodes:
                     if node.kind == "text" and node.text == "hello":
                         yield Finding(
-                            "ban-hello",
+                            "project/ban-hello",
                             "Say hi",
                             document.location(node.start, node.end),
                         )
 
-        findings = lint(Document("**hello**"), [BanHello()])
-        self.assertEqual(findings[0].location.source_text, "hello")
-
-    def test_cli_exit_codes_and_original_crlf_offsets(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "input.md"
-            path.write_bytes("hi\r\na—b".encode())
-            command = [
-                sys.executable,
-                "-c",
-                "from omnicaliber.cli import main; raise SystemExit(main())",
-                str(path),
-            ]
-            result = subprocess.run(command, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn(":2:2: omnicaliber/no-em-dash", result.stdout)
-            self.assertIn("UTF-8 bytes [5, 8)", result.stdout)
-            path.write_text("10—20")
-            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
-            path.unlink()
-            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 2)
+        result = run(
+            Document("**hello**"), {"project/ban-hello": BanHello()}, path="input.md"
+        )
+        self.assertEqual(result["report"]["gate"], "findings")
+        (finding,) = result["report"]["artifacts"][0]["findings"]
+        self.assertEqual(finding["rule_id"], "project/ban-hello")
+        self.assertEqual(finding["producer"], {"runner": "sdk"})
+        self.assertEqual(spans(result), [[(2, 7)]])
 
 
 if __name__ == "__main__":

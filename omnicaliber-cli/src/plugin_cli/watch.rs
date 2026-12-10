@@ -144,14 +144,8 @@ async fn generation<T>(
 }
 
 fn emit(options: &Options, report: &RunReport) -> Result<(), String> {
-    let minimum = match options.min_severity.as_str() {
-        "warning" => omnicaliber_core::severity::Severity::Warning,
-        "error" => omnicaliber_core::severity::Severity::Error,
-        _ => omnicaliber_core::severity::Severity::Info,
-    };
     let filter = omnicaliber_core::reporting::FindingFilter {
-        minimum,
-        quiet: options.quiet,
+        minimum: options.output.min_severity(),
         ..Default::default()
     };
     let mut output = std::io::stdout().lock();

@@ -186,36 +186,13 @@ async fn prepare(
         .transpose()?;
     let inputs = super::select_inputs(args, rules_by_file, using_baseline)?;
     let jobs = super::worker_count(args.jobs, inputs.len());
-    let context = Arc::new(FileContext {
-        urls: Some(urls.clone()),
-        planning: args.plan,
-        config: Some(config),
-        format: args.format,
-        language: args.ocr_language.clone(),
-        backend: super::ocr_backend(
-            args.ocr_command.clone(),
-            args.ocr_timeout_seconds,
-            Some(cancel.clone()),
-        ),
-        extractor: args.extraction.backend(Some(cancel.clone())),
-        pdf_text: args.pdf.backend(Some(cancel.clone())),
-        provider,
-        reuse_provider: None,
-        git_baseline: None,
-        references,
-        baseline: Mutex::new(baseline),
-        generate_baseline: false,
-        display: omnicaliber_core::reporting::FindingFilter {
-            minimum: args.min_severity(),
-            show_low_confidence: args.show_low_confidence,
-            show_accepted: false,
-            ..Default::default()
-        },
-        // Watch streams per-cycle text; aggregate document formats are rejected
-        // before reaching this path (see validate_inputs).
-        output_format: super::OutputFormat::Text,
-        verbose: args.verbose,
-    });
+    let mut context = FileContext::local().with_options(args, Some(cancel.clone()));
+    context.urls = Some(urls.clone());
+    context.config = Some(config);
+    context.provider = provider;
+    context.references = references;
+    context.baseline = Mutex::new(baseline);
+    let context = Arc::new(context);
     Ok(Prepared {
         context,
         inputs,

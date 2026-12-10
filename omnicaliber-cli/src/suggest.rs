@@ -1,5 +1,4 @@
 //! Explicit, budgeted generation of review-only Markdown suggestions.
-use omnicaliber_core::formats::InputKind;
 use std::{ops::Range, path::PathBuf, time::Duration};
 
 use omnicaliber_core::{
@@ -9,13 +8,14 @@ use omnicaliber_core::{
     config::ScopedConfig,
     decisions::DecisionOutcome,
     execution::{
-        applicability::Runner,
         fix::{Fix, FixSafety},
+        lint_document_sync,
+        run_results::Diagnostic,
     },
     proposals::{
         Proposal, ProposalCache, ProposalClient, ProposalConfig, ProposalRequest, Validation,
     },
-    rules::{Finding, Rule, lint},
+    rules::Rule,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -253,24 +253,17 @@ async fn process_file(
     {
         return Err("suggest does not yet support facet-routed rules".into());
     }
-    let selected = config.select(Some(&absolute), &options.selected)?;
-    let mut rules = Vec::new();
-    for rule in selected {
-        match Runner::synchronous(InputKind::Markdown).validate(
-            std::slice::from_ref(&rule),
-            false,
-            true,
-        ) {
-            Ok(()) => rules.push(rule),
-            Err(error) => report.errors.push(format!("{}: {error}", rule.id())),
-        }
-    }
-    let findings = check(&report.source, &rules)?;
-    report.findings = findings.iter().map(|f| json!({"rule_id": f.rule_id, "check_id": f.check_id, "span": f.span, "message": f.message, "fix": f.fix, "related": f.related, "structured": f.structured, "confidence": f.confidence,
-        "frequency": f.frequency.as_ref().map(|v| json!({"words": v.words, "rate": v.rate, "exceeded": v.exceeded, "policy": {"per": v.policy.per(), "maximum": v.policy.maximum()}, "occurrences": v.occurrences.iter().map(|o| json!({"spans": o.spans, "text": o.text})).collect::<Vec<_>>()}))})).collect();
+    let rules = config.select(Some(&absolute), &options.selected)?;
+    // Unsupported checks fail individually; their failures block generation below.
+    let (findings, failures) = check(&report.source, &rules)?;
+    report.errors.extend(failures);
+    report.findings = findings
+        .iter()
+        .map(|f| serde_json::to_value(f).map_err(|e| e.to_string()))
+        .collect::<Result<_, _>>()?;
     report.fixes = findings
         .iter()
-        .filter_map(|f| f.fix.clone().map(|fix| (f.rule_id.to_string(), fix)))
+        .filter_map(|f| f.fix.clone().map(|fix| (f.rule_id.clone(), fix)))
         .collect();
     if !report.errors.is_empty() {
         return Ok(());
@@ -295,7 +288,11 @@ async fn process_file(
         if finding.fix.is_some() {
             continue;
         }
-        let Some(editable) = editable(&document, &finding.span) else {
+        let Some(editable) = finding
+            .fragments
+            .first()
+            .and_then(|fragment| editable(&document, &fragment.span))
+        else {
             report.errors.push(format!(
                 "{}: finding is not contained in an editable paragraph or heading",
                 finding.rule_id
@@ -322,7 +319,7 @@ async fn process_file(
                 result = client.propose(&context, &request, cancel, |text| {
                     let parsed = Document::parse_with_front_matter(text).map_err(|e| e.to_string())?;
                     if structure != self::structure(&parsed) { return Err("replacement changed Markdown block structure".into()); }
-                    check(text, &rules)
+                    validated(text, &rules)
                 }) => result,
                 signal = tokio::signal::ctrl_c() => {
                     cancel.cancel();
@@ -339,9 +336,30 @@ async fn process_file(
     Ok(())
 }
 
-fn check(source: &str, rules: &[Rule]) -> Result<Vec<Finding>, String> {
+/// Findings and per-check failures of one synchronous run.
+fn check(source: &str, rules: &[Rule]) -> Result<(Vec<Diagnostic>, Vec<String>), String> {
     let document = Document::parse_with_front_matter(source).map_err(|e| e.to_string())?;
-    lint(&document, rules).map_err(|e| e.to_string())
+    let mut findings = Vec::new();
+    let mut failures = Vec::new();
+    for artifact in lint_document_sync(&document, rules).into_artifacts() {
+        findings.extend_from_slice(artifact.findings());
+        failures.extend(
+            artifact
+                .failures()
+                .iter()
+                .map(|failure| format!("{}: {}", failure.extension, failure.message)),
+        );
+    }
+    Ok((findings, failures))
+}
+
+/// A candidate validates only when every check in scope completed.
+fn validated(source: &str, rules: &[Rule]) -> Result<Vec<Diagnostic>, String> {
+    let (findings, failures) = check(source, rules)?;
+    if !failures.is_empty() {
+        return Err(failures.join("; "));
+    }
+    Ok(findings)
 }
 
 fn editable(document: &Document<'_>, span: &Range<usize>) -> Option<Range<usize>> {
@@ -390,7 +408,7 @@ fn structure(document: &Document<'_>) -> Vec<String> {
 
 fn print_report(report: &FileReport) {
     for finding in &report.findings {
-        let offset = finding["span"]["start"]
+        let offset = finding["fragments"][0]["span"]["start"]
             .as_u64()
             .and_then(|n| usize::try_from(n).ok())
             .unwrap_or_default();

@@ -39,7 +39,7 @@ fn context(severity: &str, structured: bool) -> Result<FileContext, String> {
         "omnicaliber/image-visual-jev": {"severity": severity, "confidence_threshold": 0.8}
     }}))
     .map_err(|error| error.to_string())?;
-    let mut context = structured_context(
+    let mut context = server_context::structured_context(
         config.compile(&crate::composition::registry()?, std::path::Path::new("/"))?,
         None,
         None,

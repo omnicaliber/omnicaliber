@@ -926,3 +926,56 @@ fn fix_writeback_preserves_intervening_changes_and_independent_results() {
         );
     }
 }
+
+#[test]
+fn min_severity_and_quiet_filter_display_without_changing_the_gate() {
+    let fixture = Fixture::new();
+    fs::write(fixture.0.join("a.md"), "one—two—three\n").unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(&fixture.0)
+            .args(["plugins", "--config", "policy.json", "--text", "a.md"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for severity in ["warning", "error"] {
+        fixture.write(
+            "policy.json",
+            &json!({
+                "protocol": 1,
+                "rules": {
+                    "omnicaliber/no-em-dash": {"severity": severity},
+                    "omnicaliber/em-dash-frequency": {"options": {"max_per_1000_words": 0}}
+                }
+            }),
+        );
+        for (flags, show_info, show_warning) in [
+            (vec![], true, true),
+            (vec!["--min-severity", "info"], true, true),
+            (vec!["--min-severity", "warning"], false, true),
+            (vec!["--min-severity", "error"], false, false),
+            (vec!["--quiet"], false, false),
+        ] {
+            let output = invoke(&flags);
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(output.status.code(), Some(i32::from(severity == "error")));
+            assert_eq!(
+                text.contains("omnicaliber/em-dash-frequency:"),
+                show_info,
+                "{text}"
+            );
+            assert_eq!(
+                text.contains("omnicaliber/no-em-dash:"),
+                severity == "error" || show_warning,
+                "{text}"
+            );
+        }
+        for format in ["text", "json", "sarif"] {
+            let quiet = invoke(&["--quiet", "--output-format", format]);
+            let explicit = invoke(&["--min-severity", "error", "--output-format", format]);
+            assert_eq!(quiet.status.code(), explicit.status.code());
+            assert_eq!(quiet.stdout, explicit.stdout);
+        }
+    }
+}

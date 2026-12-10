@@ -1,11 +1,12 @@
 //! Suppression directives operate on parsed comments and individual occurrences.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
+use common::lint;
 
 use omnicaliber_core::{
     Document, Severity,
-    execution::{Finding, fix::FixSafety},
-    rules::{Rule, lint},
+    execution::{fix::FixSafety, run_results::Diagnostic as Finding},
+    rules::Rule,
 };
 
 fn count(source: &str) -> usize {
@@ -257,10 +258,10 @@ fn aggregate_excludes_suppressed_occurrences_but_retains_word_denominator() {
         .iter()
         .find_map(|finding| finding.frequency.as_ref())
         .unwrap();
-    assert_eq!(frequency.occurrences.len(), 1);
+    assert_eq!(frequency.count, 1);
     assert_eq!(frequency.words, 4);
     assert_eq!(
-        frequency.occurrences[0].spans[0].start,
+        frequency.occurrences.as_ref().unwrap()[0].spans[0].start,
         source.rfind('—').unwrap()
     );
     let findings = lint(

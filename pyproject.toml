@@ -7,10 +7,7 @@ name = "omnicaliber"
 version = "0.1.0"
 requires-python = ">=3.15"
 license = "Apache-2.0"
-description = "Proof of concept: Python rules over a Rust Markdown parser"
-
-[project.scripts]
-omnicaliber = "omnicaliber.cli:main"
+description = "Python rules over the OmniCaliber Rust Markdown parser"
 
 [tool.maturin]
 # Preserve the full workspace so the packaged Cargo.lock stays valid.
@@ -60,10 +57,10 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "PIE", "PERF", "RUF", "S",
 allowed-confusables = ["’"]
 
 [tool.ruff.lint.per-file-ignores]
-# Printing is the CLI's output interface.
-"python/omnicaliber/cli.py" = ["T201"]
-# unittest methods do not need return annotations; subprocesses exercise the CLI.
+# unittest methods do not need return annotations; subprocesses run workers and tools.
 "python/tests/*.py" = ["ANN", "S603"]
+# Documentation examples print their results and stay short enough to read.
+"examples/docs/**/*.py" = ["ANN", "D", "S603", "S607", "T201"]
 
 [tool.ty.environment]
 root = ["./python"]

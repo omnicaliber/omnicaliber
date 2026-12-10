@@ -90,7 +90,7 @@ pub(super) async fn propose(
     urls: Arc<omnicaliber_core::url_fetch::UrlRetrieval>,
 ) -> Result<FixToolResult, String> {
     let (config, config_root) = crate::read_config_from(None, &root)?;
-    let context = Arc::new(crate::structured_context(
+    let context = Arc::new(crate::server_context::structured_context(
         config.compile(&crate::composition::registry()?, &config_root)?,
         provider,
         Some(urls),
@@ -206,7 +206,7 @@ async fn propose_file(
         Ok(fixed) => fixed,
         Err(error) => {
             // Keep valid original findings when a failed rule prevents proposing edits.
-            let mut checked = context.check(path, &display, &rules).await;
+            let mut checked = context.check(&absolute, &display, &rules).await;
             checked.report.fail(Failure {
                 extension: "fix".into(),
                 message: error,

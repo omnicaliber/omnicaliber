@@ -19,7 +19,16 @@ budget that admits model-backed rules.
 - The server shall run until its client disconnects (stdin reaches end of file),
   then exit successfully.
 - `--root DIR` shall set the workspace root used to resolve relative paths and
-  discover configuration; it shall default to the current directory.
+  discover configuration; it shall default to the current directory. Loading a
+  workspace shall not change the process working directory.
+- Cache and credential options shall be accepted after `mcp`.
+  `--env-file FILE` shall override the workspace `.env`; `--no-env-file` shall
+  disable dotenv loading. Process environment credentials take precedence.
+  `--cache-dir DIR`, `--cache-ttl-seconds`, `--cache-namespace`, and `--no-cache`
+  shall govern decision caching as they do for CLI checks. URL caching shall
+  share the selected directory and bypass setting. Relative cache, dotenv, and
+  budget paths shall resolve against the workspace root. Local-only mode shall
+  not read credentials.
 - Configuration shall be discovered in the workspace root exactly as the CLI
   discovers it: `omnicaliber.json` or `omnicaliber.json5`, else the default
   rules. Configuration is re-read on each `lint`, `fix`, or `describe` call, so edits between calls
@@ -161,7 +170,7 @@ Deferred to a follow-up, tracked in
   `explain` tool is unnecessary while `list_rules` carries the same text.
 
 The budget-gated path for model-backed rules
-([#131](https://example.org/contribution)) is now
+(internal/131) is now
 specified above; its comps and best practices are in
 research/mcp-paid-operation-controls.md
 and its decision in

@@ -325,6 +325,114 @@
     },
     {
       "files": [
+        "docs-site/src/content/docs/how-to/python-javascript-projects.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Check the project's documents",
+                "results": "Read the result"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/how-to/python-rule.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Write the rule",
+                "results": "Run the rule"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/how-to/javascript-rule.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Write the rule",
+                "results": "Run the rule"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/how-to/run-from-code.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Run the CLI",
+                "results": "Use the SDK"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
         "docs-site/src/content/docs/tutorials/first-check.md"
       ],
       "rules": {

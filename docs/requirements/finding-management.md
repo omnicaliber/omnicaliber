@@ -457,7 +457,8 @@ check, neither of which provides a deterministic rewrite.
 
 Text output shall show original findings, before/after edits, model identifiers,
 cache status, validation outcomes, errors, omitted counts, and accounting.
-Version-1 JSON shall preserve the same evidence in a per-file report. Generation
+Version-1 JSON shall preserve the same evidence in a per-file report, with
+findings in the shared run-report diagnostic shape. Generation
 and validation failures shall exit 2; successful execution shall exit 0 without
 claiming the original findings were fixed. MCP, LSP, and worker protocol
 integration remain outside this initial CLI scope.
@@ -493,7 +494,7 @@ run, including findings; failed or planned evaluation shall prevent creation.
 
 ## Canonical first-party rule identities
 
-Driving issue: [#414](https://example.org/contribution).
+Driving issue: internal/414.
 This section applies the
 [rule identity contract](rules.md#self-contained-rule-definitions)
 to suppression and acceptance. First-party identities retain the same scope

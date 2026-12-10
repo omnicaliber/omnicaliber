@@ -10,7 +10,7 @@ visibility: public
 
 [ADR 0004](0004-domain-extension-boundaries.md) preserved public imports during
 module extraction. The project now requires callers to adopt API changes while
-it remains experimental. Issue #391 identifies redundant structured execution,
+it remains experimental. internal/391 identifies redundant structured execution,
 schema, and reference policy entry points.
 
 ## Options

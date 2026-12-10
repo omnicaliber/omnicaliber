@@ -14,7 +14,7 @@ fact-checking survey separates from
 attribution (does the *cited* source support the claim?) and closed-world
 grounding (do the *supplied* artifacts support it?). The survey is explicit that
 it "belongs behind the paid-operation controls, not in a default local run."
-Issue #174 asks to implement it as two cooperating pieces: a claim-extraction
+internal/174 asks to implement it as two cooperating pieces: a claim-extraction
 front-end with a suitability gate, and a web-grounded verifier.
 
 Neither piece has a home in the current architecture, and both constrain several

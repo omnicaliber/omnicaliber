@@ -1,0 +1,1 @@
+notes.md:3:7 omnicaliber/no-em-dash Avoid em dashes in prose; use a comma, colon, or parentheses.

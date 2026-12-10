@@ -12,7 +12,7 @@ Most checks are keyed to a single span. A growing set is keyed to how fragments
 relate: a spec references an ADR, one ADR supersedes another, a link resolves to
 an anchor that exists in another document, a requirement is covered by a test.
 The cross-fragment research
-(issue #113) found this capability is *architectural*: it cannot be bolted onto
+(internal/113) found this capability is *architectural*: it cannot be bolted onto
 an engine that only ever hands a rule a single span. Checkov paid for a full
 backend rewrite (1.x → 2.0) to add it, and the engines that support it well all
 made relationships first-class in the data model rather than in the execution
@@ -134,7 +134,7 @@ Three properties keep the choice aligned with the surrounding architecture:
   therefore returns a purpose-built `StaleReferenceReport` rather than `Finding`s.
   Wiring the overlay into the check-context contract (a declared relationship
   selector plus dependency scope) and extending the finding model to carry
-  cross-artifact related locations are the deferred follow-on to issue #113.
+  cross-artifact related locations are the deferred follow-on to internal/113.
 - **Completeness is carried, not assumed.** The overlay has an `is_complete`
   flag, mirroring a reference [`Scope`](../../src/references.rs)'s `complete`.
   An incomplete overlay can prove a relationship exists but never that one is

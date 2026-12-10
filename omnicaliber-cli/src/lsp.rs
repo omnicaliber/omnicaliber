@@ -59,13 +59,7 @@ pub(crate) struct Options {
 
 /// Serve the stdio LSP server until the client shuts it down or closes the pipe.
 pub(crate) async fn run(options: Options) -> Result<u8, String> {
-    // Enter the workspace root so config discovery and the lint runner's internal
-    // `current_dir()` agree on one directory, matching the MCP server (ADR 0017).
-    if let Some(root) = &options.root {
-        std::env::set_current_dir(root)
-            .map_err(|error| format!("cannot enter workspace root {}: {error}", root.display()))?;
-    }
-    let workspace_root = std::env::current_dir().map_err(|error| error.to_string())?;
+    let workspace_root = crate::server_context::Workspace::load(options.root.as_deref())?.root;
     // `lsp-server` drives a synchronous, blocking event loop. Run it off the
     // CLI's async runtime on a dedicated blocking thread with its own runtime for
     // the deterministic lint calls, so request ordering stays the loop's own
@@ -279,14 +273,18 @@ fn diagnostics_for(
     encoding: Encoding,
 ) -> Vec<Diagnostic> {
     let path = uri_to_path(uri, workspace_root);
-    let (findings, errors) =
-        match runtime.block_on(crate::run_buffer_lint(workspace_root, &path, text, &[])) {
-            Ok(result) => result,
-            Err(error) => {
-                eprintln!("{SERVER_NAME}: {}: {error}", path.display());
-                return vec![whole_document_error(&error)];
-            }
-        };
+    let (findings, errors) = match runtime.block_on(crate::server_context::run_buffer_lint(
+        workspace_root,
+        &path,
+        text,
+        &[],
+    )) {
+        Ok(result) => result,
+        Err(error) => {
+            eprintln!("{SERVER_NAME}: {}: {error}", path.display());
+            return vec![whole_document_error(&error)];
+        }
+    };
     let index = LineIndex::new(text, encoding);
     let mut diagnostics = Vec::with_capacity(findings.len() + errors.len());
     for error in &errors {
@@ -324,14 +322,18 @@ fn code_action_response(
         return Response::new_ok(id, CodeActionResponse::new());
     };
     let path = uri_to_path(&uri, workspace_root);
-    let (findings, _errors) =
-        match runtime.block_on(crate::run_buffer_lint(workspace_root, &path, text, &[])) {
-            Ok(result) => result,
-            Err(error) => {
-                eprintln!("{SERVER_NAME}: {}: {error}", path.display());
-                return Response::new_ok(id, CodeActionResponse::new());
-            }
-        };
+    let (findings, _errors) = match runtime.block_on(crate::server_context::run_buffer_lint(
+        workspace_root,
+        &path,
+        text,
+        &[],
+    )) {
+        Ok(result) => result,
+        Err(error) => {
+            eprintln!("{SERVER_NAME}: {}: {error}", path.display());
+            return Response::new_ok(id, CodeActionResponse::new());
+        }
+    };
     let index = LineIndex::new(text, encoding);
     let selection_start = index.offset(params.range.start);
     let selection_end = index.offset(params.range.end);
@@ -362,8 +364,8 @@ fn code_action_response(
 fn code_action(
     uri: &Uri,
     index: &LineIndex,
-    finding: &crate::LspFinding,
-    fix: &crate::LspFix,
+    finding: &crate::server_context::LspFinding,
+    fix: &crate::server_context::LspFix,
 ) -> CodeAction {
     let edits = fix
         .edits
@@ -400,7 +402,7 @@ fn code_action(
 /// Map one finding to an LSP diagnostic, converting its byte span through the
 /// line index and appending a model confidence to the message when present,
 /// matching the CLI text diagnostic.
-fn diagnostic(index: &LineIndex, finding: &crate::LspFinding) -> Diagnostic {
+fn diagnostic(index: &LineIndex, finding: &crate::server_context::LspFinding) -> Diagnostic {
     let message = match finding.confidence {
         Some(confidence) => format!("{} (confidence {confidence:.2})", finding.message),
         None => finding.message.clone(),

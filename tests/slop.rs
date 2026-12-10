@@ -1,6 +1,7 @@
 //! Opt-in quality checks and source-backed relational evidence.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
+use common::Primary;
 
 use omnicaliber_core::{
     Document,
@@ -8,7 +9,6 @@ use omnicaliber_core::{
     config::Config,
     execution::RelatedLocation,
     finding_management::baseline::Baseline,
-    rules::{self},
 };
 use rules_standard::evaluation::html::HtmlRule;
 
@@ -32,17 +32,16 @@ fn repetition_retains_both_passages_and_markup_fragments() {
     let source =
         format!("{SENTENCE}\n\nThese eight **ordinary** words make this sentence long enough.");
     let document = Document::parse(&source);
-    let findings = rules::lint(
+    let findings = common::raw_prose(
         &document,
         &[
             common::rule("omnicaliber/repeated-sentence", serde_json::json!({})),
             common::rule("omnicaliber/repeated-sentence", serde_json::json!({})),
         ],
-    )
-    .unwrap();
+    );
     assert_eq!(findings.len(), 1);
     let finding = &findings[0];
-    assert_eq!(&source[finding.span.clone()], "These eight ");
+    assert_eq!(&source[finding.span().clone()], "These eight ");
     assert_eq!(
         &source[same_span(finding.related.last().unwrap())],
         SENTENCE
@@ -96,7 +95,7 @@ fn repetition_normalizes_case_whitespace_and_entities_across_formats() {
         &Document::parse(&markdown) as &dyn ProseArtifact,
         &html::Document::parse(&html).unwrap(),
     ] {
-        let findings = rules::lint_prose(
+        let findings = common::lint_prose(
             document,
             &[common::rule(
                 "omnicaliber/repeated-sentence",
@@ -115,7 +114,7 @@ fn repetition_normalizes_case_whitespace_and_entities_across_formats() {
         );
     }
     assert_eq!(
-        rules::lint(
+        common::lint(
             &Document::parse(&format!("{a}\n\n{}", b.replace(' ', "  "))),
             &[common::rule(
                 "omnicaliber/repeated-sentence",
@@ -135,7 +134,7 @@ fn repetition_emits_an_unsafe_deletion_fix_for_a_contiguous_duplicate() {
 
     let source = format!("{SENTENCE}\n\n{SENTENCE}");
     let document = Document::parse(&source);
-    let findings = rules::lint(
+    let findings = common::lint(
         &document,
         &[common::rule(
             "omnicaliber/repeated-sentence",
@@ -159,7 +158,7 @@ fn repetition_emits_an_unsafe_deletion_fix_for_a_contiguous_duplicate() {
     assert_eq!(pass.applied, 1);
     assert_eq!(pass.output, format!("{SENTENCE}\n\n"));
     assert!(
-        rules::lint(
+        common::lint(
             &Document::parse(&pass.output),
             &[common::rule(
                 "omnicaliber/repeated-sentence",
@@ -186,7 +185,7 @@ fn short_distinct_excluded_and_suppressed_sentences_pass() {
         String::new(),
     ] {
         assert!(
-            rules::lint(
+            common::lint(
                 &Document::parse(&source),
                 &[common::rule(
                     "omnicaliber/repeated-sentence",
@@ -203,17 +202,17 @@ fn short_distinct_excluded_and_suppressed_sentences_pass() {
 #[test]
 fn placeholder_links_preserve_attribute_evidence_and_exceptions() {
     let source = r##"<a href="&#35;">Buy</a><a href=" ">More</a><a href="#details">Details</a><a href="/">Home</a><a>Named anchor</a><div hidden><a href="#">Hidden</a></div><template><a href="#">Template</a></template><script>"<a href='#'>"</script>"##;
-    let findings = rules::html::lint(
+    let findings = common::lint_html(
         &html::Document::parse(source).unwrap(),
         &[common::html(HtmlRule::PlaceholderLink)],
     )
     .unwrap();
     assert_eq!(findings.len(), 2);
-    assert_eq!(&source[findings[0].span.clone()], "href=\"&#35;\"");
+    assert_eq!(&source[findings[0].span().clone()], "href=\"&#35;\"");
     let source =
         "<!-- omnicaliber-disable omnicaliber/html-placeholder-link -->\n<a href='#'>Top</a>";
     assert!(
-        rules::html::lint(
+        common::lint_html(
             &html::Document::parse(source).unwrap(),
             &[common::html(HtmlRule::PlaceholderLink)]
         )
@@ -249,7 +248,7 @@ fn new_rules_validate_even_when_disabled_and_are_not_defaults() {
         2
     );
     assert!(
-        rules::lint(
+        common::lint(
             &Document::parse(""),
             &[common::rule(
                 "omnicaliber/image-visual-jev",
@@ -269,7 +268,7 @@ fn repetition_uses_svg_and_ocr_evidence_without_format_specific_matching() {
     );
     let svg = svg::Document::parse(&source).unwrap();
     assert_eq!(
-        rules::lint_prose(
+        common::lint_prose(
             &svg,
             &[common::rule(
                 "omnicaliber/repeated-sentence",
@@ -299,14 +298,13 @@ fn repetition_uses_svg_and_ocr_evidence_without_format_specific_matching() {
     })
     .unwrap();
     let document = document.with_snapshot(b"image", "fixture").unwrap();
-    let findings = rules::lint_prose(
+    let findings = common::raw_prose(
         &document,
         &[common::rule(
             "omnicaliber/repeated-sentence",
             serde_json::json!({}),
         )],
-    )
-    .unwrap();
+    );
     assert_eq!(findings.len(), 1);
     let mut output = Vec::new();
     omnicaliber_core::reporting::write_image_finding(

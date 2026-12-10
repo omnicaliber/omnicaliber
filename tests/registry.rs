@@ -1,5 +1,6 @@
 //! Immutable registry, typed factory, and invocation-isolation contracts.
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test assertions")]
+mod common;
 use omnicaliber_core::{
     Document, Severity,
     artifacts::{
@@ -272,7 +273,7 @@ fn new_prose_definition_runs_without_core_identity_switches_and_has_isolated_sta
         .map(|source| {
             let rule = rule.clone();
             std::thread::spawn(move || {
-                omnicaliber_core::rules::lint(&Document::parse(source), &[rule])
+                common::lint(&Document::parse(source), &[rule])
                     .unwrap()
                     .len()
             })
@@ -462,7 +463,7 @@ fn package_owned_occurrences_work_and_incompatible_registrations_fail_atomically
         .configure("example/occurrences", json!({}))
         .unwrap();
     assert_eq!(
-        omnicaliber_core::rules::lint(&Document::parse("One! Two!"), &[rule])
+        common::lint(&Document::parse("One! Two!"), &[rule])
             .unwrap()
             .len(),
         2

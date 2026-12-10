@@ -1,8 +1,10 @@
 //! Rust rule parity, configuration validation, and frequency boundaries.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
+use common::Primary;
 
-use omnicaliber_core::{Document, config::Config, rules::lint};
+use common::lint;
+use omnicaliber_core::{Document, config::Config};
 
 #[test]
 fn shared_fixtures() {
@@ -27,7 +29,7 @@ fn shared_fixtures() {
         let aggregate = lint(&document, &[common::frequency(0.0).unwrap()]).unwrap();
         let frequency = aggregate[0].frequency.as_ref().unwrap();
         assert_eq!(frequency.words as u64, case["words"].as_u64().unwrap());
-        assert_eq!(frequency.occurrences.len(), findings.len());
+        assert_eq!(frequency.count, findings.len());
     }
 }
 
@@ -44,11 +46,11 @@ fn source_spans_and_unicode_ranges() {
     .unwrap();
     assert_eq!(findings.len(), 3);
     assert_eq!(
-        document.source_text(findings[0].span.clone()),
+        document.source_text(findings[0].span().clone()),
         Some("&mdash;")
     );
     assert_eq!(
-        document.position(findings[0].span.start).unwrap().column,
+        document.position(findings[0].span().start).unwrap().column,
         11
     );
 }

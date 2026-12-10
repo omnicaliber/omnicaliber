@@ -6,7 +6,6 @@ mod common;
 use omnicaliber_core::{
     artifacts::image::{BoundingBox, Document, Recognition, RecognizedWord},
     ocr::OcrBackend,
-    rules::lint_prose,
 };
 
 fn recognition() -> Recognition {
@@ -41,14 +40,13 @@ fn replacement_backend_reuses_prose_rules_and_image_evidence() {
     let document = backend
         .recognize(b"host-specific image representation", "fra")
         .unwrap();
-    let findings = lint_prose(
+    let findings = common::raw_prose(
         &document,
         &[common::rule(
             "omnicaliber/no-em-dash",
             serde_json::json!({}),
         )],
-    )
-    .unwrap();
+    );
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].span, 5..8);
     let evidence = document.evidence(findings[0].span.clone());

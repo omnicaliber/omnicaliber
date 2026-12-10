@@ -8,7 +8,6 @@ use crate::formats::InputKind;
 pub struct Runner {
     input: InputKind,
     asynchronous: bool,
-    analysis_limit: Option<Analysis>,
 }
 
 /// An explicitly selected check cannot run with the supplied capabilities.
@@ -41,7 +40,6 @@ impl Runner {
         Self {
             input,
             asynchronous: false,
-            analysis_limit: None,
         }
     }
 
@@ -51,17 +49,6 @@ impl Runner {
         Self {
             input,
             asynchronous: true,
-            analysis_limit: None,
-        }
-    }
-
-    /// SVG markup-only entry point, without prose or visual evaluation.
-    #[must_use]
-    pub const fn svg_markup() -> Self {
-        Self {
-            input: InputKind::Svg,
-            asynchronous: false,
-            analysis_limit: Some(Analysis::Svg),
         }
     }
 
@@ -69,9 +56,6 @@ impl Runner {
     #[must_use]
     pub fn supports(self, rule: &crate::rule_definition::Metadata) -> bool {
         self.input.analyses().contains(&rule.analysis())
-            && self
-                .analysis_limit
-                .is_none_or(|required| required == rule.analysis())
             && (!rule.requires_provider()
                 || (self.asynchronous
                     && !matches!(
@@ -136,6 +120,20 @@ impl Runner {
             ),
             InputKind::Website => matches!(executor, Executor::Website(_)),
         }
+    }
+
+    /// Split a selection into rules this runner evaluates and per-rule rejections,
+    /// so one unsupported check cannot discard the others' findings.
+    pub(crate) fn partition(self, rules: &[Rule]) -> (Vec<Rule>, Vec<(Rule, ApplicabilityError)>) {
+        let mut supported = Vec::new();
+        let mut rejected = Vec::new();
+        for rule in rules {
+            match self.validate(std::slice::from_ref(rule), false, true) {
+                Ok(()) => supported.push(rule.clone()),
+                Err(error) => rejected.push((rule.clone(), error)),
+            }
+        }
+        (supported, rejected)
     }
 
     /// Validate the complete selection before extraction or paid execution.

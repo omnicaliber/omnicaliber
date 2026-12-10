@@ -89,7 +89,12 @@ pub async fn lint_document(
     )
 }
 
-mod synchronous;
+pub mod incremental;
+mod markup;
+pub use markup::{lint_email, lint_html};
+mod svg;
+pub use svg::lint_svg;
+pub(crate) mod synchronous;
 pub use synchronous::{lint_document_sync, lint_prose_sync};
 
 /// Borrowed host capabilities for one evaluation. Defaults perform no network access.

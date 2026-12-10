@@ -271,10 +271,7 @@ impl PreparedExecutor for PreparedPdf {
     }
 }
 
-/// Engine-owned suppression finalization rather than a no-op prose callback.
-#[derive(Clone)]
-pub struct PreparedSuppressionFinalizer;
-impl PreparedExecutor for PreparedSuppressionFinalizer {
+impl PreparedExecutor for crate::rule_definition::PreparedSuppressionFinalizer {
     fn supports(analysis: Analysis) -> bool {
         analysis == Analysis::Prose
     }
@@ -340,10 +337,11 @@ pub fn mapped(result: Result<Vec<super::Finding>, ProseError>) -> CheckResult {
     }
 }
 
-/// Select the engine-owned suppression finalization stage.
-#[must_use]
-pub fn finalizer() -> PreparedSuppressionFinalizer {
-    PreparedSuppressionFinalizer
+/// Each selected rule once, in selection order. Every runner iterates through this
+/// so duplicate selections evaluate once.
+pub(crate) fn distinct(rules: &[crate::rules::Rule]) -> impl Iterator<Item = &crate::rules::Rule> {
+    let mut seen = std::collections::HashSet::new();
+    rules.iter().filter(move |rule| seen.insert(rule.id()))
 }
 
 pub(crate) fn attribute(
@@ -416,7 +414,7 @@ pub(crate) fn incomplete_finalizer(
         .iter()
         .filter(|rule| matches!(rule.executor(), Executor::SuppressionFinalizer))
     {
-        crate::rules::merge(&mut result, attribute(CheckResult {
+        result.merge(attribute(CheckResult {
             errors: vec!["suppression finalization requires complete evaluation of selected checks; directives remain unjudged".into()],
             ..CheckResult::default()
         }, document, rule.id()));

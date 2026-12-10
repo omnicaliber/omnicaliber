@@ -1,7 +1,8 @@
 //! Documentation policies assert findings, evidence, scope, and incomplete checks.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
-use omnicaliber_core::{Document, rules::lint};
+use common::{Primary, lint};
+use omnicaliber_core::Document;
 use rules_standard::evaluation::documentation::DocumentationPolicy;
 use serde_json::json;
 
@@ -11,7 +12,10 @@ fn policy(mode: &str) -> DocumentationPolicy {
     )
     .unwrap()
 }
-fn check(text: &str, policy: DocumentationPolicy) -> Vec<omnicaliber_core::execution::Finding> {
+fn check(
+    text: &str,
+    policy: DocumentationPolicy,
+) -> Vec<omnicaliber_core::execution::run_results::Diagnostic> {
     let options = serde_json::to_value(policy).unwrap();
     lint(
         &Document::parse(text),
@@ -27,7 +31,9 @@ fn sentence_modes_boundaries_and_section_overrides() {
     let twenty = "one ".repeat(20);
     assert!(check(&twenty, policy("procedural")).is_empty());
     assert_eq!(
-        check(&format!("{twenty}extra."), policy("procedural"))[0].check_id,
+        check(&format!("{twenty}extra."), policy("procedural"))[0]
+            .check_id
+            .as_deref(),
         Some("sentence-length")
     );
     assert!(check(&format!("{twenty}extra."), policy("descriptive")).is_empty());
@@ -64,7 +70,7 @@ fn ste_atoms_labels_identifiers_parentheses_and_lists() {
         assert!(
             check(&format!("{prefix}{atom} extra"), policy("procedural"))
                 .iter()
-                .any(|f| f.check_id == Some("sentence-length")),
+                .any(|f| f.check_id.as_deref() == Some("sentence-length")),
             "{atom}"
         );
     }
@@ -99,17 +105,23 @@ fn ste_atoms_labels_identifiers_parentheses_and_lists() {
 fn paragraphs_and_unicode_evidence() {
     assert!(check(&"Text. ".repeat(6), policy("descriptive")).is_empty());
     assert_eq!(
-        check(&"Text. ".repeat(7), policy("descriptive"))[0].check_id,
+        check(&"Text. ".repeat(7), policy("descriptive"))[0]
+            .check_id
+            .as_deref(),
         Some("paragraph-length")
     );
     let source = "Café [can’t](https://example.com); use `don't;` here.\n\n```sh\ndon't;\n```\n";
     let findings = check(source, policy("descriptive"));
     assert_eq!(findings.len(), 2);
-    assert!(findings.iter().any(|f| &source[f.span.clone()] == "can’t"));
-    assert!(findings.iter().any(|f| &source[f.span.clone()] == ";"));
+    assert!(
+        findings
+            .iter()
+            .any(|f| &source[f.span().clone()] == "can’t")
+    );
+    assert!(findings.iter().any(|f| &source[f.span().clone()] == ";"));
     let source = "Unicode &#233; can&#39;t work.";
     assert_eq!(
-        check(source, policy("descriptive"))[0].check_id,
+        check(source, policy("descriptive"))[0].check_id.as_deref(),
         Some("contraction")
     );
 }
@@ -149,12 +161,12 @@ fn structure_uses_declared_roles_instead_of_magic_headings() {
     assert!(
         check(&text.replace("1. Open", "Open"), p.clone())
             .iter()
-            .any(|f| f.check_id == Some("document-structure"))
+            .any(|f| f.check_id.as_deref() == Some("document-structure"))
     );
     assert!(
         check(&text.replace("tutorial", "reference"), p)
             .iter()
-            .any(|f| f.check_id == Some("document-type"))
+            .any(|f| f.check_id.as_deref() == Some("document-type"))
     );
 }
 #[test]
@@ -163,7 +175,7 @@ fn supplied_dictionary_requires_provenance_and_does_not_approve_every_technical_
     p.dictionary = Some(serde_json::from_value(json!({"edition":p.edition,"source":"test fixture v1", "permission":"original test data", "entries":[{"spelling":"run","part_of_speech":"verb","meaning":"execute","context":"software"}]})).unwrap());
     assert!(check("Run `some_identifier`.", p.clone()).is_empty());
     assert_eq!(
-        check("Runs.", p.clone())[0].check_id,
+        check("Runs.", p.clone())[0].check_id.as_deref(),
         Some("vocabulary-spelling")
     );
     p.dictionary.as_mut().unwrap().permission.clear();
@@ -187,14 +199,14 @@ fn suppressions_and_atoms_preserve_policy_boundaries() {
     let text = "<!-- omnicaliber-disable omnicaliber/documentation -->\nDon't wait; run.\n<!-- omnicaliber-enable omnicaliber/documentation -->\n\nDon't wait.";
     let findings = check(text, policy("descriptive"));
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].span.start, text.rfind("Don't").unwrap());
+    assert_eq!(findings[0].span().start, text.rfind("Don't").unwrap());
     let mut p = policy("procedural");
     p.atoms
         .insert("Don't wait".into(), "Exact label under rule 8.6".into());
     assert!(
         check("Don't wait.", p)
             .iter()
-            .any(|f| f.check_id == Some("contraction"))
+            .any(|f| f.check_id.as_deref() == Some("contraction"))
     );
 }
 
@@ -213,6 +225,6 @@ fn parenthesized_identifiers_do_not_create_paragraph_sentences() {
     assert!(
         check(text, policy("procedural"))
             .iter()
-            .any(|f| f.check_id == Some("paragraph-length"))
+            .any(|f| f.check_id.as_deref() == Some("paragraph-length"))
     );
 }

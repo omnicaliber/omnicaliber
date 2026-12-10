@@ -1,14 +1,28 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { Document, lint, NoEmDash, type Rule } from '../src/index.ts';
+import {
+  Document,
+  NoEmDash,
+  type Rule,
+  type RunResult,
+  run,
+} from '../src/index.ts';
 
-const findings = (source: string) =>
-  lint(new Document(source), [new NoEmDash()]);
+const spans = (result: RunResult) =>
+  result.report.artifacts[0].findings.map((finding) =>
+    finding.fragments.map(({ span }) => [span.start, span.end]),
+  );
+
+// Locate each finding's primary fragment in the run report.
+const findings = (source: string) => {
+  const document = new Document(source);
+  const result = run(
+    document,
+    { 'omnicaliber/no-em-dash': new NoEmDash() },
+    { path: 'input.md' },
+  );
+  return spans(result).map(([[start, end]]) => document.location(start, end));
+};
 
 test('native tree and immutable source snapshot', () => {
   const document = new Document('# Hello **world**\n');
@@ -24,8 +38,7 @@ test('native tree and immutable source snapshot', () => {
 
 test('UTF-8 byte locations differ from UTF-16 indexes', () => {
   const source = '# Title\r\n\r\n😀 Café **word**—aside.\r\n';
-  const [finding] = findings(source);
-  const loc = finding.location;
+  const [loc] = findings(source);
   assert.equal(loc.line, 3);
   assert.equal(loc.column, 20);
   assert.equal(loc.context, '😀 Café **word**—aside.');
@@ -73,14 +86,14 @@ test('entities preserve spelling and escaped entities are not em dashes', () => 
     'Café &amp; tea &mdash; prose &#8212; more &#x2014; done.',
   );
   assert.deepEqual(
-    result.map((f) => f.location.sourceText),
+    result.map((loc) => loc.sourceText),
     ['&mdash;', '&#8212;', '&#x2014;'],
   );
   assert.deepEqual(findings(String.raw`Escaped \&mdash; and &amp;mdash;`), []);
   assert.deepEqual(
     // Bun 1.3.14 changes this Unicode fixture when expressed with String.raw.
     // eslint-disable-next-line unicorn/prefer-string-raw
-    findings('Escaped \\&mdash; then —').map((f) => f.location.sourceText),
+    findings('Escaped \\&mdash; then —').map((loc) => loc.sourceText),
     ['—'],
   );
 });
@@ -96,7 +109,7 @@ test('multiple findings and line endings', () => {
   for (const ending of ['\n', '\r\n', '\r']) {
     const result = findings(`intro${ending}one—two—three`);
     assert.deepEqual(
-      result.map((f) => [f.location.line, f.location.column]),
+      result.map((loc) => [loc.line, loc.column]),
       [
         [2, 4],
         [2, 10],
@@ -130,7 +143,7 @@ test('custom TypeScript rule', () => {
       for (const node of document.nodes) {
         if (node.kind === 'text' && node.text === 'hello') {
           yield {
-            ruleId: 'ban-hello',
+            ruleId: 'project/ban-hello',
             message: 'Say hi',
             location: document.location(node.start, node.end),
           };
@@ -138,31 +151,14 @@ test('custom TypeScript rule', () => {
       }
     },
   };
-  assert.equal(
-    lint(new Document('**hello**'), [rule])[0].location.sourceText,
-    'hello',
+  const result = run(
+    new Document('**hello**'),
+    { 'project/ban-hello': rule },
+    { path: 'input.md' },
   );
-});
-
-test('CLI exit codes, original CRLF offsets and invalid UTF-8', () => {
-  const directory = mkdtempSync(path.join(tmpdir(), 'omnicaliber-js-'));
-  try {
-    const inputPath = path.join(directory, 'input.md');
-    const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
-    const run = () =>
-      spawnSync(process.execPath, [cli, inputPath], { encoding: 'utf8' });
-    writeFileSync(inputPath, 'hi\r\na—b');
-    const result = run();
-    assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stdout, /:2:2: omnicaliber\/no-em-dash/);
-    assert.match(result.stdout, /UTF-8 bytes \[5, 8\)/);
-    writeFileSync(inputPath, '10—20');
-    assert.equal(run().status, 0);
-    writeFileSync(inputPath, Buffer.from([0xff]));
-    assert.equal(run().status, 2);
-    rmSync(inputPath);
-    assert.equal(run().status, 2);
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  assert.equal(result.report.gate, 'findings');
+  const [finding] = result.report.artifacts[0].findings;
+  assert.equal(finding.rule_id, 'project/ban-hello');
+  assert.deepEqual(finding.producer, { runner: 'sdk' });
+  assert.deepEqual(spans(result), [[[2, 7]]]);
 });

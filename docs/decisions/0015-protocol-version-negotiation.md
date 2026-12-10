@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-[Issue #114](https://example.org/contribution) requires
+internal/114 requires
 treating the rule-author and Plugin Communication Protocol signature as a
 versioned public contract: a change to the callback shape must be as deliberate as removing a CLI
 flag, and a future registry of agent-authored rules multiplies the blast radius.
@@ -121,7 +121,7 @@ The deprecation-window and schema-diff obligations bind the *next* protocol
 version and are not yet implemented, because only version 1 exists. The
 [worker plugin policy](../requirements/rules.md#worker-plugin-policy) golden spec
 records the shipped negotiation behavior; this record carries the forward
-obligations. Issue #114's follow-on encodes the transition mechanism when
+obligations. internal/114's follow-on encodes the transition mechanism when
 protocol 2 is authored.
 
 This record builds on ADR 0008 and ADR 0009 and supersedes neither. Their

@@ -5,13 +5,13 @@ edition = "2024"
 rust-version = "1.94"
 publish = false
 license = "Apache-2.0"
-description = "CommonMark document structure with original source locations"
+description = "OmniCaliber core: document and artifact analysis, rule execution, and evidence-preserving results"
 
 [workspace]
 members = ["omnicaliber-cli", "rules-unslop", "rules-standard", "bindings/python", "bindings/javascript", "bindings/browser", "tools/rule-codegen"]
 default-members = ["."]
-# The sandboxed Wasm plugin tier is a self-contained prototype with its own
-# lockfile (ADR 0010). Excluding it keeps the wasmtime dependency tree out of
+# The sandboxed Wasm plugin tier is a self-contained crate with its own
+# lockfile (ADR 0010), not yet loaded by the CLI. Excluding it keeps the wasmtime dependency tree out of
 # the core build graph and `cargo test --workspace`, matching ADR 0008's intent
 # that the Wasm tier sit alongside the trusted worker tier, not inside it.
 exclude = ["wasm-sandbox"]

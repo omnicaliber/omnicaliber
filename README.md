@@ -1,7 +1,12 @@
 # OmniCaliber
 
+> [!WARNING]
+> OmniCaliber is alpha software. Some features are not hardened yet, and
+> commands, configuration, APIs, and plugin protocols can change in breaking ways
+> between revisions.
+
 OmniCaliber checks documents with local rules and optional model judgments.
-This experimental mirror contains the Rust core and CLI, Python and JavaScript
+This mirror contains the Rust core and CLI, Python and JavaScript
 bindings, browser bindings, example rules, and developer documentation.
 
 ## Build and test

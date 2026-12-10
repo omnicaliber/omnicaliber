@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-[Issue #205](https://example.org/contribution) extends worker
+internal/205 extends worker
 rules beyond prose. Heading increments and structured date intervals need
 original evidence, complete inputs, and typed values. The
 comparison research finds common

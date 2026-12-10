@@ -74,11 +74,7 @@ pub async fn lint_extracted_images(
             if applicable.is_empty() {
                 continue;
             }
-            let mut seen = std::collections::HashSet::new();
-            for rule in &applicable {
-                if !seen.insert(rule.id()) {
-                    continue;
-                }
+            for rule in super::rule_executor::distinct(&applicable) {
                 let Executor::ImagePixels(check) = rule.executor() else {
                     continue;
                 };

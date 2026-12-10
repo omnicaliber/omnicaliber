@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-[Issue #87](https://example.org/contribution) requires a
+internal/87 requires a
 shared, versioned definition of the Plugin Communication Protocol so a rule, adapter, or
 reporter imports the contract instead of hand-reconstructing it. Plugin Communication
 Protocol version 1

@@ -266,7 +266,7 @@ this producer; it does not discover external records or infer inverse edges.
 ### Managed relationship vocabulary and scope
 
 Specified in [ADR 0042](../decisions/0042-managed-relationship-inputs.md), driven by
-[#168](https://example.org/contribution). These requirements
+internal/168. These requirements
 extend the [implemented inventory producer](#explicit-inventory-coverage) to
 broader producer and cross-scope contracts. The overlay contract above also
 remains current.
@@ -362,7 +362,7 @@ This conservative check can also flag literal bracketed prose. Raw HTML tags
 containing `href` shall report `Unsupported`. Unbracketed bibliographic citations
 are outside extraction; callers shall
 restrict inputs to the supported forms. Generalized citation detection remains
-Draft for [#350](https://example.org/contribution).
+Draft for internal/350.
 
 ### Resolution and source selection
 

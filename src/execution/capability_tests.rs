@@ -364,7 +364,7 @@ fn sdk_baseline_identity_uses_normalized_definition_options() {
         let request = serde_json::json!({
             "path": "sample.md",
             "source": "Evidence.",
-            "checks": [{"id": "test/custom-prose", "findings": [], "failures": []}],
+            "checks": [],
             "builtin_rules": {"test/custom-prose": options}
         });
         super::sdk::finish_json_with_registry(&registry, &request.to_string(), None, false).unwrap()
@@ -376,6 +376,35 @@ fn sdk_baseline_identity_uses_normalized_definition_options() {
     assert_ne!(
         finish(serde_json::json!({})),
         finish(serde_json::json!({"fail": true}))
+    );
+    // Rust evaluates configured definitions; SDKs do not resend their findings.
+    let clean: serde_json::Value = serde_json::from_str(&finish(serde_json::json!({}))).unwrap();
+    let artifact = &clean["report"]["artifacts"][0];
+    assert_eq!(
+        artifact["completed"],
+        serde_json::json!(["test/custom-prose"])
+    );
+    assert_eq!(artifact["findings"][0]["message"], "Retained finding");
+    assert_eq!(artifact["findings"][0]["producer"]["runner"], "builtin");
+    let failed: serde_json::Value =
+        serde_json::from_str(&finish(serde_json::json!({"fail": true}))).unwrap();
+    assert_eq!(failed["report"]["completion"], "partial");
+    assert_eq!(
+        failed["report"]["artifacts"][0]["findings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let duplicate = serde_json::json!({
+        "path": "sample.md",
+        "source": "Evidence.",
+        "checks": [{"id": "test/custom-prose", "findings": [], "failures": []}],
+        "builtin_rules": {"test/custom-prose": {}}
+    });
+    assert!(
+        super::sdk::finish_json_with_registry(&registry, &duplicate.to_string(), None, false)
+            .is_err()
     );
 }
 
@@ -453,19 +482,9 @@ async fn rejected_output_leaves_suppression_directives_unjudged() {
         )
         .unwrap();
         let reports = [
-            super::capture::checks(
-                &html,
-                &crate::rules::rule_ids(&rules),
-                crate::rules::html::evaluate(&html, &rules),
-                false,
-            ),
-            super::capture::checks(
-                &email,
-                &crate::rules::rule_ids(&rules),
-                crate::rules::email::evaluate(&email, &rules),
-                false,
-            ),
-            crate::rules::svg::lint_async(&svg, &rules, None).await,
+            super::lint_html(&html, &rules),
+            super::lint_email(&email, &rules),
+            super::lint_svg(&svg, &rules, None).await,
             super::lint_document_sync(&document, &rules),
             super::lint_prose_sync(&document, &rules),
             crate::semantic::lint_async(

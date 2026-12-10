@@ -1,6 +1,7 @@
 //! Shared em-dash findings across Rust and the native SDKs.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
+use common::Primary;
 
 use omnicaliber_core::Document;
 use omnicaliber_core::ProseView;
@@ -12,6 +13,15 @@ struct Unsuppressed<'a>(&'a Document<'a>);
 impl TextSource for Unsuppressed<'_> {
     fn source(&self) -> &str {
         self.0.source()
+    }
+    fn original_snapshot(&self) -> Result<omnicaliber_core::artifacts::evidence::Snapshot, String> {
+        self.0.original_snapshot()
+    }
+    fn resolve_evidence(
+        &self,
+        span: std::ops::Range<usize>,
+    ) -> Result<omnicaliber_core::artifacts::evidence::Evidence, String> {
+        self.0.resolve_evidence(span)
     }
 }
 
@@ -36,16 +46,15 @@ fn shared_sdk_em_dash_findings_match_rust_rules() {
             common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
         ];
         let mut actual = Vec::new();
-        for finding in
-            omnicaliber_core::rules::lint_prose(&Unsuppressed(&document), &rules).unwrap()
-        {
+        for finding in common::lint_prose(&Unsuppressed(&document), &rules).unwrap() {
+            let span = finding.span();
             let frequency = finding.frequency.map(|stats| {
                 json!({
-                    "count": stats.occurrences.len(),
+                    "count": stats.count,
                     "words": stats.words,
                     "rate": stats.rate,
-                    "maximum": stats.policy.maximum(),
-                    "spans": stats.occurrences.iter().map(|item| {
+                    "maximum": stats.maximum,
+                    "spans": stats.occurrences.iter().flatten().map(|item| {
                         [item.spans[0].start, item.spans[0].end]
                     }).collect::<Vec<_>>(),
                 })
@@ -53,7 +62,7 @@ fn shared_sdk_em_dash_findings_match_rust_rules() {
             actual.push(json!({
                 "rule_id": finding.rule_id,
                 "message": finding.message,
-                "span": [finding.span.start, finding.span.end],
+                "span": [span.start, span.end],
                 "frequency": frequency,
             }));
         }

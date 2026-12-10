@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-[Issue #396](https://example.org/contribution) requires
+internal/396 requires
 browser and native runs to agree on confidence gating and accepted findings.
 Browser-capable model rules previously offered only detection thresholds. The
 language rule returns per-finding probabilities, while unslop findings aggregate

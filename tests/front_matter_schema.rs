@@ -2,14 +2,10 @@
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 
 mod common;
+use common::{Primary, lint};
 
 use omnicaliber_core::execution::Services;
-use omnicaliber_core::{
-    Document,
-    cancellation::Cancellation,
-    config::Config,
-    rules::{Rule, lint},
-};
+use omnicaliber_core::{Document, cancellation::Cancellation, config::Config, rules::Rule};
 use rules_standard::evaluation::front_matter::JsonSchema;
 use serde_json::json;
 
@@ -39,10 +35,10 @@ fn length_limits_count_decoded_unicode_and_only_selected_fields() {
     assert_eq!(findings.len(), 1);
     assert!(findings[0].message.starts_with("/Summary:"));
     assert_eq!(
-        document.source_text(findings[0].span.clone()),
+        document.source_text(findings[0].span().clone()),
         Some("\"\\u00e9😀x\"")
     );
-    assert_eq!(document.position(findings[0].span.start).unwrap().line, 3);
+    assert_eq!(document.position(findings[0].span().start).unwrap().line, 3);
 }
 
 #[test]
@@ -62,12 +58,15 @@ fn nested_arrays_and_escaped_property_names_map_to_original_values() {
     .unwrap();
     assert_eq!(findings.len(), 3);
     for finding in &findings {
-        assert_eq!(document.source_text(finding.span.clone()), Some("too long"));
+        assert_eq!(
+            document.source_text(finding.span().clone()),
+            Some("too long")
+        );
     }
     assert!(findings[0].message.starts_with("/Social/CardHeadlines/1:"));
     assert!(findings[1].message.starts_with("/a~1b~0c/~01:"));
-    assert!(findings[0].span.start < findings[1].span.start);
-    assert!(findings[1].span.start < findings[2].span.start);
+    assert!(findings[0].span().start < findings[1].span().start);
+    assert!(findings[1].span().start < findings[2].span().start);
 }
 
 #[test]
@@ -77,7 +76,7 @@ fn folded_values_use_decoded_length_and_full_value_source_envelopes() {
     let schema = |limit| rule(&json!({"properties": {"Summary": {"maxLength": limit}}}));
     assert!(lint(&document, &[schema(11)]).unwrap().is_empty());
     let findings = lint(&document, &[schema(10)]).unwrap();
-    let original = document.source_text(findings[0].span.clone()).unwrap();
+    let original = document.source_text(findings[0].span().clone()).unwrap();
     assert!(original.contains("Hello\r\n  world"));
 }
 
@@ -91,7 +90,7 @@ fn missing_fields_anchor_at_their_parent_and_absent_metadata_is_an_empty_object(
         let document = Document::parse_with_front_matter(source).unwrap();
         let findings = lint(&document, std::slice::from_ref(&schema)).unwrap();
         assert_eq!(findings.len(), 1);
-        assert!(document.source_text(findings[0].span.clone()).is_some());
+        assert!(document.source_text(findings[0].span().clone()).is_some());
         assert!(findings[0].message.contains("Title"));
     }
     let source = "---\nTitle: Present\nSocial:\n  Image: card.png\n---\n";
@@ -99,7 +98,7 @@ fn missing_fields_anchor_at_their_parent_and_absent_metadata_is_an_empty_object(
     let findings = lint(&document, &[schema]).unwrap();
     assert_eq!(findings.len(), 1);
     assert_eq!(
-        findings[0].span,
+        findings[0].span(),
         document.front_matter().unwrap().get("Social").unwrap().span
     );
     assert!(findings[0].message.starts_with("/Social:"));
@@ -110,7 +109,7 @@ fn plain_snapshots_still_validate_metadata_and_reject_non_json_numbers() {
     let schema = rule(&json!({"properties": {"Title": {"type": "string"}}}));
     let findings = lint(&Document::parse("---\nTitle: 42\n---\n"), &[schema]).unwrap();
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].span, 11..13);
+    assert_eq!(findings[0].span(), 11..13);
     for source in ["---\nTitle: .nan\n---\n", "---\nTitle: [broken\n---\n"] {
         assert!(lint(&Document::parse(source), &[rule(&json!(true))]).is_err());
     }
@@ -187,7 +186,7 @@ fn alias_findings_point_to_the_alias_and_duplicate_rules_run_once() {
     let findings = lint(&document, &[schema.clone(), schema]).unwrap();
     assert_eq!(findings.len(), 1);
     assert_eq!(
-        document.source_text(findings[0].span.clone()),
+        document.source_text(findings[0].span().clone()),
         Some("*title")
     );
 }

@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-[Issue #199](https://example.org/contribution) needs a static
+internal/199 needs a static
 playground with local checks and optional OpenRouter decisions. The N-API binding
 requires Node. Native process adapters and SQLite cannot supply browser services.
 

@@ -215,7 +215,7 @@ async fn missing_provider_is_not_a_clean_scan() {
     assert_eq!(report.findings().len(), 1);
     assert_eq!(report.execution_errors().len(), 1);
     assert!(
-        omnicaliber_core::rules::lint(
+        common::lint(
             &doc,
             &[common::rule(
                 "omnicaliber/unslop-jev",
@@ -433,7 +433,7 @@ async fn svg_vision_sends_png_and_keeps_local_findings() {
     let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
     let source = "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='50'><rect width='100' height='50' fill='red'/></svg>";
     let document = svg::Document::parse(source).unwrap();
-    let report = omnicaliber_core::rules::svg::lint_async(
+    let report = omnicaliber_core::execution::lint_svg(
         &document,
         &[
             common::rule("omnicaliber/svg-viewbox", serde_json::json!({})),
@@ -490,7 +490,7 @@ async fn svg_semantic_checks_receive_extracted_text_with_source_evidence() {
     let (url, requests, worker) = server(vec![(200, "", json!("echo"))]);
     let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
     let source = "<svg xmlns='http://www.w3.org/2000/svg'><title>Excluded.</title><text>Hello <tspan>world</tspan>&#33;</text></svg>";
-    let report = omnicaliber_core::rules::svg::lint_async(
+    let report = omnicaliber_core::execution::lint_svg(
         &svg::Document::parse(source).unwrap(),
         &[common::rule(
             "omnicaliber/unslop-jev",
@@ -667,8 +667,8 @@ async fn language_retains_findings_on_provider_failure() {
 #[tokio::test]
 async fn language_requires_async_provider_and_valid_policy() {
     let document = Document::parse("Text.");
-    assert!(omnicaliber_core::rules::lint(&document, &[language_rule(0.9)]).is_err());
-    assert!(omnicaliber_core::rules::lint_prose(&document, &[language_rule(0.9)]).is_err());
+    assert!(common::lint(&document, &[language_rule(0.9)]).is_err());
+    assert!(common::lint_prose(&document, &[language_rule(0.9)]).is_err());
     let report = lint_async(
         &document,
         &[language_rule(0.9)],
@@ -1430,7 +1430,7 @@ async fn planned_visual_checks_have_no_judgments() {
     let document = omnicaliber_core::artifacts::svg::Document::parse(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="5" height="5"/></svg>"#,
     ).unwrap();
-    let outcome = omnicaliber_core::rules::svg::lint_async(
+    let outcome = omnicaliber_core::execution::lint_svg(
         &document,
         &[
             common::rule("omnicaliber/svg-visual-jev", serde_json::json!({})),

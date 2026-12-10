@@ -196,6 +196,22 @@ fn failed_validation_preserves_candidate_and_source() {
 }
 
 #[test]
+fn text_output_locates_findings_at_their_source_line() {
+    let fixture = Fixture::new("http://127.0.0.1:1");
+    fixture.json(
+        "rules.json",
+        &json!({"rules": {"omnicaliber/repeated-sentence": {}}}),
+    );
+    fixture.write("input.md", "Intro.\n\nThis sentence has enough words to be repeated. This sentence has enough words to be repeated.");
+    let text = fixture.run_format(&[], "text");
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(
+        text.contains("input.md:3:") && text.contains("omnicaliber/repeated-sentence"),
+        "{text}"
+    );
+}
+
+#[test]
 fn existing_fixes_and_path_overrides_do_not_dispatch() {
     let fixture = Fixture::new("http://127.0.0.1:1");
     fixture.json("rules.json", &json!({"rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/repeated-sentence": {}}, "overrides": [{"files": ["input.md"], "rules": {"omnicaliber/no-em-dash": {"enabled": false}}}]}));

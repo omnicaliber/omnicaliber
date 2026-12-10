@@ -111,6 +111,7 @@ impl FileContext {
     pub(super) async fn check_embedded_images(
         &self,
         path: &Path,
+        key: &str,
         rules: &[Rule],
         provider: Option<&OpenRouter>,
     ) -> Result<FileResult, String> {
@@ -129,7 +130,7 @@ impl FileContext {
             .await?;
         self.finalize_run(
             path,
-            &path.to_string_lossy(),
+            key,
             report,
             input,
             &omnicaliber_core::execution::evaluation_identity(rules),

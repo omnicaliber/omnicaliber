@@ -8,7 +8,7 @@ visibility: public
 
 ## Context
 
-[Issue #267](https://example.org/contribution) requires a
+internal/267 requires a
 built-in deterministic check and an offer/catalog worker check to run together.
 Their findings must use the same baseline policy. Python and TypeScript rule
 callbacks need that policy too, including failure and completion handling.
@@ -55,7 +55,7 @@ The mixed policy uses `builtin/rule-name` for compiled-in rules and
 `plugin-id/export-name` for worker rules. `builtin` is reserved. Explicit base
 rules are followed by ordered path overrides, then a CLI subset selection.
 Capability and option validation happen before execution. Built-in model calls
-remain outside mixed execution until #270.
+remain outside mixed execution until internal/270.
 
 Baseline version 3 includes qualified identity and source roles. Original
 context and relative offsets preserve matches when lines move. Structured worker
@@ -90,3 +90,10 @@ reader or migration service.
 The existing low-level SDK `lint` helpers remain callback conveniences. The SDK
 `run` entry points add captured results and shared baseline policy. This does not
 require the demonstration CLIs to expose all native CLI options.
+
+## Later changes
+
+A later change removed the SDK `lint` helpers and the core `rules::lint*`
+functions. SDK `run` is now the only SDK entry point, and every
+core runner returns a `RunReport`, so all callers keep per-rule failures beside
+valid findings.

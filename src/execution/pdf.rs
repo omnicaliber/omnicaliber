@@ -8,12 +8,9 @@ use crate::{
 /// Open a PDF and request the capabilities required by selected rules.
 ///
 /// # Errors
-/// Rejects unsupported selections and PDFs that cannot be opened. Capability
-/// failures remain in the document for `lint_pdf` to compose with findings.
+/// Rejects PDFs that cannot be opened. Capability failures remain in the
+/// document, and `lint_pdf` fails unsupported rules individually.
 pub fn prepare_pdf(bytes: &[u8], rules: &[Rule]) -> Result<Document, String> {
-    super::applicability::Runner::synchronous(crate::formats::InputKind::Pdf)
-        .validate(rules, false, true)
-        .map_err(|error| error.to_string())?;
     let capabilities: Vec<_> = rules
         .iter()
         .filter_map(|rule| match rule.executor() {
@@ -40,19 +37,24 @@ pub fn lint_pdf(document: &Document, rules: &[Rule]) -> super::run_results::RunR
         .with_finding_policy(super::capture::rule_policy(rules))
         .with_evaluation_semantics(super::evaluation_identity(rules));
     report.capture_snapshot(document.snapshot().clone());
-    if let Err(error) = super::applicability::Runner::synchronous(crate::formats::InputKind::Pdf)
-        .validate(rules, false, true)
-    {
+    let (supported, rejected) =
+        super::applicability::Runner::synchronous(crate::formats::InputKind::Pdf).partition(rules);
+    for (rule, error) in rejected {
         report.fail(Failure {
-            extension: "selection".into(),
+            extension: rule.id().to_owned(),
             message: error.to_string(),
         });
-        report.extend_execution_errors([error.to_string().into()]);
-        return RunReport::new(vec![report.finish()], false);
+        let mut error = ExecutionError::from(error.to_string());
+        error.local = Some(LocalFailureContext {
+            artifact: document.snapshot().clone(),
+            stage: AnalysisStage::Configuration,
+            rule_ids: vec![rule.id().to_owned()],
+        });
+        report.extend_execution_errors([error]);
     }
     let mut completed = Vec::new();
     for capability in crate::artifacts::pdf::Capability::ALL {
-        let affected: Vec<_> = rules
+        let affected: Vec<_> = supported
             .iter()
             .filter(|rule| matches!(rule.executor(), super::rule_executor::Executor::Pdf { capability: required, .. } if *required == capability))
             .collect();
@@ -84,11 +86,7 @@ pub fn lint_pdf(document: &Document, rules: &[Rule]) -> super::run_results::RunR
         });
         report.extend_execution_errors([error]);
     }
-    let mut seen = std::collections::BTreeSet::new();
-    for rule in completed {
-        if !seen.insert(rule.id().to_owned()) {
-            continue;
-        }
+    for rule in super::rule_executor::distinct(&completed) {
         let id = rule.id().to_owned();
         let super::rule_executor::Executor::Pdf { check, .. } = rule.executor() else {
             continue;

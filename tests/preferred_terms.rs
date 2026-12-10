@@ -1,6 +1,7 @@
 //! Terminology policy across prose adapters and source-safe fix application.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
+use common::{Primary, lint_prose};
 
 use omnicaliber_core::{
     Document,
@@ -11,7 +12,7 @@ use omnicaliber_core::{
     },
     config::Config,
     execution::fix::{self, Tier},
-    rules::{Finding, Rule, lint_prose},
+    rules::Rule,
 };
 use serde_json::{Value, json};
 
@@ -22,7 +23,10 @@ fn rule(policy: Value) -> Rule {
     config.select(common::registry(), &[]).unwrap().remove(0)
 }
 
-fn findings(source: &str, policy: Value) -> Vec<Finding> {
+fn findings(
+    source: &str,
+    policy: Value,
+) -> Vec<omnicaliber_core::execution::run_results::Diagnostic> {
     lint_prose(&Document::parse(source), &[rule(policy)]).unwrap()
 }
 
@@ -32,7 +36,7 @@ fn unicode_case_boundaries_and_exact_allowlist() {
         json!({"terms": {"café": "coffee", "utilize": "use", "foo": "bar"}, "allow": ["UTILIZE"]});
     let found = findings("CAFÉ cafés utilize Foo foobar", policy);
     assert_eq!(found.len(), 2);
-    assert_eq!(found[0].span, 0..5);
+    assert_eq!(found[0].span(), 0..5);
     assert_eq!(
         findings(
             "Foo foo foobar",
@@ -64,7 +68,7 @@ fn multiword_overlap_is_leftmost_then_longest() {
         }}),
     );
     assert_eq!(found.len(), 2);
-    assert_eq!(found[0].span, 0..11);
+    assert_eq!(found[0].span(), 0..11);
     assert!(
         found
             .iter()
@@ -121,6 +125,17 @@ struct Coarse;
 impl TextSource for Coarse {
     fn source(&self) -> &'static str {
         "utilize other"
+    }
+    fn original_snapshot(&self) -> Result<omnicaliber_core::artifacts::evidence::Snapshot, String> {
+        Ok(omnicaliber_core::artifacts::evidence::Snapshot::new(
+            self.source().as_bytes(),
+        ))
+    }
+    fn resolve_evidence(
+        &self,
+        span: std::ops::Range<usize>,
+    ) -> Result<omnicaliber_core::artifacts::evidence::Evidence, String> {
+        omnicaliber_core::artifacts::evidence::source(self.source(), span)
     }
 }
 impl ProseArtifact for Coarse {
@@ -182,7 +197,7 @@ fn path_overrides_replace_policy_and_selection_respects_enabled_state() {
         .unwrap();
     let found = lint_prose(&Document::parse("utilize foo"), &rules).unwrap();
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].span, 8..11);
+    assert_eq!(found[0].span(), 8..11);
     assert!(
         scoped
             .select(Some(&root.join("excluded/test.md")), &selected)
@@ -210,7 +225,7 @@ fn overlapping_candidates_survive_a_different_earlier_mapping() {
     assert_eq!(
         found
             .iter()
-            .map(|finding| finding.span.clone())
+            .map(|finding| finding.span().clone())
             .collect::<Vec<_>>(),
         [0..3, 4..7]
     );
@@ -246,7 +261,7 @@ fn allowance_is_for_a_key_not_a_surrounding_phrase() {
         json!({"terms":{"in order to":"to","order":"sequence"},"allow":["in order to"]}),
     );
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].span, 3..8);
+    assert_eq!(found[0].span(), 3..8);
 }
 
 #[test]
@@ -343,12 +358,12 @@ fn structural_exceptions_preserve_definitions_and_nested_sections() {
         assert_eq!(found.len(), 2);
         let edits = &found[0].fix.as_ref().unwrap().edits;
         assert_eq!(edits.len(), 2);
-        assert_eq!(edits[0].span, found[0].span);
-        assert_eq!(edits[1].span, found[1].span);
+        assert_eq!(edits[0].span, found[0].span());
+        assert_eq!(edits[1].span, found[1].span());
         assert!(
             found
                 .iter()
-                .all(|finding| &doc.source()[finding.span.clone()] == "primitive")
+                .all(|finding| &doc.source()[finding.span().clone()] == "primitive")
         );
     }
 }
@@ -365,7 +380,7 @@ fn scoped_evidence_keeps_unicode_entities_and_inline_markup() {
     for doc in [&markdown as &dyn ProseArtifact, &html] {
         let found = lint_prose(doc, &[rule(policy.clone())]).unwrap();
         assert_eq!(found.len(), 4); // The heading is part of its section.
-        assert_eq!(&doc.source()[found[1].span.clone()], "café");
+        assert_eq!(&doc.source()[found[1].span().clone()], "café");
         assert!(!found[2].related.is_empty());
         let edits: Vec<_> = found
             .iter()
@@ -384,7 +399,7 @@ fn scope_filters_before_overlap_and_never_matches_across_exceptions() {
     let doc = html::Document::parse("<p><q>alpha</q> beta</p>").unwrap();
     let found = lint_prose(&doc, &[rule(policy)]).unwrap();
     assert_eq!(found.len(), 1);
-    assert_eq!(&doc.source()[found[0].span.clone()], "beta");
+    assert_eq!(&doc.source()[found[0].span().clone()], "beta");
 }
 
 #[test]
@@ -487,8 +502,8 @@ async fn partial_scopes_retain_sibling_findings() {
 #[test]
 fn unsupported_adapters_reject_requested_scope_even_without_matches() {
     let scoped = rule(json!({"terms":{"absent":"present"},"scope":{"exclude":["quotation"]}}));
-    let error = lint_prose(&Coarse, &[scoped]).unwrap_err();
-    assert!(error.to_string().contains("unsupported"));
+    let error = lint_prose(&Coarse, &[scoped]).unwrap_err().join("; ");
+    assert!(error.contains("unsupported"));
 }
 
 #[test]

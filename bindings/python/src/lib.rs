@@ -1,5 +1,5 @@
 //! Owned Python projections of the borrowed Rust document tree.
-use omnicaliber_core::artifacts::text::{ProseArtifact, SourceComment, SourceSnapshot, TextSource};
+use omnicaliber_core::artifacts::text::SourceSnapshot;
 use omnicaliber_core::{Document, FrequencyPolicy, NodeKind, ProseView, TextIndex};
 use pyo3::prelude::*;
 
@@ -67,8 +67,6 @@ fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Node>()?;
     module.add_class::<Snapshot>()?;
     module.add_class::<Evaluation>()?;
-    module.add_class::<RuleFinding>()?;
-    module.add_class::<RuleFrequency>()?;
     module.add_function(wrap_pyfunction!(validate_frequency, module)?)?;
     module.add_function(wrap_pyfunction!(parse, module)?)
 }
@@ -94,41 +92,6 @@ struct Evaluation {
 
 #[pymethods]
 impl Snapshot {
-    #[pyo3(signature = (maximum=None))]
-    fn em_dash_findings(&self, maximum: Option<f64>) -> PyResult<Vec<RuleFinding>> {
-        let registry = rule_registry().map_err(value_error)?;
-        let (id, options) = maximum.map_or_else(
-            || ("omnicaliber/no-em-dash", serde_json::json!({})),
-            |maximum| {
-                (
-                    "omnicaliber/em-dash-frequency",
-                    serde_json::json!({"max_per_1000_words": maximum}),
-                )
-            },
-        );
-        let rule = registry.configure(id, options).map_err(value_error)?;
-        let findings = omnicaliber_core::rules::lint_prose(self, &[rule]).map_err(value_error)?;
-        Ok(findings
-            .into_iter()
-            .map(|finding| RuleFinding {
-                rule_id: finding.rule_id.to_string(),
-                message: finding.message,
-                start: finding.span.start,
-                end: finding.span.end,
-                frequency: finding.frequency.map(|frequency| RuleFrequency {
-                    words: frequency.words,
-                    rate: frequency.rate,
-                    maximum: frequency.policy.maximum(),
-                    spans: frequency
-                        .occurrences
-                        .into_iter()
-                        .map(|occurrence| (occurrence.spans[0].start, occurrence.spans[0].end))
-                        .collect(),
-                }),
-            })
-            .collect())
-    }
-
     #[new]
     fn new(source: &str) -> Self {
         let document = Document::parse(source);
@@ -272,41 +235,6 @@ fn search_corpus(sources_json: &str, query: &str, limit: usize) -> PyResult<Stri
 )]
 fn select_corpus(sources_json: &str, passages: Vec<usize>) -> PyResult<String> {
     omnicaliber_core::retrieval::select_json(sources_json, &passages).map_err(value_error)
-}
-
-impl TextSource for Snapshot {
-    fn source(&self) -> &str {
-        self.source.source()
-    }
-}
-
-impl ProseArtifact for Snapshot {
-    fn prose(&self) -> ProseView {
-        self.prose.clone()
-    }
-
-    // Native SDK callbacks do not interpret inline suppression directives.
-    fn comments(&self) -> Vec<SourceComment> {
-        Vec::new()
-    }
-}
-
-#[pyclass(frozen, get_all, module = "omnicaliber._native")]
-struct RuleFinding {
-    rule_id: String,
-    message: String,
-    start: usize,
-    end: usize,
-    frequency: Option<RuleFrequency>,
-}
-
-#[derive(Clone)]
-#[pyclass(frozen, get_all, module = "omnicaliber._native")]
-struct RuleFrequency {
-    words: usize,
-    rate: f64,
-    maximum: f64,
-    spans: Vec<(usize, usize)>,
 }
 
 fn rule_registry() -> Result<omnicaliber_core::rule_definition::Registry, String> {

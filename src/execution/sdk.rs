@@ -86,50 +86,57 @@ pub fn finish_json(
     baseline: Option<&str>,
     generate: bool,
 ) -> Result<String, String> {
+    let request: CapturedRun = serde_json::from_str(request).map_err(|error| error.to_string())?;
+    finish_captured(request, &[], baseline, generate)
+}
+
+fn finish_captured(
+    request: CapturedRun,
+    builtins: &[crate::rules::Rule],
+    baseline: Option<&str>,
+    generate: bool,
+) -> Result<String, String> {
     if baseline.is_some() && generate {
         return Err("baseline matching and generation are mutually exclusive".into());
     }
-    let request: CapturedRun = serde_json::from_str(request).map_err(|error| error.to_string())?;
     if request.path.is_empty() {
         return Err("an artifact path is required".into());
     }
+    let selected: Vec<String> = request
+        .checks
+        .iter()
+        .map(|check| check.id.clone())
+        .chain(builtins.iter().map(|rule| rule.id().to_owned()))
+        .collect();
     let mut seen = BTreeSet::new();
+    for id in &selected {
+        if crate::rule_id::RuleId::new(id.clone()).is_err() || !seen.insert(id.as_str()) {
+            return Err(format!("invalid or duplicate qualified rule identity {id}"));
+        }
+    }
     let snapshot = Snapshot::new(request.source.as_bytes());
-    let mut artifact = ArtifactAccumulator::new(
-        request.path.clone(),
-        request.semantics,
-        request
-            .checks
-            .iter()
-            .map(|check| check.id.clone())
-            .collect(),
-    );
+    let primary = InputSource {
+        evaluation: None,
+        source: "primary".into(),
+        path: request.path.clone(),
+        snapshot: Some(snapshot.clone()),
+        error: None,
+    };
+    let inputs = selected
+        .iter()
+        .map(|id| {
+            (
+                id.clone(),
+                BTreeMap::from([("primary".into(), primary.clone())]),
+            )
+        })
+        .collect();
+    let mut artifact = ArtifactAccumulator::new(request.path.clone(), request.semantics, selected);
     if let Some(revision) = request.revision {
         artifact.capture_revision(revision);
     }
-    artifact.capture_snapshot(snapshot.clone());
-    let mut inputs = BTreeMap::new();
+    artifact.capture_snapshot(snapshot);
     for check in request.checks {
-        if crate::rule_id::RuleId::new(check.id.clone()).is_err() || !seen.insert(check.id.clone())
-        {
-            return Err(format!(
-                "invalid or duplicate qualified rule identity {}",
-                check.id
-            ));
-        }
-        inputs.insert(
-            check.id.clone(),
-            BTreeMap::from([(
-                "primary".into(),
-                InputSource {
-                    evaluation: None,
-                    source: "primary".into(),
-                    path: request.path.clone(),
-                    snapshot: Some(snapshot.clone()),
-                    error: None,
-                },
-            )]),
-        );
         let failures = check.failures.into_iter().map(Err);
         let findings = check.findings.into_iter().map(|finding| {
             serde_json::from_value(finding)
@@ -138,13 +145,92 @@ pub fn finish_json(
         });
         artifact.record(&check.id, failures.chain(findings));
     }
+    if !builtins.is_empty() {
+        record_builtins(&mut artifact, &request.source, builtins);
+    }
     artifact.set_dependencies(artifact.semantics().into(), inputs, Vec::new());
     let report = super::run_results::RunReport::new(vec![artifact.finish()], false);
     let result = finish_report(report, baseline, generate)?;
     serde_json::to_string(&result).map_err(|error| error.to_string())
 }
 
-/// Finalize SDK results with the configured built-in definitions in baseline identity.
+/// Markdown prose without inline suppression directives, matching the callback
+/// rules evaluated beside it.
+struct SdkProse<'a> {
+    source: &'a str,
+    prose: crate::ProseView,
+}
+
+impl crate::artifacts::text::TextSource for SdkProse<'_> {
+    fn source(&self) -> &str {
+        self.source
+    }
+
+    fn resolve_evidence(
+        &self,
+        span: Range<usize>,
+    ) -> Result<crate::artifacts::evidence::Evidence, String> {
+        <str as crate::artifacts::text::TextSource>::resolve_evidence(self.source, span)
+    }
+}
+
+impl crate::artifacts::text::ProseArtifact for SdkProse<'_> {
+    fn prose(&self) -> crate::ProseView {
+        self.prose.clone()
+    }
+
+    fn comments(&self) -> Vec<crate::artifacts::text::SourceComment> {
+        Vec::new()
+    }
+}
+
+/// Evaluate configured first-party rules natively and record them in the SDK artifact.
+fn record_builtins(artifact: &mut ArtifactAccumulator, source: &str, rules: &[crate::rules::Rule]) {
+    let document = SdkProse {
+        source,
+        prose: crate::Document::parse(source).prose(),
+    };
+    let report = super::lint_prose_sync(&document, rules);
+    let mut results: BTreeMap<&str, Vec<Result<Diagnostic, String>>> =
+        rules.iter().map(|rule| (rule.id(), Vec::new())).collect();
+    for evaluated in report.artifacts() {
+        for finding in evaluated.findings() {
+            match results.get_mut(finding.rule_id.as_str()) {
+                Some(entries) => entries.push(Ok(finding.clone())),
+                None => artifact.fail(super::run_results::Failure {
+                    extension: finding.rule_id.clone(),
+                    message: "unselected built-in finding".into(),
+                }),
+            }
+        }
+        for failure in evaluated.failures() {
+            match results.get_mut(failure.extension.as_str()) {
+                Some(entries) => entries.push(Err(failure.message.clone())),
+                None => artifact.fail(failure.clone()),
+            }
+        }
+    }
+    // Judge completion once across every artifact, so an empty report cannot
+    // turn the selection into silent successes.
+    for (id, entries) in &mut results {
+        let completed = report
+            .artifacts()
+            .iter()
+            .any(|evaluated| evaluated.completed().iter().any(|done| done == id));
+        if !completed && entries.iter().all(Result::is_ok) {
+            entries.push(Err("built-in rule did not complete".into()));
+        }
+    }
+    for (id, entries) in results {
+        artifact.record(id, entries);
+    }
+}
+
+/// Finalize SDK results, evaluating configured first-party definitions natively.
+///
+/// `builtin_rules` maps qualified IDs to options. Rust evaluates those rules against
+/// `source` and records them beside the callback `checks` in one artifact; an ID
+/// may not appear in both. Their configuration is part of the baseline semantics.
 ///
 /// # Errors
 /// Rejects invalid built-in configuration or callback envelopes.
@@ -182,8 +268,9 @@ pub fn finish_json_with_registry(
             Snapshot::new(contract.as_bytes()).digest()
         )),
     );
-    let request = serde_json::to_string(&envelope).map_err(|error| error.to_string())?;
-    finish_json(&request, baseline, generate)
+    let request: CapturedRun =
+        serde_json::from_value(envelope).map_err(|error| error.to_string())?;
+    finish_captured(request, &rules, baseline, generate)
 }
 
 /// Shared finalization result, retaining failed baseline generation beside the run.

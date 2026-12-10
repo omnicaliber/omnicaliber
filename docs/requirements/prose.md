@@ -105,9 +105,9 @@ Source fragments shall preserve reading order even when recovery changes tree
 order; merging fragments shall not discard an earlier source range.
 
 Rules operating on prose shall consume these capabilities without selecting a
-format or traversing its native tree. `rules::lint_prose` shall run the shared
-em-dash rules for any conforming adapter. It shall reject rules requiring
-metadata or the Markdown async runner. Existing Markdown orchestration shall
+format or traversing its native tree. `execution::lint_prose_sync` shall run the shared
+em-dash rules for any conforming adapter. It shall report rules requiring
+metadata or the Markdown async runner as per-rule failures. Existing Markdown orchestration shall
 use the same prose policy implementation while retaining format-specific checks.
 
 [Cross-format tests](../../tests/html.rs) exercise the same rule over Markdown,
@@ -176,10 +176,8 @@ fix safety tiers still apply.
 
 `ProseArtifact::prose_regions` supplies complete facts or an error. Its default
 is unsupported. Invalid evidence and partial extraction are errors, never empty
-successes. The report-producing asynchronous runners retain completed findings
-from other local rules alongside errors. The synchronous `lint_prose` API still
-returns an error for the whole call; callers needing partial results use the
-report-producing runner. A `ProseSelection` exposes extracted regions, included
+successes. Every runner, synchronous or asynchronous, retains completed findings from
+other local rules alongside errors. A `ProseSelection` exposes extracted regions, included
 envelopes and explicit exceptions for inspection without model calls. A complete
 empty selection is distinct from an error and from a populated exclusion list.
 
@@ -242,7 +240,7 @@ recognition needs a separately evaluated producer with explicit uncertainty.
 
 ### Draft: semantic occurrence selection
 
-Driving issue: [#337](https://example.org/contribution).
+Driving issue: internal/337.
 
 Semantic scopes are not implemented. A future consumer should reuse typed
 overlays, original evidence, feature provenance and extraction states. Unknown

@@ -56,7 +56,7 @@
   },
   "overrides": [
     {
-      "includes": ["javascript/src/cli.ts", "examples/**/*.mjs"],
+      "includes": ["examples/**/*.mjs"],
       "linter": {
         "rules": {
           "suspicious": {

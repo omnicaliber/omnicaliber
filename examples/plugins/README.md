@@ -12,7 +12,7 @@ version separately from the plugin package version.
 
 These are the **trusted** tier ([ADR 0008](../../docs/decisions/0008-worker-plugins.md)):
 workers run as local processes with the host's permissions and environment. For
-an **untrusted** plugin, the capability-sandboxed WebAssembly prototype in
+an **untrusted** plugin, the capability-sandboxed WebAssembly tier in
 [`wasm-sandbox`](../../wasm-sandbox/README.md) ([ADR 0010](../../docs/decisions/0010-sandboxed-plugin-tier.md))
 runs the same phrase rule and `.notes` adapter as a Wasm component with no
 filesystem, network, or environment access.

@@ -1,6 +1,6 @@
 //! End-to-end tests for the conceptual-type facet pipeline (ADR 0026): the
 //! deterministic-first cascade, the gated/cached `Choice` classifier, and
-//! type-targeted union dispatch. The two worked examples from issue #188 drive
+//! type-targeted union dispatch. The two worked examples from internal/188 drive
 //! it: a markdown document classified as the `email` genre gates a
 //! placeholder-flagging prose rule; the same mechanism gates the image visual
 //! rule on the `chart` type.
@@ -365,7 +365,7 @@ async fn image_modality_classifies_a_chart_and_gates_the_visual_rule() {
 async fn unsatisfiable_requirement_fails_loud() {
     // A rule targets a type no signal declares and no classifier namespace can
     // emit (no facets entry for `topic`): compilation rejects it, never a
-    // silent pass (ADR 0026, #183).
+    // silent pass (ADR 0026, internal/183).
     let config: Config = serde_json::from_value(json!({
         "rules": { "omnicaliber/prose-placeholder": { "requires": "topic/legal@1" } }
     }))

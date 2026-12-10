@@ -5,13 +5,11 @@
     reason = "test fixtures and exact preservation of supplied timestamps"
 )]
 mod common;
+use common::{Primary, lint_prose};
 
-use omnicaliber_core::{
-    artifacts::{
-        audio::{Cue, Document, Metadata, Transcription},
-        text::{ProseArtifact, TextSource},
-    },
-    rules::lint_prose,
+use omnicaliber_core::artifacts::{
+    audio::{Cue, Document, Metadata, Transcription},
+    text::{ProseArtifact, TextSource},
 };
 fn response() -> Transcription {
     Transcription {
@@ -40,7 +38,7 @@ fn response() -> Transcription {
 }
 #[test]
 fn prose_rules_map_utf8_offsets_to_whole_cues() {
-    let doc = Document::from_transcription(response()).unwrap();
+    let doc = Document::from_snapshot(b"audio", response()).unwrap();
     let findings = lint_prose(
         &doc,
         &[common::rule(
@@ -50,7 +48,7 @@ fn prose_rules_map_utf8_offsets_to_whole_cues() {
     )
     .unwrap();
     assert_eq!(findings.len(), 1);
-    assert_eq!(doc.evidence(findings[0].span.clone())[0].cue.start, 1.0);
+    assert_eq!(doc.evidence(findings[0].span().clone())[0].cue.start, 1.0);
     assert!(doc.evidence(4..5).is_empty()); // Split the accented character.
     assert!(doc.evidence(11..12).is_empty()); // Synthetic separating space.
     assert_eq!(doc.evidence(0..doc.source().len()).len(), 2);

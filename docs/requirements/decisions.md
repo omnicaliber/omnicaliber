@@ -110,7 +110,7 @@ provider for that rule shall produce an error. Local-only runs shall require no
 provider. Markdown `lint_async` and `execution::lint_document` accept
 `execution::Services`, which carries the optional model provider and host-owned
 URL retrieval service. Other artifact entry points accept their model provider
-directly. `lint_async`, `lint_prose_async`, SVG `lint_async`, and `execution::lint_document`
+directly. `lint_async`, `lint_prose_async`, `execution::lint_svg`, and `execution::lint_document`
 shall return `RunReport`, with explicit completion and planning state and
 per-artifact findings and failures. A planning
 report shall retain local findings and errors but contain no remote findings.

@@ -1,6 +1,7 @@
 //! SEO checks preserve metadata structure, decoded values, and source evidence.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
+use common::Primary;
 
 use omnicaliber_core::{
     artifacts::{
@@ -8,14 +9,14 @@ use omnicaliber_core::{
         text::{ProseArtifact, TextSource},
     },
     config::Config,
-    rules::{self, html},
+    execution::run_results::Diagnostic,
 };
 use rules_standard::evaluation::html::HtmlRule;
 use rules_standard::evaluation::text::{CharacterLimit, Whitespace};
 
-fn check(source: &str, selected: &[HtmlRule]) -> Vec<rules::Finding> {
+fn check(source: &str, selected: &[HtmlRule]) -> Vec<Diagnostic> {
     let document = Document::parse(source).unwrap();
-    html::lint(
+    common::lint_html(
         &document,
         &selected
             .iter()
@@ -41,7 +42,7 @@ fn title_counts_decoded_unicode_with_explicit_normalization() {
     assert!(check(source, &[title_limit(5)]).is_empty());
     let findings = check(source, &[title_limit(4)]);
     assert_eq!(findings.len(), 1);
-    assert_eq!(&source[findings[0].span.clone()], "  A &amp;\r\n B  ");
+    assert_eq!(&source[findings[0].span().clone()], "  A &amp;\r\n B  ");
     assert!(findings[0].message.contains("5 characters"));
     assert_eq!(
         CharacterLimit::new(10, Whitespace::Preserve).measure(" A\n B "),
@@ -66,13 +67,13 @@ fn missing_empty_and_multiple_metadata_remain_distinct() {
         assert_eq!(findings.len(), 1, "{source}");
         assert_eq!(findings[0].rule_id, "omnicaliber/html-title-required");
     }
-    assert_eq!(check("<p>hello</p>", &required)[0].span, 0..0);
+    assert_eq!(check("<p>hello</p>", &required)[0].span(), 0..0);
     let source = "<head><title>A</title><title>B</title></head>";
     let findings = check(source, &[HtmlRule::TitleRequired, HtmlRule::TitleSingle]);
     assert_eq!(findings.len(), 1);
-    assert_eq!(&source[findings[0].span.clone()], "<title>B</title>");
+    assert_eq!(&source[findings[0].span().clone()], "<title>B</title>");
     let source = "<head></head><body></body>";
-    assert_eq!(check(source, &required)[0].span, 0..0);
+    assert_eq!(check(source, &required)[0].span(), 0..0);
 }
 
 #[test]
@@ -108,7 +109,7 @@ fn description_attributes_are_decoded_and_case_insensitive() {
     }
     let source = "<meta name=description content='A &amp; BC'>";
     let findings = check(source, &rules);
-    assert_eq!(&source[findings[0].span.clone()], "content='A &amp; BC'");
+    assert_eq!(&source[findings[0].span().clone()], "content='A &amp; BC'");
     assert_eq!(
         check(
             "<meta name=description content=x><meta name=description content=x>",
@@ -125,14 +126,14 @@ fn image_alt_presence_allows_decorative_images_and_excludes_hidden_templates() {
         "<img alt=''><img alt=Logo><div hidden><img></div><template><img></template><img src=x>";
     let findings = check(source, &[HtmlRule::ImageAlt]);
     assert_eq!(findings.len(), 1);
-    assert_eq!(&source[findings[0].span.clone()], "<img src=x>");
+    assert_eq!(&source[findings[0].span().clone()], "<img src=x>");
 }
 
 #[test]
 fn structural_suppressions_include_head_without_changing_prose_scope() {
     let source = "<head>\n<!-- omnicaliber-disable-next-line omnicaliber/html-title-length -->\n<title>Long</title>\n</head><body><p>body—text</p></body>";
     let document = Document::parse(source).unwrap();
-    let findings = html::lint(
+    let findings = common::lint_html(
         &document,
         &[
             common::html(title_limit(1)),
@@ -164,12 +165,12 @@ fn findings_deduplicate_and_relocate_with_source() {
     let changed = format!("\r\n{source}");
     let second = check(&changed, &rules);
     assert_eq!(first.len(), 1);
-    assert_eq!(second[0].span.start, first[0].span.start + 2);
+    assert_eq!(second[0].span().start, first[0].span().start + 2);
     let document = Document::parse(&changed).unwrap();
-    assert_eq!(document.position(second[0].span.start).unwrap().line, 2);
-    assert!(rules::lint_prose(&document, &[common::html(title_limit(1))]).is_err());
+    assert_eq!(document.position(second[0].span().start).unwrap().line, 2);
+    assert!(common::lint_prose(&document, &[common::html(title_limit(1))]).is_err());
     assert!(
-        rules::lint(
+        common::lint(
             &omnicaliber_core::Document::parse("text"),
             &[common::html(title_limit(1))]
         )
@@ -206,7 +207,7 @@ fn configuration_rejects_invalid_options_and_inherits_length_overrides() {
     let config = config.compile(common::registry(), &root).unwrap();
     let document = Document::parse("<title>Long</title>").unwrap();
     assert!(
-        html::lint(
+        common::lint_html(
             &document,
             &config.select(Some(&root.join("index.html")), &[]).unwrap()
         )
@@ -214,7 +215,7 @@ fn configuration_rejects_invalid_options_and_inherits_length_overrides() {
         .is_empty()
     );
     assert_eq!(
-        html::lint(
+        common::lint_html(
             &document,
             &config
                 .select(Some(&root.join("short/index.html")), &[])

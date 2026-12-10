@@ -93,12 +93,11 @@ represented as XML byte locations. Suppressing this rule at the root shall skip
 rendering and the remote request. CLI credential loading still follows selected
 rules, before parsing suppressions.
 
-The Rust `lint_markup` helper returns `Result<Vec<Finding>, ProseError>`.
-It rejects prose, visual, and non-SVG checks. The full async runner validates the
-complete selection before extracting text or rendering.
+The `execution::lint_svg` runner validates the complete selection before
+extracting text or rendering.
 
 ## Evidence
 
-[Adapter](../../src/artifacts/svg.rs), [rules](../../src/rules/svg.rs),
+[Adapter](../../src/artifacts/svg.rs), [runner](../../src/execution/svg.rs),
 [renderer](../../src/visual.rs), [SVG tests](../../tests/svg.rs),
 [CLI tests](../../omnicaliber-cli/tests/cli.rs), and [provider tests](../../tests/decisions.rs).

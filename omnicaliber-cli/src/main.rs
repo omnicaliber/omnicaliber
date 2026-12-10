@@ -6,6 +6,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[cfg(test)]
+use omnicaliber_core::Severity;
+
 use clap::Parser;
 use futures_util::{StreamExt, stream};
 
@@ -25,9 +28,11 @@ mod image_extraction;
 mod inputs;
 mod lsp;
 mod mcp;
+mod output_args;
 mod output_format;
 mod pdf;
 mod plugin_cli;
+mod server_context;
 mod suggest;
 mod watch;
 mod website_inputs;
@@ -35,6 +40,7 @@ use inputs::{Format, FormatOptions, InputDocument, LoadedInput};
 use omnicaliber_core::cancellation::Cancellation;
 use omnicaliber_core::ocr::{CommandBackend, OcrBackend, Tesseract};
 use output_format::OutputFormat;
+
 #[cfg(test)]
 mod policy_tests;
 mod reference_inputs;
@@ -42,7 +48,6 @@ mod rendering;
 use omnicaliber_core::finding_management::baseline::Baseline;
 
 use omnicaliber_core::{
-    Severity,
     config::Config,
     decisions::{Dialect, OpenRouter, PARALLEL_DECISIONS_ENDPOINT},
     execution::{
@@ -90,11 +95,11 @@ struct Arguments {
     /// Write the run ledger as JSON, including partial failures.
     #[arg(long, requires = "budget", value_name = "FILE.json")]
     accounting_report: Option<PathBuf>,
-    /// Read credentials from this dotenv file instead of .env in the current directory.
-    #[arg(long, conflicts_with = "no_env_file")]
+    /// Read credentials from this dotenv file instead of .env; MCP paths use --root.
+    #[arg(long, global = true, conflicts_with = "no_env_file")]
     env_file: Option<PathBuf>,
     /// Ignore dotenv files; read credentials only from the process environment.
-    #[arg(long)]
+    #[arg(long, global = true)]
     no_env_file: bool,
     #[command(flatten)]
     cache: CacheArguments,
@@ -114,17 +119,12 @@ struct Arguments {
     /// shown for review only and never affect the exit status.
     #[arg(long)]
     show_low_confidence: bool,
-    /// Hide findings whose resolved severity is below this level. A view filter
-    /// only: it never changes which rules run or the exit status.
-    #[arg(long, value_enum, value_name = "LEVEL")]
-    min_severity: Option<MinSeverity>,
-    /// Show only error-severity findings; sugar for --min-severity error.
-    #[arg(long, conflicts_with = "min_severity")]
-    quiet: bool,
-    /// Apply safe fixes in place and re-check, rewriting changed files (ADR 0019).
+    #[command(flatten)]
+    output: output_args::OutputArguments,
+    /// Apply safe fixes in place and re-check, rewriting changed files.
     #[arg(long)]
     fix: bool,
-    /// Compute fixes and print a unified diff without writing any file (ADR 0019).
+    /// Compute fixes and print a unified diff without writing any file.
     #[arg(long, conflicts_with = "fix")]
     fix_dry_run: bool,
     /// Also apply unsafe-tier fixes; requires --fix or --fix-dry-run.
@@ -173,50 +173,25 @@ struct Arguments {
     files: Vec<PathBuf>,
 }
 
-/// Minimum severity to display, selectable on the command line.
-#[derive(Clone, Copy, Debug, clap::ValueEnum)]
-enum MinSeverity {
-    Info,
-    Warning,
-    Error,
-}
-
-impl From<MinSeverity> for Severity {
-    fn from(level: MinSeverity) -> Self {
-        match level {
-            MinSeverity::Info => Self::Info,
-            MinSeverity::Warning => Self::Warning,
-            MinSeverity::Error => Self::Error,
-        }
-    }
-}
-
-impl Arguments {
-    /// Lowest severity shown. `--quiet` is sugar for `--min-severity error`;
-    /// absent both, the floor is `info`, so every reportable finding is shown.
-    fn min_severity(&self) -> Severity {
-        if self.quiet {
-            Severity::Error
-        } else {
-            self.min_severity.map_or(Severity::Info, Severity::from)
-        }
-    }
-}
-
 /// Controls for persisted remote judgments and URL observations.
 #[derive(clap::Args)]
 struct CacheArguments {
     /// Bypass decision and URL caching, including concurrent request coalescing.
-    #[arg(long)]
+    #[arg(long, global = true)]
     no_cache: bool,
-    /// Directory for cached decisions and URL observations, relative to the working directory.
-    #[arg(long, default_value = ".omnicaliber-cache", value_name = "DIR")]
+    /// Cache directory, relative to the working directory or the MCP workspace root.
+    #[arg(
+        long,
+        global = true,
+        default_value = ".omnicaliber-cache",
+        value_name = "DIR"
+    )]
     cache_dir: PathBuf,
     /// Maximum age of cached decisions in seconds, up to one year.
-    #[arg(long, default_value_t = 1_209_600, value_parser = clap::value_parser!(u64).range(1..=31_536_000))]
+    #[arg(long, global = true, default_value_t = 1_209_600, value_parser = clap::value_parser!(u64).range(1..=31_536_000))]
     cache_ttl_seconds: u64,
     /// Change this value to invalidate answers after a model alias changes.
-    #[arg(long, default_value = "default", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    #[arg(long, global = true, default_value = "default", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     cache_namespace: String,
 }
 
@@ -324,14 +299,13 @@ fn rule_query(args: &Arguments) -> Option<Result<u8, String>> {
     None
 }
 
-async fn run_subcommand(
-    command: plugin_cli::Command,
-    urls: Arc<omnicaliber_core::url_fetch::UrlRetrieval>,
-) -> Result<u8, String> {
+async fn run_subcommand(command: plugin_cli::Command, args: &Arguments) -> Result<u8, String> {
     match command {
         plugin_cli::Command::BaselineDiff(options) => baseline_diff::run(&options),
-        plugin_cli::Command::Plugins(options) => plugin_cli::run(options, urls).await,
-        plugin_cli::Command::Mcp(options) => mcp::run(options, urls).await,
+        plugin_cli::Command::Plugins(options) => {
+            plugin_cli::run(options, url_retrieval(args)?, args).await
+        }
+        plugin_cli::Command::Mcp(options) => mcp::run(options, args).await,
         plugin_cli::Command::Describe(options) => describe_cli::run(options),
         plugin_cli::Command::Suggest(options) => suggest::run(options).await,
         plugin_cli::Command::Server(options) => lsp::run(options).await,
@@ -339,10 +313,10 @@ async fn run_subcommand(
 }
 
 async fn run(mut args: Arguments) -> Result<u8, String> {
-    let urls = url_retrieval(&args)?;
     if let Some(command) = args.command.take() {
-        return run_subcommand(command, urls).await;
+        return run_subcommand(command, &args).await;
     }
+    let urls = url_retrieval(&args)?;
     if let Some(result) = rule_query(&args) {
         return result;
     }
@@ -372,36 +346,20 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
     validate_baseline_output(&args)?;
     let inputs = select_inputs(&args, rules_by_file, using_baseline)?;
     let jobs = worker_count(args.jobs, inputs.len());
-    let min_severity = args.min_severity();
-    let context = Arc::new(FileContext {
-        urls: Some(urls),
-        planning: args.plan,
-        config: Some(config),
-        format: args.format,
-        language: args.ocr_language,
-        backend: ocr_backend(args.ocr_command, args.ocr_timeout_seconds, None),
-        extractor: args.extraction.backend(None),
-        pdf_text: args.pdf.backend(None),
-        reuse_provider: provider
-            .as_ref()
-            .zip(account.as_ref())
-            .filter(|_| git_baseline.is_some())
-            .map(|(p, a)| p.clone().with_account(a.clone().with_reuse_candidate()?))
-            .transpose()?,
-        git_baseline,
-        provider,
-        references,
-        baseline: Mutex::new(baseline),
-        generate_baseline: args.write_baseline.is_some(),
-        display: omnicaliber_core::reporting::FindingFilter {
-            minimum: min_severity,
-            show_low_confidence: args.show_low_confidence,
-            show_accepted: false,
-            ..Default::default()
-        },
-        output_format: args.output_format,
-        verbose: args.verbose,
-    });
+    let mut context = FileContext::local().with_options(&args, None);
+    context.urls = Some(urls);
+    context.config = Some(config);
+    context.reuse_provider = provider
+        .as_ref()
+        .zip(account.as_ref())
+        .filter(|_| git_baseline.is_some())
+        .map(|(p, a)| p.clone().with_account(a.clone().with_reuse_candidate()?))
+        .transpose()?;
+    context.git_baseline = git_baseline;
+    context.provider = provider;
+    context.references = references;
+    context.baseline = Mutex::new(baseline);
+    let context = Arc::new(context);
     let report = if args.fix || args.fix_dry_run {
         let tier = if args.unsafe_fixes {
             fix::Tier::Unsafe
@@ -772,6 +730,51 @@ impl FixedFile {
 }
 
 impl FileContext {
+    fn local() -> Self {
+        Self {
+            urls: None,
+            planning: false,
+            config: None,
+            format: None,
+            language: "eng".into(),
+            backend: ocr_backend(None, 60, None),
+            extractor: image_extraction::Options::default().backend(None),
+            pdf_text: omnicaliber_core::pdf_text::Poppler::default(),
+            provider: None,
+            reuse_provider: None,
+            git_baseline: None,
+            references: None,
+            baseline: Mutex::new(None),
+            generate_baseline: false,
+            display: omnicaliber_core::reporting::FindingFilter {
+                show_accepted: false,
+                show_low_confidence: false,
+                ..Default::default()
+            },
+            output_format: OutputFormat::Text,
+            verbose: false,
+        }
+    }
+
+    fn with_options(mut self, args: &Arguments, cancel: Option<Cancellation>) -> Self {
+        self.planning = args.plan;
+        self.format = args.format;
+        self.language.clone_from(&args.ocr_language);
+        self.backend = ocr_backend(
+            args.ocr_command.clone(),
+            args.ocr_timeout_seconds,
+            cancel.clone(),
+        );
+        self.extractor = args.extraction.backend(cancel.clone());
+        self.pdf_text = args.pdf.backend(cancel);
+        self.generate_baseline = args.write_baseline.is_some();
+        self.display.minimum = args.output.min_severity();
+        self.display.show_low_confidence = args.show_low_confidence;
+        self.output_format = args.output_format;
+        self.verbose = args.verbose;
+        self
+    }
+
     fn filter(&self) -> omnicaliber_core::reporting::FindingFilter {
         omnicaliber_core::reporting::FindingFilter {
             quiet: self.generate_baseline,
@@ -849,7 +852,7 @@ impl FileContext {
             return self.check_pdf(path, key, rules, provider).await;
         }
         if matches!(format, Format::Docx) {
-            return self.check_embedded_images(path, rules, provider).await;
+            return self.check_embedded_images(path, key, rules, provider).await;
         }
         if matches!(format, Format::Image)
             && rules.iter().any(|rule| {
@@ -1330,11 +1333,18 @@ fn validate_fix(args: &Arguments) -> Result<(), String> {
 fn url_retrieval(
     args: &Arguments,
 ) -> Result<Arc<omnicaliber_core::url_fetch::UrlRetrieval>, String> {
+    url_retrieval_at(args, std::path::Path::new("."))
+}
+
+fn url_retrieval_at(
+    args: &Arguments,
+    root: &std::path::Path,
+) -> Result<Arc<omnicaliber_core::url_fetch::UrlRetrieval>, String> {
     use omnicaliber_core::url_fetch::{CacheStorage, HttpFetcher, UrlRetrieval};
     let storage = if args.cache.no_cache {
         CacheStorage::Disabled
     } else {
-        CacheStorage::Database(args.cache.cache_dir.join("decisions.sqlite3"))
+        CacheStorage::Database(root.join(&args.cache.cache_dir).join("decisions.sqlite3"))
     };
     Ok(Arc::new(UrlRetrieval::new(
         Arc::new(HttpFetcher::new(None, 10)?),
@@ -1398,9 +1408,18 @@ fn env_api_key(
     no_env_file: bool,
     env_file: Option<&std::path::Path>,
 ) -> Result<String, String> {
+    env_api_key_at(variable, no_env_file, env_file, std::path::Path::new("."))
+}
+
+fn env_api_key_at(
+    variable: &str,
+    no_env_file: bool,
+    env_file: Option<&std::path::Path>,
+    root: &std::path::Path,
+) -> Result<String, String> {
     let mut values = std::collections::HashMap::new();
     if !no_env_file {
-        let path = env_file.map_or_else(|| PathBuf::from(".env"), std::path::Path::to_path_buf);
+        let path = root.join(env_file.unwrap_or(std::path::Path::new(".env")));
         match dotenvy::from_path_iter(&path) {
             Ok(iter) => {
                 for entry in iter {
@@ -1483,280 +1502,40 @@ fn read_config_from(
         .to_path_buf();
     Ok((config, root))
 }
-
-/// Lint workspace-relative paths and return their combined captured report. Shared by the MCP server surface (ADR 0017, 0020). With
-/// `provider` absent the surface is local-only: provider-backed rules are
-/// dropped so a self-check loop cannot spend budget. With `provider` present
-/// (the opt-in paid path), model-backed rules run and are metered against the
-/// account the provider carries; the account's shared ledger enforces one
-/// cumulative ceiling across every call in the session.
-async fn run_structured_lint(
-    workspace_root: &std::path::Path,
-    paths: &[PathBuf],
-    selected: &[String],
-    min_severity: Severity,
-    provider: Option<OpenRouter>,
-    urls: Arc<omnicaliber_core::url_fetch::UrlRetrieval>,
-) -> Result<RunReport, String> {
-    let allow_remote = provider.is_some();
-    let (config, root) = read_config_from(None, workspace_root)?;
-    let config = config.compile(&composition::registry()?, &root)?;
-    let mut inputs = Vec::new();
-    for path in paths {
-        let absolute = workspace_root.join(path);
-        let input = Some(absolute.as_path());
-        let mut rules = config
-            .select(input, selected)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        // Without an opt-in budget, a remote rule would spend on every call, so
-        // drop provider-backed rules rather than run them unbidden. With a
-        // budget, keep them: the account meters and caps the spend.
-        if !allow_remote {
-            rules.retain(|rule| !rule.metadata().requires_provider());
-        }
-        Format::select(None, path)
-            .validate(&rules, false, config.structured(input)?.has_fields())
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        let key = path.to_string_lossy().into_owned();
-        inputs.push((path.clone(), key, rules));
-    }
-    let context = Arc::new(structured_context(
-        config,
-        provider,
-        Some(urls),
-        min_severity,
-    ));
-    let mut report = RunReport::new(Vec::new(), false);
-    for (path, key, rules) in inputs {
-        let worker = Arc::clone(&context);
-        let failure_key = key.clone();
-        // Lint is CPU-bound; run it off the reactor so the stdio JSON-RPC loop
-        // stays responsive while a pass runs.
-        let result = tokio::task::spawn_blocking(move || {
-            let runtime = tokio::runtime::Handle::current();
-            runtime.block_on(worker.check(&path, &key, &rules))
-        })
-        .await
-        .unwrap_or_else(|error| {
-            FileResult::failed(&failure_key, format!("file worker failed: {error}"))
-        });
-        report = report.merge(result.report);
-    }
-    Ok(report)
-}
-
-/// Shared policy and collector for MCP lint and fix validation.
-fn structured_context(
-    config: omnicaliber_core::config::ScopedConfig,
-    provider: Option<OpenRouter>,
-    urls: Option<Arc<omnicaliber_core::url_fetch::UrlRetrieval>>,
-    min_severity: Severity,
-) -> FileContext {
-    FileContext {
-        urls,
-        planning: false,
-        config: Some(config),
-        format: None,
-        language: "eng".into(),
-        backend: ocr_backend(None, 60, None),
-        extractor: image_extraction::Options::default().backend(None),
-        pdf_text: omnicaliber_core::pdf_text::Poppler::default(),
-        provider,
-        reuse_provider: None,
-        git_baseline: None,
-        references: None,
-        baseline: Mutex::new(None),
-        generate_baseline: false,
-        display: omnicaliber_core::reporting::FindingFilter {
-            minimum: min_severity,
-            show_low_confidence: false,
-            show_accepted: false,
-            ..Default::default()
-        },
-        // MCP projects its transport response from the report without rendering text.
-        output_format: OutputFormat::Json,
-        verbose: false,
-    }
-}
-
-/// A finding reduced to what the LSP server needs: the resolved display
-/// severity, the primary half-open UTF-8 byte span, and any machine-applicable
-/// fix, all in source byte coordinates. The byte-to-wire column conversion
-/// happens in the LSP layer, at one place, never here (ADR 0027).
-pub(crate) struct LspFinding {
-    /// Stable rule identifier, carried into the diagnostic `code`.
-    pub(crate) rule_id: String,
-    /// Display severity after configuration overrides.
-    pub(crate) severity: Severity,
-    /// Human-readable explanation.
-    pub(crate) message: String,
-    /// Primary half-open UTF-8 byte span of the finding's evidence.
-    pub(crate) span: std::ops::Range<usize>,
-    /// Model probability in `0.0..=1.0` for model-backed findings; `None` for
-    /// deterministic checks. The server runs deterministic rules only, so this
-    /// is `None` today; the field is kept for when the paid path is wired.
-    pub(crate) confidence: Option<f64>,
-    /// Machine-applicable remedy, when the rule declares one.
-    pub(crate) fix: Option<LspFix>,
-}
-
-/// A fix reduced to its safety tier and byte-span edits, so the LSP module needs
-/// nothing from the fix engine beyond the tier.
-pub(crate) struct LspFix {
-    /// Risk tier gating whether an editor applies the fix automatically.
-    pub(crate) safety: fix::FixSafety,
-    /// Edits that together realize the fix, in source byte coordinates.
-    pub(crate) edits: Vec<LspEdit>,
-}
-
-/// One fix edit: replace `span` with `replacement`. Offsets are source bytes.
-pub(crate) struct LspEdit {
-    /// Half-open UTF-8 source byte range to replace.
-    pub(crate) span: std::ops::Range<usize>,
-    /// Replacement text for the span.
-    pub(crate) replacement: String,
-}
-
-/// Lint one in-memory editor buffer and return its findings with resolved
-/// severity and any fixes, plus per-file errors. Deterministic rules only: a
-/// rule that needs a remote model is dropped from the selection so an editing
-/// session never spends (ADR 0027). `path` identifies the buffer for format
-/// detection and path-scoped configuration; it need not exist on disk, and the
-/// buffer text, not the path's bytes on disk, is what is analyzed (the same seam
-/// stdin uses). Shares `evaluate` and the severity/confidence policy with the
-/// `check` surface so a buffer's diagnostics equal a one-shot run of its text.
-pub(crate) async fn run_buffer_lint(
-    workspace_root: &std::path::Path,
-    path: &std::path::Path,
-    text: &str,
-    selected: &[String],
-) -> Result<(Vec<LspFinding>, Vec<String>), String> {
-    let (config, root) = read_config_from(None, workspace_root)?;
-    let config = config.compile(&composition::registry()?, &root)?;
-    let absolute = workspace_root.join(path);
-    let input = Some(absolute.as_path());
-    let mut rules = config
-        .select(input, selected)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    // Deterministic-only: a provider-backed rule would spend on every keystroke.
-    rules.retain(|rule| !rule.metadata().requires_provider());
-    let format = Format::select(None, path);
-    format
-        .validate(&rules, false, config.structured(input)?.has_fields())
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    let context = FileContext {
-        urls: None,
-        planning: false,
-        config: Some(config),
-        format: None,
-        language: "eng".into(),
-        backend: ocr_backend(None, 60, None),
-        extractor: image_extraction::Options::default().backend(None),
-        pdf_text: omnicaliber_core::pdf_text::Poppler::default(),
-        provider: None,
-        reuse_provider: None,
-        git_baseline: None,
-        references: None,
-        baseline: Mutex::new(None),
-        generate_baseline: false,
-        display: omnicaliber_core::reporting::FindingFilter {
-            minimum: Severity::Info,
-            show_low_confidence: false,
-            show_accepted: false,
-            ..Default::default()
-        },
-        output_format: OutputFormat::Text,
-        verbose: false,
-    };
-    let loaded = LoadedInput::Text(text.to_owned());
-    let document = inputs::parse_document(&loaded, &rules, format)?;
-    let mut report = context
-        .evaluate(path, &document, &rules, None, input)
-        .await?;
-    let errors = report
-        .artifacts()
-        .iter()
-        .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::failures)
-        .map(|error| format!("{}: {}", path.display(), error.message))
-        .collect();
-    report.apply_policy(&context.policy(input)?);
-    let findings = report
-        .artifacts()
-        .iter()
-        .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::findings)
-        .filter_map(|finding| {
-            let id = finding.rule_id.as_str();
-            if finding.low_confidence {
-                return None;
-            }
-            Some(LspFinding {
-                rule_id: id.into(),
-                severity: finding.severity,
-                message: finding.message.clone(),
-                span: finding.fragments[0].span.clone(),
-                confidence: finding.confidence,
-                fix: finding.fix.clone().map(|fix| LspFix {
-                    safety: fix.safety,
-                    edits: fix
-                        .edits
-                        .into_iter()
-                        .map(|edit| LspEdit {
-                            span: edit.span,
-                            replacement: edit.replacement,
-                        })
-                        .collect(),
-                }),
-            })
-        })
-        .collect();
-    Ok((findings, errors))
-}
-
-/// Build the remote provider and shared budget account for the MCP surface's
-/// opt-in paid path (ADR 0020, issue #131). The provider carries the account,
-/// so cloning it per call preserves one cumulative ledger across the session;
-/// a decision cache lets repeated loops over unchanged content avoid re-spending.
-/// Credentials are read from `OPENROUTER_API_KEY` in the environment or a `.env`
-/// in the workspace root, matching the CLI; MCP never carries credentials.
-pub(crate) async fn build_budget_provider(
-    workspace_root: &std::path::Path,
-    budget_path: &std::path::Path,
-) -> Result<(OpenRouter, omnicaliber_core::accounting::Account), String> {
-    let (config, _root) = read_config_from(None, workspace_root)?;
-    let source = std::fs::read_to_string(budget_path)
-        .map_err(|error| format!("{}: {error}", budget_path.display()))?;
-    let assumptions = omnicaliber_core::accounting::Assumptions::parse(&source)?;
-    // Execution account (planning = false): it enforces the ceiling, not just estimates.
-    let account = omnicaliber_core::accounting::Account::new(assumptions, false)?;
-    let key = if config.decisions.requires_key() {
-        env_api_key("OPENROUTER_API_KEY", false, None)?
-    } else {
-        String::new()
-    };
-    if config.decisions.requires_key() && key.is_empty() {
-        return Err(
-            "host model calls need OPENROUTER_API_KEY in the environment or a .env in the \
-             workspace root"
-                .into(),
-        );
-    }
-    let cache = omnicaliber_core::decision_cache::DecisionCache::open(
-        std::path::Path::new(".omnicaliber-cache").join("decisions.sqlite3"),
-        std::time::Duration::from_hours(336),
-        "default",
-    )
-    .await?;
-    let provider = config
-        .decisions
-        .build(&key)?
-        .with_cache(cache)
-        .with_account(account.clone())?;
-    Ok((provider, account))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// User-facing help must not cite design records or tracker issues; terminal
+    /// readers cannot follow them. Keep those references in code comments.
+    #[test]
+    fn help_text_has_no_internal_references() {
+        fn visit(command: &mut clap::Command, path: &str, failures: &mut Vec<String>) {
+            fn cites(line: &str) -> bool {
+                let line = line.to_ascii_lowercase();
+                ["adr", "adrs ", "#", "internal/"].iter().any(|marker| {
+                    line.match_indices(marker).any(|(start, _)| {
+                        line[start + marker.len()..]
+                            .trim_start_matches([' ', '-'])
+                            .starts_with(|c: char| c.is_ascii_digit())
+                    })
+                })
+            }
+            let help = command.render_long_help().to_string();
+            for line in help.lines().filter(|line| cites(line)) {
+                failures.push(format!("{path}: {}", line.trim()));
+            }
+            for sub in command.get_subcommands_mut() {
+                let name = format!("{path} {}", sub.get_name());
+                visit(sub, &name, failures);
+            }
+        }
+        let mut command = <Arguments as clap::CommandFactory>::command();
+        command.build();
+        let mut failures = Vec::new();
+        visit(&mut command, "omnicaliber", &mut failures);
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
 
     pub(super) struct RecognizedText;
     impl OcrBackend for RecognizedText {
@@ -1791,30 +1570,9 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("lint-visual-partial-{}.png", std::process::id()));
         std::fs::write(&path, b"broken PNG").map_err(|error| error.to_string())?;
-        let context = FileContext {
-            urls: None,
-            planning: false,
-            config: None,
-            format: Some(Format::Image),
-            language: "eng".into(),
-            backend: Box::new(RecognizedText),
-            extractor: image_extraction::Options::default().backend(None),
-            pdf_text: omnicaliber_core::pdf_text::Poppler::default(),
-            provider: None,
-            reuse_provider: None,
-            git_baseline: None,
-            references: None,
-            baseline: Mutex::new(None),
-            generate_baseline: false,
-            display: omnicaliber_core::reporting::FindingFilter {
-                minimum: Severity::Info,
-                show_low_confidence: false,
-                show_accepted: false,
-                ..Default::default()
-            },
-            output_format: OutputFormat::Text,
-            verbose: false,
-        };
+        let mut context = FileContext::local();
+        context.format = Some(Format::Image);
+        context.backend = Box::new(RecognizedText);
         let result = context
             .check_visual_image(
                 &path,

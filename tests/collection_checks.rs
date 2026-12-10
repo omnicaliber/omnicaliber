@@ -6,8 +6,9 @@ use omnicaliber_core::rules::CheckResult;
 use omnicaliber_core::{
     artifacts::structured::{Document, Input, Selection},
     config::Config,
+    execution::incremental::IncrementalLint,
     execution::{self, AnalysisStage, RelatedLocation},
-    rules::{Locality, Rule, locality::IncrementalLint},
+    rules::{Locality, Rule},
 };
 use serde_json::{Value, json};
 

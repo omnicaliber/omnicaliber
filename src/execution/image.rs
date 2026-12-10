@@ -38,11 +38,7 @@ pub async fn lint_image(
         return RunReport::new(vec![artifact.finish()], planned);
     }
     let mut runnable = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for rule in rules {
-        if !seen.insert(rule.id()) {
-            continue;
-        }
+    for rule in super::rule_executor::distinct(rules) {
         if rule.metadata().needs_decision_model() && provider.is_none() {
             let mut error: super::ExecutionError =
                 format!("{} requires a decision-model provider", rule.id()).into();
@@ -105,11 +101,7 @@ pub async fn lint_image(
     if !pixel_rules.is_empty() {
         match Image::from_png(bytes) {
             Ok(image) => {
-                let mut seen = std::collections::HashSet::new();
                 for rule in pixel_rules {
-                    if !seen.insert(rule.id()) {
-                        continue;
-                    }
                     let Executor::ImagePixels(check) = rule.executor() else {
                         continue;
                     };
