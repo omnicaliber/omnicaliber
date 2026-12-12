@@ -9,8 +9,8 @@ in a document or extract arbitrary PDF/DOCX content.
 Start with `review-document.json`, `review-approved.json`, and
 `review-policy.json` in this directory. Each target names a primary record,
 reference records, an authority, a scope, and a comparison kind. To use your own
-inputs, copy the policy and set `sources.approved` to your approved file. Change
-the selectors to identify your records. Paths are relative to the policy file;
+inputs, copy the configuration and set `sources.approved` to your approved file. Change
+the selectors to identify your records. Paths are relative to that file;
 keep the manifest and its Python worker together.
 
 Each record requires these fields:
@@ -37,7 +37,7 @@ right; this workflow does not map them back to an unprovided PDF or Word file.
 Preview semantic coverage without credentials:
 
 ```sh
-PYTHONPATH=python cargo run --locked --bin omnicaliber -- plugins \
+PYTHONPATH=python cargo run --locked -p omnicaliber-cli -- plugins \
   --config examples/plugins/review-policy.json --plan \
   examples/plugins/review-document.json
 ```
@@ -45,7 +45,7 @@ PYTHONPATH=python cargo run --locked --bin omnicaliber -- plugins \
 Check numeric values, dates, and terms without a model:
 
 ```sh
-PYTHONPATH=python cargo run --locked --bin omnicaliber -- plugins \
+PYTHONPATH=python cargo run --locked -p omnicaliber-cli -- plugins \
   --config examples/plugins/review-local-policy.json --output-format json \
   examples/plugins/review-document.json
 ```
@@ -84,7 +84,7 @@ different orders and different files. The target configuration is:
 The policy's `sources.approved` points to `review-entity-catalog.json`. Run it:
 
 ```sh
-PYTHONPATH=python cargo run --locked --bin omnicaliber -- plugins \
+PYTHONPATH=python cargo run --locked -p omnicaliber-cli -- plugins \
   --config examples/plugins/review-entity-policy.json --output-format json \
   examples/plugins/review-entities.json
 ```
@@ -134,7 +134,7 @@ must have a matching entry in your budget. The budget records public pricing che
 $0.10. Verify those prices before later runs. No retrieval or tool-enabled model is required.
 
 ```sh
-PYTHONPATH=python cargo run --locked --bin omnicaliber -- plugins \
+PYTHONPATH=python cargo run --locked -p omnicaliber-cli -- plugins \
   --config examples/plugins/review-policy.json \
   --budget examples/plugins/review-budget.json5 \
   --accounting-report /tmp/consistency-accounting.json --output-format json \

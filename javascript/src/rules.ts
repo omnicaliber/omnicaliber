@@ -16,7 +16,7 @@ export interface Finding {
   readonly frequency?: Frequency;
   readonly severity?: 'info' | 'warning' | 'error';
   readonly confidence?: number;
-  readonly checkId?: string;
+  readonly findingCode?: string;
 }
 
 export interface Rule {

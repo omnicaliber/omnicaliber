@@ -1,6 +1,6 @@
 //! Snapshot-bound findings and completion errors, without execution dependencies.
 use crate::accounting::context::RequestContext;
-use crate::artifacts::evidence::Target;
+use crate::artifacts::evidence::ArtifactRef;
 use crate::artifacts::prose::FrequencyResult;
 use serde::Serialize;
 use std::ops::Range;
@@ -12,7 +12,7 @@ use std::ops::Range;
 /// needed to point a finding at a fragment in a *different* artifact
 /// ([ADR 0022](../../docs/decisions/0022-relationship-check-contract.md)): a
 /// stale reference names the current ADR, a coverage finding names the covering
-/// test. A cross-artifact location is identified by its logical [`Target`], not
+/// test. A cross-artifact location is identified by its logical [`ArtifactRef`], not
 /// a span in the inspected document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum RelatedLocation {
@@ -31,12 +31,12 @@ pub enum RelatedLocation {
     /// it is provenance, not a span in the inspected document.
     CrossArtifact {
         /// Logical identity of the other artifact snapshot.
-        artifact: Target,
+        artifact: ArtifactRef,
         /// Byte span within `artifact`, when known.
         anchor: Option<Range<usize>>,
     },
     /// An external web source cited as grounding for a verdict (ADR 0023). A URL
-    /// is not a snapshot [`Target`], so a citation carries its own address and
+    /// is not a snapshot [`ArtifactRef`], so a citation carries its own address and
     /// excerpts: provenance recorded with the finding, never a span in any
     /// inspected artifact.
     ExternalCitation {
@@ -55,8 +55,8 @@ pub enum RelatedLocation {
 pub struct Finding {
     /// Stable rule identifier.
     pub rule_id: crate::rule_id::RuleId,
-    /// Detector identifier within a rule, not a check execution ID.
-    pub check_id: Option<&'static str>,
+    /// Stable code for the kind of finding within the rule.
+    pub finding_code: Option<&'static str>,
     /// Structured record and field identity, when the input supplies it.
     pub structured: Option<crate::artifacts::structured::RecordLocation>,
     /// Human-readable explanation.
@@ -91,7 +91,7 @@ impl FindingOrder for Finding {
         (
             self.span.start,
             self.rule_id.as_str(),
-            self.check_id,
+            self.finding_code,
             &self.message,
         )
     }
@@ -99,11 +99,9 @@ impl FindingOrder for Finding {
 impl FindingOrder for super::run_results::Diagnostic {
     fn order_key(&self) -> (usize, &str, Option<&str>, &str) {
         (
-            self.fragments
-                .first()
-                .map_or(0, |fragment| fragment.span.start),
+            self.primary().span.start,
             &self.rule_id,
-            self.check_id.as_deref(),
+            self.finding_code.as_deref(),
             &self.message,
         )
     }
@@ -155,8 +153,60 @@ pub struct ExecutionError {
     pub origin: Option<Box<RequestContext>>,
     /// Local analysis attribution, independent of remote request identity.
     pub local: Option<LocalFailureContext>,
+    /// Where the evaluation stopped, when it got as far as one target.
+    pub stopped: Option<Box<Stopped>>,
+}
+/// One target whose evaluation ended without a pass or a finding.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Stopped {
+    /// The target, as a byte span of the checked document.
+    pub span: Range<usize>,
+    /// Failed work, or completed work that supports no conclusion.
+    pub status: super::run_results::OutcomeStatus,
+    /// Measurements behind an inconclusive status, such as model scores.
+    pub detail: Option<String>,
+    /// Other evidence a reader needs to settle the question.
+    pub related: Vec<RelatedLocation>,
 }
 impl ExecutionError {
+    /// A judgment that completed without supporting a pass or a finding.
+    /// It still leaves its rule incomplete.
+    #[must_use]
+    pub fn inconclusive(
+        message: impl Into<String>,
+        span: Range<usize>,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self {
+            stopped: Some(Box::new(Stopped {
+                span,
+                status: super::run_results::OutcomeStatus::Inconclusive,
+                detail: Some(detail.into()),
+                related: Vec::new(),
+            })),
+            ..Self::from(message.into())
+        }
+    }
+    /// Name the target whose evaluation failed.
+    #[must_use]
+    pub fn at(mut self, span: Range<usize>) -> Self {
+        self.stopped = Some(Box::new(Stopped {
+            span,
+            status: super::run_results::OutcomeStatus::Failed,
+            detail: None,
+            related: Vec::new(),
+        }));
+        self
+    }
+    /// Cite evidence beside the target. Without a target, there is nothing to
+    /// place it beside, so this has no effect.
+    #[must_use]
+    pub fn citing(mut self, related: RelatedLocation) -> Self {
+        if let Some(stopped) = &mut self.stopped {
+            stopped.related.push(related);
+        }
+        self
+    }
     pub(crate) fn for_caller(mut self, context: &RequestContext) -> Self {
         self.context = Some(Box::new(context.clone()));
         self
@@ -167,6 +217,7 @@ impl ExecutionError {
             context: Some(Box::new(context.clone())),
             origin: Some(Box::new(context.clone())),
             local: None,
+            stopped: None,
         }
     }
 }
@@ -177,6 +228,7 @@ impl From<String> for ExecutionError {
             context: None,
             origin: None,
             local: None,
+            stopped: None,
         }
     }
 }
@@ -236,7 +288,7 @@ pub enum RelatedEvidence {
     /// since the other artifact's bytes are not available here.
     CrossArtifact {
         /// Logical identity of the other artifact snapshot.
-        artifact: Target,
+        artifact: ArtifactRef,
         /// Byte span within `artifact`, when known.
         anchor: Option<Range<usize>>,
     },

@@ -1,20 +1,34 @@
+use std::ops::Range;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 use super::ProseView;
-use crate::artifacts::prose::ProseBuilder;
-use crate::{Document, NodeKind};
+use crate::artifacts::html::fragment;
+use crate::artifacts::markdown::{Document, NodeId, NodeKind};
+use crate::artifacts::prose::{ProseBuilder, ProseError};
+
+/// The first line of a Python-Markdown admonition, collapsible block, or tab.
+static ADMONITION: LazyLock<Regex> = LazyLock::new(|| {
+    let types = r"[\w-]+(?:[ \t]+[\w-]+)*";
+    let title = r#""[^\n]*""#;
+    Regex::new(&format!(
+        r"^[ \t>]*((?:(?:!!!|\?\?\?\+?)[ \t]*{types}(?:[ \t]+{title})?|\?\?\?\+?[ \t]*{title}|===[!+]{{0,2}}[ \t]+{title}))[ \t]*$"
+    ))
+    .unwrap_or_else(|error| panic!("invalid built-in admonition pattern: {error}"))
+});
 
 pub(super) fn extract(document: &Document<'_>) -> ProseView {
     let mut view = ProseBuilder::new(document.source());
     let mut excluded = Vec::with_capacity(document.nodes().len());
-    for node in document.nodes() {
-        let blocked = matches!(node.kind(), NodeKind::CodeBlock(_) | NodeKind::HtmlBlock)
-            || node.parent().is_some_and(|parent| excluded[parent]);
-        excluded.push(blocked);
-        if blocked {
-            if node.parent().is_some_and(|parent| excluded[parent]) {
-                view.separator();
-            } else {
-                view.block_break();
-            }
+    // Each node's latest child so far, to find the block before a code block.
+    let mut latest: Vec<Option<NodeId>> = vec![None; document.nodes().len()];
+    for (id, node) in document.nodes().iter().enumerate() {
+        let inside = node.parent().is_some_and(|parent| excluded[parent]);
+        let before = node.parent().and_then(|parent| latest[parent].replace(id));
+        excluded
+            .push(inside || matches!(node.kind(), NodeKind::CodeBlock(_) | NodeKind::HtmlBlock));
+        if inside {
             continue;
         }
         match node.kind() {
@@ -23,7 +37,33 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
                 view.push(text, node.span())
                     .unwrap_or_else(|error| panic!("invalid Markdown prose: {error}"));
             }
-            NodeKind::Emphasis | NodeKind::Strong | NodeKind::Link(_) | NodeKind::Image(_) => {}
+            NodeKind::HtmlBlock => {
+                view.block_break();
+                if let Err(error) = html(document, id, &mut view) {
+                    view.unread(node.span(), error.to_string());
+                }
+                view.block_break();
+            }
+            NodeKind::CodeBlock(info) => {
+                view.block_break();
+                if info.is_none()
+                    && let Some(marker) = before.and_then(|before| admonition(document, before))
+                    && holds_prose(document, id)
+                {
+                    view.unread(
+                        node.span(),
+                        format!(
+                            "CommonMark reads the indented text after `{marker}` as code, but it \
+                             may be the body of an admonition"
+                        ),
+                    );
+                }
+            }
+            NodeKind::Emphasis
+            | NodeKind::Strong
+            | NodeKind::Link(_)
+            | NodeKind::Image(_)
+            | NodeKind::FootnoteReference(_) => {}
             NodeKind::Code(_)
             | NodeKind::InlineHtml(_)
             | NodeKind::SoftBreak
@@ -35,11 +75,79 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
             | NodeKind::BlockQuote
             | NodeKind::List(_)
             | NodeKind::Item
-            | NodeKind::CodeBlock(_)
-            | NodeKind::HtmlBlock
+            | NodeKind::FootnoteDefinition(_)
             | NodeKind::Html(_)
             | NodeKind::ThematicBreak => view.block_break(),
         }
     }
     view.finish()
+}
+
+/// Read an HTML block. Its events omit quote and list prefixes, so join them
+/// and keep the source range of each.
+fn html(
+    document: &Document<'_>,
+    block: usize,
+    view: &mut ProseBuilder<'_>,
+) -> Result<(), ProseError> {
+    let mut joined = String::new();
+    let mut pieces: Vec<(usize, Range<usize>)> = Vec::new();
+    for node in document.children(block) {
+        if let NodeKind::Html(text) = node.kind() {
+            pieces.push((joined.len(), node.span()));
+            joined.push_str(text);
+        }
+    }
+    let locate = |range: Range<usize>| {
+        let offset = |at: usize| {
+            let index = pieces.partition_point(|(start, _)| *start <= at) - 1;
+            let (start, span) = &pieces[index];
+            (span.start + at - start).min(span.end)
+        };
+        offset(range.start)..offset(range.end - 1) + 1
+    };
+    fragment::extract(&joined, locate, view)
+}
+
+/// The admonition line of the paragraph `before` a code block.
+fn admonition<'a>(document: &Document<'a>, before: NodeId) -> Option<&'a str> {
+    let before = document
+        .node(before)
+        .filter(|node| matches!(node.kind(), NodeKind::Paragraph))?;
+    document
+        .source_text(before.span())?
+        .lines()
+        .find_map(|line| ADMONITION.captures(line)?.get(1))
+        .map(|marker| marker.as_str().trim_end())
+}
+
+/// Whether an indented block has text once its indentation is removed. A body
+/// that holds only code has none. This looks at one level only, because a nested
+/// admonition starts with a line of text. Recursion could overflow the stack.
+fn holds_prose(document: &Document<'_>, block: usize) -> bool {
+    let body: String = document
+        .children(block)
+        .filter_map(|node| match node.kind() {
+            NodeKind::Text(text) => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    let body = Document::parse(&body);
+    body.nodes()
+        .iter()
+        .enumerate()
+        .any(|(id, node)| match node.kind() {
+            NodeKind::HtmlBlock => {
+                let mut text = ProseBuilder::new(body.source());
+                html(&body, id, &mut text).is_err() || text.finish().words() > 0
+            }
+            NodeKind::Text(text) => {
+                text.contains(char::is_alphanumeric)
+                    && !node
+                        .parent()
+                        .and_then(|parent| body.node(parent))
+                        .is_some_and(|parent| matches!(parent.kind(), NodeKind::CodeBlock(_)))
+            }
+            _ => false,
+        })
 }

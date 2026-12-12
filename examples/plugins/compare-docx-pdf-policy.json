@@ -1,24 +1,24 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "compare-prose.json",
-      "version": "1.0.0"
+      "version": "1.0.0",
+      "timeout_seconds": 60
     }
   ],
-  "rules": {
-    "compare-prose/comparison": {}
-  },
   "sources": {
     "reference": "../extraction-revisions/before.pdf"
   },
-  "prose_extractors": {
-    "docx": {
-      "command": "/usr/local/bin/xberg"
+  "extractors": {
+    "docx-text": {
+      "backend": "xberg",
+      "command": "xberg"
     },
-    "pdf": {
-      "command": "/usr/local/bin/pdftotext"
+    "pdf-text": {
+      "backend": "poppler"
     }
   },
-  "timeout_ms": 60000
+  "rules": {
+    "compare-prose/comparison": {}
+  }
 }

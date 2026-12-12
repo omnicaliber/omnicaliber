@@ -1,12 +1,14 @@
 //! Adapter deadline and CLI result preservation contracts.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
+#[path = "../../tests/common/mod.rs"]
+mod common;
+
 use omnicaliber_core::{
     audio::{CommandTranscriptProvider, Ffprobe, TranscriptProvider},
     ocr::{CommandBackend, OcrBackend, Tesseract},
 };
 use std::{
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -22,8 +24,7 @@ impl Fixture {
     }
     fn script(&self, name: &str, body: &str) -> PathBuf {
         let path = self.0.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        common::write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
         path
     }
 }
@@ -37,7 +38,9 @@ impl Drop for Fixture {
 fn all_adapters_report_stalled_processes() {
     let fixture = Fixture::new("adapters");
     let executable = fixture.script("stall", "echo stalled >&2; while :; do :; done");
-    let timeout = Duration::from_millis(100);
+    // macOS checks a new executable on first launch, which can exceed 100 ms
+    // before the script writes its diagnostic.
+    let timeout = Duration::from_secs(1);
     let bytes = b"\x89PNG\r\n\x1a\n";
     let started = Instant::now();
     let errors = [
@@ -64,7 +67,7 @@ fn all_adapters_report_stalled_processes() {
             "{error}"
         );
     }
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 #[test]
@@ -81,8 +84,15 @@ fn cli_timeout_preserves_completed_findings_from_later_files() {
                 .parent()
                 .unwrap(),
         )
-        .args(["--ocr-timeout-seconds", "1", "--jobs", "2", "--ocr-command"])
-        .arg(executable)
+        .arg("--config")
+        .arg(common::config_file(
+            &fixture.0,
+            None,
+            &serde_json::json!({"extractors": {"image-ocr": {
+                "backend": "command", "command": executable, "timeout_seconds": 1,
+            }}}),
+        ))
+        .args(["--jobs", "2"])
         .arg(image)
         .arg(markdown)
         .stdout(Stdio::piped())

@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "An unresolved placeholder token (a {{mustache}}, *|merge|*, or %percent% tag) remains in prose.",
                 rationale: "A placeholder left in finished prose means a personalization or templating step was skipped, so the reader sees a raw token. Gating it on the email genre (ADR 0026) keeps it off documents where braces are legitimate syntax.",
                 fix: "Render or remove the placeholder, or target this rule only at the conceptual types where templating applies.",
+                limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
             requires_provider: false,

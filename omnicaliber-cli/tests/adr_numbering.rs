@@ -81,7 +81,7 @@ fn generated_inventory_detects_collisions_without_using_numbers_as_identity() {
     assert!(diagnostics.contains("omnicaliber/unique-values:"));
     assert!(diagnostics.contains("0001-first.md"));
     assert!(diagnostics.contains("1-collision.md"));
-    assert!(diagnostics.contains("related structured:"));
+    assert!(diagnostics.contains("field \"/number\""));
     assert!(!diagnostics.contains("duplicate record ID"));
     assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 5);
 }

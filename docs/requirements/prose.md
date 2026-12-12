@@ -6,10 +6,84 @@ visibility: public
 
 ## Eligible text
 
-The prose view shall include decoded headings, paragraphs, quotes, link labels,
-and image descriptions. Code, HTML nodes, link destinations, and reference
-definitions shall contribute no words. Text between inline HTML tags remains
-eligible.
+The prose view shall include decoded headings, paragraphs, quotes, footnotes,
+link labels, and image descriptions. Code, HTML tags and comments, link
+destinations, and reference definitions shall contribute no words. Text between
+inline HTML tags remains eligible.
+
+A footnote shall be read whether or not the document refers to it, including its
+indented later paragraphs. A footnote reference shall add no words and shall not
+separate the text around it.
+
+### HTML blocks in Markdown
+
+The text of an HTML block, such as `<details>`, shall be eligible. The element
+lists in [HTML](html.md#eligible-prose) shall decide which elements are excluded
+and which start a new block. A line ending shall separate words, as a Markdown
+soft break does. Attributes shall contribute no words, so an `<img>` tag's `alt`
+isn't read.
+
+Each block is read on its own from its tokens, because Markdown can split one
+element across several blocks. An element that excludes its text therefore does
+so only within its own HTML block. It ends at its end tag, at the end of an
+element around it, or at a start tag that ends it in HTML, such as the next `<p>`
+or `<li>`. Nesting depth shall not affect the result.
+Findings shall point at the original bytes, including for entities, multibyte
+characters, and lines with quote or list prefixes.
+
+### Text that isn't read
+
+CommonMark reads an indented block after a blank line as code. In Python-Markdown
+and its relatives, the same text after `!!! note`, `??? note`, or `=== "Tab"` is
+the body of an admonition. The source alone can't settle which one the author
+meant, so the text shall not be checked, and the run shall report it as unread.
+The report shall give its position and the reason.
+
+- Text directly below the marker line, with no blank line, is part of the same
+  paragraph and shall be read.
+- An indented block that holds only a fenced code block shall not be reported.
+  Neither shall ordinary code, hidden HTML, or HTML attributes. Each prose rule's
+  `limitations` shall name those exclusions.
+- An HTML block too large for the tokenizer (4 GiB) shall be reported the same
+  way.
+- Unread text shall change neither completion nor the gate, because it may be
+  code. A project that uses admonitions would otherwise never pass.
+- Unread text shall be reported only when a selected rule reads prose. The
+  [CLI](cli.md#machine-readable-output) and [MCP](mcp.md) specs say where it
+  appears. The editor server shall not report it, because it would repeat the
+  report after every edit.
+
+### Comparison with other tools
+
+These were checked on 2026-12-12 by reading each tool's source and running the
+named release on one region per file. None of them reported a region that it
+skipped.
+
+| Tool                                                                                                                                                                                                   | What we follow                                                                                                                                                                                                 | What we reject, and why                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Vale 3.31.0](https://github.com/vale-cli/vale/blob/96031a585bdf31c77f8bd763c7932ebe04c6be77/internal/lint/md.go#L22-L35)                                                                              | Footnotes are always on. Text in HTML blocks is read, and [`script`, `style`, and `pre`](https://github.com/vale-cli/vale/blob/96031a585bdf31c77f8bd763c7932ebe04c6be77/internal/lint/ast.go#L18-L25) are not. | It [searches the source](https://github.com/vale-cli/vale/blob/96031a585bdf31c77f8bd763c7932ebe04c6be77/internal/lint/walk.go#L249-L271) for rendered text to find positions. We keep exact spans. Its parser [drops footnotes that nothing refers to](https://github.com/yuin/goldmark/blob/v1.8.6/extension/footnote.go#L228-L246), without a notice. We read them.                                                  |
+| [markdownlint 0.42.2](https://github.com/DavidAnson/markdownlint/blob/92992da11c2da77f8c4261378563098f3dc77f80/README.md#L27-L32)                                                                      | Footnotes are always on, with no dialect setting.                                                                                                                                                              | It [parses HTML content again as Markdown](https://github.com/DavidAnson/markdownlint/blob/92992da11c2da77f8c4261378563098f3dc77f80/lib/micromark-parse.mjs#L295-L330). CommonMark doesn't, so that would read `*` and `_` as formatting that readers never see.                                                                                                                                                       |
+| [textlint 16.1.4](https://github.com/textlint/textlint/blob/b003b44e77372376540e40739302e77e0253d308/docs/products/textlint/features/markdown-parsing/requirements.md#L301-L306)                       | Every region stays in the syntax tree, with its position.                                                                                                                                                      | Each rule decides whether to read an `Html` node, and a rule that doesn't says nothing. We extract the text once for every prose rule.                                                                                                                                                                                                                                                                                 |
+| [LTeX+ 19.0.0](https://github.com/ltex-plus/ltex-ls-plus/blob/2c822b788fc6273645a2f29a2dae4f6dff908ce8/src/main/kotlin/org/bsplines/ltexls/parsing/markdown/MarkdownAnnotatedTextBuilder.kt#L376-L397) | Nothing.                                                                                                                                                                                                       | It has no footnote extension, so it can read a footnote as a link definition and skip it. It also skips HTML blocks.                                                                                                                                                                                                                                                                                                   |
+| [LanguageTool HTTP API](https://languagetool.org/http-api/)                                                                                                                                            | Positions map back to the text with its markup.                                                                                                                                                                | The caller labels what is markup, so nothing records what was left out.                                                                                                                                                                                                                                                                                                                                                |
+| [Harper 3.4.0](https://github.com/Automattic/harper/blob/4550b4729f43b331cd24b0ec60d487e739a3b35e/harper-core/src/parsers/markdown.rs#L152-L156)                                                       | It uses the same Markdown parser with footnotes on.                                                                                                                                                            | It turns on nearly every extension. One of them makes it [drop text](https://github.com/Automattic/harper/blob/4550b4729f43b331cd24b0ec60d487e739a3b35e/harper-core/src/parsers/markdown.rs#L264-L274) next to a `:::` line. We turn on only footnotes. It also [skips HTML blocks](https://github.com/Automattic/harper/blob/4550b4729f43b331cd24b0ec60d487e739a3b35e/harper-core/src/parsers/markdown.rs#L285-L298). |
+
+Three other projects shaped these choices:
+
+- Vale [3.23.0](https://github.com/vale-cli/vale/releases/tag/v3.23.0) fixed
+  reStructuredText directives whose bodies "without a word" were never linted. We
+  follow its lesson and report what we can't identify.
+- markdownlint [0.28.0](https://github.com/DavidAnson/markdownlint/blob/92992da11c2da77f8c4261378563098f3dc77f80/CHANGELOG.md#L178-L184)
+  changed parsers "for better positional data". We take spans from the parser.
+- Stylelint [15](https://github.com/stylelint/stylelint/blob/75bd87550d5afcfbc4ff0301ccefb6a211dcf1a1/docs/migration-guide/to-15.md#removed-processors-configuration-property)
+  removed processors that pulled CSS out of other files, partly because they
+  didn't work with `--fix`. Fixes inside HTML blocks use exact source ranges and
+  the same [approval](#replacement-encoding) as other Markdown text.
+
+### Someday: Markdown dialects
+
+A setting that names a project's dialect would let prose rules read admonition
+bodies instead of reporting them. Nothing should infer the dialect from a file.
 
 Inline formatting shall join adjacent text without adding spaces. Block
 boundaries, line breaks, and excluded inline content shall separate words.
@@ -75,7 +149,9 @@ words. A rate equal to the configured maximum passes.
 
 ## Evidence
 
-[Shared prose implementation](../../src/artifacts/prose.rs) and [Markdown extraction](../../src/artifacts/markdown/prose.rs), [Rust tests](../../tests/prose.rs),
+[Shared prose implementation](../../src/artifacts/prose.rs), [Markdown extraction](../../src/artifacts/markdown/prose.rs),
+[embedded HTML](../../src/artifacts/html/fragment.rs), [Rust tests](../../tests/prose.rs),
+[Markdown region tests](../../tests/markdown_regions.rs),
 [Python tests](../../python/tests/test_prose.py),
 [JavaScript tests](../../javascript/tests/prose.test.ts), and
 [shared cases](../../examples/frequency-cases.json).
@@ -137,8 +213,8 @@ The edit target must also map through `ProseView::edit_target`; diagnostic
 fragments alone do not prove editability. Markdown and HTML currently accept only
 nonempty alphanumeric text with internal ASCII spaces. They reparse the complete
 batch once and require the expected prose text.
-Markdown also requires every non-text syntax node, including link and image
-targets and reference labels, to stay unchanged. A batch that fails validation
+Markdown also requires every syntax node except text and HTML block content,
+including link and image targets and reference labels, to stay unchanged. A batch that fails validation
 keeps all its candidates diagnostic-only. Callers must preserve an approved
 batch as one atomic fix; approval does not establish that arbitrary subsets are
 safe. Other text remains a wording
@@ -191,8 +267,8 @@ regions and run a custom modifier detector. The
 [Scoped terminology configuration](../../examples/scoped-preferred-terms.json)
 provides the equivalent exceptions for `omnicaliber/preferred-terms`.
 Worker inputs and their protocol do not expose this selection API. Other formats
-return unsupported when a structural scope is requested. HTML embedded inside
-Markdown retains Markdown's extraction policy.
+return unsupported when a structural scope is requested. An HTML
+`<blockquote>` or heading inside Markdown doesn't establish a region.
 
 Whole-artifact facets remain a separate routing decision. A host that gates a
 rule by facet must gate before passage selection; this feature does not complete

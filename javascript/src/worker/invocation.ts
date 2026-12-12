@@ -132,8 +132,11 @@ export class Invocation {
         }
       }
       if (
-        (projection.capability === 'omnicaliber/mapped-prose@1' ||
-          projection.capability === 'omnicaliber/code-comments@1') &&
+        [
+          'omnicaliber/mapped-prose@1',
+          'omnicaliber/code-comments@1',
+          'omnicaliber/declarations@1',
+        ].includes(projection.capability) &&
         !projection.complete
       ) {
         this.results.fail(new Error(`${name}: incomplete projection`));
@@ -199,6 +202,14 @@ export class Invocation {
         );
         const targets = ids;
         return { ids, targets };
+      }
+      case 'omnicaliber/declarations@1': {
+        const ids = projection.declarations.flatMap((item) =>
+          [item.id, item.value_id, item.comment_id].filter(
+            (id): id is string => id !== undefined,
+          ),
+        );
+        return { ids, targets: ids };
       }
       case RECORD_CAPABILITY:
       case SCALAR_CAPABILITY: {
@@ -349,6 +360,41 @@ export class Invocation {
       ),
       outcomes: Object.freeze(
         projection.outcomes.map((item) => Object.freeze({ ...item })),
+      ),
+    });
+  }
+
+  /**
+  Named declarations. `value.kind` is `string`, `number`, `boolean`, `null`,
+  or `not-evaluable`; numbers are canonical exact decimals, so equal values
+  compare equal as strings.
+  */
+  declarations(name: string) {
+    const projection = this.#projection(name, 'omnicaliber/declarations@1');
+    return Object.freeze({
+      complete: projection.complete,
+      errors: Object.freeze([...projection.errors]),
+      declarations: Object.freeze(
+        projection.declarations.map((item) =>
+          Object.freeze({
+            id: item.id,
+            name: item.name,
+            kind: item.kind,
+            value: Object.freeze({ ...item.value }),
+            valueEvidence:
+              item.value_id === undefined
+                ? undefined
+                : this.evidence(name, item.value_id),
+            comment:
+              item.comment_id === undefined || item.comment === undefined
+                ? undefined
+                : Object.freeze({
+                    text: item.comment,
+                    evidence: this.evidence(name, item.comment_id),
+                  }),
+            evidence: this.evidence(name, item.id),
+          }),
+        ),
       ),
     });
   }

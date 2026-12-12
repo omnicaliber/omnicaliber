@@ -23,8 +23,8 @@ test('shared catalog shows applicability and validates options before running',a
   await expect(row(page,'numeric-bound')).toHaveClass(/not-applicable/);
   await expect(row(page,'numeric-bound')).toContainText('Requires JSON');
   await expect(row(page,'numeric-bound').locator('.rule-scope')).toHaveText('Applies to: JSON, JSONL, YAML, CSV · records');
-  await expect(row(page,'no-em-dash').locator('.rule-scope')).toContainText('extracted text · prose');
-  await expect(row(page,'unslop-jev').locator('.rule-scope')).toHaveText('Applies to: Markdown, text, and extracted text · prose');
+  await expect(row(page,'no-em-dash').locator('.rule-scope')).toHaveText('Applies to: Markdown, text, extracted text, and code comments · prose');
+  await expect(row(page,'unslop-jev').locator('.rule-scope')).toHaveText('Applies to: Markdown, text, extracted text, and code comments · prose');
   await expect(row(page,'numeric-bound').locator('input[type=checkbox]')).toBeChecked();
   const terms=row(page,'preferred-terms');
   await terms.locator('input[type=checkbox]').check();
@@ -46,7 +46,7 @@ test('shared catalog shows applicability and validates options before running',a
   await page.getByLabel('Severity for omnicaliber/preferred-terms',{exact:true}).selectOption('error');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
   await page.locator('#run-checks').click();
-  await expect(page.locator('.finding small')).toContainText('error');
+  await expect(page.locator('.finding .severity')).toHaveText('error');
   await page.locator('#exports > summary').click();
   const config=await exported(page,'Download configuration');
   expect(config.rules['omnicaliber/preferred-terms']).toEqual({severity:'error',options:{terms:{legacy:'current'}}});
@@ -60,20 +60,20 @@ test('baselines round-trip and remain scoped to each file after explicit runs',a
   await page.locator('#baseline-settings > summary').click();
   await page.getByRole('button',{name:'Accept current findings',exact:true}).click();
   await page.locator('#run-checks').click();
-  await expect(page.locator('.finding small')).toContainText('accepted');
+  await expect(page.locator('.finding')).toContainText('Accepted by the baseline');
   const baseline=await exported(page,'Download baseline');
   expect(baseline.entries['first.md']).toBeDefined();
   await page.getByRole('button',{name:/second.md/}).click();
-  await expect(page.locator('.finding small')).not.toContainText('accepted');
+  await expect(page.locator('.finding')).not.toContainText('Accepted by the baseline');
   await page.getByRole('button',{name:/first.md/}).click();
   await page.locator('#baseline-settings > summary').click();
   await page.getByRole('button',{name:'Clear baseline',exact:true}).click();
   await page.locator('#run-checks').click();
-  await expect(page.locator('.finding small')).not.toContainText('accepted');
+  await expect(page.locator('.finding')).not.toContainText('Accepted by the baseline');
   await page.getByLabel('Import baseline JSON').fill(JSON.stringify(baseline));
   await page.getByRole('button',{name:'Apply baseline',exact:true}).click();
   await page.locator('#run-checks').click();
-  await expect(page.locator('.finding small')).toContainText('accepted');
+  await expect(page.locator('.finding')).toContainText('Accepted by the baseline');
 });
 
 test('clearing credentials reports AI checks as not run',async({page})=>{
@@ -113,7 +113,7 @@ test('OpenRouter runs only on click and preserves low-confidence evidence',async
   expect(calls).toBe(0);
   await expect(page.locator('.run-toolbar')).toContainText('Uses OpenRouter');
   await page.locator('#run-checks').click();
-  await expect(page.locator('.finding').first()).toContainText('below confidence threshold');
+  await expect(page.locator('.finding').first()).toContainText('Below confidence threshold');
   expect(calls).toBeGreaterThan(0);
 });
 
@@ -137,7 +137,7 @@ test('cancelling a remote batch retains local findings and marks remaining files
   await expect(page.locator('.finding')).toHaveCount(1);
   await expect(page.locator('#coverage')).toContainText('incomplete');
   await page.getByRole('button',{name:/second.md/}).click();
-  await expect(page.locator('#errors')).toContainText('Cancelled before');
+  await expect(page.locator('.results-panel').first()).toContainText('Cancelled before');
 });
 
 for (const width of [1440,390]) {

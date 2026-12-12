@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "js-phrases.json",
@@ -14,20 +13,21 @@
       "version": "1.0.0"
     }
   ],
-  "rules": {
-    "js-phrases/avoid": {
-      "phrase": "Café & tea"
-    }
-  },
   "formats": {
     "notes": {
       "id": "notes/text",
       "options": {}
     }
   },
+  "rules": {
+    "js-phrases/avoid": {
+      "options": {
+        "phrase": "Café & tea"
+      }
+    }
+  },
   "reporter": {
     "id": "reports/json",
     "options": {}
-  },
-  "overrides": []
+  }
 }

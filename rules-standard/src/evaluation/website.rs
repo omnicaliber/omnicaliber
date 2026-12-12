@@ -2,7 +2,7 @@
 use super::image_alt;
 use omnicaliber_core::{
     artifacts::{
-        evidence::{Snapshot, Target},
+        evidence::{ArtifactRef, Snapshot},
         text::TextSource,
         website::Document,
     },
@@ -59,12 +59,16 @@ pub(crate) async fn evaluate(
                     judgment.image.snapshot.digest()
                 );
                 match judgment.status() {
-                        "inconclusive" => result.errors.push(format!("omnicaliber/image-alt-jev: img[{}] needs human review ({detail})", record.index).into()),
+                        "inconclusive" => result.errors.push(omnicaliber_core::execution::ExecutionError::inconclusive(
+                            format!("omnicaliber/image-alt-jev: img[{}] needs human review", record.index),
+                            0..document.source().len(),
+                            detail,
+                        )),
                         "mismatch" => result.findings.push(Finding {
-                            rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/image-alt-jev"), check_id: Some("unrelated-alt"), structured: None,
+                            rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/image-alt-jev"), finding_code: Some("unrelated-alt"), structured: None,
                             message: format!("Image {}: alt text appears unrelated to the displayed image or its function ({detail}).", record.index),
                             span: 0..document.source().len(),
-                            related: vec![RelatedLocation::CrossArtifact { artifact: Target { project: "website-capture".into(), path: path.into(), revision: snapshot.digest().into() }, anchor: None }],
+                            related: vec![RelatedLocation::CrossArtifact { artifact: ArtifactRef { project: "website-capture".into(), path: path.into(), revision: snapshot.digest().into() }, anchor: None }],
                             frequency: None, confidence: Some(judgment.mismatch), fix: None,
                         }),
                         _ => {},

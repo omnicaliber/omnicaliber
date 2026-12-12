@@ -36,7 +36,8 @@ pub(crate) async fn timeout<F: std::future::Future>(
 }
 
 /// Wall clock for HTTP-date retry headers; std's clock is unavailable in Wasm.
-pub(crate) fn system_time_now() -> std::time::SystemTime {
+#[must_use]
+pub fn system_time_now() -> std::time::SystemTime {
     #[cfg(not(target_arch = "wasm32"))]
     {
         std::time::SystemTime::now()

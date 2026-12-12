@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "An HTML image has no alt attribute.",
                 rationale: "Alt text is what screen-reader users and clients that block images see in place of the image.",
                 fix: "Add an alt attribute; use empty alt for a purely decorative image.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Email,
             requires_provider: false,

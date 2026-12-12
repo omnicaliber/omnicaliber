@@ -10,12 +10,12 @@ project's Rust toolchain are required. Checks make no network or model calls.
 From the repository root:
 
 ```sh
-cargo build --locked --bin omnicaliber
-target/debug/omnicaliber plugins --config examples/spec-driven/policy.json \
+cargo build --locked -p omnicaliber-cli
+target/debug/omnicaliber --config examples/spec-driven/policy.json \
   examples/spec-driven/clean.md
-target/debug/omnicaliber plugins --config examples/spec-driven/policy.json \
+target/debug/omnicaliber --config examples/spec-driven/policy.json \
   examples/spec-driven/broken.md
-target/debug/omnicaliber plugins --config examples/spec-driven/policy.json \
+target/debug/omnicaliber --config examples/spec-driven/policy.json \
   examples/spec-driven/malformed.md
 ```
 
@@ -24,19 +24,21 @@ both definitions of a duplicate requirement. The malformed file exits 2 because
 its unknown status prevents complete extraction. JSON reports preserve the
 host's completion, gate, evidence, and original source locations.
 
-Check architecture references separately using the existing CLI:
+Check architecture references separately using the existing CLI.
+`references-check.json` enables `omnicaliber/references-exist` and names
+`references.json` as its project inputs:
 
 ```sh
-target/debug/omnicaliber --rule omnicaliber/no-em-dash \
-  --references examples/spec-driven/references.json examples/spec-driven/clean.md
-target/debug/omnicaliber --rule omnicaliber/no-em-dash \
-  --references examples/spec-driven/references.json examples/spec-driven/broken.md
+target/debug/omnicaliber --config examples/spec-driven/references-check.json \
+  examples/spec-driven/clean.md
+target/debug/omnicaliber --config examples/spec-driven/references-check.json \
+  examples/spec-driven/broken.md
 ```
 
 These exit 0 and 1 respectively. The second reports missing `ADR-9999`.
 The inventory scans only this example directory, which includes a synthetic
 ADR fixture using the repository's naming convention.
-The ordinary prose rule selects a cheap local check alongside references.
+The configuration also enables a cheap local prose check, `omnicaliber/no-em-dash`.
 
 ## Concepts and conventions
 

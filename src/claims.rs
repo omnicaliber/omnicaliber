@@ -297,9 +297,9 @@ impl Verdict {
         }
     }
 
-    /// A stable identifier for use as a finding `check_id`.
+    /// A stable identifier for use as a `finding_code`.
     #[must_use]
-    pub const fn check_id(self) -> &'static str {
+    pub const fn finding_code(self) -> &'static str {
         match self {
             Self::Supported => "supported",
             Self::Contradicted => "contradicted",
@@ -514,7 +514,8 @@ fn sentences(prose: &crate::artifacts::prose::ProseView) -> Vec<Range<usize>> {
                 let start = offset + chunk.len() - chunk.trim_start().len();
                 offset += chunk.len();
                 let end = offset - (chunk.len() - chunk.trim_end().len());
-                if start < end {
+                // Punctuation alone, such as a Markdown table's `|`, states nothing.
+                if start < end && text[start..end].contains(char::is_alphanumeric) {
                     ranges.push(start..end);
                 }
             }

@@ -53,7 +53,7 @@ pub(crate) async fn lint(
     document: &(impl ProseArtifact + ?Sized),
     policy: &LanguagePolicy,
     provider: Option<&OpenRouter>,
-    suppressions: &omnicaliber_core::suppressions::Suppressions,
+    suppressions: &omnicaliber_core::finding_management::suppressions::Suppressions,
 ) -> CheckResult {
     let mut report = CheckResult::default();
     if let Err(error) = policy.validate() {
@@ -118,7 +118,7 @@ pub(crate) async fn lint(
         match answer {
             Ok(DecisionOutcome::Evaluated(answers)) if answers[QUESTION] >= policy.threshold => report.findings.push(Finding {
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-                check_id: Some(QUESTION),
+                finding_code: Some(QUESTION),
                         structured: None,
                 message: format!("Possible terminology mismatch with the configured glossary (model score {:.3}, threshold {}). Review the terms in: {:?}",
                     answers[QUESTION], policy.threshold, &prose.text()[occurrence.text.clone()]),

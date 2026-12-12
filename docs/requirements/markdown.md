@@ -7,8 +7,11 @@ visibility: public
 ## Contract
 
 - When given UTF-8 Markdown, `Document::parse` shall expose CommonMark block and
-  inline structure, with all extensions disabled. GFM tables, task lists, and
-  strikethrough have no extension semantics.
+  inline structure, plus GFM footnotes. All other extensions shall be disabled.
+  GFM tables, task lists, and strikethrough have no extension semantics.
+- A footnote definition shall be a container of blocks, and a reference to a
+  defined footnote an inline node. Both shall expose the label. A footnote is not
+  a reference definition. `[^x]` without a definition is ordinary text.
 - A document shall retain the original immutable source. Node IDs shall belong
   to that snapshot. Callers can traverse parents and children and inspect nodes
   in preorder, including the document root.
@@ -50,7 +53,7 @@ CommonMark specification examples, deep nesting, references, and line endings.
 ## YAML front matter
 
 Rust callers may opt into `Document::parse_with_front_matter`. `Document::parse`
-continues to parse plain CommonMark. The SDKs use that default. The CLI enables front-matter parsing when the
+continues to parse the body alone. The SDKs use that default. The CLI enables front-matter parsing when the
 `omnicaliber/front-matter-schema` rule is selected.
 
 The opt-in parser recognizes an opening `---` line at the start of the source,

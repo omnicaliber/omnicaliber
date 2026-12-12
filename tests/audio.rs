@@ -109,7 +109,6 @@ fn metadata_preserves_scopes_and_ignores_non_audio_streams() {
 #[test]
 fn command_adapters_handle_paths_arguments_and_failures() {
     use omnicaliber_core::audio::{CommandTranscriptProvider, Ffprobe, TranscriptProvider};
-    use std::os::unix::fs::PermissionsExt;
     let root = std::env::temp_dir().join(format!("audio-adapters-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let file = root.join("-audio $(false).wav");
@@ -119,8 +118,7 @@ fn command_adapters_handle_paths_arguments_and_failures() {
         "#!/bin/sh\n[ \"$1\" = '--input' ] && [ -f \"$2\" ] && [ \"$3\" = '--language' ] && [ \"$4\" = 'fr' ] || exit 8\ncat <<'JSON'\n{}\nJSON\n",
         serde_json::to_string(&response()).unwrap()
     );
-    std::fs::write(&executable, script).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    common::write_executable(&executable, &script);
     let provider: &dyn TranscriptProvider = &CommandTranscriptProvider::new(&executable);
     assert_eq!(
         provider.transcribe(&file, Some("fr")).unwrap().provider(),
@@ -142,21 +140,24 @@ fn command_adapters_handle_paths_arguments_and_failures() {
         "#!/bin/sh\nprintf changed > \"$2\"\ncat <<'JSON'\n{}\nJSON\n",
         serde_json::to_string(&response()).unwrap()
     );
-    std::fs::write(&executable, mutation).unwrap();
+    common::write_executable(&executable, &mutation);
     assert!(
         provider
             .transcribe(&file, None)
             .unwrap_err()
             .contains("snapshot changed")
     );
-    std::fs::write(&executable, "#!/bin/sh\necho invalid\n").unwrap();
+    common::write_executable(&executable, "#!/bin/sh\necho invalid\n");
     assert!(
         provider
             .transcribe(&file, None)
             .unwrap_err()
             .contains("invalid transcript JSON")
     );
-    std::fs::write(&executable, "#!/bin/sh\n[ \"$1\" = '-v' ] && [ -f \"$7\" ] || exit 9\necho '{\"format\":{},\"streams\":[{\"index\":0,\"codec_type\":\"audio\"}]}'\n").unwrap();
+    common::write_executable(
+        &executable,
+        "#!/bin/sh\n[ \"$1\" = '-v' ] && [ -f \"$7\" ] || exit 9\necho '{\"format\":{},\"streams\":[{\"index\":0,\"codec_type\":\"audio\"}]}'\n",
+    );
     assert_eq!(
         Ffprobe::new(&executable)
             .inspect(&file)
@@ -172,4 +173,221 @@ fn command_adapters_handle_paths_arguments_and_failures() {
             .is_err()
     );
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Run one rule over audio bytes through `lint_file`, with the
+/// `audio-transcript` extractor set to a `/bin/sh` script, or disabled.
+#[cfg(unix)]
+async fn lint_audio_rule(
+    rule: &str,
+    script: Option<&str>,
+    cancel: &omnicaliber_core::cancellation::Cancellation,
+) -> omnicaliber_core::execution::run_results::RunReport {
+    use omnicaliber_core::{
+        artifacts::structured::Selection,
+        execution::views::{FileInput, FileRequest, HostServices, lint_file},
+        extractors::ExtractorConfig,
+        formats::Format,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let extractor = script.map(|script| {
+        let command = dir.path().join("transcribe");
+        common::write_executable(&command, &format!("#!/bin/sh\n{script}\n"));
+        serde_json::json!({"backend": "command", "command": command})
+    });
+    let config: ExtractorConfig =
+        serde_json::from_value(serde_json::json!({"audio-transcript": extractor})).unwrap();
+    let extractors = config
+        .resolve(
+            dir.path(),
+            omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
+        )
+        .unwrap();
+    let rules = [common::rule(rule, serde_json::json!({}))];
+    let selection = Selection::default().compile().unwrap();
+    lint_file(
+        FileRequest {
+            format: Format::Audio,
+            input: FileInput::Bytes(b"RIFF audio"),
+            rules: &rules,
+            selection: &selection,
+            facets: None,
+            project: None,
+            workers: None,
+            left_out: &[],
+        },
+        HostServices {
+            extractors: Some(&extractors),
+            ..HostServices::default()
+        },
+        cancel,
+    )
+    .await
+    .unwrap()
+}
+
+/// Run `omnicaliber/no-em-dash` over a provider that prints `transcript`.
+#[cfg(unix)]
+async fn lint_audio(
+    transcript: &Transcription,
+    stderr: &str,
+    cancel: &omnicaliber_core::cancellation::Cancellation,
+) -> omnicaliber_core::execution::run_results::RunReport {
+    let script = format!(
+        "[ \"$1\" = '--input' ] && [ -f \"$2\" ] || exit 8\n[ -n '{stderr}' ] && echo '{stderr}' >&2\ncat <<'JSON'\n{}\nJSON",
+        serde_json::to_string(transcript).unwrap()
+    );
+    lint_audio_rule("omnicaliber/no-em-dash", Some(&script), cancel).await
+}
+
+/// `lint_file` runs prose rules over the configured transcript, locates
+/// findings by cue time, and keeps every transcript gap beside them.
+#[cfg(unix)]
+#[tokio::test]
+async fn lint_file_checks_audio_transcripts_and_retains_their_gaps() {
+    use omnicaliber_core::{
+        artifacts::{audio::Omission, evidence::Location},
+        cancellation::Cancellation,
+        execution::run_results::{Gate, OutcomeStatus},
+    };
+    let mut transcript = response();
+    transcript.omissions.push(Omission {
+        start: 2.0,
+        end: 3.0,
+        reason: "music".into(),
+    });
+    let report = lint_audio(&transcript, "model warning", &Cancellation::default()).await;
+    let [artifact] = report.artifacts() else {
+        panic!("expected one artifact: {report:?}");
+    };
+    assert!(artifact.failures().is_empty(), "{:?}", artifact.failures());
+    let [finding] = artifact.findings() else {
+        panic!("expected one finding: {:?}", artifact.findings());
+    };
+    assert_eq!(finding.derivations, ["audio-transcript"]);
+    assert!(matches!(
+        finding.primary().evidence.locations(),
+        [Location::Audio { start, end, .. }] if *start == 1.0 && *end == 2.0
+    ));
+    let outcomes: Vec<_> = artifact
+        .outcomes()
+        .iter()
+        .map(|outcome| (outcome.target.as_str(), outcome.status))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("coverage", OutcomeStatus::Inconclusive),
+            ("omission-0", OutcomeStatus::Inconclusive),
+            ("diagnostic-0", OutcomeStatus::Failed),
+        ]
+    );
+    assert!(
+        artifact
+            .outcomes()
+            .iter()
+            .all(|o| o.input == "audio-transcript")
+    );
+    assert!(artifact.completed().is_empty());
+    assert_eq!(report.gate(), Gate::Error);
+}
+
+/// A transcript the provider declares complete, with no omissions or
+/// diagnostics, supports a clean result.
+#[cfg(unix)]
+#[tokio::test]
+async fn lint_file_completes_a_fully_covered_transcript() {
+    use omnicaliber_core::{cancellation::Cancellation, execution::run_results::Gate};
+    let mut transcript = response();
+    transcript.complete = Some(true);
+    transcript.cues[0].text = "café, tea".into();
+    let report = lint_audio(&transcript, "", &Cancellation::default()).await;
+    let [artifact] = report.artifacts() else {
+        panic!("expected one artifact: {report:?}");
+    };
+    assert!(artifact.outcomes().is_empty(), "{:?}", artifact.outcomes());
+    assert!(artifact.findings().is_empty());
+    assert_eq!(artifact.completed().len(), 1);
+    assert_eq!(report.gate(), Gate::Clean);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cancelled_audio_transcription_fails_its_route() {
+    use omnicaliber_core::cancellation::Cancellation;
+    let cancel = Cancellation::default();
+    cancel.cancel();
+    let report = lint_audio(&response(), "", &cancel).await;
+    let failures: Vec<_> = report
+        .artifacts()
+        .iter()
+        .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::failures)
+        .map(|failure| failure.message.clone())
+        .collect();
+    let [message] = failures.as_slice() else {
+        panic!("expected one failure: {failures:?}");
+    };
+    assert!(
+        message.starts_with("audio -[audio-transcript]-> text: mapped-prose: "),
+        "{message}"
+    );
+}
+
+/// Cancelling a running provider kills it instead of waiting for its output.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancelling_a_running_transcription_stops_the_provider() {
+    use omnicaliber_core::cancellation::Cancellation;
+    let dir = tempfile::tempdir().unwrap();
+    let started = dir.path().join("started");
+    let cancel = Cancellation::default();
+    let watcher = {
+        let (cancel, started) = (cancel.clone(), started.clone());
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !started.exists() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            cancel.cancel();
+        })
+    };
+    let script = format!(": > '{}'\nexec sleep 30", started.display());
+    let begun = std::time::Instant::now();
+    let report = lint_audio_rule("omnicaliber/no-em-dash", Some(&script), &cancel).await;
+    watcher.join().unwrap();
+    assert!(begun.elapsed() < std::time::Duration::from_secs(20));
+    let [artifact] = report.artifacts() else {
+        panic!("expected one artifact: {report:?}");
+    };
+    let [failure] = artifact.failures() else {
+        panic!("expected one failure: {:?}", artifact.failures());
+    };
+    assert!(
+        failure.message.ends_with("cancelled"),
+        "{}",
+        failure.message
+    );
+    assert!(artifact.completed().is_empty());
+}
+
+/// Extracted text holds no suppression comments, so the finalizer alone
+/// completes without a transcript, even when no extractor is configured.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_suppression_finalizer_alone_needs_no_transcript() {
+    use omnicaliber_core::{cancellation::Cancellation, execution::run_results::Gate};
+    for script in [None, Some("exit 9")] {
+        let report = lint_audio_rule(
+            "omnicaliber/unused-suppression",
+            script,
+            &Cancellation::default(),
+        )
+        .await;
+        let [artifact] = report.artifacts() else {
+            panic!("expected one artifact: {report:?}");
+        };
+        assert!(artifact.failures().is_empty(), "{:?}", artifact.failures());
+        assert_eq!(artifact.completed().len(), 1);
+        assert_eq!(report.gate(), Gate::Clean);
+    }
 }

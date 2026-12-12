@@ -65,7 +65,11 @@ class SharedRunTests(unittest.TestCase):
         self.assertIsNotNone(partial["baseline_error"])
 
     def test_semantic_revision_and_duplicate_ambiguity(self):
-        rules = {"omnicaliber/no-em-dash": NoEmDash()}
+        class Dash:
+            def check(self, document):
+                yield em_dash_finding(document)
+
+        rules = {"omnicaliber/no-em-dash": NoEmDash(), "custom/dash": Dash()}
         original = Document("An example—aside.")
         initial = run(
             original, rules, path="input.md", semantics="v1", generate_baseline=True
@@ -74,7 +78,14 @@ class SharedRunTests(unittest.TestCase):
         changed = run(
             original, rules, path="input.md", semantics="v2", baseline=baseline
         )
-        self.assertFalse(changed["report"]["artifacts"][0]["findings"][0]["accepted"])
+        # The caller's revision covers its own callbacks, not built-in rules.
+        self.assertEqual(
+            {
+                finding["rule_id"]: finding["accepted"]
+                for finding in changed["report"]["artifacts"][0]["findings"]
+            },
+            {"omnicaliber/no-em-dash": True, "custom/dash": False},
+        )
         duplicate = run(
             Document("An example—aside.\nAn example—aside."),
             rules,
@@ -83,7 +94,7 @@ class SharedRunTests(unittest.TestCase):
             baseline=baseline,
         )
         artifact = duplicate["report"]["artifacts"][0]
-        self.assertEqual(duplicate["report"]["version"], 2)
+        self.assertEqual(duplicate["report"]["version"], 4)
         self.assertTrue(all(not f["accepted"] for f in artifact["findings"]))
         self.assertTrue(
             all(m["state"] == "ambiguous" for m in artifact["comparison"]["matches"])
@@ -238,6 +249,6 @@ class SharedRunTests(unittest.TestCase):
             for maximum in (1, 2)
         ]
         self.assertNotEqual(
-            reports[0]["report"]["artifacts"][0]["semantics"],
-            reports[1]["report"]["artifacts"][0]["semantics"],
+            reports[0]["report"]["artifacts"][0]["evaluation_identities"],
+            reports[1]["report"]["artifacts"][0]["evaluation_identities"],
         )

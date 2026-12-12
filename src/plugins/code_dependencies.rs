@@ -20,10 +20,14 @@ impl Host {
     pub(super) async fn prepare_code_input(
         &self,
         capability: &str,
+        path: &std::path::Path,
         inventory: &Arc<CapturedSource>,
         cache: &mut FactCache,
         cancel: &Cancellation,
     ) -> Option<Result<PreparedFacts, String>> {
+        if capability == super::declarations::CAPABILITY {
+            return Some(self.prepare_declarations(path, inventory, cancel).await);
+        }
         if matches!(
             capability,
             "omnicaliber/code-dependencies@1" | "omnicaliber/code-diagnostics@1"
@@ -50,14 +54,11 @@ impl Host {
             return Err("code inventory requires 1 to 512 files".into());
         }
         let selection = self
-            .policy
-            .code_extractor
-            .as_ref()
-            .ok_or("missing dependency extractor")?;
-        let worker = self.owner(&self.adapters, &selection.id)?;
-        if worker.manifest.adapters[local_name(&selection.id)?].provides != [capability] {
-            return Err("code extractor capability mismatch".into());
-        }
+            .settings()
+            .adapters
+            .get(capability)
+            .ok_or_else(|| format!("no adapter supplies {capability}"))?;
+        let worker = self.plugins.adapter_worker(&selection.id)?;
         let mut captures = BTreeMap::new();
         let mut files = BTreeMap::new();
         let mut identities = BTreeMap::new();

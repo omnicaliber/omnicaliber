@@ -10,7 +10,7 @@ use crate::severity::Severity;
 
 /// How a finding should be treated under the effective policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Disposition {
+pub enum GateEffect {
     /// Shown and blocks the run: resolved `Error` severity, confidence passes.
     Gating,
     /// Shown but does not block: below `Error`, confidence passes.
@@ -70,7 +70,7 @@ impl FindingPolicy {
 
     /// Classify a finding for reporting and gating.
     #[must_use]
-    pub fn classify(&self, rule_id: &str, confidence: Option<f64>) -> Disposition {
+    pub fn classify(&self, rule_id: &str, confidence: Option<f64>) -> GateEffect {
         self.classify_resolved(rule_id, self.severity(rule_id), confidence)
     }
 
@@ -81,7 +81,7 @@ impl FindingPolicy {
         confidence: Option<f64>,
         accepted: bool,
     ) -> bool {
-        !accepted && self.classify_resolved(rule_id, severity, confidence) == Disposition::Gating
+        !accepted && self.classify_resolved(rule_id, severity, confidence) == GateEffect::Gating
     }
 
     fn classify_resolved(
@@ -89,20 +89,20 @@ impl FindingPolicy {
         rule_id: &str,
         severity: Severity,
         confidence: Option<f64>,
-    ) -> Disposition {
+    ) -> GateEffect {
         if self.is_low_confidence(rule_id, confidence) {
-            Disposition::LowConfidence
+            GateEffect::LowConfidence
         } else if severity == Severity::Error {
-            Disposition::Gating
+            GateEffect::Gating
         } else {
-            Disposition::Advisory
+            GateEffect::Advisory
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Disposition, FindingPolicy};
+    use super::{FindingPolicy, GateEffect};
     use crate::severity::Severity;
     use std::collections::BTreeMap;
 
@@ -119,38 +119,35 @@ mod tests {
 
     #[test]
     fn error_severity_gates_and_lower_is_advisory() {
-        assert_eq!(policy().classify("blocker", None), Disposition::Gating);
-        assert_eq!(policy().classify("advisory", None), Disposition::Advisory);
+        assert_eq!(policy().classify("blocker", None), GateEffect::Gating);
+        assert_eq!(policy().classify("advisory", None), GateEffect::Advisory);
     }
 
     #[test]
     fn below_threshold_is_low_confidence_regardless_of_severity() {
         assert_eq!(
             policy().classify("visual", Some(0.5)),
-            Disposition::LowConfidence
+            GateEffect::LowConfidence
         );
         assert_eq!(
             policy().classify("visual", Some(0.95)),
-            Disposition::Advisory
+            GateEffect::Advisory
         );
     }
 
     #[test]
     fn threshold_is_inclusive_at_the_boundary() {
         // Exactly at the threshold passes; just below is low-confidence.
-        assert_eq!(
-            policy().classify("visual", Some(0.8)),
-            Disposition::Advisory
-        );
+        assert_eq!(policy().classify("visual", Some(0.8)), GateEffect::Advisory);
         assert_eq!(
             policy().classify("visual", Some(0.799)),
-            Disposition::LowConfidence
+            GateEffect::LowConfidence
         );
     }
 
     #[test]
     fn missing_confidence_never_filters_and_unknown_rule_gates() {
-        assert_eq!(policy().classify("visual", None), Disposition::Advisory);
-        assert_eq!(policy().classify("uncatalogued", None), Disposition::Gating);
+        assert_eq!(policy().classify("visual", None), GateEffect::Advisory);
+        assert_eq!(policy().classify("uncatalogued", None), GateEffect::Gating);
     }
 }

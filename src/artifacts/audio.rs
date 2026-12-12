@@ -243,6 +243,49 @@ impl Document {
             && self.omissions.is_empty()
             && !self.evidence.is_empty()
     }
+    /// What every host must report beside findings over this transcript.
+    /// Incomplete coverage and each omitted interval are inconclusive, a
+    /// transcript with no cues is inconclusive too, and each retained
+    /// provider diagnostic is a failure.
+    #[must_use]
+    pub fn gaps(&self) -> Vec<crate::extractors::Gap> {
+        use crate::extractors::{Gap, GapStatus};
+        let inconclusive = |target: String, reason: String| Gap {
+            target,
+            status: GapStatus::Inconclusive,
+            reason,
+        };
+        let coverage = (!self.coverage_complete()).then(|| {
+            inconclusive(
+                "coverage".into(),
+                "audio coverage is incomplete or unassessed".into(),
+            )
+        });
+        let content = self
+            .evidence
+            .is_empty()
+            .then(|| inconclusive("content".into(), "no mapped prose was extracted".into()));
+        let omissions = self.omissions.iter().enumerate().map(|(index, omission)| {
+            inconclusive(
+                format!("omission-{index}"),
+                format!(
+                    "{}..{} seconds: {}",
+                    omission.start, omission.end, omission.reason
+                ),
+            )
+        });
+        let diagnostics = self.warnings.iter().enumerate().map(|(index, reason)| Gap {
+            target: format!("diagnostic-{index}"),
+            status: GapStatus::Failed,
+            reason: reason.clone(),
+        });
+        coverage
+            .into_iter()
+            .chain(content)
+            .chain(omissions)
+            .chain(diagnostics)
+            .collect()
+    }
     /// Provider-declared omitted intervals.
     #[must_use]
     pub fn omissions(&self) -> &[Omission] {

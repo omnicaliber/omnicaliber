@@ -100,7 +100,7 @@ test('entities preserve spelling and escaped entities are not em dashes', () => 
 
 test('skip code, HTML and link destinations; check visible prose', () => {
   const source =
-    '`a—b`\n\n```text\na—b\n```\n\n    a—b\n\n<div>a—b</div>\n\n[plain](https://example.com/a—b)\n\n[ref]: https://example.com/a—b\n';
+    '`a—b`\n\n```text\na—b\n```\n\n    a—b\n\n<pre>a—b</pre>\n\n[plain](https://example.com/a—b)\n\n[ref]: https://example.com/a—b\n';
   assert.deepEqual(findings(source), []);
   assert.equal(findings('[a—b](url)\n\n> c—d\n\n- e—f').length, 3);
 });

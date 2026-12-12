@@ -24,13 +24,11 @@
 //! snapshot-local.
 //!
 //! ```
-//! use omnicaliber_core::references::Target;
-//! use omnicaliber_core::relationships::{
-//!     EdgeKind, NodeRef, RelationshipGraph, stale_adr_references,
-//! };
+//! use omnicaliber_core::references::ArtifactRef;
+//! use omnicaliber_core::relationships::{Direction, EdgeKind, NodeRef, RelationshipGraph};
 //!
 //! fn adr(path: &str) -> NodeRef {
-//!     NodeRef::artifact(Target {
+//!     NodeRef::artifact(ArtifactRef {
 //!         project: "docs".into(),
 //!         path: path.into(),
 //!         revision: "r1".into(),
@@ -43,16 +41,19 @@
 //! overlay.edge(adr("spec.md"), adr("decisions/0003.md"), EdgeKind::REFERENCES, Some(10..24));
 //! let overlay = overlay.build();
 //!
-//! // The stale reference is one finding, anchored at the reference occurrence
-//! // in the spec and naming the superseded ADR and its current head.
-//! let findings = stale_adr_references(&overlay);
-//! assert_eq!(findings.len(), 1);
-//! assert_eq!(findings[0].check_id, Some("stale"));
-//! assert_eq!(findings[0].span, 10..24);
-//! assert_eq!(findings[0].related.len(), 2);
+//! // Rules walk the reference edges and follow each target's supersession
+//! // chain to its current head. Each edge keeps the occurrence's anchor.
+//! let reference = overlay.edges(&EdgeKind::REFERENCES).next().unwrap();
+//! assert_eq!(reference.source, &adr("spec.md"));
+//! assert_eq!(reference.anchor, Some(&(10..24)));
+//! let head = overlay
+//!     .chain_head(reference.target, &EdgeKind::SUPERSEDES, Direction::Incoming)
+//!     .unwrap();
+//! assert_eq!(head, adr("decisions/0005.md"));
 //! ```
 
 pub(crate) mod inventory;
+pub mod supersession;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -64,9 +65,8 @@ use petgraph::Direction as PetDirection;
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::visit::EdgeRef;
 
-use crate::NodeId;
-use crate::execution::{Finding, RelatedLocation};
-use crate::references::Target;
+use crate::artifacts::markdown::NodeId;
+use crate::references::ArtifactRef;
 
 /// A node in the overlay, identified by its artifact snapshot and, optionally,
 /// a fragment within that snapshot.
@@ -78,7 +78,7 @@ use crate::references::Target;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NodeRef {
     /// Identity and revision of the artifact snapshot this node belongs to.
-    pub artifact: Target,
+    pub artifact: ArtifactRef,
     /// Snapshot-local fragment id, or `None` for the artifact as a whole.
     pub fragment: Option<NodeId>,
 }
@@ -86,7 +86,7 @@ pub struct NodeRef {
 impl NodeRef {
     /// A reference to an artifact snapshot as a whole.
     #[must_use]
-    pub const fn artifact(artifact: Target) -> Self {
+    pub const fn artifact(artifact: ArtifactRef) -> Self {
         Self {
             artifact,
             fragment: None,
@@ -95,7 +95,7 @@ impl NodeRef {
 
     /// A reference to one fragment within an artifact snapshot.
     #[must_use]
-    pub const fn fragment(artifact: Target, fragment: NodeId) -> Self {
+    pub const fn fragment(artifact: ArtifactRef, fragment: NodeId) -> Self {
         Self {
             artifact,
             fragment: Some(fragment),
@@ -143,7 +143,7 @@ impl EdgeKind {
     /// requirement, an ADR covers a spec). The current ADR of a covered node is
     /// reached by following [`Direction::Incoming`] edges of this kind. Whether a
     /// node is covered at all is the one-hop existence question an absence rule
-    /// asks (see [`uncovered_requirements`]).
+    /// asks.
     pub const COVERS: Self = Self(Cow::Borrowed("core.covers"));
 
     /// Declare an edge kind from a namespaced identifier. Accepts a `'static`
@@ -306,6 +306,18 @@ impl RelationshipGraphBuilder {
     }
 }
 
+/// One edge of a [`RelationshipGraph`], as returned by
+/// [`RelationshipGraph::edges`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelationshipEdge<'graph> {
+    /// The node the edge leaves.
+    pub source: &'graph NodeRef,
+    /// The node the edge enters.
+    pub target: &'graph NodeRef,
+    /// The span in `source`'s snapshot that the edge anchors to, if recorded.
+    pub anchor: Option<&'graph Range<usize>>,
+}
+
 /// An immutable overlay of typed relationships between snapshot-qualified nodes.
 ///
 /// Queries are read-only and declarative: callers name a relation and a
@@ -332,6 +344,22 @@ impl RelationshipGraph {
     #[must_use]
     pub const fn is_complete(&self) -> bool {
         self.complete
+    }
+
+    /// Every edge of `kind`, in insertion order. Parallel edges each appear,
+    /// with their own anchors.
+    pub fn edges<'graph>(
+        &'graph self,
+        kind: &'graph EdgeKind,
+    ) -> impl Iterator<Item = RelationshipEdge<'graph>> + 'graph {
+        self.graph
+            .edge_references()
+            .filter(move |edge| &edge.weight().kind == kind)
+            .map(|edge| RelationshipEdge {
+                source: &self.graph[edge.source()],
+                target: &self.graph[edge.target()],
+                anchor: edge.weight().anchor.as_ref(),
+            })
     }
 
     /// Whether the overlay contains this node.
@@ -585,228 +613,17 @@ impl ResolvedContext {
     }
 }
 
-/// Stable rule identifier for [`stale_adr_references`].
-const STALE_ADR_RULE: &str = "omnicaliber/stale-adr-reference";
-
-/// The anchor of a relationship finding, as the primary span in the referrer's
-/// snapshot. An edge with no recorded anchor addresses the whole referrer
-/// artifact, the empty-at-zero span the evidence layer grounds as
-/// [`WholeArtifact`](crate::artifacts::evidence::Precision::WholeArtifact).
-fn referrer_span(anchor: Option<&Range<usize>>) -> Range<usize> {
-    anchor.cloned().unwrap_or(0..0)
-}
-
-/// Find references that point at a superseded ADR instead of its current
-/// version, as [`Finding`]s on the normal finding path.
-///
-/// For every `References` edge, this resolves the referenced ADR's `Supersedes`
-/// [`chain_head`](RelationshipGraph::chain_head); when the head differs from the
-/// referenced ADR, the reference is stale. The finding is anchored at the
-/// reference occurrence in the referrer's snapshot (its primary span) and names
-/// the superseded ADR and the current head as cross-artifact related locations.
-/// A malformed chain (cycle or fork) becomes its own finding (a distinct
-/// `check_id`) anchored at the same reference, so one broken chain cannot
-/// suppress a well-formed finding. This preserves the separation between
-/// stale and malformed in [ADR 0016](../docs/decisions/0016-relationship-overlay.md),
-/// now on the finding path
-/// ([ADR 0022](../docs/decisions/0022-relationship-check-contract.md)).
-///
-/// Findings are deduplicated by `(referrer, span, check_id, message)`: the same
-/// reference occurrence reported twice collapses, but two distinct referrers
-/// that reference the same ADR at an equal anchor stay distinct, since a
-/// `Finding` carries only its referrer-relative span, not whose snapshot it is.
-///
-/// This is a **presence** rule: a supersession that is in the overlay is a true
-/// finding regardless of completeness, so it does not consult
-/// [`ResolvedContext::is_complete`]. The deciding context (the chain head) is an
-/// unbounded number of `Supersedes` hops from the referenced ADR, which is why a
-/// single `References` hop cannot decide it.
-#[must_use]
-pub fn stale_adr_references(graph: &RelationshipGraph) -> Vec<Finding> {
-    let selector = RelationshipSelector {
-        relationship: Relationship::ChainHead {
-            kind: EdgeKind::SUPERSEDES,
-            direction: Direction::Incoming,
-        },
-        scope: DependencyScope::Project,
-    };
-    let mut findings = Vec::new();
-    // Distinct referrers can reference the same ADR at a coincidentally equal
-    // anchor, so the dedup key includes the referrer identity: the finding
-    // itself carries only its referrer-relative span, not whose snapshot it is.
-    // This keeps the old `(referrer, referenced, anchor)` dedup semantics.
-    let mut seen = BTreeSet::new();
-    for edge in graph.graph.edge_references() {
-        if edge.weight().kind != EdgeKind::REFERENCES {
-            continue;
-        }
-        let (Some(referrer), Some(referenced)) = (
-            graph.graph.node_weight(edge.source()),
-            graph.graph.node_weight(edge.target()),
-        ) else {
-            continue;
-        };
-        let span = referrer_span(edge.weight().anchor.as_ref());
-        let (related, errors) = match graph.resolve(referenced, &selector) {
-            Ok(context) => (context.related, context.errors),
-            Err(error) => (Vec::new(), vec![error]),
-        };
-        let finding = if let Some(error) = errors.first() {
-            Finding {
-                rule_id: crate::rule_id::RuleId::from_static(STALE_ADR_RULE),
-                check_id: Some("malformed-chain"),
-                structured: None,
-                message: format!("reference points into a malformed supersession chain: {error}"),
-                span,
-                related: vec![RelatedLocation::CrossArtifact {
-                    artifact: referenced.artifact.clone(),
-                    anchor: None,
-                }],
-                frequency: None,
-                confidence: None,
-                fix: None,
-            }
-        } else if let Some(current) = related.first().filter(|c| *c != referenced) {
-            Finding {
-                rule_id: crate::rule_id::RuleId::from_static(STALE_ADR_RULE),
-                check_id: Some("stale"),
-                structured: None,
-                message: format!(
-                    "reference to superseded {}; current is {}",
-                    referenced.artifact.path, current.artifact.path
-                ),
-                span,
-                related: vec![
-                    RelatedLocation::CrossArtifact {
-                        artifact: referenced.artifact.clone(),
-                        anchor: None,
-                    },
-                    RelatedLocation::CrossArtifact {
-                        artifact: current.artifact.clone(),
-                        anchor: None,
-                    },
-                ],
-                frequency: None,
-                confidence: None,
-                fix: None,
-            }
-        } else {
-            continue;
-        };
-        let key = (
-            referrer.clone(),
-            finding.span.start,
-            finding.span.end,
-            finding.check_id,
-            finding.message.clone(),
-        );
-        if seen.insert(key) {
-            findings.push(finding);
-        }
-    }
-    crate::execution::order_findings(&mut findings);
-    findings
-}
-
-/// Coverage findings and targets whose coverage could not be established.
-#[derive(Debug, Default)]
-#[must_use]
-pub struct CoverageReport {
-    /// Requirements proven to have no covering edge.
-    pub findings: Vec<Finding>,
-    /// Query failures, including the full identity of each missing target.
-    pub errors: Vec<RelationshipError>,
-    /// Registered requirements with no observed cover in an incomplete scope.
-    pub inconclusive: Vec<NodeRef>,
-}
-
-/// Flag requirement nodes that no node *covers*, as [`Finding`]s.
-///
-/// A second worked example behind
-/// [ADR 0022](../docs/decisions/0022-relationship-check-contract.md), chosen to
-/// exercise the other primitive and the completeness signal. It is an
-/// **absence** rule: for each requirement it asks the one-hop existence question
-/// "does anything cover this?" via a `Neighbors` selector over `core.covers`
-/// incoming edges, and reports the requirement as uncovered only when the
-/// overlay is complete. On an incomplete overlay a missing cover is inconclusive
-/// (the required test may lie outside the loaded scope), so no finding is
-/// emitted, mirroring a reference `Scope`'s completeness gate and `SonarQube`'s
-/// incomplete-context caution.
-///
-/// `requirements` is the set of target nodes the host selected (by fragment type,
-/// in a full wiring); each must already be registered in the overlay. The report
-/// preserves missing-target errors and inconclusive checks alongside findings.
-pub fn uncovered_requirements(
-    graph: &RelationshipGraph,
-    requirements: &[NodeRef],
-) -> CoverageReport {
-    let selector = RelationshipSelector {
-        relationship: Relationship::Neighbors {
-            kind: EdgeKind::COVERS,
-            direction: Direction::Incoming,
-        },
-        scope: DependencyScope::Project,
-    };
-    let mut report = CoverageReport::default();
-    for requirement in requirements {
-        let context = match graph.resolve(requirement, &selector) {
-            Ok(context) => context,
-            Err(error) => {
-                report.errors.push(error);
-                continue;
-            }
-        };
-        if context.related().is_empty() && !context.is_complete() {
-            report.inconclusive.push(requirement.clone());
-        }
-        // Absence is a finding only when the scope was complete enough to prove it.
-        if context.related().is_empty() && context.is_complete() {
-            report.findings.push(Finding {
-                rule_id: crate::rule_id::RuleId::from_static("omnicaliber/uncovered-requirement"),
-                check_id: None,
-                structured: None,
-                message: format!(
-                    "requirement {} is covered by nothing",
-                    requirement.artifact.path
-                ),
-                span: 0..0,
-                related: Vec::new(),
-                frequency: None,
-                confidence: None,
-                fix: None,
-            });
-        }
-    }
-    crate::execution::order_findings(&mut report.findings);
-    report
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test fixtures")]
     use super::{
         DependencyScope, Direction, EdgeKind, NodeRef, Relationship, RelationshipError,
-        RelationshipGraph, RelationshipSelector, stale_adr_references, uncovered_requirements,
+        RelationshipGraph, RelationshipSelector,
     };
-    use crate::execution::RelatedLocation;
-    use crate::references::Target;
+    use crate::references::ArtifactRef;
 
-    /// The cross-artifact targets a finding's `related` locations name, in order.
-    fn related_paths(finding: &crate::execution::Finding) -> Vec<String> {
-        finding
-            .related
-            .iter()
-            .filter_map(|location| match location {
-                RelatedLocation::CrossArtifact { artifact, .. } => Some(artifact.path.clone()),
-                RelatedLocation::SameArtifact(_)
-                | RelatedLocation::Structured { .. }
-                | RelatedLocation::ExternalCitation { .. } => None,
-            })
-            .collect()
-    }
-
-    fn target(path: &str) -> Target {
-        Target {
+    fn target(path: &str) -> ArtifactRef {
+        ArtifactRef {
             project: "docs".into(),
             path: path.into(),
             revision: "r1".into(),
@@ -925,179 +742,6 @@ mod tests {
         assert_eq!(
             graph.chain_head(&adr("0003.md"), &EdgeKind::SUPERSEDES, Direction::Incoming),
             Err(RelationshipError::MissingTarget(adr("0003.md")))
-        );
-    }
-
-    #[test]
-    fn stale_adr_reference_flags_a_superseded_target() {
-        // spec references 0003; 0005 supersedes 0003.
-        let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
-            adr("spec.md"),
-            adr("0003.md"),
-            EdgeKind::REFERENCES,
-            Some(10..24),
-        );
-        let graph = builder.build();
-
-        let findings = stale_adr_references(&graph);
-        assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].check_id, Some("stale"));
-        // Anchored at the reference occurrence in the referrer's snapshot...
-        assert_eq!(findings[0].span, 10..24);
-        // ...and naming both the superseded ADR and its current head.
-        assert_eq!(related_paths(&findings[0]), vec!["0003.md", "0005.md"]);
-    }
-
-    #[test]
-    fn stale_adr_reference_is_silent_for_current_targets() {
-        // spec references 0005, which is the head of the chain.
-        let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
-            adr("spec.md"),
-            adr("0005.md"),
-            EdgeKind::REFERENCES,
-            Some(10..24),
-        );
-        let graph = builder.build();
-
-        assert!(stale_adr_references(&graph).is_empty());
-    }
-
-    #[test]
-    fn stale_adr_reference_resolves_through_a_multi_hop_chain() {
-        // spec references 0001; 0005 supersedes 0003 supersedes 0001.
-        let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(adr("0003.md"), adr("0001.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(adr("spec.md"), adr("0001.md"), EdgeKind::REFERENCES, None);
-        let graph = builder.build();
-
-        let findings = stale_adr_references(&graph);
-        assert_eq!(findings.len(), 1);
-        // The current head is the newest, two hops from the referenced ADR.
-        assert_eq!(related_paths(&findings[0]), vec!["0001.md", "0005.md"]);
-        // No recorded anchor addresses the whole referrer artifact.
-        assert_eq!(findings[0].span, 0..0);
-    }
-
-    #[test]
-    fn stale_adr_reference_deduplicates_identical_references() {
-        // The same reference edge added twice is one finding, but two distinct
-        // reference occurrences (different anchors) are two findings.
-        let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
-            adr("spec.md"),
-            adr("0003.md"),
-            EdgeKind::REFERENCES,
-            Some(1..5),
-        );
-        builder.edge(
-            adr("spec.md"),
-            adr("0003.md"),
-            EdgeKind::REFERENCES,
-            Some(1..5),
-        );
-        builder.edge(
-            adr("spec.md"),
-            adr("0003.md"),
-            EdgeKind::REFERENCES,
-            Some(9..13),
-        );
-        let graph = builder.build();
-
-        let findings = stale_adr_references(&graph);
-        assert_eq!(findings.len(), 2);
-        assert_eq!(findings[0].span, 1..5);
-        assert_eq!(findings[1].span, 9..13);
-    }
-
-    #[test]
-    fn stale_adr_reference_keeps_distinct_referrers_at_the_same_anchor() {
-        // Two different specs reference the same superseded ADR at an equal
-        // anchor. The findings are byte-identical except for the referrer, so a
-        // referrer-blind dedup would wrongly collapse them to one.
-        let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0005.md"), adr("0003.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
-            adr("a.md"),
-            adr("0003.md"),
-            EdgeKind::REFERENCES,
-            Some(1..5),
-        );
-        builder.edge(
-            adr("b.md"),
-            adr("0003.md"),
-            EdgeKind::REFERENCES,
-            Some(1..5),
-        );
-        let graph = builder.build();
-
-        assert_eq!(stale_adr_references(&graph).len(), 2);
-    }
-
-    #[test]
-    fn stale_adr_reference_isolates_a_malformed_chain() {
-        // A cycle in one chain is reported as its own finding without losing a
-        // valid finding from the well-formed chain.
-        let mut builder = RelationshipGraph::builder();
-        builder.edge(adr("0002.md"), adr("0004.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(adr("0004.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
-            adr("spec_bad.md"),
-            adr("0002.md"),
-            EdgeKind::REFERENCES,
-            Some(1..5),
-        );
-        builder.edge(adr("0009.md"), adr("0007.md"), EdgeKind::SUPERSEDES, None);
-        builder.edge(
-            adr("spec_ok.md"),
-            adr("0007.md"),
-            EdgeKind::REFERENCES,
-            Some(6..10),
-        );
-        let graph = builder.build();
-
-        let findings = stale_adr_references(&graph);
-        assert_eq!(findings.len(), 2);
-        let stale: Vec<_> = findings
-            .iter()
-            .filter(|finding| finding.check_id == Some("stale"))
-            .collect();
-        assert_eq!(stale.len(), 1);
-        assert_eq!(related_paths(stale[0]), vec!["0007.md", "0009.md"]);
-        assert!(
-            findings
-                .iter()
-                .any(|finding| finding.check_id == Some("malformed-chain"))
-        );
-    }
-
-    #[test]
-    fn uncovered_requirement_reports_only_when_complete() {
-        // req-a is covered by a test; req-b is covered by nothing.
-        let build = |complete: bool| {
-            let mut builder = RelationshipGraph::builder().complete(complete);
-            builder.edge(adr("test-a.md"), adr("req-a.md"), EdgeKind::COVERS, None);
-            builder.node(adr("req-b.md"));
-            builder.build()
-        };
-        let requirements = [adr("req-a.md"), adr("req-b.md")];
-
-        // Complete overlay: the uncovered requirement is a finding.
-        let findings = uncovered_requirements(&build(true), &requirements).findings;
-        assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].rule_id, "omnicaliber/uncovered-requirement");
-        assert!(findings[0].message.contains("req-b.md"));
-
-        // Incomplete overlay: absence is inconclusive, so no finding.
-        assert!(
-            uncovered_requirements(&build(false), &requirements)
-                .findings
-                .is_empty()
         );
     }
 

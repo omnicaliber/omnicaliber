@@ -24,13 +24,19 @@ export interface Segment extends Range {
   label: string;
   box?: { x: number; y: number; width: number; height: number };
   page?: number;
+  // Pixel size of the rendered page that `box` addresses.
+  frame?: { width: number; height: number };
   time?: [number, number];
   confidence?: number;
+  // Extraction steps in order, named as in the CLI's `derivations`.
+  derivations: string[];
 }
 export interface Extraction {
   text: string;
   segments: Segment[];
   omissions: string[];
+  // Parts of the input that failed to extract, so the run is incomplete.
+  failures?: string[];
   width?: number;
   height?: number;
 }

@@ -3,7 +3,9 @@
 mod common;
 
 use common::Primary;
-use omnicaliber_core::{Document, execution::run_results::Diagnostic as Finding};
+use omnicaliber_core::{
+    artifacts::markdown::Document, execution::run_results::Diagnostic as Finding,
+};
 
 fn lint(source: &str, options: serde_json::Value) -> Vec<Finding> {
     common::lint(
@@ -14,7 +16,7 @@ fn lint(source: &str, options: serde_json::Value) -> Vec<Finding> {
 }
 
 fn summary<'a>(source: &'a str, finding: &'a Finding) -> (Option<&'a str>, &'a str) {
-    (finding.check_id.as_deref(), &source[finding.span()])
+    (finding.finding_code.as_deref(), &source[finding.span()])
 }
 
 #[test]

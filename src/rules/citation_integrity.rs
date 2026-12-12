@@ -4,8 +4,8 @@ mod sources;
 pub use sources::CapturedSource;
 
 use crate::{
-    Document, LinkKind, NodeKind,
-    artifacts::evidence::{Snapshot, Target},
+    artifacts::evidence::{ArtifactRef, Snapshot},
+    artifacts::markdown::{Document, LinkKind, NodeKind},
     decisions::{DecisionOutcome, NoulQuestion, OpenRouter, Question},
     execution::{Finding, RelatedLocation},
     references::ReferenceResolver,
@@ -60,7 +60,7 @@ pub enum Status {
     /// Complete inventory establishes absence.
     Missing(String),
     /// Resolver or capture registry has multiple candidates.
-    Ambiguous(Vec<Target>),
+    Ambiguous(Vec<ArtifactRef>),
     /// Source or locator inventory could not establish availability.
     Unavailable(String),
     /// Complete locator inventory establishes absence.
@@ -81,7 +81,7 @@ pub enum Status {
 #[derive(Clone, Debug, Serialize)]
 pub struct Selection {
     /// Caller-supplied logical identity.
-    pub target: Target,
+    pub target: ArtifactRef,
     /// Content digest computed from the actual captured bytes.
     pub snapshot: Snapshot,
     /// Evidence anchor in captured text.
@@ -110,7 +110,7 @@ pub struct Evaluation {
 /// Findings and per-citation outcomes for one immutable Markdown snapshot.
 #[derive(Debug)]
 pub struct Report {
-    /// Ordinary findings and execution errors, retaining successful siblings.
+    /// Ordinary findings and execution failures, retaining successful siblings.
     pub lint: CheckResult,
     /// All inspected citation occurrences, including non-findings.
     pub evaluations: Vec<Evaluation>,
@@ -125,7 +125,7 @@ pub struct Report {
 /// suitability decision or remote capture is performed. Joint support is not inferred.
 pub async fn check(
     document: &Document<'_>,
-    from: &Target,
+    from: &ArtifactRef,
     resolver: &dyn ReferenceResolver,
     sources: &[CapturedSource],
     provider: &OpenRouter,
@@ -212,7 +212,7 @@ pub async fn check(
             Err(error) => evaluation.status = Status::Failed(error.to_string()),
         }
     }
-    let suppressions = crate::suppressions::Suppressions::new(document);
+    let suppressions = crate::finding_management::suppressions::Suppressions::new(document);
     for evaluation in &report.evaluations {
         record(
             evaluation,
@@ -241,6 +241,7 @@ fn candidates(document: &Document<'_>) -> Vec<Evaluation> {
                     ),
                 ),
                 NodeKind::Image(link) => (link.destination.to_string(), false),
+                NodeKind::FootnoteReference(label) => (format!("^{label}"), false),
                 NodeKind::Html(text) | NodeKind::InlineHtml(text)
                     if text.to_ascii_lowercase().contains("href") =>
                 {
@@ -290,12 +291,20 @@ fn candidates(document: &Document<'_>) -> Vec<Evaluation> {
         });
         None
     };
-    for _ in pulldown_cmark::Parser::new_with_broken_link_callback(
-        &document.source()[body_start..],
+    // With footnotes on, an undefined `[^1]` is not a broken link. With them off,
+    // an indented footnote paragraph is code. Each pass finds what the other misses.
+    for options in [
         pulldown_cmark::Options::empty(),
-        Some(&mut broken),
-    ) {}
+        crate::artifacts::markdown::parser::OPTIONS,
+    ] {
+        for _ in pulldown_cmark::Parser::new_with_broken_link_callback(
+            &document.source()[body_start..],
+            options,
+            Some(&mut broken),
+        ) {}
+    }
     results.sort_by_key(|evaluation| evaluation.citation.start);
+    results.dedup_by_key(|evaluation| evaluation.citation.start);
     results
 }
 
@@ -340,7 +349,7 @@ fn judge(scores: &BTreeMap<String, f64>, threshold: f64) -> Status {
 }
 
 fn record(evaluation: &Evaluation, report: &mut CheckResult, suppressed: bool) {
-    let check_id = match &evaluation.status {
+    let finding_code = match &evaluation.status {
         Status::Verdict(Verdict::Supported) | Status::NotAssertion | Status::Planned => return,
         Status::Verdict(Verdict::PartiallySupported) => "partial-support",
         Status::Verdict(Verdict::Irrelevant) => "irrelevant",
@@ -376,7 +385,7 @@ fn record(evaluation: &Evaluation, report: &mut CheckResult, suppressed: bool) {
     }
     report.findings.push(Finding {
         rule_id: crate::rule_id::RuleId::from_static(ID),
-        check_id: Some(check_id),
+        finding_code: Some(finding_code),
         structured: None,
         message: format!(
             "Citation {:?}: {:?}",

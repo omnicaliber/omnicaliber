@@ -1,7 +1,7 @@
 //! Execute already-loaded inputs through the shared result model.
-use super::{ReferenceCheck, run_results::RunReport};
+use super::run_results::RunReport;
 use crate::{
-    Document, Position,
+    artifacts::markdown::{Document, Position},
     artifacts::{email, html, image, pdf, structured, svg, text::TextSource},
     cancellation::Cancellation,
     rules::Rule,
@@ -94,17 +94,9 @@ impl InputDocument<'_> {
         rules: &[Rule],
         services: super::Services<'_>,
         selection: &structured::CompiledSelection,
-        references: Option<ReferenceCheck<'_>>,
         cancel: &Cancellation,
     ) -> RunReport {
         let provider = services.provider;
-        if references.is_some() && !matches!(self, Self::Markdown(_)) {
-            return capture_local(
-                self,
-                rules,
-                Err("reference checks require Markdown input".into()),
-            );
-        }
         match self {
             Self::Structured(document) => {
                 super::lint_structured(document, selection, rules, provider).await
@@ -116,7 +108,7 @@ impl InputDocument<'_> {
                 crate::semantic::lint_prose_async(*document, rules, provider).await
             }
             Self::Markdown(document) => {
-                super::lint_document(document, rules, services, references, cancel).await
+                super::lint_document(document, rules, services, cancel).await
             }
             Self::Website(document) => super::website::lint(document, rules, provider).await,
             Self::Svg(document) => super::lint_svg(document, rules, provider).await,
@@ -125,19 +117,4 @@ impl InputDocument<'_> {
             Self::Html(document) => super::lint_html(document, rules),
         }
     }
-}
-fn capture_local(
-    document: &impl TextSource,
-    rules: &[Rule],
-    result: Result<Vec<super::Finding>, String>,
-) -> RunReport {
-    let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
-        .with_finding_policy(crate::execution::capture::rule_policy(rules))
-        .with_evaluation_semantics(crate::execution::evaluation_identity(rules));
-    let mut sink = super::capture::CheckSink::new(document, &mut artifact);
-    match result {
-        Ok(findings) => sink.findings(findings),
-        Err(error) => sink.error(error.into()),
-    }
-    super::capture::finish(artifact, false)
 }

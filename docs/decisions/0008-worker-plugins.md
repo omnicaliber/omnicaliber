@@ -6,6 +6,9 @@ visibility: public
 
 # 0008: Load local plugins through versioned workers
 
+> [ADR 0058](0058-worker-plugins-in-the-main-run.md) replaces the separate plugin
+> command in this record. Worker rules run in `omnicaliber FILE...`.
+
 ## Context
 
 internal/80 requires local

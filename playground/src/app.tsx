@@ -6,9 +6,9 @@ import { DocumentPanel } from './components/document-panel';
 import { InspectionPanel } from './components/inspection-panel';
 import { MediaPanel } from './components/media-panel';
 import { ExportSettings } from './components/settings';
-import { samples } from './samples';
+import { statusText } from './results';
+import { exampleWalkthroughs, samples } from './samples';
 import { documentation, githubUrl } from './showcase';
-import type { FileResult } from './types';
 import { usePlayground } from './use-playground';
 import '../style.css';
 
@@ -87,7 +87,7 @@ function App() {
               type="file"
               multiple
               disabled={model.busy}
-              accept=".txt,.md,.markdown,.json,.jsonl,.yaml,.yml,.csv,.pdf,.docx,.png,.jpg,.jpeg,.wav,.mp3,.ogg,.m4a,.webm,.flac,.aac"
+              accept=".txt,.md,.markdown,.rs,.js,.jsx,.mjs,.cjs,.ts,.mts,.cts,.tsx,.py,.pyi,.json,.jsonl,.yaml,.yml,.csv,.pdf,.docx,.png,.jpg,.jpeg,.wav,.mp3,.ogg,.m4a,.webm,.flac,.aac"
               onChange={(event) => {
                 if (event.currentTarget.files) {
                   void model.openFiles(event.currentTarget.files);
@@ -138,6 +138,12 @@ function App() {
             English speech; passage scores are not factual verification.
           </p>
         )}
+        {model.example === 'sync-blocks' && model.usesChrome && (
+          <p class="model-note">
+            This example’s AI check was calibrated with OpenRouter. Chrome’s
+            on-device model may not be able to decide it.
+          </p>
+        )}
         {model.files.length > 1 && (
           <nav class="file-queue" aria-label="Loaded files">
             {model.files.map((file, index) => (
@@ -148,7 +154,7 @@ function App() {
                 onClick={() => model.select(index)}
               >
                 {file.name}
-                <small>{fileStatus(model.results[file.id])}</small>
+                <small>{statusText(model.results[file.id])}</small>
               </button>
             ))}
           </nav>
@@ -177,12 +183,12 @@ function App() {
             <summary>Export findings and configuration</summary>
             <ExportSettings model={model} />
           </details>
-          {kind !== 'text' && (
-            <details class="native-examples">
-              <summary>Native workflow reference</summary>
-              <CapabilityWalkthrough selected={kind} />
-            </details>
-          )}
+          <details class="native-examples">
+            <summary>Native workflow reference</summary>
+            <CapabilityWalkthrough
+              selected={exampleWalkthroughs[model.example] ?? kind}
+            />
+          </details>
         </div>
         <footer>
           <span id="version">
@@ -205,24 +211,4 @@ function App() {
 const root = document.querySelector('#app');
 if (root) {
   render(<App />, root);
-}
-
-function fileStatus(entry?: FileResult) {
-  if (!entry) {
-    return 'Not run';
-  }
-  if (
-    entry.error ||
-    entry.result?.errors.length ||
-    entry.result?.coverage.some((check) => check.status !== 'completed')
-  ) {
-    return 'Incomplete';
-  }
-  if (entry.result) {
-    const count = entry.result.findings.length;
-    return count
-      ? `${count} ${count === 1 ? 'finding' : 'findings'}`
-      : 'No findings';
-  }
-  return entry.media?.scores ? 'Assessment ready' : 'Incomplete';
 }

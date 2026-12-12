@@ -143,7 +143,7 @@ pub(crate) async fn resolve_overlay(
     document: &(impl ProseArtifact + ?Sized),
     provider: &OpenRouter,
     suitability_threshold: f64,
-    suppressions: &omnicaliber_core::suppressions::Suppressions,
+    suppressions: &omnicaliber_core::finding_management::suppressions::Suppressions,
     report: &mut CheckResult,
 ) -> ClaimAnalysis {
     let mut analysis = extract_overlay(document, suppressions);
@@ -227,13 +227,13 @@ pub(crate) async fn resolve_overlay(
 pub fn inspect_claims(document: &(impl ProseArtifact + ?Sized)) -> ClaimAnalysis {
     extract_overlay(
         document,
-        &omnicaliber_core::suppressions::Suppressions::new(document),
+        &omnicaliber_core::finding_management::suppressions::Suppressions::new(document),
     )
 }
 
 fn extract_overlay(
     document: &(impl ProseArtifact + ?Sized),
-    suppressions: &omnicaliber_core::suppressions::Suppressions,
+    suppressions: &omnicaliber_core::finding_management::suppressions::Suppressions,
 ) -> ClaimAnalysis {
     omnicaliber_core::claims::extract(document, |offset| {
         !suppressions.suppressed(document, ID, offset)
@@ -248,7 +248,7 @@ pub(crate) async fn lint(
     policy: &FactCheckPolicy,
     local: Option<&OpenRouter>,
     verifier: Option<&OpenRouter>,
-    suppressions: &omnicaliber_core::suppressions::Suppressions,
+    suppressions: &omnicaliber_core::finding_management::suppressions::Suppressions,
 ) -> CheckResult {
     let mut report = CheckResult::default();
     report
@@ -435,7 +435,7 @@ fn supporting_locations(claim: &Claim) -> Vec<RelatedLocation> {
 fn withheld(claim: &Claim) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        check_id: Some("withheld-internal"),
+        finding_code: Some("withheld-internal"),
         structured: None,
         message: format!(
             "Claim withheld: {:?} references information that cannot be verified against the open web; not sent to the external verifier.",
@@ -452,7 +452,7 @@ fn withheld(claim: &Claim) -> Finding {
 fn skipped(claim: &Claim, floor: f64) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        check_id: Some("skipped-low-salience"),
+        finding_code: Some("skipped-low-salience"),
         structured: None,
         message: format!(
             "Claim skipped: salience {:.3} is below the configured floor {floor:.3}; not checked.",
@@ -469,7 +469,7 @@ fn skipped(claim: &Claim, floor: f64) -> Finding {
 fn prior_contradicted(claim: &Claim, prior: &Feature<f64>) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        check_id: Some("prior-contradicted"),
+        finding_code: Some("prior-contradicted"),
         structured: None,
         message: format!(
             "Fact-check prior contradicted for {:?} (background knowledge of {}, no retrieved evidence; prior contradicted {:.3}). The verifier was not called.",
@@ -486,7 +486,7 @@ fn prior_contradicted(claim: &Claim, prior: &Feature<f64>) -> Finding {
 fn retrieval_failure(claim: &Claim) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        check_id: Some("retrieval-failure"),
+        finding_code: Some("retrieval-failure"),
         structured: None,
         message: format!(
             "Fact-check could not establish evidence for {:?} (retrieval failed); this is not a verdict.",
@@ -529,11 +529,11 @@ fn verdict(claim: &Claim, grounded: &Grounded, threshold: f64, grounded_dialect:
     );
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        check_id: Some(verdict.check_id()),
+        finding_code: Some(verdict.finding_code()),
         structured: None,
         message: format!(
             "Fact-check verdict {} for {:?} ({grounding}; supported {supported:.3}, contradicted {contradicted:.3}).",
-            verdict.check_id(),
+            verdict.finding_code(),
             claim.text
         ),
         span: claim.span.clone(),

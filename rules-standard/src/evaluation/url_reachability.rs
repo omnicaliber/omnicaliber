@@ -12,7 +12,7 @@
 //! A configured status (default `404` and `410`) is a definite failure. Any other
 //! status is reachable and clean, including the bot-wall codes the free HTTP
 //! backend cannot distinguish from a genuine block. A transport error establishes
-//! no status. Strict mode records it as an execution error; the default policy
+//! no status. Strict mode records it as an execution failure; the default policy
 //! skips inconclusive URLs without failing the run.
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeMap;
@@ -23,14 +23,14 @@ use std::ops::Range;
 use futures_util::{StreamExt, stream};
 use serde::Deserialize;
 
-use omnicaliber_core::Document;
+use omnicaliber_core::artifacts::markdown::Document;
 #[cfg(not(target_arch = "wasm32"))]
-use omnicaliber_core::NodeKind;
+use omnicaliber_core::artifacts::markdown::NodeKind;
 use omnicaliber_core::cancellation::Cancellation;
 #[cfg(not(target_arch = "wasm32"))]
 use omnicaliber_core::execution::Finding;
+use omnicaliber_core::finding_management::suppressions::Suppressions;
 use omnicaliber_core::rules::CheckResult;
-use omnicaliber_core::suppressions::Suppressions;
 #[cfg(not(target_arch = "wasm32"))]
 use omnicaliber_core::url_fetch::FetchOutcome;
 
@@ -56,7 +56,7 @@ pub struct UrlReachabilityPolicy {
     /// Maximum duration of each retrieval attempt in seconds. Default 10.
     #[schemars(range(min = 1, max = 3600))]
     pub timeout_seconds: u64,
-    /// Report transport failures as execution errors. Default false.
+    /// Report transport failures as execution failures. Default false.
     pub strict: bool,
     /// Regular expressions matching URLs to skip before retrieval. Default empty.
     pub ignore_patterns: Vec<String>,
@@ -184,19 +184,46 @@ pub(crate) async fn lint(
 
 /// Markdown link, autolink, and image destinations with an `http`/`https` scheme,
 /// each paired with its occurrence span. Other schemes (`mailto`, `ftp`) are out
-/// of scope; a backend cannot resolve them to a reachability answer.
+/// of scope; a backend cannot resolve them to a reachability answer. A footnote
+/// that holds only a URL counts as a link to it.
 #[cfg(not(target_arch = "wasm32"))]
 fn extract(document: &Document<'_>) -> Vec<(String, Range<usize>)> {
     let mut result = Vec::new();
-    for node in document.nodes() {
+    for (id, node) in document.nodes().iter().enumerate() {
         if let NodeKind::Link(link) | NodeKind::Image(link) = node.kind() {
             let destination = link.destination.as_ref();
             if is_http_url(destination) {
                 result.push((destination.to_owned(), node.span()));
             }
         }
+        result.extend(footnote_url(document, id));
     }
     result
+}
+
+/// The URL that is the whole text of the footnote definition `id`, if any.
+#[cfg(not(target_arch = "wasm32"))]
+fn footnote_url(document: &Document<'_>, id: usize) -> Option<(String, Range<usize>)> {
+    let paragraph = id + 1;
+    if !matches!(document.node(id)?.kind(), NodeKind::FootnoteDefinition(_))
+        || !matches!(document.node(paragraph)?.kind(), NodeKind::Paragraph)
+        || document.children(id).count() != 1
+    {
+        return None;
+    }
+    let mut url = String::new();
+    let mut span: Option<Range<usize>> = None;
+    for node in document.children(paragraph) {
+        let NodeKind::Text(text) = node.kind() else {
+            return None;
+        };
+        url.push_str(text);
+        let start = span.map_or(node.span().start, |span| span.start);
+        span = Some(start..node.span().end);
+    }
+    (is_http_url(&url) && !url.contains(char::is_whitespace))
+        .then_some(url)
+        .zip(span)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -222,7 +249,7 @@ fn finding(url: &str, code: u16, span: Range<usize>, cached: bool) -> Finding {
     };
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        check_id: None,
+        finding_code: None,
         structured: None,
         message: format!("URL is unreachable: {url} returned HTTP {code}{source}."),
         span,

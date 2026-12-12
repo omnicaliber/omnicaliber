@@ -1,7 +1,7 @@
 //! Front matter values and diagnostics retain the Markdown snapshot's byte offsets.
 #![allow(clippy::unwrap_used, reason = "test fixtures must parse")]
 
-use omnicaliber_core::{Document, FrontMatterValue, NodeKind};
+use omnicaliber_core::artifacts::markdown::{Document, FrontMatterValue, NodeKind};
 
 #[test]
 fn fields_decode_yaml_and_preserve_unicode_source_locations() {

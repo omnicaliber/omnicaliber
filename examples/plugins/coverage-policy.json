@@ -1,16 +1,10 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "coverage.json",
       "version": "1.0.0"
     }
   ],
-  "rules": {
-    "coverage/reviewers": {
-      "minimum_reviewers": 2
-    }
-  },
   "relationship_declarations": [
     {
       "kind": "acme.verifies",
@@ -24,5 +18,12 @@
       "assertion_shape": "json-pointer",
       "coverage_contract": "explicit-inventory"
     }
-  ]
+  ],
+  "rules": {
+    "coverage/reviewers": {
+      "options": {
+        "minimum_reviewers": 2
+      }
+    }
+  }
 }

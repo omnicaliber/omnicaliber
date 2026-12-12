@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "A header that should appear once (such as Subject, From, or Date) is repeated.",
                 rationale: "Duplicate singleton headers are ambiguous and are resolved inconsistently across mail clients.",
                 fix: "Keep a single instance of each singleton header.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Email,
             requires_provider: false,

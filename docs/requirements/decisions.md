@@ -67,7 +67,7 @@ An optional `endpoint` shall override the full request URL for OpenRouter;
 System One shall require an explicit endpoint. Credentials shall remain outside
 configuration.
 
-CLI and budget-gated MCP calls shall use this selection. System One shall send
+CLI and MCP calls shall use this selection. System One shall send
 no authentication headers and shall not load OpenRouter credentials or dotenv
 files. The separate Parallel verifier shall retain its credential requirement.
 OpenRouter shall retain blank-key rejection.
@@ -129,7 +129,7 @@ A sentence shall count as a match when its probability is at least the check's
 threshold. Each check shall produce one frequency finding only when its matching
 sentences per 1,000 eligible words strictly exceed the maximum.
 
-| Stable check ID                  | Probability threshold | Maximum per 1,000 words |
+| Finding code                     | Probability threshold | Maximum per 1,000 words |
 | -------------------------------- | --------------------- | ----------------------- |
 | `reduced_object_relative`        | 0.82                  | 2                       |
 | `long_dependency`                | 0.82                  | 2                       |
@@ -142,7 +142,7 @@ sentences per 1,000 eligible words strictly exceed the maximum.
 | `name_gesturing`                 | 0.80                  | 2                       |
 | `goal_as_object`                 | 0.80                  | 2                       |
 
-Findings shall include the stable check ID and every supporting source fragment.
+Findings shall include the finding code and every supporting source fragment.
 Model judgments may vary between fresh calls. Exact requests can reuse prior
 probabilities through the decision cache below. There is no run checkpoint. The Python and JavaScript SDKs expose local rules only.
 
@@ -212,7 +212,7 @@ violation; describing Vale's use of "style" is allowed.
 Run it with `OPENROUTER_API_KEY` available:
 
 ```sh
-cargo run --locked --bin omnicaliber -- \
+cargo run --locked -p omnicaliber-cli -- \
   --config examples/ubiquitous-language.json docs/requirements/rules.md
 ```
 
@@ -235,7 +235,7 @@ cargo run --locked --example evaluate-language -- \
 ```
 
 The evaluation prints the model, case outcomes, false positives, missed
-violations, and execution errors. Mock-server tests establish integration
+violations, and execution failures. Mock-server tests establish integration
 behavior only; they do not establish terminology accuracy.
 
 On 2026-12-01, a live run with `typesafe/jev-1.14` and threshold 0.9 caught
@@ -444,12 +444,15 @@ model, probabilities, and reasons shall remain in the report, separately from
 claim verdicts. Scores near the threshold shall remain visible; these provisional
 thresholds shall not imply measured certainty or accuracy.
 
-Failed or malformed selection responses shall produce an execution error while
+Failed or malformed selection responses shall produce an execution failure while
 preserving other candidates' results. Cancellation and budget limits shall apply
 to selection as well as retrieval. Planning shall record the selection request
 without assuming which candidates would pass or estimating downstream work.
 Suppression, optional lexical filters, and `max_claims` shall bound candidates
 before paid selection; skipped candidates shall still count toward that limit.
+The policy's optional `suppression_rule` names the rule whose Markdown
+suppression comments apply. Rule-less suppression comments apply with or
+without it. The README policies name `omnicaliber/fact-check`.
 The normal README example shall use semantic selection without a phrase list.
 Paid execution shall remain disabled in the committed README policies because of
 its measured cost and latency. The file-based runner shall require explicit

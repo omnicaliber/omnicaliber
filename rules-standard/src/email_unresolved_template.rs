@@ -20,6 +20,7 @@ impl RuleDefinition for Definition {
                 summary: "A template placeholder (curly-brace or merge token) remains in a header, body text, or link attribute.",
                 rationale: "An unrendered placeholder means a personalization step was skipped, so recipients see raw tokens.",
                 fix: "Render or remove the placeholders before sending; use a profile without this rule for template previews.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Email,
             requires_provider: false,

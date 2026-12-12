@@ -67,7 +67,7 @@ class BindingTests(unittest.TestCase):
     def test_skip_code_html_and_destinations(self):
         source = (
             "`a—b`\n\n```text\na—b\n```\n\n    a—b\n\n"
-            "<div>a—b</div>\n\n[plain](https://example.com/a—b)\n\n"
+            "<pre>a—b</pre>\n\n[plain](https://example.com/a—b)\n\n"
             "[ref]: https://example.com/a—b\n"
         )
         self.assertEqual(self.findings(source), [])

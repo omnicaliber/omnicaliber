@@ -1,6 +1,6 @@
 [package]
 name = "rules-standard"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 rust-version = "1.94"
 publish = false
@@ -23,3 +23,6 @@ roxmltree = "0.21"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tokio = { version = "1.48", features = ["rt", "macros", "time"] }

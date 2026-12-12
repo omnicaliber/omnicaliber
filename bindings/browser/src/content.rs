@@ -33,6 +33,12 @@ pub async fn lint_records_json(
     super::validate_config(&config)?;
     let registry = super::rule_registry()?;
     let rules = config.select(&registry, &[])?;
+    let (linked, mut rules) = super::linked::split(&rules);
+    for rule in &linked {
+        if !rule.metadata().available_in_browser() {
+            return Err(format!("{} is unavailable in the browser", rule.id()));
+        }
+    }
     for rule in &rules {
         if !rule.metadata().available_in_browser()
             || rule.metadata().requires_provider()
@@ -57,6 +63,7 @@ pub async fn lint_records_json(
     };
     let report =
         omnicaliber_core::execution::lint_structured(&input, &selection, &rules, None).await;
+    let report = super::linked::combine(report, source, linked, &mut rules, options);
     super::output::serialize(
         source,
         report,

@@ -27,8 +27,8 @@
 //! This covers the linear-trace cases. The branching cases (precedence as
 //! *dominance* over the [relationship overlay](crate::relationships)'s graph,
 //! where "before" means "before on every path") reuse that overlay's
-//! `chain_head`/`neighbors` primitives, and the `stale_adr_references` example
-//! there is already a precedence rule over supersession edges.
+//! `chain_head`/`neighbors` primitives, and the stale-ADR-reference rule built
+//! on it is already a precedence rule over supersession edges.
 //!
 //! A pattern may also carry a **metric bound** ([`Metric`]): not just "the
 //! disclosure precedes the claim" but "within N of it", the bounded-eventually
@@ -646,8 +646,7 @@ pub struct Violation {
 /// The outcome of [`Check::evaluate`]: definite violations, and findings that an
 /// incomplete trace left undecided.
 ///
-/// The two are kept separate, like the relationship overlay's
-/// [`stale_adr_references`](crate::relationships::stale_adr_references) keeping a
+/// The two are kept separate, like the stale-ADR-reference rule keeping a
 /// stale finding distinct from a malformed-chain one, so a caller can surface a
 /// confident finding and a hedged one differently. Both lists are deduplicated
 /// and in a stable `(subject, span)` order.
@@ -670,7 +669,7 @@ impl Report {
 
     fn sort_dedup(findings: &mut Vec<Violation>) {
         // `Range` is not `Ord`, so sort on an explicit `(subject, start, end)` key,
-        // mirroring `stale_adr_references`'s anchor ordering.
+        // mirroring the stale-ADR-reference rule's anchor ordering.
         findings.sort_by(|left, right| {
             let span = |violation: &Violation| {
                 violation

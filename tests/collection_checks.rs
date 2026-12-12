@@ -49,7 +49,8 @@ async fn groups_are_complete_repeatable_and_linear_in_evidence() {
     );
     assert_eq!(first.findings().len(), 2);
     assert_eq!(
-        first.findings()[0].fragments[0]
+        first.findings()[0]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
@@ -77,7 +78,8 @@ async fn equality_is_typed_exact_and_does_not_normalize_text() {
     assert_eq!(report.findings().len(), 4);
     assert_eq!(report.findings()[0].related.len(), 2);
     assert_eq!(
-        report.findings()[1].fragments[0]
+        report.findings()[1]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
@@ -85,7 +87,8 @@ async fn equality_is_typed_exact_and_does_not_normalize_text() {
         Some(7)
     );
     assert_eq!(
-        report.findings()[2].fragments[0]
+        report.findings()[2]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
@@ -93,7 +96,8 @@ async fn equality_is_typed_exact_and_does_not_normalize_text() {
         Some(11)
     );
     assert_eq!(
-        report.findings()[3].fragments[0]
+        report.findings()[3]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
@@ -171,7 +175,7 @@ async fn equivalent_string_populations_across_formats_retain_evidence() {
         let finding = &report.findings()[0];
         assert_eq!(finding.related.len(), 1);
         assert_eq!(
-            finding.fragments[0].structured.as_ref().unwrap().coarse,
+            finding.primary().structured.as_ref().unwrap().coarse,
             coarse
         );
         let RelatedLocation::Structured { address, .. } = &finding.related[0] else {
@@ -180,7 +184,7 @@ async fn equivalent_string_populations_across_formats_retain_evidence() {
         assert_eq!(address.coarse, coarse);
         assert_eq!(address.field_pointer, "/key");
         assert_eq!(
-            finding.fragments[0].evidence.representation().original(),
+            finding.primary().evidence.representation().original(),
             &omnicaliber_core::artifacts::evidence::Snapshot::new(input.source().as_bytes())
         );
     }
@@ -236,7 +240,8 @@ async fn empty_populations_and_whole_population_invalidation() {
     // Changing the second record creates a finding on the unchanged first record.
     let report = jsonl("{\"key\":1}\n{\"key\":1}", json!({"key":"$.key"})).await;
     assert_eq!(
-        report.findings()[0].fragments[0]
+        report.findings()[0]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
@@ -269,7 +274,8 @@ async fn reordering_preserves_group_membership_with_separate_record_identity() {
             panic!("structured evidence")
         };
         let mut ids = [
-            finding.fragments[0]
+            finding
+                .primary()
                 .structured
                 .as_ref()
                 .unwrap()
@@ -304,7 +310,7 @@ fn config_schema_overrides_and_descriptions_agree() {
     let rules = scoped
         .select(Some(&root.join("special.json")), &[])
         .unwrap();
-    let params = serde_json::to_value(rules[0].options().clone()).unwrap();
+    let params = serde_json::to_value(rules.builtin[0].options().clone()).unwrap();
     assert_eq!(
         params["unique"],
         json!({"key":"$.other","missing":"error","null":"error"})
@@ -323,7 +329,7 @@ fn config_schema_overrides_and_descriptions_agree() {
     let rules = scoped
         .select(Some(&root.join("special.json")), &[])
         .unwrap();
-    let params = serde_json::to_value(rules[0].options().clone()).unwrap();
+    let params = serde_json::to_value(rules.builtin[0].options().clone()).unwrap();
     assert_eq!(params["unique"]["missing"], "skip");
     let mut invalid = base;
     invalid["overrides"][0]["rules"]["omnicaliber/unique-values"]["options"]["unique"]["key"] =

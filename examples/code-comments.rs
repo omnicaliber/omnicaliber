@@ -7,7 +7,7 @@ use omnicaliber_core::execution::Services;
 use omnicaliber_core::{
     config::Config,
     plugins::{Cancellation, Host},
-    references::{Inventory, ReferenceIndex, Target},
+    references::{ArtifactRef, Inventory, ReferenceIndex},
 };
 use std::{
     path::{Path, PathBuf},
@@ -16,7 +16,7 @@ use std::{
 
 #[derive(Parser)]
 struct Args {
-    #[arg(long, default_value = "plugins/tree-sitter/policy.json")]
+    #[arg(long, default_value = "examples/plugins/code-comments-policy.json")]
     policy: PathBuf,
     #[arg(long)]
     config: PathBuf,
@@ -73,7 +73,7 @@ async fn run() -> Result<u8, String> {
                 .map_err(|e| e.to_string())?
                 .to_str()
                 .ok_or("non-UTF-8 path")?;
-            let target: &Target = targets
+            let target: &ArtifactRef = targets
                 .iter()
                 .find(|t| t.project == args.project && t.path == relative)
                 .ok_or("code file is outside reference inventory")?;
@@ -85,13 +85,13 @@ async fn run() -> Result<u8, String> {
             }
             let extraction = host.extract_comments(path, &source, &cancel).await?;
             let documentation = documentation.as_ref()
-                .map(|inventory| inventory.for_extraction(&source, &extraction, &index)).transpose()?;
+                .map(|inventory| inventory.for_extraction(relative, &source, &extraction, &index)).transpose()?;
             omnicaliber_core::execution::comments::lint(
                 &support::registry()?,
                 &source,
                 &extraction,
                 &config,
-                Services { provider: None, urls: Some(&urls) },
+                Services { provider: None, urls: Some(&urls), issues: None, project: None },
                 Some(
                     omnicaliber_core::execution::comments::CommentReferences {
                         from: target,
@@ -111,7 +111,7 @@ async fn run() -> Result<u8, String> {
                     println!(
                         "{}:{}: {}: {}",
                         path.display(),
-                        finding.fragments[0].span.start,
+                        finding.primary().span.start,
                         finding.rule_id,
                         finding.message
                     );
@@ -128,7 +128,7 @@ async fn run() -> Result<u8, String> {
         }
     }
     println!(
-        "{} files; {findings} findings; {errors} evaluation errors",
+        "{} files; {findings} findings; {errors} execution failures",
         args.files.len()
     );
     Ok(if errors > 0 {

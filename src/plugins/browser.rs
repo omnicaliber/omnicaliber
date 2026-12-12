@@ -10,7 +10,7 @@ pub(crate) struct BrowserModule {
 
 impl Host {
     pub(crate) fn browser_module(&self, id: &str) -> Result<Option<BrowserModule>, String> {
-        let worker = self.owner(&self.rules, id)?;
+        let worker = self.plugins.rule_worker(id)?;
         worker
             .manifest
             .browser_module

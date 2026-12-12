@@ -1,0 +1,16 @@
+# Hook definition for projects that use https://pre-commit.com/.
+- id: omnicaliber
+  name: omnicaliber
+  description: Check changed documents and data files with OmniCaliber
+  entry: omnicaliber --force-exclude
+  # Runs the `omnicaliber` on PATH. No prebuilt package exists for pre-commit to
+  # install, and a source build would take minutes on first use.
+  language: system
+  # The CLI fails on an unknown extension, so list the known ones. Left out: PDF,
+  # DOCX, image, and audio files, which need separate extractors, and plain text,
+  # TOML, and source code, which directory inputs leave out too.
+  files: '(?i)\.(md|markdown|html|htm|json|jsonld|yaml|yml|jsonl|ndjson|csv|eml|svg)$'
+  # Skip hidden files, as directory inputs do. They are mostly tool settings.
+  exclude: '(^|/)\.'
+  # One process already checks files in parallel.
+  require_serial: true

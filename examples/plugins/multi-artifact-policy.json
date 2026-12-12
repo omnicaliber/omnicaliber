@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "multi-artifact.json",
@@ -13,7 +12,9 @@
   "rules": {
     "multi-artifact/price-floor": {},
     "multi-artifact/margin-floor": {
-      "minimum_margin": "0.20"
+      "options": {
+        "minimum_margin": "0.20"
+      }
     }
   }
 }

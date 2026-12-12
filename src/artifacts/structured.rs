@@ -13,12 +13,12 @@ pub use selection::{CompiledSelection, RecordLocation, Selection};
 
 use std::{collections::BTreeMap, ops::Range};
 
-use crate::{FrontMatterValue, ProseError};
+use crate::artifacts::markdown::{FrontMatterValue, ProseError};
 use saphyr::{LoadableYamlNode, MarkedYaml};
 use serde_json::Value;
 
 use crate::{
-    FrontMatterNode,
+    artifacts::markdown::FrontMatterNode,
     artifacts::text::{Position, SourceIndex, TextSource},
 };
 
@@ -90,14 +90,10 @@ impl<'a> Document<'a> {
             }
             None => FrontMatterNode {
                 span: 0..0,
-                value: crate::FrontMatterValue::Null,
+                value: crate::artifacts::markdown::FrontMatterValue::Null,
             },
         };
-        let value = yaml_to_json(&root).map_err(|error| {
-            error
-                .to_string()
-                .replace("omnicaliber/front-matter-schema", "omnicaliber/json-schema")
-        })?;
+        let value = yaml_to_json(&root).map_err(|error| error.to_string())?;
         Ok(Self {
             source,
             value,

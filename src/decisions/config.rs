@@ -16,7 +16,7 @@ pub enum Provider {
 }
 
 /// Endpoint selection and request limits for the primary decision provider.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
     /// Selects wire format, authentication, and input capabilities.

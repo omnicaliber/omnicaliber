@@ -4,7 +4,7 @@ mod common;
 use common::{Primary, lint_prose};
 
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     artifacts::{
         html,
         prose::{ProseBuilder, ProseView},
@@ -194,7 +194,8 @@ fn path_overrides_replace_policy_and_selection_respects_enabled_state() {
     let selected = ["omnicaliber/preferred-terms".to_owned()];
     let rules = scoped
         .select(Some(&root.join("special/test.md")), &selected)
-        .unwrap();
+        .unwrap()
+        .builtin;
     let found = lint_prose(&Document::parse("utilize foo"), &rules).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].span(), 8..11);
@@ -207,6 +208,7 @@ fn path_overrides_replace_policy_and_selection_respects_enabled_state() {
         scoped
             .select(Some(&root.join("test.md")), &selected)
             .unwrap()
+            .builtin
             .len(),
         1
     );
@@ -390,6 +392,24 @@ fn scoped_evidence_keeps_unicode_entities_and_inline_markup() {
         assert_eq!(edits.len(), 3);
         assert_eq!(&doc.source()[edits[2].span.clone()], "c&#97;fé");
     }
+}
+
+#[test]
+fn fixes_apply_inside_html_blocks_and_footnotes() {
+    let source =
+        "One utilize[^1].\n\n<div class=\"utilize\">\nTwo &amp; utilize\n</div>\n\n[^1]: utilize\n";
+    let doc = Document::parse(source);
+    let found = lint_prose(&doc, &[rule(json!({"terms": {"utilize": "use"}}))]).unwrap();
+    assert_eq!(found.len(), 3);
+    let spans: Vec<_> = found[0]
+        .fix
+        .as_ref()
+        .unwrap()
+        .edits
+        .iter()
+        .map(|edit| &source[edit.span.clone()])
+        .collect();
+    assert_eq!(spans, ["utilize"; 3]);
 }
 
 #[test]

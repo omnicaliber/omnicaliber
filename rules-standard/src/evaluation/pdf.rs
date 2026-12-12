@@ -74,7 +74,7 @@ impl PdfRule {
             if item.kind == self.kind() {
                 findings.push(Finding {
                     rule_id: omnicaliber_core::rule_id::RuleId::from_static(self.id()),
-                    check_id: None,
+                    finding_code: None,
                     structured: None,
                     message: item.message.clone(),
                     span,

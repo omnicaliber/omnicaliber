@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "The HTML head has no title, or the title text is whitespace only.",
                 rationale: "The title is the page's primary label in browser tabs, bookmarks, and search results.",
                 fix: "Add a nonblank title element as a direct child of the head.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Html,
             requires_provider: false,

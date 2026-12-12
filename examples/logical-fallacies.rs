@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, error::Error, path::PathBuf, process::ExitCode}
 
 use clap::Parser;
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     decisions::{DecisionOutcome, NoulQuestion, OpenRouter, OpenRouterConfig},
     rules::Finding,
 };
@@ -75,7 +75,7 @@ fn finding(
     let span = occurrence.spans.first().ok_or("no prose evidence")?.clone();
     Ok(Some(Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static("example/logical-fallacies"),
-        check_id: Some(id),
+        finding_code: Some(id),
         structured: None,
         message: format!(
             "Review document for {id} (model score {score:.3}, threshold {THRESHOLD}). Anchor marks the start of prose, not the faulty inference."

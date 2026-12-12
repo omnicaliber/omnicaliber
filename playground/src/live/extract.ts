@@ -1,4 +1,7 @@
-import { recognizeImage } from './ocr';
+import type { PDFPageProxy } from 'pdfjs-dist';
+import type { Page as OcrPage } from 'tesseract.js';
+import { openRecognizer, type Recognizer } from './ocr';
+import { openPdf } from './pdf';
 import type { Extraction, Segment } from './types';
 
 export async function recognize(
@@ -13,7 +16,13 @@ export async function recognize(
   if (width * height > 16_000_000) {
     throw new Error('Choose an image with at most 16 million pixels.');
   }
-  const data = await recognizeImage(file, signal, progress);
+  const recognizer = await openRecognizer(signal, progress);
+  let data: OcrPage;
+  try {
+    data = await recognizer.recognize(file);
+  } finally {
+    recognizer.close();
+  }
   const result: Extraction = {
     text: '',
     segments: [],
@@ -21,11 +30,31 @@ export async function recognize(
     width,
     height,
   };
+  appendWords(result, data, { width, height }, (word) => ({
+    label: `OCR word: ${word}`,
+    derivations: ['image-ocr'],
+  }));
+  if (!result.text.trim()) {
+    result.omissions.push(
+      'OCR recognized no words. No image text could be checked.',
+    );
+  }
+  return result;
+}
+
+// Append recognized lines to the extraction and map each word to its box.
+function appendWords(
+  result: Extraction,
+  data: OcrPage,
+  { width, height }: { width: number; height: number },
+  origin: (word: string) => Omit<Segment, 'start' | 'end'>,
+) {
+  const first = result.text.length;
   const blocks = data.blocks ?? [];
   for (const block of blocks) {
     for (const paragraph of block.paragraphs) {
       for (const line of paragraph.lines) {
-        if (result.text) {
+        if (result.text.length > first) {
           result.text += '\n';
         }
         for (const [index, word] of line.words.entries()) {
@@ -44,9 +73,9 @@ export async function recognize(
             x1 <= width &&
             y1 <= height;
           const segment: Segment = {
+            ...origin(word.text),
             start,
             end: result.text.length,
-            label: `OCR word: ${word.text}`,
           };
           if (isValid) {
             segment.box = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
@@ -61,18 +90,41 @@ export async function recognize(
       }
     }
   }
-  if (!result.text.trim() && data.text.trim()) {
-    result.text = data.text;
-    result.omissions.push(
-      'OCR returned text without word boxes. Image locations are unavailable.',
-    );
+  if (result.text.slice(first).trim() || !data.text.trim()) {
+    return;
   }
-  if (!result.text.trim()) {
-    result.omissions.push(
-      'OCR recognized no words. No image text could be checked.',
-    );
-  }
-  return result;
+  const start = result.text.length;
+  result.text += data.text;
+  result.segments.push({
+    ...origin('location unavailable'),
+    start,
+    end: result.text.length,
+  });
+  result.omissions.push(
+    'OCR returned text without word boxes. Image locations are unavailable.',
+  );
+}
+
+// Match the CLI's `pdf-rendered-pages` size: 1,568 pixels on the long side.
+const renderedPageSize = 1568;
+
+async function renderPage(page: PDFPageProxy) {
+  const base = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({
+    scale: renderedPageSize / Math.max(base.width, base.height),
+  });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  await page.render({ canvas, viewport }).promise;
+  const image = await new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob(
+      (value) =>
+        value ? resolve(value) : reject(new Error('could not encode the page')),
+      'image/png',
+    ),
+  );
+  return { image, width: canvas.width, height: canvas.height };
 }
 
 export async function extractDocument(
@@ -94,6 +146,7 @@ export async function extractDocument(
               start: 0,
               end: output.value.length,
               label: 'DOCX extracted text; original node locations unavailable',
+              derivations: ['docx-text'],
             },
           ]
         : [],
@@ -107,16 +160,12 @@ export async function extractDocument(
   if (!file.name.toLowerCase().endsWith('.pdf')) {
     throw new Error('Choose a PDF or DOCX file.');
   }
-  const pdfjs = await import('pdfjs-dist');
-  const { default: workerUrl } = await import(
-    'pdfjs-dist/build/pdf.worker.min.mjs?url'
-  );
-  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-  const task = pdfjs.getDocument({ data: bytes, useSystemFonts: true });
+  const task = await openPdf(bytes);
   const cancel = () => {
     void task.destroy();
   };
   signal.addEventListener('abort', cancel, { once: true });
+  let recognizer: Recognizer | undefined;
   try {
     signal.throwIfAborted();
     const pdf = await task.promise;
@@ -124,8 +173,9 @@ export async function extractDocument(
       text: '',
       segments: [],
       omissions: [
-        'PDF scope: native text only. Images, visual layout defects, annotations, and redaction safety are not evaluated.',
+        'PDF scope: native text, and OCR of pages that have no native text. Images on other pages, visual layout defects, annotations, and redaction safety are not evaluated.',
       ],
+      failures: [],
     };
     const count = Math.min(pdf.numPages, 10);
     if (pdf.numPages > count) {
@@ -144,7 +194,9 @@ export async function extractDocument(
           if (!('str' in item) || !item.str) {
             continue;
           }
-          words++;
+          if (item.str.trim()) {
+            words++;
+          }
           const start = result.text.length;
           result.text += item.str;
           result.segments.push({
@@ -152,25 +204,48 @@ export async function extractDocument(
             end: result.text.length,
             label: `PDF page ${number}: extracted text run`,
             page: number,
+            derivations: ['pdf-text'],
           });
           result.text += item.hasEOL ? '\n' : ' ';
         }
         if (!words) {
+          progress(`Reading PDF page ${number} of ${count} with OCR…`);
+          const { image, width, height } = await renderPage(page);
+          signal.throwIfAborted();
+          recognizer ??= await openRecognizer(signal, progress);
+          const start = result.text.length;
+          appendWords(
+            result,
+            await recognizer.recognize(image),
+            { width, height },
+            (word) => ({
+              label: `PDF page ${number}: OCR word: ${word}`,
+              page: number,
+              frame: { width, height },
+              derivations: ['pdf-rendered-pages', 'image-ocr'],
+            }),
+          );
           result.omissions.push(
-            `Page ${number} has no extracted native text; scanned text needs OCR.`,
+            result.text.slice(start).trim()
+              ? `Page ${number} has no native text. Its text comes from OCR of the rendered page.`
+              : `Page ${number} has no native text, and OCR recognized no words. None of its content was checked.`,
           );
         }
         result.text += '\n\n';
       } catch (error) {
         signal.throwIfAborted();
-        result.omissions.push(
-          `Page ${number} extraction failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+        // A failed OCR worker can't read the next page.
+        recognizer?.close();
+        recognizer = undefined;
+        result.failures?.push(
+          `Page ${number} extraction failed: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }
     return result;
   } finally {
     signal.removeEventListener('abort', cancel);
+    recognizer?.close();
     await task.destroy();
   }
 }

@@ -22,6 +22,7 @@ impl RuleDefinition for Definition {
                 summary: "Find duplicate scalar keys across selected structured records.",
                 rationale: "Duplicate business keys can make joins and lookups ambiguous.",
                 fix: "Correct duplicate values. Configure unique.key independently of structured.record_id; missing and null default to errors, with explicit skip available.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Structured,
             requires_provider: false,

@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "A cid: link names an identifier that is empty, malformed, or absent from the message's Content-ID inventory.",
                 rationale: "A broken content-ID reference shows the recipient a missing inline image.",
                 fix: "Reference an existing Content-ID, or embed the part the link names.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Email,
             requires_provider: false,

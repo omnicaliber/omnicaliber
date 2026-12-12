@@ -26,6 +26,16 @@ test('views retain evidence, extraction failures, optional context, and coverage
   assert.ok(context);
   assert.equal(context.text, 'code');
   assert.equal(context.evidence.alias, 'ctx');
+  const declarations = invocation.declarations('declarations');
+  assert.equal(declarations.complete, false);
+  const [declared, other] = declarations.declarations;
+  assert.equal(declared.name, 'MAX');
+  assert.deepEqual(declared.value, { kind: 'number', value: '10000000' });
+  assert.equal(declared.comment?.evidence.alias, 'decl-comment');
+  assert.equal(declared.valueEvidence?.alias, 'decl-value');
+  assert.deepEqual(other.value, { kind: 'not-evaluable', reason: 'mapping' });
+  assert.equal(other.valueEvidence, undefined);
+  assert.equal(other.comment, undefined);
   const graph = invocation.relationships('graph');
   assert.equal(graph.nodes[0].absence_complete, false);
   assert.equal(graph.nodes[0].id, 'node');
@@ -48,6 +58,7 @@ test('views retain evidence, extraction failures, optional context, and coverage
   assert.equal(result.findings.length, 1);
   assert.ok(result.errors?.includes('prose: incomplete projection'));
   assert.ok(result.errors?.includes('comments: context unavailable'));
+  assert.ok(result.errors?.includes('declarations: incomplete projection'));
 });
 
 test('captured values and evidence survive caller mutation', () => {

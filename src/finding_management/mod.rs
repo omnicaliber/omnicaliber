@@ -7,7 +7,7 @@ pub mod suppressions;
 pub mod unused_suppression;
 
 pub use finalization::{FinalizedFindings, FindingDecision, FindingMode, Presentation};
-pub use policy::{Disposition, FindingPolicy};
+pub use policy::{FindingPolicy, GateEffect};
 
 mod run_gate;
 pub(crate) use run_gate::run_gate;

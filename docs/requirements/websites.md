@@ -95,15 +95,15 @@ an incomplete manifest after output directory creation succeeds.
 ## Lint execution
 
 Without `--lint`, the command shall only capture artifacts. `--lint PATH`
-requires `--config` naming a shared plugin policy. The host shall resolve that
-policy before opening the browser, using `plugins --browser-plan` against the
+requires `--config` naming a configuration. The host shall resolve that
+configuration before opening the browser, using `plugins browser-plan` against the
 future saved HTML path. Ordinary `--rule` selections use qualified identities,
 including `omnicaliber/no-em-dash`, `omnicaliber/image-alt-jev`, and `axe-core/image-alt`.
 Omitting selections runs the enabled rules after ordered path overrides.
 
 The plan shall partition rules by their required inputs. Live-page modules run
-inside the capture session. Worker rules consume retained HTML through the
-existing plugin runner. Native prose/HTML rules consume saved HTML; image rules
+inside the capture session. Worker rules consume retained HTML through
+`omnicaliber --config FILE [--budget FILE] --rule ID`. Native prose/HTML rules consume saved HTML; image rules
 consume matching saved PNG/JPEG or SVG artifacts. Selecting an image analysis
 without any matching captured artifact shall fail. The native image-alt analysis
 consumes paired occurrences. Capture failures prevent ordinary HTML/image lint;
@@ -115,7 +115,7 @@ ceiling, not an aggregate cap across the website command. Provider credentials
 and normal model handling remain the responsibility of that CLI.
 
 Exit status shall be 0 for a complete capture with no lint findings, 1 for lint
-findings, and 2 for capture, invocation, or lint execution errors. The manifest's
+findings, and 2 for capture, invocation, or lint execution failures. The manifest's
 `complete` field describes capture only. Rust diagnostics shall name saved files;
 the manifest supplies the relationship to website URLs. Existing accounting,
 provider credentials, and rule behavior belong to the invoked Rust CLI.
@@ -176,7 +176,7 @@ viewport observations, without another navigation or reconstruction from HTML.
 The host shall save each successful engine result as `providers/axe-core/raw/accessibility-N.json`,
 including violations, incomplete, passes, inapplicable, help links, impact,
 node HTML, selectors, check data, and engine metadata. It shall save
-`providers/axe-core/report.json` using the shared RunReport version 2 shape.
+`providers/axe-core/report.json` using the shared RunReport version 4 shape.
 Each violation node shall produce an `axe-core/<rule-id>` diagnostic whose
 source evidence addresses the exact node JSON in the retained analyzer result.
 Those byte locations do not address page HTML or application templates.
@@ -231,7 +231,7 @@ capture failures shall still prevent automatic HTML/image rule invocation, while
 accessibility findings already captured.
 
 Baselines, suppressions, automatic fixes, and SARIF rendering of browser-provider
-reports are unsupported. Shared plugin policy controls rule selection and options. Exclusion is scope selection,
+reports are unsupported. The configuration controls rule selection, severity, and options. Exclusion is scope selection,
 not acceptance of an existing finding. See the research and evaluation,
 [implementation](../../javascript/plugins/axe-core/index.mjs), and
 [browser acceptance tests](../../javascript/tests/accessibility.test.mjs).

@@ -4,9 +4,9 @@ Run these from the repository root. Both fixtures intentionally produce
 findings and exit 1.
 
 ```sh
-cargo run --locked --bin omnicaliber -- \
+cargo run --locked -p omnicaliber-cli -- \
   --config examples/structured-api.json examples/structured/api.yaml
-cargo run --locked --bin omnicaliber -- \
+cargo run --locked -p omnicaliber-cli -- \
   --config examples/structured-dataset.json examples/structured/conversations.jsonl
 ```
 
@@ -73,13 +73,14 @@ JSONL line. `fields` contains JSONPath expressions relative to each record.
 `require_match` makes absent record or field matches errors; it does not require
 nonempty strings. Use schema constraints for that.
 
-Diagnostics include the original file line/byte column and UTF-8 evidence, plus
-structured metadata. Record ID and field pointer remain useful after records
+Diagnostics include the original file line/byte column and an excerpt, plus the
+record ID and field pointer. Record ID and field pointer remain useful after records
 move. `record_line` and array indices describe the current snapshot. Nested
 array elements remain positional even when their enclosing record has an ID.
 
 JSON strings have exact escape mappings. Transformed YAML scalars and aliases
-report a whole source envelope with `coarse: true`; that envelope is not a safe
+report a whole source envelope, marked `(approximate location)` in text and
+`coarse: true` in JSON; that envelope is not a safe
 automatic-edit range. Baseline version 2 still uses source evidence and does not
 promise stability after reformatting.
 
@@ -115,7 +116,7 @@ The [native collection example](../collection-rule.rs) implements
 `CollectionCheck` to enforce at most one primary contact among the selected
 records. It selects boolean flags with `FieldSelector`, collects primary contacts
 in a standard Rust `Vec`, and uses `record::finding` to attach every conflicting
-contact as primary or related evidence. Invalid flags remain evaluation errors,
+contact as primary or related evidence. Invalid flags remain execution failures,
 while conflicts among valid flags still produce a finding.
 
 ```sh

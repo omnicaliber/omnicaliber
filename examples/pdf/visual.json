@@ -1,6 +1,6 @@
 {
   "rules": {
     "omnicaliber/pdf-covered-text": {},
-    "omnicaliber/image-visual-jev": {}
+    "omnicaliber/image-visual-jev": { "derivations": ["pdf-rendered-pages"] }
   }
 }

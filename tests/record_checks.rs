@@ -63,7 +63,7 @@ async fn record_checks_compose_with_preferred_terms_without_csv_edits() {
     }
     assert!(
         report.findings().iter().all(|finding| finding.fix.is_none()
-            && finding.fragments[0].structured.as_ref().unwrap().coarse)
+            && finding.primary().structured.as_ref().unwrap().coarse)
     );
 }
 async fn check(
@@ -173,7 +173,7 @@ async fn equivalent_values_have_equivalent_outcomes_across_adapters() {
                 "format {index}"
             );
             if let Some(finding) = report.findings().first() {
-                let primary = finding.fragments[0].structured.as_ref().unwrap();
+                let primary = finding.primary().structured.as_ref().unwrap();
                 assert_eq!(primary.field_pointer, "/lower");
                 let RelatedLocation::Structured { address, span } = &finding.related[0] else {
                     panic!("missing operand address")
@@ -181,14 +181,14 @@ async fn equivalent_values_have_equivalent_outcomes_across_adapters() {
                 assert_eq!(address.field_pointer, "/upper");
                 assert_eq!(address.coarse, index == 3);
                 if index == 3 {
-                    assert_eq!(finding.fragments[0].span, *span);
+                    assert_eq!(finding.primary().span, *span);
                 } else {
                     assert_eq!(
-                        input.source_text(finding.fragments[0].span.clone()),
+                        input.source_text(finding.primary().span.clone()),
                         Some(lower)
                     );
                 }
-                let encoded = serde_json::to_value(&finding.fragments).unwrap();
+                let encoded = serde_json::to_value(finding.fragments()).unwrap();
                 assert!(encoded.to_string().contains("/upper"));
             }
         }
@@ -312,7 +312,7 @@ async fn grounding_preserves_each_operands_precision() {
     )
     .await;
     assert!(report.execution_errors().is_empty());
-    let evidence = serde_json::to_value(&report.findings()[0].fragments).unwrap();
+    let evidence = serde_json::to_value(report.findings()[0].fragments()).unwrap();
     assert_eq!(evidence[0]["evidence"]["precision"], "Coarse");
     assert_eq!(evidence[1]["evidence"]["precision"], "Exact");
 }
@@ -370,10 +370,7 @@ async fn code_rules_keep_record_identity_after_skips_and_errors() {
             .all(|e| e.local.as_ref().unwrap().rule_ids == ["custom/equal"])
     );
     assert_eq!(report.findings().len(), 1);
-    let address = report.findings()[0].fragments[0]
-        .structured
-        .as_ref()
-        .unwrap();
+    let address = report.findings()[0].primary().structured.as_ref().unwrap();
     assert_eq!(address.record_id.as_deref(), Some("fail"));
     assert_eq!(address.record_line, Some(4));
 }
@@ -410,7 +407,7 @@ fn overrides_replace_bounds_and_compile_unmatched_selectors() {
     let rules = scoped
         .select(Some(&root.join("special.json")), &[])
         .unwrap();
-    let params = serde_json::to_value(rules[0].options().clone()).unwrap();
+    let params = serde_json::to_value(rules.builtin[0].options().clone()).unwrap();
     assert_eq!(params["bounds"]["lower"], "$.a");
     assert_eq!(params["bounds"]["allow_equal"], false);
     let mut invalid = base;
@@ -438,7 +435,8 @@ async fn selectors_deduplicate_nodes_and_escape_field_addresses() {
     assert!(report.execution_errors().is_empty());
     assert_eq!(report.findings().len(), 1);
     assert_eq!(
-        report.findings()[0].fragments[0]
+        report.findings()[0]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
@@ -522,11 +520,21 @@ async fn malformed_callback_identity_preserves_valid_sibling_findings() {
         let artifact = &report.artifacts()[0];
         assert_eq!(artifact.findings().len(), 1);
         assert_eq!(artifact.findings()[0].rule_id, "custom/equal");
-        assert!(
-            artifact
-                .failures()
-                .iter()
-                .any(|failure| failure.extension == id)
-        );
+        if id.contains('/') {
+            // A reserved but well-formed identity is the rule's own failure.
+            assert!(
+                artifact
+                    .failures()
+                    .iter()
+                    .any(|failure| failure.rule_id().is_some_and(|rule| *rule == id))
+            );
+        } else {
+            // A malformed identity cannot be a rule: selection reports it by name.
+            assert!(artifact.failures().iter().any(|failure| {
+                failure.subject == execution::run_results::FailureSubject::Selection
+                    && failure.message.contains(id)
+            }));
+            assert!(!artifact.selected().iter().any(|selected| *selected == id));
+        }
     }
 }

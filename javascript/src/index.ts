@@ -15,6 +15,7 @@ export {
   type Rule,
 } from './rules.ts';
 export {
+  checkFile,
   listRules,
   type RuleCatalogEntry,
   type RunFragment,

@@ -8,9 +8,9 @@ pub(crate) fn run_gate(completion: Completion, artifacts: &[ArtifactReport]) -> 
             artifact.findings().iter().any(|finding| {
                 artifact.finding_policy().blocks(
                     &finding.rule_id,
-                    finding.severity,
+                    finding.severity(),
                     finding.confidence,
-                    finding.accepted,
+                    finding.accepted(),
                 )
             })
         }),

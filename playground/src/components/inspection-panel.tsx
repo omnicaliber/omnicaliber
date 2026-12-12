@@ -70,6 +70,7 @@ export function InspectionPanel({ model }: { model: Playground }) {
       >
         <FindingsPanel
           entry={model.results[model.file.id]}
+          files={model.files}
           selected={model.finding}
           busy={model.busy}
           kind={model.file.kind}

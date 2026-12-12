@@ -25,7 +25,7 @@
   "devDependencies": {
     "@babel/core": "8.1.5",
     "@babel/eslint-parser": "8.1.5",
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@types/node": "26.6.11",
     "eslint": "10.16.0",
     "eslint-plugin-unicorn": "80.0.0",

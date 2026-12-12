@@ -8,11 +8,18 @@ This page lists the available integrations and their access requirements.
 
 ## Browser playground
 
-The [playground](/omnicaliber/) accepts UTF-8 text and Markdown. It accepts a
-maximum of 10 files. Each file can contain a maximum of 256 KiB.
+The [playground](/omnicaliber/) accepts UTF-8 text, Markdown, code,
+structured records, and TOML, as well as images, audio, PDF, and DOCX files. It
+accepts a maximum of 10 files. Each text file can contain a maximum of 256 KiB.
 
-Local rules run in a Web Worker. Model checks use OpenRouter and a session-only
-API key. They send selected content to the provider.
+Deterministic checks run in a Web Worker. Model checks use Chrome's on-device model or
+OpenRouter with a session-only API key. OpenRouter checks send selected content
+to the provider.
+
+The GitHub issue rule for TODOs sends each referenced issue's
+owner, repository, and number to `api.github.com`, without credentials. It sends
+no file content. Audio and image checks download pinned model files from
+Hugging Face. They send no file content.
 
 ## Obsidian
 
@@ -26,6 +33,12 @@ Python or JavaScript add project rules to the CLI. The native software
 development kits, or SDKs, give document snapshots and source locations to
 programs. They support synchronous custom rules. See
 [Use OmniCaliber in a Python or JavaScript project](/omnicaliber/docs/how-to/python-javascript-projects/).
+
+## pre-commit
+
+The `omnicaliber` hook for pre-commit checks the changed files in each commit. It
+uses the CLI on your `PATH`. See
+[Check files before each commit](/omnicaliber/docs/how-to/pre-commit/).
 
 ## Agent and editor protocols
 

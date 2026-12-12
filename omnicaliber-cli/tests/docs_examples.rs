@@ -73,21 +73,18 @@ fn stdout(output: &Output) -> String {
 fn python_and_javascript_workers_report_the_documented_finding() {
     for example in ["python-worker", "javascript-worker"] {
         let project = Project::new(example);
-        let output = project.run(
-            "omnicaliber",
-            &["plugins", "--config", "policy.json", "notes.md"],
-        );
+        let output = project.run("omnicaliber", &["--config", "policy.json", "notes.md"]);
         assert_eq!(
             output.status.code(),
             Some(1),
             "{example}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        // The page shows the finding line; the evidence lines follow it.
+        // The page leaves out the completion line that ends the output.
         let stdout = stdout(&output);
-        let first = stdout.split_inclusive('\n').next().unwrap_or_default();
+        let findings = stdout.split("completion: ").next().unwrap_or_default();
         assert_eq!(
-            first,
+            findings,
             expected(&format!("{example}/output.txt")),
             "{example}"
         );

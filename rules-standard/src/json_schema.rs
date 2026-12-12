@@ -22,6 +22,7 @@ impl RuleDefinition for Definition {
                 summary: "A structured document (JSON, JSONL, or YAML) does not satisfy the configured JSON Schema.",
                 rationale: "Schema validation catches malformed or out-of-contract data before it reaches a consumer.",
                 fix: "Correct the data to satisfy the schema, or update the schema.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Structured,
             requires_provider: false,

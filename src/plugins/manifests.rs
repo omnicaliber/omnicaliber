@@ -1,0 +1,360 @@
+//! Pinned manifests, and the checks that configuration entries pass against them.
+//! Loading reads manifests and never executes plugin code.
+use super::{local_name, planning::validate_inputs};
+use crate::config::{
+    Config, RuleConfig,
+    plugins::{self as config, FactInput, Manifest, Pin, Projections, Rule, Selection},
+};
+use crate::formats::Format;
+use std::{
+    collections::BTreeMap,
+    ops::RangeInclusive,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// The capability sets an adapter may declare, in manifest order.
+const ADAPTER_CAPABILITIES: &[&[&str]] = &[
+    &["prose"],
+    &["prose", "omnicaliber/code-comments@1"],
+    &["prose", "omnicaliber/declarations@1"],
+    &[
+        "prose",
+        "omnicaliber/code-comments@1",
+        "omnicaliber/declarations@1",
+    ],
+    &["omnicaliber/code-dependencies@1"],
+    &["omnicaliber/code-diagnostics@1"],
+];
+
+/// Worker protocol versions this host speaks. The host negotiates against this
+/// range when loading each manifest, and rejects any declaring a protocol
+/// outside it (ADR 0015). A single version today; authoring a successor
+/// protocol widens the range and opens a deprecation window rather than changing
+/// this mechanism.
+pub(crate) const SUPPORTED_PROTOCOLS: RangeInclusive<u32> = 1..=1;
+/// Capabilities that a top-level `adapters` entry can supply.
+const CONFIGURABLE_CAPABILITIES: [&str; 2] = [
+    "omnicaliber/code-dependencies@1",
+    "omnicaliber/code-diagnostics@1",
+];
+
+#[derive(Clone)]
+pub(crate) struct Worker {
+    pub(crate) manifest: Manifest,
+    pub(super) directory: PathBuf,
+    /// Bounds each call, including pipe transfer.
+    pub(crate) timeout: Duration,
+}
+
+/// The plugins that one configuration pins, indexed by qualified export.
+#[derive(Clone, Default)]
+pub(crate) struct Plugins {
+    pub(super) workers: BTreeMap<String, Worker>,
+    rules: BTreeMap<String, String>,
+    adapters: BTreeMap<String, String>,
+    reporters: BTreeMap<String, String>,
+}
+
+impl Plugins {
+    /// Load the pinned manifests and validate the settings that select adapters,
+    /// sources, and the reporter. Rule entries are validated with the others.
+    pub(crate) fn load(config: &Config, root: &Path) -> Result<Self, String> {
+        let mut plugins = Self::default();
+        for pin in &config.plugins {
+            plugins.load_manifest(root, pin)?;
+        }
+        crate::relationships::inventory::declarations(&config.relationship_declarations)?;
+        validate_sources(config)?;
+        for (extension, selection) in &config.formats {
+            let name = |error| format!("formats.{extension}: {error}");
+            config::identity(extension).map_err(name)?;
+            if extension.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                return Err(name("write the extension in lowercase".into()));
+            }
+            // Source code has only a bundled comment grammar, which an adapter
+            // can replace. TOML has no view of its own.
+            if Format::from_extension(extension)
+                .is_some_and(|format| !matches!(format, Format::Code(_) | Format::Toml))
+            {
+                return Err(name("this extension already has a built-in format".into()));
+            }
+            plugins.validate_adapter(selection).map_err(name)?;
+            if !plugins
+                .adapter(&selection.id)?
+                .provides
+                .iter()
+                .any(|capability| capability == "prose")
+            {
+                return Err(name(format!("{} doesn't provide prose", selection.id)));
+            }
+        }
+        for (capability, selection) in &config.adapters {
+            let name = |error| format!("adapters.{capability}: {error}");
+            if !CONFIGURABLE_CAPABILITIES.contains(&capability.as_str()) {
+                return Err(name(format!(
+                    "expected {}",
+                    CONFIGURABLE_CAPABILITIES.join(" or ")
+                )));
+            }
+            plugins.validate_adapter(selection).map_err(name)?;
+            if plugins.adapter(&selection.id)?.provides != [capability.as_str()] {
+                return Err(name(format!("{} doesn't provide it", selection.id)));
+            }
+        }
+        if let Some(selection) = &config.reporter {
+            let worker = plugins.reporter_worker(&selection.id)?;
+            config::schema(
+                &worker.manifest.reporters[local_name(&selection.id)?],
+                &selection.options,
+                &selection.id,
+            )?;
+        }
+        Ok(plugins)
+    }
+
+    fn load_manifest(&mut self, root: &Path, pin: &Pin) -> Result<(), String> {
+        if !(1..=86_400).contains(&pin.timeout_seconds) {
+            return Err(format!(
+                "{}: timeout_seconds must be between 1 and 86400",
+                pin.manifest.display()
+            ));
+        }
+        config::version(&pin.version)?;
+        let path = std::fs::canonicalize(root.join(&pin.manifest))
+            .map_err(|e| format!("manifest {}: {e}", pin.manifest.display()))?;
+        let manifest: Manifest = config::read(&path)?;
+        config::identity(&manifest.id)?;
+        if matches!(manifest.id.as_str(), "omnicaliber" | "builtin") {
+            return Err(format!("plugin identity {} is reserved", manifest.id));
+        }
+        config::version(&manifest.version)?;
+        // One configuration may host workers on different protocol versions during
+        // a deprecation window (ADR 0015). `call` stamps each manifest's own.
+        if !SUPPORTED_PROTOCOLS.contains(&manifest.protocol) {
+            return Err(format!(
+                "{}: manifest declares protocol {}; host supports protocol {}..={}",
+                manifest.id,
+                manifest.protocol,
+                SUPPORTED_PROTOCOLS.start(),
+                SUPPORTED_PROTOCOLS.end()
+            ));
+        }
+        if manifest.version != pin.version {
+            return Err(format!(
+                "{}: manifest version {} does not match configured pin {}",
+                manifest.id, manifest.version, pin.version
+            ));
+        }
+        if manifest.command.is_empty() == manifest.browser_module.is_none()
+            || manifest.command.iter().any(String::is_empty)
+        {
+            return Err(format!(
+                "{}: declare exactly one of command (nonempty argv) or browser_module",
+                manifest.id
+            ));
+        }
+        if manifest.browser_module.is_some()
+            && (!manifest.adapters.is_empty() || !manifest.reporters.is_empty())
+        {
+            return Err("browser modules only export rules".into());
+        }
+        self.register_exports(&manifest)?;
+        let id = manifest.id.clone();
+        if self
+            .workers
+            .insert(
+                id.clone(),
+                Worker {
+                    manifest,
+                    timeout: Duration::from_secs(pin.timeout_seconds),
+                    directory: path.parent().ok_or("manifest has no directory")?.into(),
+                },
+            )
+            .is_some()
+        {
+            return Err(format!("duplicate plugin identity {id}"));
+        }
+        Ok(())
+    }
+
+    /// Index a manifest's exports by qualified ID, and validate each declaration.
+    fn register_exports(&mut self, manifest: &Manifest) -> Result<(), String> {
+        let mut exports = std::collections::BTreeSet::new();
+        for name in manifest
+            .rules
+            .keys()
+            .chain(manifest.adapters.keys())
+            .chain(manifest.reporters.keys())
+        {
+            if !exports.insert(name) {
+                return Err(format!(
+                    "duplicate extension identity {}/{name}",
+                    manifest.id
+                ));
+            }
+        }
+        for (name, rule) in &manifest.rules {
+            register(&mut self.rules, manifest, name)?;
+            if manifest.browser_module.is_some() {
+                if rule.requires != ["omnicaliber/live-page@1"]
+                    || !rule.inputs.is_empty()
+                    || !rule.services.is_empty()
+                    || !rule.configurable_inputs.is_empty()
+                {
+                    return Err(format!(
+                        "{name}: browser modules require live-page@1 without worker inputs or services"
+                    ));
+                }
+            } else {
+                super::Host::validate_fact_requirements(rule, name)?;
+            }
+            jsonschema::validator_for(&rule.options_schema).map_err(|e| format!("{name}: {e}"))?;
+        }
+        for (name, adapter) in &manifest.adapters {
+            register(&mut self.adapters, manifest, name)?;
+            if !ADAPTER_CAPABILITIES
+                .iter()
+                .any(|allowed| *allowed == adapter.provides.as_slice())
+            {
+                return Err(format!("{name}: unsupported adapter capabilities"));
+            }
+            jsonschema::validator_for(&adapter.options_schema)
+                .map_err(|e| format!("{name}: {e}"))?;
+        }
+        for (name, schema) in &manifest.reporters {
+            register(&mut self.reporters, manifest, name)?;
+            jsonschema::validator_for(schema).map_err(|e| format!("{name}: {e}"))?;
+        }
+        Ok(())
+    }
+
+    fn owner<'a>(
+        &'a self,
+        exports: &BTreeMap<String, String>,
+        id: &str,
+    ) -> Result<&'a Worker, String> {
+        let owner = exports
+            .get(id)
+            .ok_or_else(|| format!("unknown extension {id}; use plugin-id/export-name"))?;
+        self.workers
+            .get(owner)
+            .ok_or_else(|| format!("missing plugin {owner}"))
+    }
+
+    pub(crate) fn rule_worker(&self, id: &str) -> Result<&Worker, String> {
+        self.owner(&self.rules, id)
+    }
+
+    pub(crate) fn adapter_worker(&self, id: &str) -> Result<&Worker, String> {
+        self.owner(&self.adapters, id)
+    }
+
+    pub(crate) fn reporter_worker(&self, id: &str) -> Result<&Worker, String> {
+        self.owner(&self.reporters, id)
+    }
+
+    pub(crate) fn rule(&self, id: &str) -> Result<&Rule, String> {
+        Ok(&self.rule_worker(id)?.manifest.rules[local_name(id)?])
+    }
+
+    pub(crate) fn adapter(&self, id: &str) -> Result<&config::Adapter, String> {
+        Ok(&self.adapter_worker(id)?.manifest.adapters[local_name(id)?])
+    }
+
+    fn validate_adapter(&self, selection: &Selection) -> Result<(), String> {
+        config::schema(
+            &self.adapter(&selection.id)?.options_schema,
+            &selection.options,
+            &selection.id,
+        )
+    }
+
+    /// Validate one worker rule entry, whether or not it's enabled.
+    pub(crate) fn validate_rule(&self, id: &str, settings: &RuleConfig) -> Result<(), String> {
+        if !self.rules.contains_key(id) {
+            return Err(format!("unknown rule: {id}"));
+        }
+        config::schema(&self.rule(id)?.options_schema, &settings.options, id)?;
+        if settings.confidence_threshold.is_some() {
+            return Err(format!(
+                "{id}: confidence_threshold is not supported; worker findings carry no confidence"
+            ));
+        }
+        if settings.derivations.is_some() {
+            return Err(format!(
+                "{id}: derivations are not supported; worker rules read native views or named inputs"
+            ));
+        }
+        if settings.projections.is_some() {
+            self.resolve_inputs(id, settings.projections.as_ref())?;
+        }
+        Ok(())
+    }
+
+    /// A rule's named inputs, with configured selectors in place of its defaults.
+    pub(crate) fn resolve_inputs(
+        &self,
+        id: &str,
+        overrides: Option<&Projections>,
+    ) -> Result<BTreeMap<String, FactInput>, String> {
+        let rule = self.rule(id)?;
+        let mut inputs = rule.inputs.clone();
+        if let Some(overrides) = overrides {
+            if rule.requires != ["omnicaliber/fact-inputs@1"] {
+                return Err(format!("{id}: projections require fixed fact inputs"));
+            }
+            for (name, fields) in &overrides.0 {
+                if !rule.configurable_inputs.contains(name) {
+                    return Err(format!(
+                        "{id}/{name}: input does not allow selector overrides"
+                    ));
+                }
+                let input = inputs.get_mut(name).ok_or("unknown input override")?;
+                if !input.fields.keys().eq(fields.0.keys()) {
+                    return Err(format!(
+                        "{id}/{name}: selector aliases must match manifest defaults"
+                    ));
+                }
+                input.fields.clone_from(&fields.0);
+            }
+        }
+        if !inputs.is_empty() {
+            validate_inputs(&inputs)?;
+        }
+        Ok(inputs)
+    }
+}
+
+fn validate_sources(config: &Config) -> Result<(), String> {
+    if config.sources.len() > 512 {
+        return Err("at most 512 auxiliary sources are allowed".into());
+    }
+    for name in config.sources.keys() {
+        config::identity(name)?;
+        if name == "primary" || name.len() > 64 {
+            return Err("source names must be at most 64 bytes; primary is reserved".into());
+        }
+    }
+    if config.source_memory_mib == 0
+        || usize::try_from(u64::from(config.source_memory_mib) * 1_048_576).is_err()
+    {
+        return Err(
+            "source_memory_mib must be positive and fit this platform's address space".into(),
+        );
+    }
+    Ok(())
+}
+
+fn register(
+    registry: &mut BTreeMap<String, String>,
+    manifest: &Manifest,
+    name: &str,
+) -> Result<(), String> {
+    config::identity(name)?;
+    let id = format!("{}/{name}", manifest.id);
+    if registry.insert(id.clone(), manifest.id.clone()).is_some() {
+        return Err(format!("duplicate extension identity {id}"));
+    }
+    Ok(())
+}

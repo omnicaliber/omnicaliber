@@ -31,7 +31,7 @@ struct SourceFinding {
     message: String,
     spans: Vec<Range<usize>>,
     #[serde(default)]
-    check_id: Option<String>,
+    finding_code: Option<String>,
     #[serde(default)]
     severity: Option<Severity>,
     #[serde(default)]
@@ -102,16 +102,17 @@ fn finish_captured(
     if request.path.is_empty() {
         return Err("an artifact path is required".into());
     }
-    let selected: Vec<String> = request
+    let mut selected = Vec::new();
+    let mut seen = BTreeSet::new();
+    for id in request
         .checks
         .iter()
-        .map(|check| check.id.clone())
-        .chain(builtins.iter().map(|rule| rule.id().to_owned()))
-        .collect();
-    let mut seen = BTreeSet::new();
-    for id in &selected {
-        if crate::rule_id::RuleId::new(id.clone()).is_err() || !seen.insert(id.as_str()) {
-            return Err(format!("invalid or duplicate qualified rule identity {id}"));
+        .map(|check| check.id.as_str())
+        .chain(builtins.iter().map(crate::rules::Rule::id))
+    {
+        match crate::rule_id::RuleId::new(id) {
+            Ok(id) if seen.insert(id.clone()) => selected.push(id),
+            _ => return Err(format!("invalid or duplicate qualified rule identity {id}")),
         }
     }
     let snapshot = Snapshot::new(request.source.as_bytes());
@@ -126,29 +127,31 @@ fn finish_captured(
         .iter()
         .map(|id| {
             (
-                id.clone(),
+                id.to_string(),
                 BTreeMap::from([("primary".into(), primary.clone())]),
             )
         })
         .collect();
-    let mut artifact = ArtifactAccumulator::new(request.path.clone(), request.semantics, selected);
+    let mut artifact = ArtifactAccumulator::new(request.path.clone(), &request.semantics, selected)
+        .with_identities(super::evaluation_identities(builtins));
     if let Some(revision) = request.revision {
         artifact.capture_revision(revision);
     }
     artifact.capture_snapshot(snapshot);
     for check in request.checks {
+        let id = crate::rule_id::RuleId::new(&check.id)?;
         let failures = check.failures.into_iter().map(Err);
         let findings = check.findings.into_iter().map(|finding| {
             serde_json::from_value(finding)
                 .map_err(|error| error.to_string())
-                .and_then(|finding| capture(&request.source, &check.id, finding))
+                .and_then(|finding| capture(&request.source, &id, finding))
         });
-        artifact.record(&check.id, failures.chain(findings));
+        artifact.record(&id, failures.chain(findings));
     }
     if !builtins.is_empty() {
         record_builtins(&mut artifact, &request.source, builtins);
     }
-    artifact.set_dependencies(artifact.semantics().into(), inputs, Vec::new());
+    artifact.set_dependencies(inputs, Vec::new());
     let report = super::run_results::RunReport::new(vec![artifact.finish()], false);
     let result = finish_report(report, baseline, generate)?;
     serde_json::to_string(&result).map_err(|error| error.to_string())
@@ -158,7 +161,7 @@ fn finish_captured(
 /// rules evaluated beside it.
 struct SdkProse<'a> {
     source: &'a str,
-    prose: crate::ProseView,
+    prose: crate::artifacts::markdown::ProseView,
 }
 
 impl crate::artifacts::text::TextSource for SdkProse<'_> {
@@ -175,7 +178,7 @@ impl crate::artifacts::text::TextSource for SdkProse<'_> {
 }
 
 impl crate::artifacts::text::ProseArtifact for SdkProse<'_> {
-    fn prose(&self) -> crate::ProseView {
+    fn prose(&self) -> crate::artifacts::markdown::ProseView {
         self.prose.clone()
     }
 
@@ -188,23 +191,26 @@ impl crate::artifacts::text::ProseArtifact for SdkProse<'_> {
 fn record_builtins(artifact: &mut ArtifactAccumulator, source: &str, rules: &[crate::rules::Rule]) {
     let document = SdkProse {
         source,
-        prose: crate::Document::parse(source).prose(),
+        prose: crate::artifacts::markdown::Document::parse(source).prose(),
     };
     let report = super::lint_prose_sync(&document, rules);
-    let mut results: BTreeMap<&str, Vec<Result<Diagnostic, String>>> =
-        rules.iter().map(|rule| (rule.id(), Vec::new())).collect();
+    let mut results: BTreeMap<&crate::rule_id::RuleId, Vec<Result<Diagnostic, String>>> = rules
+        .iter()
+        .map(|rule| (rule.rule_id(), Vec::new()))
+        .collect();
     for evaluated in report.artifacts() {
+        artifact.extend_unread(evaluated.unread().iter().cloned());
         for finding in evaluated.findings() {
-            match results.get_mut(finding.rule_id.as_str()) {
+            match results.get_mut(&finding.rule_id) {
                 Some(entries) => entries.push(Ok(finding.clone())),
-                None => artifact.fail(super::run_results::Failure {
-                    extension: finding.rule_id.clone(),
-                    message: "unselected built-in finding".into(),
-                }),
+                None => artifact.fail(super::run_results::Failure::rule(
+                    finding.rule_id.clone(),
+                    "unselected built-in finding",
+                )),
             }
         }
         for failure in evaluated.failures() {
-            match results.get_mut(failure.extension.as_str()) {
+            match failure.rule_id().and_then(|id| results.get_mut(id)) {
                 Some(entries) => entries.push(Err(failure.message.clone())),
                 None => artifact.fail(failure.clone()),
             }
@@ -216,7 +222,7 @@ fn record_builtins(artifact: &mut ArtifactAccumulator, source: &str, rules: &[cr
         let completed = report
             .artifacts()
             .iter()
-            .any(|evaluated| evaluated.completed().iter().any(|done| done == id));
+            .any(|evaluated| evaluated.completed().iter().any(|done| done == *id));
         if !completed && entries.iter().all(Result::is_ok) {
             entries.push(Err("built-in rule did not complete".into()));
         }
@@ -230,7 +236,8 @@ fn record_builtins(artifact: &mut ArtifactAccumulator, source: &str, rules: &[cr
 ///
 /// `builtin_rules` maps qualified IDs to options. Rust evaluates those rules against
 /// `source` and records them beside the callback `checks` in one artifact; an ID
-/// may not appear in both. Their configuration is part of the baseline semantics.
+/// may not appear in both. The caller's `semantics` applies only to the callback
+/// `checks`; each built-in rule identifies itself.
 ///
 /// # Errors
 /// Rejects invalid built-in configuration or callback envelopes.
@@ -255,19 +262,6 @@ pub fn finish_json_with_registry(
         .into_iter()
         .map(|(id, options)| registry.configure(&id, options))
         .collect::<Result<Vec<_>, _>>()?;
-    let semantics = object
-        .get("semantics")
-        .cloned()
-        .unwrap_or_else(|| serde_json::Value::String(default_semantics()));
-    let semantics = semantics.as_str().ok_or("semantics must be a string")?;
-    let contract = serde_json::json!([semantics, super::evaluation_identity(&rules)]).to_string();
-    object.insert(
-        "semantics".into(),
-        serde_json::Value::String(format!(
-            "sdk-definitions-v1:{}",
-            Snapshot::new(contract.as_bytes()).digest()
-        )),
-    );
     let request: CapturedRun =
         serde_json::from_value(envelope).map_err(|error| error.to_string())?;
     finish_captured(request, &rules, baseline, generate)
@@ -337,7 +331,11 @@ pub fn finish_report(
     })
 }
 
-fn capture(source: &str, id: &str, finding: SourceFinding) -> Result<Diagnostic, String> {
+fn capture(
+    source: &str,
+    id: &crate::rule_id::RuleId,
+    finding: SourceFinding,
+) -> Result<Diagnostic, String> {
     if finding.spans.is_empty() {
         return Err("finding requires original evidence".into());
     }
@@ -356,19 +354,144 @@ fn capture(source: &str, id: &str, finding: SourceFinding) -> Result<Diagnostic,
         .into_iter()
         .map(|span| super::capture::fragment(source, span))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Diagnostic {
-        producer: super::run_results::Producer::Sdk,
-        rule_id: id.into(),
-        check_id: finding.check_id,
-        message: finding.message,
-        severity: finding.severity.unwrap_or(Severity::Error),
-        confidence: finding.confidence,
-        accepted: false,
-        low_confidence: false,
-        origin: None,
+    let mut diagnostic = Diagnostic::new(
+        super::run_results::Producer::Sdk,
+        id.clone(),
+        finding.message,
         fragments,
-        related: Vec::new(),
-        frequency,
-        fix: finding.fix,
-    })
+    )?
+    .with_severity(finding.severity.unwrap_or(Severity::Error));
+    diagnostic.finding_code = finding.finding_code;
+    diagnostic.confidence = finding.confidence;
+    diagnostic.frequency = frequency;
+    diagnostic.fix = finding.fix;
+    Ok(diagnostic)
+}
+
+/// One file for [`check_file_json`]: its bytes, format, and configuration.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct FileCheck<'a> {
+    /// The file's content.
+    pub data: &'a [u8],
+    /// Format name, such as `pdf` or `docx`; see
+    /// [`crate::config::ScopedConfig::format`]. `None` infers it from the
+    /// extension of `path` as `check` does, and rejects an unknown one.
+    pub format: Option<&'a str>,
+    /// Configuration JSON with the same schema `check` reads.
+    pub config: &'a str,
+    /// Absolute directory that override globs and extractor commands resolve
+    /// against, like the directory of a configuration file.
+    pub config_dir: &'a std::path::Path,
+    /// The file's path, relative to `config_dir` or absolute. It selects path
+    /// overrides and names the artifact in the report.
+    pub path: &'a str,
+    /// Whether to run programs that `config` names.
+    pub programs: crate::extractors::ConfiguredPrograms,
+}
+
+/// Check one file's bytes the way `check` does and finalize the run like
+/// [`finish_report`] (ADR 0055). The configuration's rules, overrides,
+/// severity policy, and extractors apply. Linked-source rules need the CLI's
+/// source stage and worker rules need its plugin host, so each fails by name. No model provider, URL retrieval, or
+/// project inventory is available, so rules that need them fail or plan.
+///
+/// # Errors
+/// Rejects an unknown format or file extension, invalid configuration, both `baseline` and
+/// `generate`, a relative `config_dir`,
+/// rules no route from the format reaches, and text input that can't be
+/// decoded or parsed. Other failures stay in the report.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn check_file_json(
+    registry: &crate::rule_definition::Registry,
+    file: &FileCheck<'_>,
+    baseline: Option<&str>,
+    generate: bool,
+) -> Result<String, String> {
+    use super::{
+        run_results::Failure,
+        views::{FileInput, FileRequest, HostServices, lint_file, validate},
+    };
+    use crate::rules::catalog::Analysis;
+    if baseline.is_some() && generate {
+        return Err("baseline matching and generation are mutually exclusive".into());
+    }
+    let config: crate::config::Config =
+        serde_json::from_str(file.config).map_err(|error| format!("configuration: {error}"))?;
+    let scoped = config.compile(registry, file.config_dir)?;
+    let target = file.config_dir.join(file.path);
+    let target = Some(target.as_path());
+    let format = scoped.format(file.format, std::path::Path::new(file.path))?;
+    if format == crate::formats::Format::Website {
+        return Err("website captures are directories, not file bytes".into());
+    }
+    let selected = scoped.select(target, &[])?;
+    let (linked, rules): (Vec<_>, Vec<_>) = selected
+        .builtin
+        .into_iter()
+        .partition(|rule| rule.metadata().analysis() == Analysis::LinkedSource);
+    let selection = scoped.structured(target)?;
+    validate(format, &rules, selection.has_fields())?;
+    let extractors = scoped.extractors(file.programs)?;
+    let facets = || scoped.facet_plan(target);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    let mut report = runtime.block_on(lint_file(
+        FileRequest {
+            format,
+            input: FileInput::Bytes(file.data),
+            rules: &rules,
+            selection: &selection,
+            facets: Some(&facets),
+            project: None,
+            workers: None,
+            left_out: &[],
+        },
+        HostServices {
+            extractors: Some(&extractors),
+            ..HostServices::default()
+        },
+        &crate::cancellation::Cancellation::default(),
+    ))?;
+    if !linked.is_empty() {
+        // Like the CLI's source stage, select the linked rules on the artifact
+        // that reports their failures.
+        let mut stage = ArtifactAccumulator::new(
+            "<input>".into(),
+            "unevaluated",
+            linked.iter().map(|rule| rule.rule_id().clone()).collect(),
+        )
+        .with_identities(super::evaluation_identities(&linked));
+        for rule in &linked {
+            stage.fail(Failure::rule(
+                rule.rule_id().clone(),
+                "linked-source rules run only in the CLI",
+            ));
+        }
+        report = report.combine(super::run_results::RunReport::new(
+            vec![stage.finish()],
+            false,
+        ));
+    }
+    report = report.combine(super::run_results::RunReport::not_run(
+        "<input>",
+        selected.workers.iter().map(|rule| rule.id().clone()),
+        "worker rules run only in the CLI",
+    ));
+    report.identify(file.path);
+    report.apply_policy(&scoped.finding_policy(target)?);
+    // As in `check`, a baseline that can't apply is a failure in the report,
+    // not a lost run.
+    if let Some(baseline) = baseline
+        && let Err(message) = Baseline::from_json(baseline)
+            .and_then(|baseline| apply_baseline(&mut report, &baseline))
+    {
+        report.fail(Failure::stage(
+            super::run_results::FailureSubject::Baseline,
+            message,
+        ));
+    }
+    serde_json::to_string(&finish_report(report, None, generate)?)
+        .map_err(|error| error.to_string())
 }

@@ -21,6 +21,9 @@ impl RuleDefinition for Definition {
                 summary: "Check scoped Markdown sentence and paragraph limits, punctuation, vocabulary spelling, and structure under Issue 9.",
                 rationale: "Declared deterministic checks cannot establish approved meanings or page purpose.",
                 fix: "Correct the source or supply a narrowly justified exception. Review omitted checks before claiming conformance.",
+                limitations: &[
+                    "Doesn't check text inside HTML blocks, such as `<details>`, or an indented admonition body after a blank line, which is code in CommonMark.",
+                ],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::MarkdownStructure,
             requires_provider: false,

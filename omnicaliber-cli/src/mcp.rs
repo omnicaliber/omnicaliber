@@ -1,19 +1,22 @@
-//! Local stdio MCP server exposing read-only lint tools to AI agents (ADR 0017,
+//! Local stdio MCP server exposing lint tools to AI agents (ADR 0017,
 //! 0020).
 //!
 //! An agent spawns `omnicaliber mcp` as a subprocess and speaks JSON-RPC over
 //! the pipe so it can lint its own output and loop until clean. The surface is
-//! deliberately small and read-only: a `lint` tool that returns structured
+//! deliberately small and writes no files: a `lint` tool that returns structured
 //! diagnostics, a `list_rules` tool for catalog discovery, and a `describe` tool
 //! that projects the effective ruleset for given paths, and a `fix` tool that
 //! proposes content for review. There is no network port
 //! and no authentication; the whole conversation is the stdio pipe, which
 //! sidesteps the localhost-HTTP attack class.
 //!
-//! By default the server runs only local rules and makes no remote model call,
-//! so a tight self-check loop cannot spend. Started with `--budget`, it also
-//! runs model-backed rules, metered against a shared account whose ledger caps
-//! spend cumulatively across `lint` and `fix` calls in the session (ADR 0020).
+//! The server runs the rules that the command line would run with the same
+//! configuration (ADR 0060). With `--budget`, a shared account caps what models
+//! cost across `lint` and `fix` calls in the session (ADR 0020).
+//!
+//! The server runs no program that the workspace's configuration names unless
+//! `--allow-config-commands` trusts the folder holding it (ADR 0058). In a
+//! trusted folder the server no longer describes itself as read-only.
 //!
 //! stdout carries the JSON-RPC protocol, so nothing here may write to it: all
 //! diagnostics go to stderr, and the lint pass writes into an in-memory buffer.
@@ -24,47 +27,82 @@ use std::path::PathBuf;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{ServerCapabilities, ServerConfig};
-use rmcp::{ServerHandler, ServiceExt, tool, tool_handler, tool_router};
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::model_services::{ModelAccess, Providers, SessionModels};
+use crate::server_context::ToolCall;
 use omnicaliber_core::Severity;
 use omnicaliber_core::accounting::Account;
-use omnicaliber_core::decisions::OpenRouter;
+use omnicaliber_core::cancellation::Cancellation;
 
 /// Options for the `mcp` subcommand.
 #[derive(clap::Args)]
 pub(crate) struct Options {
-    /// Workspace root for resolving relative paths and discovering configuration;
-    /// defaults to the current directory.
+    /// Workspace root for resolving relative paths, where the search for
+    /// configuration starts; defaults to the current directory.
     #[arg(long, value_name = "DIR")]
     root: Option<PathBuf>,
-    /// Opt into model-backed (paid) rules, metered against the USD ceiling in
-    /// this JSON5 budget-assumptions file (the format the top-level `--budget`
-    /// flag reads). Without it the server stays local-only and cannot spend.
-    /// Credentials come from `OPENROUTER_API_KEY` in the environment or a `.env`
-    /// in the workspace root.
+    /// Meter model calls against the USD ceiling in this JSON5
+    /// budget-assumptions file (the format the top-level `--budget` flag reads),
+    /// across every call in the session.
+    ///
+    /// Without it, as on the command line, model-backed rules that the
+    /// configuration enables run with no spending limit, and worker rules that
+    /// call models are an error. Credentials come from `OPENROUTER_API_KEY` in
+    /// the environment or a `.env` in the workspace root.
     #[arg(long, value_name = "FILE.json5")]
     budget: Option<PathBuf>,
+    /// Run programs that a configuration names, such as an extractor's
+    /// `command`, when this folder holds the workspace and its configuration,
+    /// which may be in a parent of the workspace.
+    /// Repeatable; needs an absolute path. Without it, rules that need such a
+    /// program are reported as not run.
+    ///
+    /// Anyone who can edit files in the folder, including the agent using this
+    /// server, can then run programs with your permissions. It covers every
+    /// repository below the folder, including ones cloned later. A repository
+    /// may ship a launch configuration that already sets this option, so check
+    /// the command before you approve the server.
+    #[arg(long = "allow-config-commands", value_name = "DIR")]
+    allow_config_commands: Vec<PathBuf>,
 }
 
 /// Serve the stdio MCP server until the client disconnects.
 pub(crate) async fn run(options: Options, args: &crate::Arguments) -> Result<u8, String> {
     let workspace = crate::server_context::Workspace::load(options.root.as_deref())?;
     let workspace_root = workspace.root;
-    let urls = crate::url_retrieval_at(args, &workspace_root)?;
-    // Build the paid path once, at launch: a single account and provider, reused
-    // across `lint` and `fix` calls, so the budget is one cumulative ceiling over the
-    // whole session rather than a per-call limit (ADR 0020).
-    let (provider, account) = match &options.budget {
-        Some(path) => {
-            let (provider, account) =
-                crate::server_context::build_budget_provider(&workspace_root, path, args).await?;
-            (Some(provider), Some(account))
-        }
-        None => (None, None),
-    };
-    let server = LintServer::new(workspace_root, provider, account, urls);
+    let trusted = crate::server_context::TrustedFolders::new(
+        &options.allow_config_commands,
+        &workspace_root,
+    )?;
+    let network = crate::network_at(args, &workspace_root)?;
+    // One account for the session, so the budget is a cumulative ceiling over
+    // `lint` and `fix` calls rather than a per-call limit (ADR 0020).
+    let account = options
+        .budget
+        .as_ref()
+        .map(|path| {
+            let source = std::fs::read_to_string(workspace_root.join(path))
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            Account::new(
+                omnicaliber_core::accounting::Assumptions::parse(&source)?,
+                false,
+            )
+        })
+        .transpose()?;
+    let models = SessionModels::launch(
+        ModelAccess::new(args, workspace_root.clone(), account),
+        || {
+            Ok(Providers::of(
+                &crate::read_config_from(None, &workspace_root)?.config,
+            ))
+        },
+    )
+    .await?;
+    let server = LintServer::new(workspace_root, models, network, trusted);
     let running = server
         .serve(rmcp::transport::stdio())
         .await
@@ -76,20 +114,25 @@ pub(crate) async fn run(options: Options, args: &crate::Arguments) -> Result<u8,
     Ok(0)
 }
 
-/// Read-only lint server bound to one workspace root.
-///
-/// `provider` and `account` are present only when started with `--budget`. The
-/// provider already carries the account; the separate handle exists so a run
-/// can report spend without reaching into the provider. Both share one ledger,
-/// so spend accumulates across calls (ADR 0020).
+/// Lint server bound to one workspace root.
 #[derive(Clone)]
 struct LintServer {
-    urls: std::sync::Arc<omnicaliber_core::url_fetch::UrlRetrieval>,
+    network: crate::Network,
     workspace_root: PathBuf,
-    provider: Option<OpenRouter>,
-    account: Option<Account>,
+    models: SessionModels,
+    trusted: crate::server_context::TrustedFolders,
     tool_router: ToolRouter<Self>,
 }
+
+/// Why a worker rule that calls models is unavailable without a budget.
+const WORKER_NEEDS_BUDGET: &str = "calls models, which needs a budget; a person can allow it by \
+                                   starting the server with --budget";
+
+/// Added to the tools that may start the configuration's programs. Static text,
+/// so nothing from the workspace reaches the description (ADR 0017).
+const RUNS_PROGRAMS: &str = " This server was started with permission to run programs that the \
+                             workspace's configuration names. They run with the user's \
+                             permissions and can modify files and use the network.";
 
 /// Lowest severity to report, as accepted on the wire.
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -122,10 +165,8 @@ struct LintParams {
     #[serde(default)]
     min_severity: Option<SeverityArg>,
     /// Run only these rule IDs (see the `list_rules` tool). Omit or leave empty
-    /// to run every applicable rule. Model-backed rules run only when the server
-    /// was started with a budget; otherwise they are skipped whatever this list
-    /// says. This list narrows what runs; it cannot enable paid rules on a
-    /// server launched without a budget.
+    /// to run every applicable rule. This list narrows what runs; it never
+    /// enables a rule.
     #[serde(default)]
     rules: Vec<String>,
 }
@@ -135,20 +176,88 @@ struct LintParams {
 struct LintToolResult {
     /// Findings in the inspected files, after the severity display filter.
     findings: Vec<LintFinding>,
-    /// Per-file failures (unreadable input, parse errors, and remote-rule
+    /// Per-file failures (unreadable input, parse errors, unresolved extraction
+    /// targets, and remote-rule
     /// failures including budget exhaustion). A non-empty list means coverage
     /// was incomplete; it never implies the files are clean.
     errors: Vec<String>,
+    /// Selected rules that can't check some files, such as a prose rule on JSON
+    /// with no selected fields, grouped by reason. They do not make the result
+    /// incomplete.
+    skipped: Vec<SkippedRules>,
+    /// Text that prose rules did not check because it may not be prose. It does
+    /// not make the result incomplete, but no finding there is not a clean result.
+    unread: Vec<UnreadText>,
     /// True when any finding gates the run: an agent should fix these before
     /// treating its output as clean.
     blocking: bool,
-    /// True when coverage may be incomplete: a per-file error occurred, or the
+    /// True when coverage may be incomplete: a per-file error occurred or the
     /// budget skipped a model-backed rule. An empty `findings` list with
-    /// `incomplete` true is NOT a clean result; rerun or raise the budget.
+    /// `incomplete` true is NOT a clean result. Read `errors` and `budget` for
+    /// the cause.
     incomplete: bool,
-    /// Budget accounting, present only when the server runs the opt-in paid
-    /// path (`--budget`). Absent on a local-only server.
+    /// Budget accounting, present only when the server was started with
+    /// `--budget`.
     budget: Option<BudgetStatus>,
+}
+
+/// Rules that can't check some of the requested files, for one reason.
+#[derive(Debug, Serialize, JsonSchema)]
+struct SkippedRules {
+    /// Why these rules can't check these files.
+    reason: String,
+    /// Stable rule identifiers. Each one was skipped for every path in `paths`.
+    rules: Vec<String>,
+    /// Workspace-relative paths of the files.
+    paths: Vec<String>,
+}
+
+impl SkippedRules {
+    fn capture(
+        applicability: &crate::applicability::Applicability,
+        report: &omnicaliber_core::execution::run_results::RunReport,
+    ) -> Vec<Self> {
+        let owned = |names: Vec<&str>| names.into_iter().map(str::to_owned).collect();
+        applicability
+            .groups(report)
+            .into_iter()
+            .map(|group| Self {
+                reason: group.reason.to_owned(),
+                rules: owned(group.rules),
+                paths: owned(group.paths),
+            })
+            .collect()
+    }
+}
+
+/// Text in a requested file that prose rules did not check.
+#[derive(Debug, Serialize, JsonSchema)]
+struct UnreadText {
+    /// Workspace-relative path of the file.
+    path: String,
+    /// One-based line where the text starts.
+    line: usize,
+    /// One-based byte column where the text starts.
+    column: usize,
+    /// Why prose rules did not read it.
+    reason: String,
+}
+
+impl UnreadText {
+    fn capture(report: &omnicaliber_core::execution::run_results::RunReport) -> Vec<Self> {
+        report
+            .artifacts()
+            .iter()
+            .flat_map(|artifact| {
+                artifact.unread().iter().map(|unread| Self {
+                    path: artifact.path().clone(),
+                    line: unread.location.line,
+                    column: unread.location.column,
+                    reason: unread.reason.clone(),
+                })
+            })
+            .collect()
+    }
 }
 
 /// Budget accounting for a `lint` call on the paid path (ADR 0020).
@@ -189,15 +298,43 @@ struct LintFinding {
 }
 
 impl LintFinding {
+    /// The report's findings at or above `minimum`, without accepted or
+    /// low-confidence ones.
+    fn shown(
+        report: &omnicaliber_core::execution::run_results::RunReport,
+        minimum: Severity,
+    ) -> Vec<Self> {
+        let filter = omnicaliber_core::reporting::FindingFilter {
+            minimum,
+            quiet: false,
+            show_accepted: false,
+            show_low_confidence: false,
+        };
+        report
+            .artifacts()
+            .iter()
+            .flat_map(|artifact| {
+                artifact
+                    .findings()
+                    .iter()
+                    .filter(|finding| filter.includes(finding))
+                    .map(|finding| Self::capture(artifact.path(), finding))
+            })
+            .collect()
+    }
+
     fn capture(path: &str, finding: &omnicaliber_core::execution::run_results::Diagnostic) -> Self {
-        let source = finding.fragments.first().filter(|fragment| {
-            fragment.evidence.representation().kind()
-                == omnicaliber_core::artifacts::evidence::RepresentationKind::Source
-        });
+        let primary = finding.primary();
+        let source = (primary.evidence.representation().kind()
+            == omnicaliber_core::artifacts::evidence::RepresentationKind::Source)
+            .then_some(primary);
         Self {
-            path: path.into(),
+            path: source
+                .and_then(|fragment| fragment.path.as_deref())
+                .unwrap_or(path)
+                .into(),
             rule: finding.rule_id.as_str().into(),
-            severity: finding.severity.id().into(),
+            severity: finding.severity().id().into(),
             message: finding.message.clone(),
             line: source.map(|fragment| fragment.line),
             column: source.map(|fragment| fragment.column),
@@ -227,9 +364,12 @@ struct RuleInfo {
     default_severity: String,
     /// Artifact analysis the rule needs, for example "prose", "html", or "pdf".
     analysis: String,
-    /// True when the rule needs a remote model. The `lint` tool runs these only
-    /// when the server was started with a budget (`--budget`); otherwise they
-    /// are listed for discovery but not run.
+    /// Which file contents can change the rule's result: "occurrence" (one
+    /// match and its surrounding text), "document" (the checked file), or
+    /// "project" (other files too).
+    locality: String,
+    /// True when the rule calls a remote model, which can cost money and needs
+    /// a credential.
     requires_remote_model: bool,
     /// What triggers a finding from this rule.
     summary: String,
@@ -237,6 +377,10 @@ struct RuleInfo {
     rationale: String,
     /// How to address a finding from this rule.
     fix: String,
+    /// Deliberate omissions and input assumptions; omitted when the rule
+    /// declares none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    limitations: Vec<String>,
 }
 
 /// Arguments for the `describe` tool.
@@ -288,23 +432,46 @@ struct EffectiveRule {
     /// effective severity is "error"; a low-confidence finding never gates.
     blocks: bool,
     /// Artifact analysis the rule needs, for example "prose", "html", or "pdf".
-    analysis: String,
-    /// True when the rule needs a remote model (reported for discovery even on
-    /// a local-only server, which would skip it at `lint` time).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    analysis: Option<String>,
+    /// Which file contents can change the rule's result: "occurrence" (one
+    /// match and its surrounding text), "document" (the checked file), or
+    /// "project" (other files too, which is true of every plugin rule).
+    locality: String,
+    /// True when the rule calls a remote model, which can cost money and needs
+    /// a credential.
     requires_remote_model: bool,
     /// Effective minimum confidence below which a finding is hidden and never
     /// gates; present only for the visual checks that carry one.
     #[serde(skip_serializing_if = "Option::is_none")]
     confidence_threshold: Option<f64>,
+    /// The plugin that supplies the rule and its version, such as
+    /// "phrases 1.0.0"; absent for built-in rules. Plugin rules have no
+    /// analysis, summary, rationale, or fix text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plugin: Option<String>,
+    /// Configured selectors for a plugin rule's inputs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    projections: Option<serde_json::Value>,
+    /// Why this server can't run the rule.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unavailable: Option<String>,
     /// Resolved parameter values; omitted when the rule takes none.
     #[serde(skip_serializing_if = "Option::is_none")]
     options: Option<serde_json::Value>,
     /// What triggers a finding from this rule.
-    summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>,
     /// Why a finding from this rule matters.
-    rationale: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rationale: Option<String>,
     /// How to address a finding from this rule.
-    fix: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fix: Option<String>,
+    /// Deliberate omissions and input assumptions; omitted when the rule
+    /// declares none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    limitations: Vec<String>,
 }
 
 impl EffectiveRule {
@@ -320,12 +487,19 @@ impl EffectiveRule {
             severity: rule.severity,
             blocks: rule.blocks,
             analysis: rule.analysis,
+            locality: rule.locality,
             requires_remote_model: rule.requires_remote_model,
             confidence_threshold: rule.confidence_threshold,
             options,
+            plugin: rule
+                .plugin
+                .map(|plugin| format!("{} {}", plugin.id, plugin.version)),
+            projections: rule.projections,
+            unavailable: rule.unavailable,
             summary: rule.summary,
             rationale: rule.rationale,
             fix: rule.fix,
+            limitations: rule.limitations,
         }
     }
 }
@@ -334,32 +508,43 @@ impl EffectiveRule {
 impl LintServer {
     fn new(
         workspace_root: PathBuf,
-        provider: Option<OpenRouter>,
-        account: Option<Account>,
-        urls: std::sync::Arc<omnicaliber_core::url_fetch::UrlRetrieval>,
+        models: SessionModels,
+        network: crate::Network,
+        trusted: crate::server_context::TrustedFolders,
     ) -> Self {
+        let mut tool_router = Self::tool_router();
+        if trusted.workspace_trusted() {
+            for name in ["lint", "fix"] {
+                if let Some(route) = tool_router.map.get_mut(name) {
+                    let description = route.attr.description.take().unwrap_or_default();
+                    route.attr.description = Some(format!("{description}{RUNS_PROGRAMS}").into());
+                }
+            }
+        }
         Self {
-            urls,
+            network,
             workspace_root,
-            provider,
-            account,
-            tool_router: Self::tool_router(),
+            models,
+            trusted,
+            tool_router,
         }
     }
 
     #[tool(
         description = "Lint one or more workspace files and return structured diagnostics (rule \
                        id, severity, source location, message). Use this to check your own \
-                       output and fix findings until none block; it never modifies files. By \
-                       default it runs only local, deterministic rules and makes no remote model \
-                       call. If the server was started with a budget, model-backed rules run too, \
-                       metered against a USD ceiling; when the ceiling is reached their requests \
-                       are skipped and the result's `incomplete` flag and `budget` field say so, \
-                       so a budget-limited run is never mistaken for clean."
+                       output and fix findings until none block; OmniCaliber itself never modifies \
+                       files. It runs every rule that the configuration enables, as the command \
+                       line does, including rules that use the network or call a remote model, \
+                       which can cost money. If the server was started with a budget, model calls \
+                       are metered against a USD ceiling; when the ceiling is reached their \
+                       requests are skipped and the result's `incomplete` flag and `budget` field \
+                       say so, so a budget-limited run is never mistaken for clean."
     )]
     async fn lint(
         &self,
         Parameters(params): Parameters<LintParams>,
+        request: RequestContext<RoleServer>,
     ) -> Result<Json<LintToolResult>, String> {
         if params.paths.is_empty() {
             return Err("provide at least one path to lint".into());
@@ -377,22 +562,22 @@ impl LintServer {
         // best-effort attribution and can over-count if another `lint` call runs
         // concurrently, which a sequential agent loop does not do.
         let skipped_before = self.budget_skipped()?;
-        let report = crate::server_context::run_structured_lint(
+        let cancel = Cancellation::default();
+        let work = crate::server_context::run_structured_lint(
             &self.workspace_root,
             &paths,
             &params.rules,
             min_severity,
-            self.provider.clone(),
-            self.urls.clone(),
-        )
-        .await?;
+            self.call(&cancel),
+        );
+        let (report, applicability) = cancellable(&request, &cancel, work).await?;
         let blocking = report
             .artifacts()
             .iter()
             .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::findings)
             .any(omnicaliber_core::execution::run_results::Diagnostic::gates);
         let errors = crate::report_errors(&report);
-        let budget = match &self.account {
+        let budget = match self.models.account() {
             Some(account) => Some(budget_status(&account.report()?, skipped_before)),
             None => None,
         };
@@ -400,26 +585,12 @@ impl LintServer {
             report.completion() != omnicaliber_core::execution::run_results::Completion::Complete,
             budget.as_ref().map_or(0, |status| status.skipped_requests),
         );
-        let filter = omnicaliber_core::reporting::FindingFilter {
-            minimum: min_severity,
-            quiet: false,
-            show_accepted: false,
-            show_low_confidence: false,
-        };
-        let findings = report
-            .artifacts()
-            .iter()
-            .flat_map(|artifact| {
-                artifact
-                    .findings()
-                    .iter()
-                    .filter(|finding| filter.includes(finding))
-                    .map(|finding| LintFinding::capture(artifact.path(), finding))
-            })
-            .collect();
+        let findings = LintFinding::shown(&report, min_severity);
         Ok(Json(LintToolResult {
             findings,
             errors,
+            skipped: SkippedRules::capture(&applicability, &report),
+            unread: UnreadText::capture(&report),
             blocking,
             incomplete,
             budget,
@@ -433,11 +604,13 @@ impl LintServer {
                        file before applying proposed_content. Findings describe proposed text \
                        where a proposal exists, otherwise the original file. Errors and an \
                        incomplete result must not be interpreted as clean. Model-backed \
-                       validation runs only on a budgeted server and shares its session ceiling."
+                       rules check the proposed text once, which can cost money; with a budget \
+                       they share its session ceiling."
     )]
     async fn fix(
         &self,
         Parameters(params): Parameters<fix::FixParams>,
+        request: RequestContext<RoleServer>,
     ) -> Result<Json<fix::FixToolResult>, String> {
         if params.paths.is_empty() {
             return Err("provide at least one path to fix".into());
@@ -448,18 +621,18 @@ impl LintServer {
             .map(|raw| validate_path(raw))
             .collect::<Result<Vec<_>, _>>()?;
         let skipped_before = self.budget_skipped()?;
-        let mut result = fix::propose(
+        let cancel = Cancellation::default();
+        let work = fix::propose(
             self.workspace_root.clone(),
             paths,
             params.rules,
             params.unsafe_fixes,
-            self.provider.clone(),
-            self.urls.clone(),
-        )
-        .await?;
+            self.call(&cancel),
+        );
+        let mut result = cancellable(&request, &cancel, work).await?;
         result.budget = self
-            .account
-            .as_ref()
+            .models
+            .account()
             .map(|account| {
                 account
                     .report()
@@ -473,22 +646,28 @@ impl LintServer {
         Ok(Json(result))
     }
 
+    fn call(&self, cancel: &Cancellation) -> ToolCall<'_> {
+        ToolCall {
+            models: &self.models,
+            network: self.network.clone(),
+            trusted: &self.trusted,
+            cancel: cancel.clone(),
+        }
+    }
+
     /// Cumulative count of budget-skipped requests so far this session.
     fn budget_skipped(&self) -> Result<usize, String> {
-        match &self.account {
+        match self.models.account() {
             Some(account) => Ok(account.report()?.budget_skipped),
             None => Ok(0),
         }
     }
 
-    #[tool(
-        description = "List the built-in rules this server can run, with each rule's identifier, \
-                       default severity, artifact type, whether it needs a remote model \
-                       (model-backed rules run through the lint tool only when the server was \
-                       started with a budget), and its documentation: what triggers a finding, \
+    #[tool(description = "List the built-in rules, with each rule's identifier, \
+                       default severity, artifact type, whether it calls a remote model \
+                       (which can cost money), and its documentation: what triggers a finding, \
                        why it matters, and how to fix it. Use the documentation to understand and \
-                       resolve a finding without a second call."
-    )]
+                       resolve a finding without a second call.")]
     #[allow(
         clippy::unused_async,
         reason = "rmcp tool handlers are required to be async"
@@ -504,10 +683,16 @@ impl LintServer {
                     id: rule.id().to_owned(),
                     default_severity: rule.default_severity().id().to_owned(),
                     analysis: rule.analysis().id().to_owned(),
+                    locality: rule.locality().id().to_owned(),
                     requires_remote_model: rule.needs_decision_model(),
                     summary: docs.summary.to_owned(),
                     rationale: docs.rationale.to_owned(),
                     fix: docs.fix.to_owned(),
+                    limitations: docs
+                        .limitations
+                        .iter()
+                        .map(|&text| text.to_owned())
+                        .collect(),
                 }
             })
             .collect();
@@ -522,8 +707,11 @@ impl LintServer {
                        JSON Schema, glossary, confidence threshold), and each rule's \
                        documentation. Read this before writing content so your output follows \
                        what is enforced; a rule not listed here is not enforced for that path. \
+                       Rules from plugins name their plugin instead of carrying documentation, and \
+                       `unavailable` says why this server can't run a rule. \
                        Paths need not exist yet. Omit `paths` to report the repository default \
-                       ruleset. This tool reads no file contents and calls no model."
+                       ruleset. This tool reads no checked files, starts no program, and calls no \
+                       model."
     )]
     #[allow(
         clippy::unused_async,
@@ -533,27 +721,46 @@ impl LintServer {
         &self,
         Parameters(params): Parameters<DescribeParams>,
     ) -> Result<Json<DescribeResult>, String> {
-        let (config, root) = crate::read_config_from(None, &self.workspace_root)?;
-        let config = config.compile(&crate::composition::registry()?, &root)?;
+        let crate::Loaded {
+            config, root, path, ..
+        } = crate::read_config_from(None, &self.workspace_root)?;
+        let registry = crate::composition::registry()?;
+        let config = config.compile(&registry, &root)?;
+        let host = omnicaliber_core::plugins::Host::new(
+            config,
+            self.trusted.programs(&self.workspace_root, path.as_deref()),
+        )?;
+        let mut applicability = crate::applicability::Applicability::default();
         let project = |rules: Vec<omnicaliber_core::describe::RuleDescription>| {
             rules
                 .into_iter()
-                .map(EffectiveRule::from_description)
+                .map(|mut rule| {
+                    if rule.plugin.is_some()
+                        && rule.requires_remote_model
+                        && self.models.account().is_none()
+                    {
+                        // A worker rule can need a trusted folder as well.
+                        rule.unavailable = Some(match rule.unavailable {
+                            Some(blocked) => format!("{blocked}; it also {WORKER_NEEDS_BUDGET}"),
+                            None => WORKER_NEEDS_BUDGET.into(),
+                        });
+                    }
+                    EffectiveRule::from_description(rule)
+                })
                 .collect()
         };
         let files = if params.paths.is_empty() {
             vec![FileRules {
                 path: None,
-                rules: project(config.describe(None, &params.rules)?),
+                rules: project(host.describe(None, &params.rules)?),
             }]
         } else {
             let mut files = Vec::with_capacity(params.paths.len());
             for raw in &params.paths {
                 let relative = validate_path(raw)?;
                 let absolute = self.workspace_root.join(&relative);
-                let rules = config
-                    .describe(Some(absolute.as_path()), &params.rules)
-                    .map_err(|error| format!("{raw}: {error}"))?;
+                let (rules, _) =
+                    applicability.describe(&host, &relative, &absolute, None, &params.rules)?;
                 files.push(FileRules {
                     path: Some(raw.clone()),
                     rules: project(rules),
@@ -561,6 +768,7 @@ impl LintServer {
             }
             files
         };
+        applicability.require(&params.rules)?;
         Ok(Json(DescribeResult {
             version: omnicaliber_core::describe::VERSION,
             files,
@@ -573,28 +781,52 @@ impl LintServer {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for LintServer {
     fn get_info(&self) -> ServerConfig {
-        // Two static, human-authored strings selected by the launch mode; no
+        // Static, human-authored strings selected by the launch mode; no
         // untrusted content is interpolated (tool-poisoning surface, ADR 0017).
-        let instructions = if self.provider.is_some() {
-            "OmniCaliber checks documents (Markdown, HTML, SVG, email, PDF, structured data, \
-             and images) against configured rules. Call `describe` with the paths you will write \
-             to read the effective rules up front, so your output follows what is enforced; call \
-             `lint` with workspace-relative paths to check files and act on the structured \
-             findings; call `fix` to review proposed content; call `list_rules` to discover available rules. This server is read-only: \
-             it never modifies files. It was started with a budget, so model-backed rules also \
-             run, metered against a USD ceiling; when the ceiling is reached their requests are \
+        let files = if self.trusted.workspace_trusted() {
+            "OmniCaliber itself never modifies files, but this server may run programs that the \
+             workspace's configuration names, and those run with the user's permissions and may use the network."
+        } else {
+            "This server is read-only: it never modifies files and runs no program that the \
+             workspace's configuration names."
+        };
+        let models = if self.models.account().is_some() {
+            "It was started with a budget, so model calls are metered against a USD ceiling; when the ceiling is reached their requests are \
              skipped and the result is marked incomplete, so do not read an incomplete run as \
              clean."
         } else {
+            "It was started without a budget, so model-backed rules that the configuration \
+             enables run with no spending limit. If a call fails because a rule needs a \
+             credential or --budget, calling again gives the same result: tell the user, or \
+             name the other rules in `rules` and say which rules did not run."
+        };
+        let instructions = format!(
             "OmniCaliber checks documents (Markdown, HTML, SVG, email, PDF, structured data, \
              and images) against configured rules. Call `describe` with the paths you will write \
              to read the effective rules up front, so your output follows what is enforced; call \
              `lint` with workspace-relative paths to check files and act on the structured \
-             findings; call `fix` to review proposed content; call `list_rules` to discover available rules. This server is read-only \
-             and local: it never modifies files and never calls a remote model."
-        };
+             findings; call `fix` to review proposed content; call `list_rules` to discover \
+             available rules. {files} {models}"
+        );
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_instructions(instructions)
+    }
+}
+
+/// Run `work`, and stop it when the client cancels the request, so that it starts
+/// no more workers or model calls.
+async fn cancellable<T>(
+    request: &RequestContext<RoleServer>,
+    cancel: &Cancellation,
+    work: impl Future<Output = T>,
+) -> T {
+    let mut work = Box::pin(work);
+    tokio::select! {
+        result = &mut work => result,
+        () = request.ct.cancelled() => {
+            cancel.cancel();
+            work.await
+        }
     }
 }
 
@@ -736,6 +968,7 @@ mod tests {
             Analysis::SvgPixels,
             Analysis::ImagePixels,
             Analysis::ImageAlt,
+            Analysis::LinkedSource,
         ] {
             assert!(!analysis.id().is_empty());
         }

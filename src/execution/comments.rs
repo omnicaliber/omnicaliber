@@ -3,9 +3,13 @@ use super::run_results::{Failure, RunReport};
 use crate::{
     config::Config,
     plugins::protocol,
-    references::{ReferenceIndex, ReferenceKind, ReferenceResolver, Resolution, Target},
+    references::{
+        ArtifactRef, ReferenceIndex, ReferenceKind, ReferenceOverlay, ReferenceResolver, Resolution,
+    },
 };
 use std::ops::Range;
+
+pub use crate::plugins::comments::{Language, extract};
 
 /// Caller-owned language and publication policy for documentation links.
 /// Implementations must return unavailable for documents or links they cannot verify.
@@ -14,16 +18,16 @@ pub trait DocumentationReferences {
     ///
     /// # Errors
     /// Returns an error when coverage is missing, stale, or unsupported.
-    fn validate(&self, body: &str, from: &Target) -> Result<(), String>;
+    fn validate(&self, body: &str, from: &ArtifactRef) -> Result<(), String>;
 
     /// Resolve a destination in this exact documentation body and source target.
-    fn resolve(&self, body: &str, destination: &str, from: &Target) -> Resolution;
+    fn resolve(&self, body: &str, destination: &str, from: &ArtifactRef) -> Resolution;
 }
 
 /// Source inventory and optional renderer-aware documentation resolution.
 pub struct CommentReferences<'a> {
     /// Referring source file.
-    pub from: &'a Target,
+    pub from: &'a ArtifactRef,
     /// Source-relative paths and configured symbolic references.
     pub index: &'a ReferenceIndex,
     /// Documentation links need their renderer's namespace and symbol context.
@@ -37,7 +41,7 @@ struct Resolver<'a> {
 }
 
 impl ReferenceResolver for Resolver<'_> {
-    fn resolve(&self, reference: &ReferenceKind, from: &Target) -> Resolution {
+    fn resolve(&self, reference: &ReferenceKind, from: &ArtifactRef) -> Resolution {
         if self.documentation
             && let ReferenceKind::File(destination) = reference
         {
@@ -51,18 +55,19 @@ impl ReferenceResolver for Resolver<'_> {
 }
 
 impl Resolver<'_> {
-    fn validate(&self, document: &crate::Document<'_>) -> Result<(), String> {
+    fn validate(&self, document: &crate::artifacts::markdown::Document<'_>) -> Result<(), String> {
         if !self.documentation {
             return Ok(());
         }
         let shortcuts = document
             .nodes()
             .iter()
-            .any(|node| matches!(node.kind(), crate::NodeKind::Text(text) if text.contains('[')));
+            .any(|node| matches!(node.kind(), crate::artifacts::markdown::NodeKind::Text(text) if text.contains('[')));
         let links = document.nodes().iter().any(|node| {
             matches!(
                 node.kind(),
-                crate::NodeKind::Link(_) | crate::NodeKind::Image(_)
+                crate::artifacts::markdown::NodeKind::Link(_)
+                    | crate::artifacts::markdown::NodeKind::Image(_)
             )
         });
         match self.inputs.documentation {
@@ -74,11 +79,14 @@ impl Resolver<'_> {
         }
     }
 
-    fn occurrences(&self, document: &crate::Document<'_>) -> Vec<crate::references::Reference> {
+    fn occurrences(
+        &self,
+        document: &crate::artifacts::markdown::Document<'_>,
+    ) -> Vec<crate::references::Reference> {
         let mut occurrences = self.inputs.index.extract(document);
         if self.documentation {
             for node in document.nodes() {
-                if let crate::NodeKind::Link(link) = node.kind()
+                if let crate::artifacts::markdown::NodeKind::Link(link) = node.kind()
                     && link.destination.contains("::")
                     && !link.destination.contains('/')
                 {
@@ -95,7 +103,9 @@ impl Resolver<'_> {
 }
 
 /// Evaluate each comment as Markdown and retain original code-file evidence.
-/// Ordinary references use the code file; documentation links require explicit policy.
+/// With `references`, each comment body's reference overlay and the code
+/// file's inventory reach the selected project-relationship rules. Ordinary
+/// references use the code file; documentation links require explicit policy.
 /// Syntax errors survive alongside findings from successfully extracted comments.
 /// No fix is authorized across stripped comment delimiters.
 ///
@@ -110,40 +120,45 @@ pub async fn lint(
     references: Option<CommentReferences<'_>>,
     cancellation: &crate::cancellation::Cancellation,
 ) -> Result<RunReport, String> {
+    let rules = config.select(registry, &[])?;
+    lint_rules(
+        source,
+        extraction,
+        rules,
+        services,
+        references,
+        cancellation,
+    )
+    .await
+}
+
+/// [`lint`] for rules that the host already selected.
+pub(super) async fn lint_rules(
+    source: &str,
+    extraction: &protocol::ExtractedComments,
+    rules: Vec<crate::rules::Rule>,
+    services: super::Services<'_>,
+    references: Option<CommentReferences<'_>>,
+    cancellation: &crate::cancellation::Cancellation,
+) -> Result<RunReport, String> {
     let provider = services.provider;
     crate::plugins::comments::validate(source, extraction)?;
-    let rules = config.select(registry, &[])?;
     validate_rules(&rules)?;
-    let mut selected = crate::rules::rule_ids(&rules);
-    if references.is_some() && !selected.contains(&"omnicaliber/references-exist") {
-        selected.push("omnicaliber/references-exist");
-    }
-    let mut report = super::capture::begin(source, &selected)
+    let mut report = super::capture::begin(source, &crate::rules::rule_ids(&rules))
         .with_finding_policy(crate::execution::capture::rule_policy(&rules))
-        .with_evaluation_semantics(crate::execution::evaluation_identity(&rules));
+        .with_identities(super::identity::run_identities(&rules, provider));
     super::capture::errors(
         &mut report,
         extraction.errors.iter().map(|error| error.clone().into()),
     );
+    let rules = runnable(rules, references.is_some(), &mut report);
+    let index = crate::artifacts::text::SourceIndex::default();
     for comment in &extraction.comments {
-        let mut body = String::new();
-        let mut mappings = Vec::new();
-        for fragment in &comment.fragments {
-            let original = crate::plugins::comments::span(source, &fragment.span)?;
-            if source[original.clone()] != fragment.text {
-                return Err("nonliteral comment text".into());
-            }
-            if !body.is_empty() {
-                body.push('\n');
-            }
-            let start = body.len();
-            body.push_str(&fragment.text);
-            mappings.push((start..body.len(), original));
-        }
+        let (body, mappings) = body(source, comment)?;
         if body.is_empty() {
             continue;
         }
-        let document = crate::Document::parse(&body);
+        let document = crate::artifacts::markdown::Document::parse(&body);
         let resolver = references.as_ref().map(|inputs| Resolver {
             inputs,
             body: &body,
@@ -154,43 +169,68 @@ pub async fn lint(
         {
             super::capture::errors(&mut report, [error.into()]);
         }
-        let occurrences = resolver
+        let overlay = resolver
             .as_ref()
-            .map(|resolver| resolver.occurrences(&document));
-        let reference_check = references
+            .map(|resolver| ReferenceOverlay::new(&body, resolver.occurrences(&document)));
+        let project = resolver
             .as_ref()
-            .zip(occurrences.as_ref())
-            .zip(resolver.as_ref())
-            .map(|((inputs, occurrences), resolver)| super::ReferenceCheck {
-                from: inputs.from,
-                occurrences,
+            .zip(overlay.as_ref())
+            .map(|(resolver, references)| super::ProjectRelationships {
+                from: resolver.inputs.from,
+                references,
                 resolver,
+                supersession: None,
             });
-        let checked =
-            super::lint_document(&document, &rules, services, reference_check, cancellation).await;
+        let rules: Vec<_> = match super::rule_executor::other_stage(&rules) {
+            Some(other) => {
+                let other = std::sync::Arc::new(other.within(&mappings));
+                rules
+                    .iter()
+                    .map(|rule| rule.clone().with_other_stage(&other))
+                    .collect()
+            }
+            None => rules.clone(),
+        };
+        // Each body carries its own overlay, so the body's relationships
+        // replace any project the caller passed for the whole file.
+        let checked = super::lint_document(
+            &document,
+            &rules,
+            super::Services {
+                project,
+                ..services
+            },
+            cancellation,
+        )
+        .await;
         for captured in checked.artifacts() {
             if !captured.claim_analyses().is_empty() {
-                report.fail(Failure {
-                    extension: "comments".into(),
-                    message: "comment claim overlays are unsupported".into(),
-                });
+                report.fail(Failure::stage(
+                    super::run_results::FailureSubject::Comments,
+                    "comment claim overlays are unsupported",
+                ));
             }
             for mut error in captured.execution_errors().iter().cloned() {
+                // Like the failures below, its position is in the comment body.
+                error.stopped = None;
                 if let Some(local) = &mut error.local {
                     local.artifact = crate::artifacts::evidence::Snapshot::new(source.as_bytes());
                 }
                 report.extend_execution_errors([error]);
             }
             for failure in captured.failures() {
-                report.fail(failure.clone());
+                // The position is relative to the comment body, not this file.
+                report.fail(Failure {
+                    location: None,
+                    related: Vec::new(),
+                    ..failure.clone()
+                });
             }
+            report.extend_unread(map_unread(source, &index, &mappings, captured.unread())?);
             for finding in captured.findings() {
                 match map_finding(source, &mappings, finding.clone()) {
-                    Ok(finding) => report.push_finding(&finding.rule_id.clone(), finding),
-                    Err(message) => report.fail(Failure {
-                        extension: finding.rule_id.clone(),
-                        message,
-                    }),
+                    Ok(mapped) => report.push_finding(&finding.rule_id, mapped),
+                    Err(message) => report.fail(Failure::rule(finding.rule_id.clone(), message)),
                 }
             }
         }
@@ -201,16 +241,88 @@ pub async fn lint(
     ))
 }
 
+/// Ranges of a comment body, each with the source range it came from.
+type Mappings = Vec<(Range<usize>, Range<usize>)>;
+
+/// Join a comment's literal fragments into the Markdown body that rules read.
+pub(super) fn body(
+    source: &str,
+    comment: &protocol::CodeComment,
+) -> Result<(String, Mappings), String> {
+    let mut body = String::new();
+    let mut mappings = Vec::new();
+    for fragment in &comment.fragments {
+        let original = crate::plugins::comments::span(source, &fragment.span)?;
+        if source[original.clone()] != fragment.text {
+            return Err("nonliteral comment text".into());
+        }
+        if !body.is_empty() {
+            body.push('\n');
+        }
+        let start = body.len();
+        body.push_str(&fragment.text);
+        mappings.push((start..body.len(), original));
+    }
+    Ok((body, mappings))
+}
+
+/// Without comment references, a project-relationship rule cannot run on any
+/// body, so fail it once for the file instead of once per comment.
+fn runnable(
+    rules: Vec<crate::rules::Rule>,
+    references: bool,
+    report: &mut super::run_results::ArtifactAccumulator,
+) -> Vec<crate::rules::Rule> {
+    let (rules, unavailable): (Vec<_>, Vec<_>) = rules.into_iter().partition(|rule| {
+        references
+            || !matches!(
+                rule.executor(),
+                crate::execution::rule_executor::Executor::ProjectRelationships(_)
+            )
+    });
+    for rule in &unavailable {
+        report.fail(Failure::rule(
+            rule.rule_id().clone(),
+            "comment bodies have no project relationships: the host supplied no comment references",
+        ));
+    }
+    rules
+}
+
+/// Move text that prose rules didn't read from a comment body to the code file.
+fn map_unread(
+    source: &str,
+    index: &crate::artifacts::text::SourceIndex,
+    mappings: &[(Range<usize>, Range<usize>)],
+    unread: &[super::run_results::UnreadText],
+) -> Result<Vec<super::run_results::UnreadText>, String> {
+    unread
+        .iter()
+        .map(|unread| {
+            let span = map(mappings, unread.location.span.clone())?;
+            let position = index
+                .position(source, span.start)
+                .ok_or("invalid source position")?;
+            Ok(super::run_results::UnreadText {
+                location: super::run_results::FailureLocation {
+                    span,
+                    line: position.line,
+                    column: position.column,
+                },
+                reason: unread.reason.clone(),
+            })
+        })
+        .collect()
+}
+
 fn map_finding(
     source: &str,
     mappings: &[(Range<usize>, Range<usize>)],
     mut finding: super::run_results::Diagnostic,
 ) -> Result<super::run_results::Diagnostic, String> {
-    finding.fragments = finding
-        .fragments
-        .iter()
-        .map(|fragment| super::capture::fragment(source, map(mappings, fragment.span.clone())?))
-        .collect::<Result<_, _>>()?;
+    for fragment in finding.fragments_mut() {
+        *fragment = super::capture::fragment(source, map(mappings, fragment.span.clone())?)?;
+    }
     for related in &mut finding.related {
         if let super::RelatedLocation::SameArtifact(range) = related {
             *range = map(mappings, range.clone())?;

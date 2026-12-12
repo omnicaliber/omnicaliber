@@ -78,6 +78,176 @@
       },
       "type": "object"
     },
+    "derivationName": {
+      "description": "A built-in derivation: an extractor edge from one format to another (ADR 0055).",
+      "enum": [
+        "pdf-text",
+        "pdf-embedded-images",
+        "pdf-rendered-pages",
+        "docx-embedded-images",
+        "docx-text",
+        "image-ocr",
+        "audio-transcript"
+      ]
+    },
+    "derivations": {
+      "description": "Derivations the rule runs over (ADR 0056). The rule runs on every route that uses only these derivations, including a native view; omitted, it runs on its analysis's default route.",
+      "items": {
+        "$ref": "#/$defs/derivationName"
+      },
+      "type": "array",
+      "uniqueItems": true
+    },
+    "exclude": {
+      "default": [],
+      "description": "Globs relative to this configuration. A pattern that matches a directory covers everything below it. Negated patterns are not supported.",
+      "items": {
+        "$ref": "#/$defs/glob",
+        "not": {
+          "pattern": "^!"
+        }
+      },
+      "type": "array"
+    },
+    "exportSelection": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Export name, as plugin-id/export-name.",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+          "type": "string"
+        },
+        "options": {
+          "description": "Options that the manifest's schema validates."
+        }
+      },
+      "required": [
+        "id",
+        "options"
+      ],
+      "type": "object"
+    },
+    "extractor": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "description": "Backend family. Each derivation accepts some: pdf-text poppler; pdf-embedded-images poppler or command; pdf-rendered-pages poppler; docx-embedded-images builtin or command; docx-text xberg; image-ocr tesseract or command; audio-transcript command.",
+          "enum": [
+            "poppler",
+            "tesseract",
+            "xberg",
+            "builtin",
+            "command"
+          ]
+        },
+        "command": {
+          "description": "Executable. A bare name is looked up on PATH; a path resolves against this configuration's directory. Omitted for poppler, tesseract, and xberg, it names the usual tool on PATH; required for command.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "language": {
+          "description": "Recognition language, for image-ocr (default eng) and audio-transcript.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "output_limit_mib": {
+          "description": "Bound on retained extractor output, for pdf-text, docx-text, and audio-transcript.",
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "timeout_seconds": {
+          "description": "Deadline per extraction subprocess, including pipe transfer. Defaults to 60, or 600 for audio-transcript.",
+          "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "backend"
+      ],
+      "type": "object"
+    },
+    "extractors": {
+      "additionalProperties": false,
+      "description": "Backends for each derivation, keyed by derivation name (ADR 0056). An entry replaces the default, and null disables the derivation. Defaults: Poppler for pdf-text, pdf-embedded-images, and pdf-rendered-pages; Tesseract (eng) for image-ocr; built-in DOCX media for docx-embedded-images. docx-text and audio-transcript have no default.",
+      "properties": {
+        "audio-transcript": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "docx-embedded-images": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "docx-text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "image-ocr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pdf-embedded-images": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pdf-rendered-pages": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pdf-text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/derivationName"
+      },
+      "type": "object"
+    },
     "facetConfig": {
       "additionalProperties": false,
       "properties": {
@@ -1254,10 +1424,22 @@
       "title": "Options",
       "type": "object"
     },
+    "options:omnicaliber/references-exist": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
     "options:omnicaliber/repeated-sentence": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "EmptyOptions",
+      "type": "object"
+    },
+    "options:omnicaliber/stale-adr-reference": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
       "type": "object"
     },
     "options:omnicaliber/svg-aspect-ratio": {
@@ -1281,6 +1463,98 @@
     "options:omnicaliber/svg-visual-jev": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "options:omnicaliber/sync": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "options:omnicaliber/sync-consistency": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "options:omnicaliber/todo-date": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "today": {
+          "description": "Evaluate as if today were this `YYYY-MM-DD` date, so replays and tests\nare reproducible. Default: the current UTC date when each file is checked.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "options:omnicaliber/todo-issue": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "options:omnicaliber/todo-world-claim": {
+      "$defs": {
+        "TodoWorldClaimPolicy": {
+          "additionalProperties": false,
+          "description": "Thresholds for the gate and the verdict, and how long a verdict is reused.",
+          "properties": {
+            "recheck_days": {
+              "default": 7,
+              "description": "Days a verdict is reused before the condition is checked again, in\n`1..=90`. Default `7`.",
+              "format": "uint32",
+              "maximum": 90,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "salience_floor": {
+              "default": 0.0,
+              "description": "Minimum salience a cleared condition must score to reach the verifier,\nin `0.0..=1.0`. Default `0.0`, which filters nothing.",
+              "format": "double",
+              "type": "number"
+            },
+            "suitability_threshold": {
+              "default": 0.5,
+              "description": "Inclusive probability at or above which a condition is open-world\nsuitable. Default `0.5`.",
+              "format": "double",
+              "type": "number"
+            },
+            "today": {
+              "description": "Evaluate as if today were this `YYYY-MM-DD` date, so replays and tests\nare reproducible. Default: the current UTC date.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "verdict_threshold": {
+              "default": 0.5,
+              "description": "Inclusive probability at or above which a `holds` or `not_yet` judgment\ncounts toward the verdict. Default `0.5`.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "todo_world_claim": {
+          "$ref": "#/$defs/options:omnicaliber~1todo-world-claim/$defs/TodoWorldClaimPolicy",
+          "default": {
+            "recheck_days": 7,
+            "salience_floor": 0.0,
+            "suitability_threshold": 0.5,
+            "verdict_threshold": 0.5
+          }
+        }
+      },
       "title": "Options",
       "type": "object"
     },
@@ -1433,7 +1707,7 @@
             },
             "strict": {
               "default": false,
-              "description": "Report transport failures as execution errors. Default false.",
+              "description": "Report transport failures as execution failures. Default false.",
               "type": "boolean"
             },
             "timeout_seconds": {
@@ -1472,12 +1746,9 @@
     "override": {
       "additionalProperties": false,
       "properties": {
-        "excluded_files": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/glob"
-          },
-          "type": "array"
+        "exclude": {
+          "$ref": "#/$defs/exclude",
+          "description": "Files and directories that this override does not apply to."
         },
         "files": {
           "items": {
@@ -1506,14 +1777,113 @@
       ],
       "type": "object"
     },
+    "plugin": {
+      "additionalProperties": false,
+      "properties": {
+        "manifest": {
+          "description": "Manifest path, relative to this configuration.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "default": 30,
+          "description": "Deadline for each call to the plugin, including pipe transfer.",
+          "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "version": {
+          "description": "Exact version that the manifest must declare.",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "manifest",
+        "version"
+      ],
+      "type": "object"
+    },
+    "projections": {
+      "additionalProperties": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "description": "Selectors for a worker rule's configurable inputs. Each named input takes a complete selector map.",
+      "type": "object"
+    },
+    "relationshipDeclaration": {
+      "additionalProperties": false,
+      "properties": {
+        "assertion_shape": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "attributes_schema": {
+          "type": "object"
+        },
+        "coverage_contract": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "kind": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "owner": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "revision": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "source_role": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "target_role": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "owner",
+        "revision",
+        "source_role",
+        "target_role",
+        "attributes_schema",
+        "assertion_shape",
+        "coverage_contract"
+      ],
+      "type": "object"
+    },
     "rulePatches": {
       "additionalProperties": false,
+      "patternProperties": {
+        "^(?!(?:omnicaliber|builtin)/)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$": {
+          "$ref": "#/$defs/workerRulePatch"
+        }
+      },
       "properties": {
         "omnicaliber/acronym-expansion": {
           "additionalProperties": false,
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -1553,6 +1923,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -1590,6 +1970,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -1629,6 +2019,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -1666,6 +2066,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -1705,6 +2115,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -1742,6 +2162,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -1781,6 +2211,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -1818,6 +2258,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -1857,6 +2307,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -1894,6 +2354,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -1933,6 +2403,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -1970,6 +2450,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2009,6 +2499,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2046,6 +2546,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2085,6 +2595,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2122,6 +2642,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2161,6 +2691,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2198,6 +2738,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2237,6 +2787,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2274,6 +2834,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2313,6 +2883,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2350,6 +2930,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2389,6 +2979,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2426,6 +3026,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2465,6 +3075,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2502,6 +3122,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2541,6 +3171,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2578,6 +3218,16 @@
           "properties": {
             "confidence_threshold": {
               "$ref": "#/$defs/confidenceThresholdPatch"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2617,6 +3267,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2654,6 +3314,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2693,6 +3363,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2730,6 +3410,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2769,6 +3459,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2806,6 +3506,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2845,6 +3555,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2882,6 +3602,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2921,6 +3651,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -2953,11 +3693,69 @@
           },
           "type": "object"
         },
+        "omnicaliber/references-exist": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1references-exist"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/repeated-sentence": {
           "additionalProperties": false,
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -2991,11 +3789,69 @@
           },
           "type": "object"
         },
+        "omnicaliber/stale-adr-reference": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1stale-adr-reference"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/svg-aspect-ratio": {
           "additionalProperties": false,
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -3035,6 +3891,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -3072,6 +3938,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -3111,6 +3987,16 @@
             "confidence_threshold": {
               "$ref": "#/$defs/confidenceThresholdPatch"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -3143,11 +4029,261 @@
           },
           "type": "object"
         },
+        "omnicaliber/sync": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1sync"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/sync-consistency": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1sync-consistency"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/todo-date": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1todo-date"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/todo-issue": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1todo-issue"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/todo-world-claim": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1todo-world-claim"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/ubiquitous-language-jev": {
           "additionalProperties": false,
           "properties": {
             "confidence_threshold": {
               "$ref": "#/$defs/confidenceThresholdPatch"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -3187,6 +4323,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -3224,6 +4370,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "type": [
@@ -3263,6 +4419,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -3301,6 +4467,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "type": [
                 "boolean",
@@ -3338,12 +4514,27 @@
     },
     "rules": {
       "additionalProperties": false,
+      "patternProperties": {
+        "^(?!(?:omnicaliber|builtin)/)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$": {
+          "$ref": "#/$defs/workerRule"
+        }
+      },
       "properties": {
         "omnicaliber/acronym-expansion": {
           "additionalProperties": false,
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -3373,6 +4564,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -3406,6 +4607,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -3437,6 +4648,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -3470,6 +4691,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -3502,6 +4733,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -3530,6 +4771,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -3560,6 +4811,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -3588,6 +4849,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -3618,6 +4889,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -3646,6 +4927,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -3676,6 +4967,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -3704,6 +5005,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -3734,6 +5045,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -3762,6 +5083,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -3792,6 +5123,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -3821,6 +5162,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -3849,6 +5200,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -3882,6 +5243,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -3910,6 +5281,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -3943,6 +5324,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -3971,6 +5362,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -4001,6 +5402,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4030,6 +5441,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4058,6 +5479,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -4091,6 +5522,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4119,6 +5560,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -4149,6 +5600,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4178,6 +5639,16 @@
             "confidence_threshold": {
               "$ref": "#/$defs/confidenceThresholdPatch"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4206,6 +5677,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -4239,6 +5720,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4267,6 +5758,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -4300,6 +5801,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4328,6 +5839,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -4358,6 +5879,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4387,6 +5918,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4415,6 +5956,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -4448,6 +5999,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4471,11 +6032,60 @@
           },
           "type": "object"
         },
+        "omnicaliber/references-exist": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1references-exist"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/repeated-sentence": {
           "additionalProperties": false,
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -4500,11 +6110,60 @@
           },
           "type": "object"
         },
+        "omnicaliber/stale-adr-reference": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1stale-adr-reference"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/svg-aspect-ratio": {
           "additionalProperties": false,
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -4535,6 +6194,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4563,6 +6232,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -4593,6 +6272,16 @@
             "confidence_threshold": {
               "$ref": "#/$defs/confidenceThresholdPatch"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4616,11 +6305,216 @@
           },
           "type": "object"
         },
+        "omnicaliber/sync": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1sync"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/sync-consistency": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1sync-consistency"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/todo-date": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1todo-date"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/todo-issue": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1todo-issue"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/todo-world-claim": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1todo-world-claim"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/ubiquitous-language-jev": {
           "additionalProperties": false,
           "properties": {
             "confidence_threshold": {
               "$ref": "#/$defs/confidenceThresholdPatch"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -4654,6 +6548,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4686,6 +6590,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4715,6 +6629,16 @@
             "confidence_threshold": {
               "type": "null"
             },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "enabled": {
               "default": true,
               "type": "boolean"
@@ -4743,6 +6667,16 @@
           "properties": {
             "confidence_threshold": {
               "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "enabled": {
               "default": true,
@@ -4815,20 +6749,130 @@
         }
       },
       "type": "object"
+    },
+    "workerRule": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "options": {
+          "description": "Options that the manifest's schema validates."
+        },
+        "projections": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/projections"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requires": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/conceptualType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "severity": {
+          "$ref": "#/$defs/severityPatch"
+        }
+      },
+      "type": "object"
+    },
+    "workerRulePatch": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "options": {
+          "description": "Options that the manifest's schema validates. Omitted or null inherits the earlier options."
+        },
+        "projections": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/projections"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requires": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/conceptualType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "severity": {
+          "$ref": "#/$defs/severityPatch"
+        }
+      },
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Rule configuration for omnicaliber.json and omnicaliber.json5. Override patches inherit omitted settings. The config compiler validates merged rules, glob syntax, and inline schemas.",
   "properties": {
+    "$schema": {
+      "description": "URL or path of this schema, for completion and validation in an editor. The config loader ignores the value.",
+      "type": "string"
+    },
+    "adapters": {
+      "additionalProperties": false,
+      "default": {},
+      "description": "Adapter exports that supply code facts, keyed by capability.",
+      "properties": {
+        "omnicaliber/code-dependencies@1": {
+          "$ref": "#/$defs/exportSelection"
+        },
+        "omnicaliber/code-diagnostics@1": {
+          "$ref": "#/$defs/exportSelection"
+        }
+      },
+      "type": "object"
+    },
     "decisions": {
       "$ref": "#/$defs/decisions"
+    },
+    "exclude": {
+      "$ref": "#/$defs/exclude",
+      "description": "Files and directories that directory and glob discovery skips. A file named directly is still checked."
+    },
+    "extractors": {
+      "$ref": "#/$defs/extractors"
     },
     "facets": {
       "additionalProperties": {
         "$ref": "#/$defs/facetConfig"
       },
       "description": "Conceptual-type facet namespaces the classifier can fill, keyed by namespace (ADR 0026). The candidate option set is derived from the rules that target each type, not configured here.",
+      "type": "object"
+    },
+    "formats": {
+      "additionalProperties": {
+        "$ref": "#/$defs/exportSelection"
+      },
+      "default": {},
+      "description": "Adapter exports that read other file types, keyed by lowercase extension without a dot.",
+      "propertyNames": {
+        "pattern": "^[a-z0-9_.-]+$"
+      },
       "type": "object"
     },
     "overrides": {
@@ -4838,8 +6882,64 @@
       },
       "type": "array"
     },
+    "plugins": {
+      "default": [],
+      "description": "Plugin manifests with exact version pins. Loading a manifest runs no plugin code and enables no rule (ADR 0058).",
+      "items": {
+        "$ref": "#/$defs/plugin"
+      },
+      "type": "array"
+    },
+    "project": {
+      "description": "Project inputs file, relative to this configuration, that supplies project relationships such as the reference inventory and supersession (ADR 0050). The CLI option --project replaces it.",
+      "minLength": 1,
+      "type": "string"
+    },
+    "relationship_declarations": {
+      "default": [],
+      "description": "Relationship kinds that worker rules can request.",
+      "items": {
+        "$ref": "#/$defs/relationshipDeclaration"
+      },
+      "type": "array"
+    },
+    "reporter": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/exportSelection"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Reporter export that renders a run."
+    },
     "rules": {
       "$ref": "#/$defs/rules"
+    },
+    "source_memory_mib": {
+      "default": 256,
+      "description": "Limit on the bytes retained for worker inputs.",
+      "maximum": 4294967295,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "sources": {
+      "additionalProperties": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "default": {},
+      "description": "Named files that worker rules read beside the checked file, relative to this configuration.",
+      "maxProperties": 512,
+      "propertyNames": {
+        "maxLength": 64,
+        "not": {
+          "const": "primary"
+        },
+        "pattern": "^[A-Za-z0-9_.-]+$"
+      },
+      "type": "object"
     },
     "structured": {
       "$ref": "#/$defs/structured"

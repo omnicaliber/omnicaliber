@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "proposal.json",
@@ -11,25 +10,27 @@
   },
   "rules": {
     "proposal/review-local": {
-      "targets": [
-        {
-          "id": "seats",
-          "kind": "number",
-          "records": "$.claims[*]",
-          "match": [
-            "entity",
-            "plan"
-          ],
-          "references": [
-            {
-              "source": "approved",
-              "records": "$.products[*]"
-            }
-          ],
-          "authority": "Product owner approved catalog",
-          "scope": "Current customer contract"
-        }
-      ]
+      "options": {
+        "targets": [
+          {
+            "id": "seats",
+            "kind": "number",
+            "records": "$.claims[*]",
+            "match": [
+              "entity",
+              "plan"
+            ],
+            "references": [
+              {
+                "source": "approved",
+                "records": "$.products[*]"
+              }
+            ],
+            "authority": "Product owner approved catalog",
+            "scope": "Current customer contract"
+          }
+        ]
+      }
     }
   }
 }

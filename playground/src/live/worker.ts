@@ -86,6 +86,7 @@ async function run(request: Request, assetBase: string): Promise<Result> {
         label: isValid
           ? `${from.toFixed(1)}–${to.toFixed(1)} seconds`
           : 'Transcript segment; time unavailable',
+        derivations: ['audio-transcript'],
         ...(isValid && { time: [from, to] as [number, number] }),
       });
       if (!isValid) {

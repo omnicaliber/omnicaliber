@@ -2,7 +2,8 @@
 use omnicaliber_browser::{RunOptions, lint_json};
 use omnicaliber_core::execution::Services;
 use omnicaliber_core::{
-    Document, config::Config, execution::lint_document_sync, finding_management::baseline::Baseline,
+    artifacts::markdown::Document, config::Config, execution::lint_document_sync,
+    finding_management::baseline::Baseline,
 };
 use serde_json::json;
 
@@ -19,10 +20,7 @@ fn browser_matches_native_baseline_and_gate() -> Result<(), String> {
     )?;
     let rules = parsed.select(&registry, &[])?;
     let mut native = lint_document_sync(&Document::parse(source), &rules);
-    native.identify(
-        "doc.md",
-        &omnicaliber_core::execution::evaluation_identity(&rules),
-    );
+    native.identify("doc.md");
     native.apply_policy(&parsed.finding_policy(&registry));
     let baseline = Baseline::from_report(&native)?;
     let baseline_json = serde_json::to_string(&baseline).map_err(|error| error.to_string())?;
@@ -142,7 +140,6 @@ async fn remote_browser_and_native_share_low_confidence_error_gate() -> Result<(
         &Document::parse(source),
         &rules,
         Services::new(Some(&provider)),
-        None,
         &cancel,
     )
     .await;
@@ -161,7 +158,7 @@ async fn remote_browser_and_native_share_low_confidence_error_gate() -> Result<(
             .artifacts()
             .iter()
             .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::findings)
-            .all(|finding| finding.low_confidence)
+            .all(omnicaliber_core::execution::run_results::Diagnostic::low_confidence)
     );
     Ok(())
 }
@@ -261,5 +258,30 @@ fn metadata_retains_known_unavailable_definitions() -> Result<(), String> {
             .is_some_and(|reason| !reason.is_empty())
     );
     assert!(pdf["options_schema"].is_object());
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_runs_on_source_code_check_only_comment_bodies() -> Result<(), String> {
+    let source = "// A note—here.\nconst LABEL: &str = \"a—b\";\n";
+    let provider = omnicaliber_core::decisions::OpenRouter::with_transport(
+        omnicaliber_core::decisions::OpenRouterConfig::default(),
+        std::sync::Arc::new(Decisions::default()),
+        "browser-code",
+    )?;
+    let result = omnicaliber_browser::lint_remote_json(
+        source,
+        r#"{"rules":{"omnicaliber/no-em-dash":{}}}"#,
+        &provider,
+        &omnicaliber_core::cancellation::Cancellation::default(),
+        &RunOptions {
+            path: Some("lib.rs".into()),
+            ..RunOptions::default()
+        },
+    )
+    .await?;
+    let findings = result["findings"].as_array().ok_or("missing findings")?;
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["line"], 1);
     Ok(())
 }

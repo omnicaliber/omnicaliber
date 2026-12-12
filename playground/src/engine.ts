@@ -1,6 +1,7 @@
 import {
   BrowserRun as NativeRun,
   lint as nativeLint,
+  lintAsync as nativeLintAsync,
 } from '../generated/engine';
 import type {
   Assumptions,
@@ -17,6 +18,14 @@ export function lint(
   options?: RunOptions,
 ): LintResult {
   return nativeLint(source, config, options) as LintResult;
+}
+// Also awaits linked-source rules that look up GitHub issues.
+export async function lintAsync(
+  source: string,
+  config: Config,
+  options?: RunOptions,
+): Promise<LintResult> {
+  return (await nativeLintAsync(source, config, options)) as LintResult;
 }
 export class BrowserRun {
   private native = new NativeRun();
@@ -58,5 +67,6 @@ export class BrowserRun {
 export {
   lint_extracted as lintExtracted,
   listRules,
+  setIssueTransport,
 } from '../generated/engine';
 export { default } from './initialize';

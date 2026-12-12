@@ -5,7 +5,7 @@
 //! stale, or unsupported diff causes a full check, never a partial report.
 //!
 //! ```
-//! use omnicaliber_core::{Document, execution::incremental::IncrementalLint};
+//! use omnicaliber_core::{execution::incremental::IncrementalLint, artifacts::markdown::Document};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let registry = omnicaliber_core::rule_definition::Registry::new(rules_unslop::suite())?;
 //! let rule = registry.configure("omnicaliber/no-em-dash", serde_json::json!({}))?;
@@ -16,7 +16,7 @@
 //!     Some("@@ -0,0 +1 @@\n+intro\n"),
 //! );
 //! assert_eq!(runner.counts().reused, 1);
-//! assert_eq!(report.artifacts()[0].findings()[0].fragments[0].span, 7..10);
+//! assert_eq!(report.artifacts()[0].findings()[0].primary().span, 7..10);
 //! # Ok(())
 //! # }
 //! ```
@@ -30,7 +30,7 @@ use crate::formats::InputKind;
 use std::{collections::HashMap, ops::Range};
 
 use crate::{
-    Document, ProseError,
+    artifacts::markdown::{Document, ProseError},
     rules::{Locality, Rule},
 };
 
@@ -41,7 +41,7 @@ pub struct CheckCounts {
     pub checked: usize,
     /// Occurrence judgments reused from the previous snapshot.
     pub reused: usize,
-    /// Distinct document-scoped rules evaluated in full.
+    /// Distinct rules evaluated in full: every rule without occurrence locality.
     pub documents: usize,
 }
 
@@ -69,10 +69,11 @@ impl IncrementalLint {
     /// Start without reusable results.
     ///
     /// # Errors
-    /// Rejects async rules, just like the synchronous full runner.
+    /// Rejects async rules and rules that need other files' contents, just like
+    /// the synchronous full runner.
     pub fn new(rules: Vec<Rule>) -> Result<Self, ProseError> {
         Runner::synchronous(InputKind::Markdown)
-            .validate(&rules, false, true)
+            .validate(&rules, true)
             .map_err(|error| ProseError(error.reason.into()))?;
         Ok(Self {
             rules,
@@ -166,7 +167,7 @@ impl IncrementalLint {
         counts.documents = self
             .rules
             .iter()
-            .filter(|rule| rule.locality() == Locality::Document)
+            .filter(|rule| rule.locality() != Locality::Occurrence)
             .map(Rule::id)
             .collect::<std::collections::HashSet<_>>()
             .len();

@@ -1,4 +1,4 @@
-//! Watch must invalidate clean checks on reference and implementation changes.
+//! `--watch` with plugin rules: what starts a cycle, and what it reports.
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test fixtures")]
 use serde_json::{Value, json};
 use std::{
@@ -46,7 +46,7 @@ fn references_and_worker_changes_refresh_clean_evaluations() {
     fs::write(&reference, "# Before\n").unwrap();
     fs::write(root.path().join("input.md"), "# Primary\n").unwrap();
     let manifest = json!({"protocol":1,"id":"watch","version":"1.0.0","command":["python3","./worker.py"],"rules":{"check":{"requires":["omnicaliber/fact-inputs@1"],"inputs":{"reference":{"capability":"omnicaliber/headings@1","source":"terms"}},"options_schema":{"type":"object"}}}});
-    let policy = json!({"protocol":1,"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{"watch/check":{}},"sources":{"terms":reference}});
+    let policy = json!({"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{"watch/check":{}},"sources":{"terms":reference}});
     fs::write(root.path().join("manifest.json"), manifest.to_string()).unwrap();
     fs::write(root.path().join("policy.json"), policy.to_string()).unwrap();
     let worker = "import json,sys\nr=json.load(sys.stdin)\nf=r['inputs']['reference']\nprint(json.dumps({'protocol':1,'id':'watch','version':'1.0.0','result':{'inputs':{'reference':{k:f[k] for k in ('identity','capability','snapshot')}},'findings':[]}}))\n";
@@ -55,7 +55,6 @@ fn references_and_worker_changes_refresh_clean_evaluations() {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .current_dir(root.path())
             .args([
-                "plugins",
                 "--config",
                 "policy.json",
                 "--watch",
@@ -89,14 +88,14 @@ fn references_and_worker_changes_refresh_clean_evaluations() {
         report["artifacts"][0]["inputs"]["watch/check"]["reference"]["snapshot"] != snapshot
     });
     assert_eq!(updated["gate"], "clean");
-    let semantics = updated["artifacts"][0]["semantics"].clone();
+    let identities = updated["artifacts"][0]["evaluation_identities"].clone();
     fs::write(
         root.path().join("worker.py"),
         format!("{worker}\n# New implementation revision\n"),
     )
     .unwrap();
     let revised = receive_until(&receiver, "worker implementation", |report| {
-        report["artifacts"][0]["semantics"] != semantics
+        report["artifacts"][0]["evaluation_identities"] != identities
     });
     assert_eq!(revised["gate"], "clean");
     fs::remove_file(&reference).unwrap();
@@ -139,10 +138,9 @@ fn local_model_watch_requires_no_openrouter_key() {
     let root = Temp::new();
     fs::write(root.path().join("input.md"), "# Primary\n").unwrap();
     let manifest = json!({"protocol":1,"id":"watch","version":"1.0.0","command":["python3","./worker.py"],"rules":{"check":{"requires":["omnicaliber/fact-inputs@1"],"services":["omnicaliber/decisions@1"],"inputs":{"primary":{"capability":"omnicaliber/headings@1","source":"primary"}},"options_schema":{"type":"object"}}}});
-    let policy = json!({"protocol":1,"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{"watch/check":{}}});
+    let policy = json!({"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{"watch/check":{}},"decisions":{"provider":"system-one","endpoint":"http://127.0.0.1:1/v1/systemone","model":"tev1:4b","max_retries":0}});
     fs::write(root.path().join("manifest.json"), manifest.to_string()).unwrap();
     fs::write(root.path().join("policy.json"), policy.to_string()).unwrap();
-    fs::write(root.path().join("omnicaliber.json"), json!({"rules":{},"decisions":{"provider":"system-one","endpoint":"http://127.0.0.1:1/v1/systemone","model":"tev1:4b","max_retries":0}}).to_string()).unwrap();
     fs::write(root.path().join("budget.json"), json!({"source":"test fixture","budget_usd":1,"models":{"tev1:4b":{"per_request":0.001,"input_per_million":0,"output_per_million":0,"bytes_per_token":4,"output_tokens":100}}}).to_string()).unwrap();
     // Service selection initializes the provider even when this check needs no callback.
     fs::write(root.path().join("worker.py"), "import json,sys\nr=json.loads(sys.stdin.readline())\nf=r['inputs']['primary']\nprint(json.dumps({'protocol':1,'id':'watch','version':'1.0.0','result':{'inputs':{'primary':{k:f[k] for k in ('identity','capability','snapshot')}},'findings':[]}}))\n").unwrap();
@@ -151,7 +149,6 @@ fn local_model_watch_requires_no_openrouter_key() {
             .current_dir(root.path())
             .env_remove("OPENROUTER_API_KEY")
             .args([
-                "plugins",
                 "--config",
                 "policy.json",
                 "--budget",
@@ -206,7 +203,6 @@ fn quiet_and_min_severity_retain_error_findings_in_watch_reports() {
     fs::write(
         root.path().join("policy.json"),
         json!({
-            "protocol": 1,
             "rules": {
                 "omnicaliber/no-em-dash": {"severity": "error"},
                 "omnicaliber/em-dash-frequency": {"options": {"max_per_1000_words": 0}}
@@ -220,7 +216,6 @@ fn quiet_and_min_severity_retain_error_findings_in_watch_reports() {
             Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
                 .current_dir(root.path())
                 .args([
-                    "plugins",
                     "--config",
                     "policy.json",
                     "--watch",
@@ -256,4 +251,167 @@ fn quiet_and_min_severity_retain_error_findings_in_watch_reports() {
                 .all(|finding| finding["rule_id"] == "omnicaliber/no-em-dash")
         );
     }
+}
+
+/// A watch of one file with a rule that reports the text of `hidden.txt`, which
+/// only its worker knows about.
+struct Session {
+    root: Temp,
+    child: Child,
+    output: mpsc::Receiver<String>,
+    errors: mpsc::Receiver<String>,
+}
+
+impl Session {
+    fn start(config: &Value, args: &[&str]) -> Self {
+        let root = Temp::new();
+        let manifest = json!({
+            "protocol": 1, "id": "team", "version": "1.0.0",
+            "command": ["python3", "./worker.py"],
+            "rules": {"check": {"requires": ["prose"], "options_schema": {"type": "object"}}},
+            "reporters": {"summary": {"type": "object"}},
+        });
+        let mut policy = json!({
+            "plugins": [{"manifest": "team.json", "version": "1.0.0"}],
+            "rules": {"team/check": {}},
+        });
+        for (key, value) in config.as_object().unwrap() {
+            policy[key] = value.clone();
+        }
+        let worker = "import json, pathlib, sys\n\
+            r = json.load(sys.stdin)\n\
+            here = pathlib.Path(__file__).parent\n\
+            open(here / 'runs', 'a').write('x')\n\
+            found = [{'message': (here / 'hidden.txt').read_text(), 'span': {'start': 0, 'end': 1}}]\n\
+            print(json.dumps({'protocol': 1, 'id': 'team', 'version': '1.0.0', 'result': {'findings': found}}))\n";
+        for (name, text) in [
+            ("team.json", manifest.to_string()),
+            ("omnicaliber.json", policy.to_string()),
+            ("budget.json", BUDGET.to_owned()),
+            ("worker.py", worker.to_owned()),
+            ("hidden.txt", "first".to_owned()),
+            ("input.md", "text\n".to_owned()),
+        ] {
+            fs::write(root.path().join(name), text).unwrap();
+        }
+        let mut child = Child(
+            Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(root.path())
+                .env_remove("OPENROUTER_API_KEY")
+                .args(["--watch", "--watch-debounce-ms", "50", "input.md"])
+                .args(args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let output = lines(child.0.stdout.take().unwrap());
+        let errors = lines(child.0.stderr.take().unwrap());
+        Self {
+            root,
+            child,
+            output,
+            errors,
+        }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.root.path().join(name), text).unwrap();
+    }
+
+    fn runs(&self) -> usize {
+        fs::read(self.root.path().join("runs")).map_or(0, |log| log.len())
+    }
+
+    /// Wait for a line that contains `text`, and return the lines before it.
+    fn until(lines: &mpsc::Receiver<String>, text: &str) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut seen = Vec::new();
+        loop {
+            let line = lines
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| panic!("no {text:?} in {seen:#?}"));
+            if line.contains(text) {
+                return seen;
+            }
+            seen.push(line);
+        }
+    }
+}
+
+const BUDGET: &str = r#"{"source": "test", "budget_usd": 1, "models": {"m": {"per_request": 0,
+    "input_per_million": 0, "output_per_million": 0, "bytes_per_token": 4, "output_tokens": 9}}}"#;
+
+fn lines(stream: impl std::io::Read + Send + 'static) -> mpsc::Receiver<String> {
+    use std::io::BufRead as _;
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stream).lines() {
+            if line.map(|line| sender.send(line)).is_err() {
+                break;
+            }
+        }
+    });
+    receiver
+}
+
+#[test]
+fn idle_refreshes_notice_undeclared_files_and_print_only_changes() {
+    let session = Session::start(&json!({}), &["--watch-refresh-seconds", "1"]);
+    Session::until(&session.output, "team/check: first");
+    Session::until(&session.errors, "findings reported");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while session.runs() < 3 {
+        assert!(Instant::now() < deadline, "no idle refresh");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    session.write("hidden.txt", "second");
+    let before = Session::until(&session.output, "team/check: second");
+    assert!(
+        !before.iter().any(|line| line.contains("team/check")),
+        "an unchanged refresh prints nothing: {before:#?}"
+    );
+}
+
+#[test]
+fn a_session_recovers_from_a_broken_manifest_and_names_its_unused_reporter() {
+    let reporter = json!({"reporter": {"id": "team/summary", "options": {}}});
+    let session = Session::start(&reporter, &["--watch-refresh-seconds", "3600"]);
+    Session::until(&session.errors, "reporter doesn't run in watch mode");
+    Session::until(&session.output, "team/check: first");
+    Session::until(&session.errors, "findings reported");
+    let path = session.root.path().join("team.json");
+    let manifest = fs::read_to_string(&path).unwrap();
+    session.write("team.json", "{");
+    Session::until(&session.errors, "team.json");
+    session.write("hidden.txt", "fixed");
+    session.write("team.json", &manifest);
+    Session::until(&session.output, "team/check: fixed");
+}
+
+#[test]
+#[cfg(unix)]
+fn one_budget_lasts_the_session_and_changing_it_needs_a_restart() {
+    let mut session = Session::start(&json!({}), &["--budget", "budget.json"]);
+    Session::until(&session.output, "team/check: first");
+    Session::until(&session.errors, "findings reported");
+    session.write(
+        "budget.json",
+        &BUDGET.replace("\"budget_usd\": 1", "\"budget_usd\": 2"),
+    );
+    Session::until(&session.errors, "restart the session");
+    session.write("budget.json", BUDGET);
+    Session::until(&session.output, "team/check: first");
+
+    // The ledger prints when the session ends.
+    let pid = session.child.0.id().to_string();
+    assert!(
+        Command::new("/bin/kill")
+            .args(["-INT", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    Session::until(&session.errors, "_usd\"");
+    assert!(session.child.0.wait().unwrap().success());
 }

@@ -69,6 +69,45 @@
       }
     ]
   },
+  "declarations": {
+    "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source": {
+      "role": "primary",
+      "path": "input"
+    },
+    "snapshot": {
+      "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "byte_length": 100
+    },
+    "complete": false,
+    "capability": "omnicaliber/declarations@1",
+    "errors": [
+      "parse error at bytes 4..9"
+    ],
+    "declarations": [
+      {
+        "id": "decl",
+        "name": "MAX",
+        "kind": "constant",
+        "value": {
+          "kind": "number",
+          "value": "10000000"
+        },
+        "value_id": "decl-value",
+        "comment": "omnicaliber-sync: /web/limits.ts#MAX",
+        "comment_id": "decl-comment"
+      },
+      {
+        "id": "other",
+        "name": "upload.mode",
+        "kind": "key",
+        "value": {
+          "kind": "not-evaluable",
+          "reason": "mapping"
+        }
+      }
+    ]
+  },
   "graph": {
     "identity": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "source": {

@@ -20,6 +20,7 @@ impl RuleDefinition for Definition {
                 summary: "The message has no Subject header, or the subject is whitespace only.",
                 rationale: "A blank subject hurts deliverability and gives recipients nothing to scan, so the message is easy to ignore.",
                 fix: "Add a nonblank Subject header.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Email,
             requires_provider: false,

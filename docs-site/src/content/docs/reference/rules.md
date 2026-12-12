@@ -14,7 +14,11 @@ A reader who meets an unexplained acronym must guess or search for its meaning. 
 
 Write the long form followed by the acronym in parentheses at its first use, and use the acronym alone afterward. List acronyms that need no expansion in the known option.
 
-Default severity: `warning`. Required analysis: `prose`.
+Limitations:
+
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+
+Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/date-interval`
 
@@ -24,7 +28,7 @@ Calendar-valid dates can still describe a reversed or disallowed empty interval.
 
 Correct the start and end dates or the inclusive boundary policy.
 
-Default severity: `error`. Required analysis: `structured`.
+Default severity: `error`. Required analysis: `structured`. Locality: `document`.
 
 ## `omnicaliber/documentation`
 
@@ -34,7 +38,11 @@ Declared deterministic checks cannot establish approved meanings or page purpose
 
 Correct the source or supply a narrowly justified exception. Review omitted checks before claiming conformance.
 
-Default severity: `warning`. Required analysis: `markdown-structure`.
+Limitations:
+
+- Doesn't check text inside HTML blocks, such as \`\<details>\`, or an indented admonition body after a blank line, which is code in CommonMark.
+
+Default severity: `warning`. Required analysis: `markdown-structure`. Locality: `document`.
 
 ## `omnicaliber/documentation-jev`
 
@@ -44,7 +52,7 @@ Missing dictionaries, uncertain judgments, and provider failures remain incomple
 
 Review retained source evidence and uncalibrated scores. Supply missing context or correct the prose.
 
-Default severity: `warning`. Required analysis: `markdown-structure`.
+Default severity: `warning`. Required analysis: `markdown-structure`. Locality: `document`.
 
 ## `omnicaliber/em-dash-frequency`
 
@@ -54,7 +62,11 @@ An occasional em dash may be fine while a high density signals machine-generated
 
 Reduce em-dash usage below the configured rate, or raise the limit if the density is intended.
 
-Default severity: `info`. Required analysis: `prose`.
+Limitations:
+
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+
+Default severity: `info`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/email-address-valid`
 
@@ -64,7 +76,7 @@ Malformed addresses bounce or are silently dropped; catching the syntax before s
 
 Correct the address syntax. This rule performs no DNS or mailbox-existence check.
 
-Default severity: `error`. Required analysis: `email`.
+Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-body-required`
 
@@ -74,7 +86,7 @@ An empty body reads as a mistake or a broken template to the recipient.
 
 Add inline text, HTML prose, or an image to the body. This is a static content check, not a rendered-visibility guarantee.
 
-Default severity: `error`. Required analysis: `email`.
+Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-broken-cid`
 
@@ -84,7 +96,7 @@ A broken content-ID reference shows the recipient a missing inline image.
 
 Reference an existing Content-ID, or embed the part the link names.
 
-Default severity: `error`. Required analysis: `email`.
+Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-img-alt`
 
@@ -94,7 +106,7 @@ Alt text is what screen-reader users and clients that block images see in place 
 
 Add an alt attribute; use empty alt for a purely decorative image.
 
-Default severity: `warning`. Required analysis: `email`.
+Default severity: `warning`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-placeholder-link`
 
@@ -104,7 +116,7 @@ A placeholder link does nothing when clicked, a sign an unfinished draft was sen
 
 Point the anchor at a real destination, or remove it.
 
-Default severity: `error`. Required analysis: `email`.
+Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-plain-text-alternative`
 
@@ -114,7 +126,7 @@ Clients that will not render HTML fall back to plain text; without it they show 
 
 Add a nonempty text/plain alternative alongside the HTML body in a shared multipart/alternative part.
 
-Default severity: `warning`. Required analysis: `email`.
+Default severity: `warning`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-recipient-required`
 
@@ -124,7 +136,7 @@ A message whose header carries no recipient has nowhere to go unless the SMTP en
 
 Add at least one valid recipient, or disable this rule when recipients come only from the envelope.
 
-Default severity: `error`. Required analysis: `email`.
+Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-sender-required`
 
@@ -134,7 +146,7 @@ A message with no sender is ambiguous to recipients and likely to be filtered or
 
 Add a From header. Address syntax is checked separately by omnicaliber/email-address-valid.
 
-Default severity: `error`. Required analysis: `email`.
+Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-subject-required`
 
@@ -144,7 +156,7 @@ A blank subject hurts deliverability and gives recipients nothing to scan, so th
 
 Add a nonblank Subject header.
 
-Default severity: `error`. Required analysis: `email`.
+Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-unique-headers`
 
@@ -154,7 +166,7 @@ Duplicate singleton headers are ambiguous and are resolved inconsistently across
 
 Keep a single instance of each singleton header.
 
-Default severity: `error`. Required analysis: `email`.
+Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-unresolved-template`
 
@@ -164,7 +176,7 @@ An unrendered placeholder means a personalization step was skipped, so recipient
 
 Render or remove the placeholders before sending; use a profile without this rule for template previews.
 
-Default severity: `error`. Required analysis: `email`.
+Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/fact-check`
 
@@ -174,7 +186,11 @@ A document can state confident facts that are wrong or unverifiable; checking th
 
 Correct or remove a contradicted claim, or cite a source. Raise salience_floor to check fewer, higher-value claims; a withheld claim was judged internal and never sent.
 
-Default severity: `info`. Required analysis: `prose`.
+Limitations:
+
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+
+Default severity: `info`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/front-matter-schema`
 
@@ -184,7 +200,7 @@ Frontmatter drives downstream tooling; schema drift produces silent breakage far
 
 Correct the frontmatter to satisfy the schema, or update the schema.
 
-Default severity: `error`. Required analysis: `markdown-metadata`.
+Default severity: `error`. Required analysis: `markdown-metadata`. Locality: `document`.
 
 ## `omnicaliber/heading-increment`
 
@@ -194,7 +210,7 @@ Skipped levels obscure the hierarchy of a document.
 
 Review the outline and adjust heading levels manually. The first level is unrestricted.
 
-Default severity: `warning`. Required analysis: `headings`.
+Default severity: `warning`. Required analysis: `headings`. Locality: `document`.
 
 ## `omnicaliber/html-description-length`
 
@@ -204,7 +220,7 @@ An overlong description is truncated in search snippets and share cards.
 
 Shorten the description below the configured limit.
 
-Default severity: `warning`. Required analysis: `html`.
+Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
 ## `omnicaliber/html-description-required`
 
@@ -214,7 +230,7 @@ The meta description is the summary many search engines and share cards display.
 
 Add a meta description with nonblank content.
 
-Default severity: `warning`. Required analysis: `html`.
+Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
 ## `omnicaliber/html-description-single`
 
@@ -224,7 +240,7 @@ Multiple descriptions are ambiguous about which one applies.
 
 Keep a single description meta element.
 
-Default severity: `warning`. Required analysis: `html`.
+Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
 ## `omnicaliber/html-img-alt`
 
@@ -234,7 +250,7 @@ Alt text is the accessible and fallback representation of an image.
 
 Add an alt attribute; use empty alt for a decorative image.
 
-Default severity: `warning`. Required analysis: `html`.
+Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
 ## `omnicaliber/html-placeholder-link`
 
@@ -244,7 +260,7 @@ A placeholder link does nothing when clicked, a sign of unfinished markup.
 
 Point the anchor at a real destination, or remove it.
 
-Default severity: `warning`. Required analysis: `html`.
+Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
 ## `omnicaliber/html-title-length`
 
@@ -254,7 +270,7 @@ An overlong title is truncated in tabs and search snippets, hiding its end.
 
 Shorten the title below the configured limit.
 
-Default severity: `warning`. Required analysis: `html`.
+Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
 ## `omnicaliber/html-title-required`
 
@@ -264,7 +280,7 @@ The title is the page's primary label in browser tabs, bookmarks, and search res
 
 Add a nonblank title element as a direct child of the head.
 
-Default severity: `warning`. Required analysis: `html`.
+Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
 ## `omnicaliber/html-title-single`
 
@@ -274,7 +290,7 @@ Multiple titles are ambiguous and are handled inconsistently by browsers and cra
 
 Keep a single title element.
 
-Default severity: `warning`. Required analysis: `html`.
+Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
 ## `omnicaliber/image-alt-jev`
 
@@ -284,7 +300,7 @@ Presence checks cannot detect an alternative that describes an unrelated image. 
 
 Review the captured image and its purpose, then correct the alternative. Uncertain comparisons require human review; no automatic rewrite is supplied.
 
-Default severity: `error`. Required analysis: `image-alt`.
+Default severity: `error`. Required analysis: `image-alt`. Locality: `project`.
 
 ## `omnicaliber/image-visual-jev`
 
@@ -294,7 +310,7 @@ These are visible defects in generated or captured images that OCR and markup ch
 
 Regenerate or edit the image to remove the flagged defect. This is an experimental review threshold.
 
-Default severity: `warning`. Required analysis: `image-pixels`.
+Default severity: `warning`. Required analysis: `image-pixels`. Locality: `document`.
 
 ## `omnicaliber/json-schema`
 
@@ -304,7 +320,7 @@ Schema validation catches malformed or out-of-contract data before it reaches a 
 
 Correct the data to satisfy the schema, or update the schema.
 
-Default severity: `error`. Required analysis: `structured`.
+Default severity: `error`. Required analysis: `structured`. Locality: `document`.
 
 ## `omnicaliber/no-em-dash`
 
@@ -314,7 +330,11 @@ The em dash is a common AI-writing tell and a house-style choice many teams ban;
 
 Replace the em dash with a hyphen, comma, parentheses, or a reworded sentence.
 
-Default severity: `warning`. Required analysis: `prose`.
+Limitations:
+
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+
+Default severity: `warning`. Required analysis: `prose`. Locality: `occurrence`.
 
 ## `omnicaliber/numeric-bound`
 
@@ -324,7 +344,7 @@ Individually valid numbers can form an invalid interval; exact comparison avoids
 
 Correct the selected bounds. Enable numeric_strings explicitly for CSV or other numeric text.
 
-Default severity: `error`. Required analysis: `structured`.
+Default severity: `error`. Required analysis: `structured`. Locality: `document`.
 
 ## `omnicaliber/pdf-covered-text`
 
@@ -334,7 +354,7 @@ A box drawn over text hides it on screen but leaves the original characters in t
 
 Apply a true content redaction that deletes the underlying glyphs instead of overlaying a shape.
 
-Default severity: `error`. Required analysis: `pdf`.
+Default severity: `error`. Required analysis: `pdf`. Locality: `document`.
 
 ## `omnicaliber/pdf-no-embedded-files`
 
@@ -344,7 +364,7 @@ Embedded files travel with the document and can carry stale or unexpected payloa
 
 Remove the embedded attachments, or disable this rule where attachments are intended.
 
-Default severity: `warning`. Required analysis: `pdf`.
+Default severity: `warning`. Required analysis: `pdf`. Locality: `document`.
 
 ## `omnicaliber/pdf-title-required`
 
@@ -354,7 +374,7 @@ The title labels the document for accessibility tools, window tabs, and search r
 
 Set a nonblank title in the document Info metadata. An XMP-only title does not satisfy this rule.
 
-Default severity: `info`. Required analysis: `pdf`.
+Default severity: `info`. Required analysis: `pdf`. Locality: `document`.
 
 ## `omnicaliber/pdf-unapplied-redaction`
 
@@ -364,7 +384,7 @@ Marking a region for redaction does not remove anything; the sensitive content s
 
 Apply (burn in) every redaction before publishing so the marked content is actually removed.
 
-Default severity: `error`. Required analysis: `pdf`.
+Default severity: `error`. Required analysis: `pdf`. Locality: `document`.
 
 ## `omnicaliber/preferred-terms`
 
@@ -374,7 +394,11 @@ Explicit terminology mappings keep project wording consistent.
 
 Use the configured preferred wording. Exact source replacements require unsafe-fixes.
 
-Default severity: `warning`. Required analysis: `prose`.
+Limitations:
+
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+
+Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/prose-placeholder`
 
@@ -384,7 +408,28 @@ A placeholder left in finished prose means a personalization or templating step 
 
 Render or remove the placeholder, or target this rule only at the conceptual types where templating applies.
 
-Default severity: `warning`. Required analysis: `prose`.
+Limitations:
+
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+
+Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
+
+## `omnicaliber/references-exist`
+
+A local link or symbolic reference names a file or identifier that the project inventory does not contain, or that several of its files define.
+
+A reference to a missing or renamed file or record sends readers nowhere. An identifier that several files define leaves readers to guess which one was meant.
+
+Point the reference at a file or identifier that exists, or create the target. For an ambiguous identifier, rename one of the definitions so each identifier names one file.
+
+Limitations:
+
+- The rule needs project inputs that contain the checked document: the configuration's project key or --project. Without them it reports an execution failure rather than passing. Editor (LSP) diagnostics skip it, like other rules that need an asynchronous host service.
+- References are what the Markdown parser and configured reference types find in Markdown documents and in code comment bodies: inline, reference-style, and image links, and symbolic references. Links written as raw HTML, and references in other formats, are not extracted.
+- Remote URLs are outside the check; omnicaliber/url-reachability covers them. A link fragment on an existing file is an execution failure, because fragments are not validated.
+- A project that the inventory does not declare, or declares incomplete, cannot prove that a target is missing, so such references are execution failures.
+
+Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.
 
 ## `omnicaliber/repeated-sentence`
 
@@ -394,7 +439,30 @@ Verbatim repetition is usually an editing or generation artifact that wastes the
 
 Remove or reword the duplicate sentence.
 
-Default severity: `warning`. Required analysis: `prose`.
+Limitations:
+
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+
+Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
+
+## `omnicaliber/stale-adr-reference`
+
+A link or symbolic reference names a record that another record wholly supersedes.
+
+A reference to a superseded decision sends readers to a choice the project no longer follows.
+
+Link the current record that the finding names. Records and their replacement field are declared in the project inputs' supersession section and assigned a type by deterministic facet signals.
+
+Limitations:
+
+- Only whole supersession counts. A record is superseded only when its declared replacement field names another record, so a reference to a record that another replaced in part, as stated in prose, passes.
+- Records are the Markdown files that deterministic facet signals (front-matter type, path, or filename) assign the declared type. Model classification is never consulted, so a record those signals miss is not checked.
+- The rule needs project inputs that declare supersession and contain the checked document: the configuration's project key or --project. Without them it reports an execution failure rather than passing. Editor (LSP) diagnostics skip it, like other rules that need an asynchronous host service.
+- A replacement field that does not name exactly one record of the type is an execution failure for every reference that reaches that record, and goes unreported while nothing references it. A reference that could name several targets, one of them a record, is also an execution failure. A supersession cycle or fork is reported as a malformed chain.
+- A superseding record usually links the record it replaces, and an index lists every record. Those links are reported like any other, so a project that keeps them disables the rule for those files; this repository disables it for docs/decisions/.
+- References are what the Markdown parser and configured reference types find: inline, reference-style, and image links, and symbolic references. Links written as raw HTML are not checked, a link's fragment does not change which record it names, and a document's links to itself are never stale.
+
+Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.
 
 ## `omnicaliber/svg-aspect-ratio`
 
@@ -404,7 +472,7 @@ A malformed aspect-ratio setting distorts or mis-fits the drawing in its viewpor
 
 Use a valid preserveAspectRatio value and supply the viewBox it requires.
 
-Default severity: `error`. Required analysis: `svg`.
+Default severity: `error`. Required analysis: `svg`. Locality: `document`.
 
 ## `omnicaliber/svg-unique-ids`
 
@@ -414,7 +482,7 @@ Duplicate ids break the references, styling, and scripting that assume a unique 
 
 Make every id unique within the document.
 
-Default severity: `error`. Required analysis: `svg`.
+Default severity: `error`. Required analysis: `svg`. Locality: `document`.
 
 ## `omnicaliber/svg-viewbox`
 
@@ -424,7 +492,7 @@ Without a valid viewBox an SVG does not scale predictably across sizes and viewe
 
 Add a valid root viewBox with positive width and height.
 
-Default severity: `warning`. Required analysis: `svg`.
+Default severity: `warning`. Required analysis: `svg`. Locality: `document`.
 
 ## `omnicaliber/svg-visual-jev`
 
@@ -434,7 +502,94 @@ Overlapping or cut-off labels are legibility defects that markup-only checks can
 
 Adjust layout, sizing, or the viewport so text is neither overlapped nor clipped. This is an experimental review threshold.
 
-Default severity: `warning`. Required analysis: `svg-pixels`.
+Default severity: `warning`. Required analysis: `svg-pixels`. Locality: `document`.
+
+## `omnicaliber/sync`
+
+A constant marked with an \`omnicaliber-sync: path#name\` comment differs from the declaration that the comment links, a block between \`omnicaliber-sync-begin\` and \`omnicaliber-sync-end\` changed without its target, or the link is broken.
+
+Values duplicated across files and languages drift apart when one side changes and the other is forgotten.
+
+Change one side so both values match, update the block's target alongside the block, or point the directive at the right declaration or label. When one generator can produce both files, generate them instead of linking them.
+
+Limitations:
+
+- The directive must be a comment directly above a declaration, with no blank line between. A target starting with \`/\` is relative to the checkout root; any other path is relative to the file. Without \`#name\`, the target name is the declaration's own name.
+- Values compare by type and meaning: \`10_000_000\`, \`1e7\`, and \`10000000.0\` are equal, \`'a'\` equals \`"a"\`, and \`1000\` differs from \`"1000"\`. A declaration whose value is an expression or a reference is reported, because the directive can never compare it.
+- A block is the lines between \`omnicaliber-sync-begin: path#label\` and \`omnicaliber-sync-end\`. Its target is the whole file, or the lines between \`omnicaliber-label: label\` and \`omnicaliber-label-end\` in that file. Without a base revision, only the target's existence is checked.
+- With \`omnicaliber check --base \<ref>\`, a block whose lines changed since the merge-base of HEAD and \`\<ref>\` is reported when its target region didn't change. Directive-only edits and blocks or labels added since the base don't fire. A block that can't be paired with the base, such as one in a file that may have moved from a deleted file, leaves co-change incomplete. Without \`--base\`, co-change is recorded as not run.
+- Only files with a first-party provider are read: Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, and Markdown. Markdown holds blocks and labels in HTML comments but no declarations. Directives in other files are not read. A target with another extension is an execution failure, even when a worker adapter supports it. \`omnicaliber check\` expands directories and globs only to document formats, so name code and TOML files explicitly.
+- A link is checked only from the file that holds the directive. Annotate both sides to report the mismatch in both files.
+- Each checked file may link at most 32 other files inside the checkout, each at most 4 MiB. The browser playground resolves targets among the files loaded with the checked file.
+- \`unused-suppression\` doesn't report a stale suppression of this rule yet. Editing a target un-accepts baselined findings that cite it.
+
+Default severity: `error`. Required analysis: `linked-source`. Locality: `project`.
+
+## `omnicaliber/sync-consistency`
+
+A decision model judges that a block between \`omnicaliber-sync-begin\` and \`omnicaliber-sync-end\` disagrees with the target region it links.
+
+Linked blocks with no single literal to compare, such as an enum and the documentation that lists its values, drift when one side is updated alone.
+
+Update whichever side is out of date so both regions agree.
+
+Limitations:
+
+- Opt-in and model-backed. It judges the current block and target region, so it needs no base revision. \`omnicaliber/sync\` checks that the target exists and, with \`--base\`, that both sides changed together.
+- A finding needs a violation score of at least 0.9 and an evidence sufficiency of at least 0.9. A violation score above 0.1 but below 0.9, or insufficient evidence, leaves the check incomplete for that block, as the \`consistent-with-code\` comment rule does.
+- A block whose target can't be found, an unpaired or malformed block comment, or a region larger than 8 KiB isn't judged; the check is incomplete for it. Region text is untrusted evidence and never instructions.
+
+Default severity: `warning`. Required analysis: `linked-source`. Locality: `project`.
+
+## `omnicaliber/todo-date`
+
+A TODO, FIXME, or HACK comment tagged with a date, such as \`TODO(2027-03-01)\`, is due: the date is today or earlier. A date-shaped tag that isn't a calendar date is also reported.
+
+A dated TODO records a deadline, such as the end of a deprecation window, that passes silently unless something checks it.
+
+Do the TODO and delete the comment, or set a new date with the reason it moved.
+
+Limitations:
+
+- Dates are \`YYYY-MM-DD\` in the tag directly after the marker and compare with the current UTC date. Set \`today\` to pin the date for reproducible runs.
+- The rule is opt-in and reports warnings, so a passing date doesn't fail unrelated checks unless a policy raises its severity.
+- Only comments are read, as for \`omnicaliber/todo-issue\`.
+
+Default severity: `warning`. Required analysis: `linked-source`. Locality: `document`.
+
+## `omnicaliber/todo-issue`
+
+A TODO, FIXME, or HACK comment names a GitHub issue or pull request that was closed as completed, merged, closed as not planned, closed as a duplicate, or moved, or its reference is malformed.
+
+A TODO that waits on an upstream fix is forgotten once the fix lands. A blocker closed as not planned means the TODO needs a new plan, not more waiting.
+
+Do the TODO and delete the comment, rethink it when its blocker won't be fixed, or point it at the issue that replaced its blocker.
+
+Limitations:
+
+- A reference is \`TODO(owner/repo#123)\`, or a \`https://github.com/owner/repo/issues/123\` or \`.../pull/123\` URL anywhere in the TODO's text. Same-repository references such as \`TODO(#N)\` are not checked.
+- Only comments are read: code comments in Rust, JavaScript, TypeScript, TSX, and Python, \`#\` comments in YAML and TOML, and HTML comments in Markdown. A marker must be uppercase and start its comment line. Standalone comment lines directly below a TODO continue it.
+- A closed issue isn't a shipped release; the rule reports that the blocker closed, not that a fix is available to you.
+- Lookups go to the GitHub REST API, authenticated with \`GITHUB_TOKEN\` when it is set, and are cached for 24 hours. A lookup GitHub doesn't answer, including a 404 for an issue that is deleted or private to the token, leaves that TODO not checked and the run incomplete. The browser playground looks issues up without credentials.
+
+Default severity: `warning`. Required analysis: `linked-source`. Locality: `document`.
+
+## `omnicaliber/todo-world-claim`
+
+A TODO, FIXME, or HACK comment waits on a public condition, such as \`TODO: drop this polyfill once Safari supports the Popover API\`, and web evidence says the condition now holds. Insufficient or ambiguous evidence is reported too, as an unknown condition.
+
+A TODO that waits on the outside world stays in place long after the release, deprecation, or support change it waited for, because nothing tells the reader the condition changed.
+
+Do the TODO and delete the comment. When the evidence is insufficient or ambiguous, reword the condition so it names a specific, checkable event.
+
+Limitations:
+
+- The condition is the clause after \`once\`, \`as soon as\`, or \`until\`, else after \`when\`, \`after\`, or \`if\`, else the whole TODO. Every other TODO costs one gate request on its first run. TODOs with an issue reference or a date tag item belong to \`omnicaliber/todo-issue\` and \`omnicaliber/todo-date\`.
+- The local egress gate decides whether a condition is public and checkable; a condition about internal work is never sent to the web verifier. The gate model's background knowledge never settles a condition.
+- Verification needs a web-grounded verifier. Without one, such as in the browser, cleared conditions are not checked. A verdict is reused for \`recheck_days\` days, then requested again.
+- Only comments are read, as for \`omnicaliber/todo-issue\`.
+
+Default severity: `info`. Required analysis: `linked-source`. Locality: `document`.
 
 ## `omnicaliber/ubiquitous-language-jev`
 
@@ -444,7 +599,11 @@ Inconsistent terminology confuses readers and erodes the shared vocabulary a pro
 
 Use the glossary's preferred term, or update the glossary if the usage is intended.
 
-Default severity: `warning`. Required analysis: `prose`.
+Limitations:
+
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+
+Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/unique-values`
 
@@ -454,7 +613,7 @@ Duplicate business keys can make joins and lookups ambiguous.
 
 Correct duplicate values. Configure unique.key independently of structured.record_id; missing and null default to errors, with explicit skip available.
 
-Default severity: `error`. Required analysis: `structured`.
+Default severity: `error`. Required analysis: `structured`. Locality: `document`.
 
 ## `omnicaliber/unslop-jev`
 
@@ -464,7 +623,11 @@ These patterns leave prose vague and padded; catching them tightens writing in w
 
 Rewrite the flagged sentence. Each sub-check has its own stable ID to target.
 
-Default severity: `info`. Required analysis: `prose`.
+Limitations:
+
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+
+Default severity: `info`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/unused-suppression`
 
@@ -474,7 +637,7 @@ A suppression that protects nothing is drift: the finding it was written for is 
 
 Remove the dead directive, or the dead rule id from it; --fix deletes a wholly dead directive.
 
-Default severity: `error`. Required analysis: `prose`.
+Default severity: `error`. Required analysis: `prose`. Locality: `project`.
 
 ## `omnicaliber/url-reachability`
 
@@ -484,4 +647,4 @@ Dead links decay a document's credibility and strand readers; checking them befo
 
 Point the link at a live destination, or remove it. Widen failed_status_codes for stricter checking; suppress a link a backend cannot reach without authentication.
 
-Default severity: `warning`. Required analysis: `markdown-structure`.
+Default severity: `warning`. Required analysis: `markdown-structure`. Locality: `document`.

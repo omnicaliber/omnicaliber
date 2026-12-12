@@ -18,8 +18,8 @@ runs the same phrase rule and `.notes` adapter as a Wasm component with no
 filesystem, network, or environment access.
 
 ```sh
-cargo build --locked --bin omnicaliber --example plugin_rule
-target/debug/omnicaliber plugins --config examples/plugins/policy.json \
+cargo build --locked -p omnicaliber-cli && cargo build --locked --example plugin_rule
+target/debug/omnicaliber --config examples/plugins/policy.json \
   examples/plugins/sample.md examples/plugins/sample.html examples/plugins/sample.notes
 ```
 
@@ -28,20 +28,21 @@ matches `Café & tea`. Markdown and HTML decode `&amp;` and join text across
 emphasis; their evidence retains the entity spelling and separate source
 fragments. The `.notes` adapter exposes only lines beginning with `text:` followed by a space.
 
-Use `--text` for the built-in text reporter, `--inspect` to see resolved versions
-and effective rule options, or `--plan` to report selected work without reading
-inputs or running adapters and rules. Planning may run the configured reporter.
+Use `--output-format text` for the built-in text reporter, `omnicaliber describe`
+to see plugin versions and effective rule options, or `--plan` to report selected
+work without running adapters, rules, or the reporter. Planning needs a
+`--budget` file, even when no rule calls a model.
 
 ```sh
-target/debug/omnicaliber plugins --config examples/plugins/policy.json \
-  --text examples/plugins/sample.html
-target/debug/omnicaliber plugins --config examples/plugins/policy.json \
-  --inspect examples/plugins/sample.notes
-target/debug/omnicaliber plugins --config examples/plugins/policy.json \
-  --plan examples/plugins/sample.md
-target/debug/omnicaliber plugins --config examples/plugins/policy.json \
+target/debug/omnicaliber --config examples/plugins/policy.json \
+  --output-format text examples/plugins/sample.html
+target/debug/omnicaliber describe --config examples/plugins/policy.json \
+  examples/plugins/sample.notes
+target/debug/omnicaliber --config examples/plugins/policy.json \
+  --plan --budget examples/budget.json5 examples/plugins/sample.md
+target/debug/omnicaliber --config examples/plugins/policy.json \
   examples/plugins/clean.md
-target/debug/omnicaliber plugins --config examples/plugins/rust-policy.json \
+target/debug/omnicaliber --config examples/plugins/rust-policy.json \
   examples/plugins/sample.md examples/plugins/sample.html examples/plugins/sample.notes
 ```
 
@@ -58,7 +59,7 @@ UTF-8 byte offsets. It needs Node.js 24.12 or later on `PATH` and no installed
 packages.
 
 ```sh
-target/debug/omnicaliber plugins --config examples/plugins/js-policy.json \
+target/debug/omnicaliber --config examples/plugins/js-policy.json \
   examples/plugins/sample.md examples/plugins/sample.html examples/plugins/sample.notes
 ```
 
@@ -111,10 +112,10 @@ several source fragments; it must not become a contiguous replacement.
 
 ## Test a rule
 
-`plugins --test` runs a rule-test suite: a sidecar JSON case table that drives a
+`plugins test` runs a rule-test suite: a sidecar JSON case table that drives a
 worker's `check` through the real adapter and asserts its findings
 ([ADR 0012](../../docs/decisions/0012-rule-testing-harness.md)). A suite names a
-`policy`, the qualified `rule` under test, and `cases`; each case gives either a
+`config`, the qualified `rule` under test, and `cases`; each case gives either a
 `fixture` path or inline `text` with a `format`, plus the complete `expect`ed
 findings. An empty `expect` asserts silence, and every suite must declare at
 least one such negative case. Each expectation is a stable `finding` id and a
@@ -126,10 +127,10 @@ language's test runner. Build the Rust worker first; the Python and JavaScript
 suites need only `python3` and `node`.
 
 ```sh
-cargo build --locked --bin omnicaliber --example plugin_rule
-target/debug/omnicaliber plugins --test examples/plugins/phrases.cases.json
-target/debug/omnicaliber plugins --test examples/plugins/rust-phrases.cases.json
-target/debug/omnicaliber plugins --test examples/plugins/js-phrases.cases.json
+cargo build --locked -p omnicaliber-cli && cargo build --locked --example plugin_rule
+target/debug/omnicaliber plugins test examples/plugins/phrases.cases.json
+target/debug/omnicaliber plugins test examples/plugins/rust-phrases.cases.json
+target/debug/omnicaliber plugins test examples/plugins/js-phrases.cases.json
 ```
 
 Each case prints `ok` or `FAIL` with the rule and case name; a failure reports
@@ -144,12 +145,12 @@ on the fixed source. `phrases-fix.cases.json` configures the phrase rule with a
 `replacement` and asserts the fixed output:
 
 ```sh
-target/debug/omnicaliber plugins --test examples/plugins/phrases-fix.cases.json
+target/debug/omnicaliber plugins test examples/plugins/phrases-fix.cases.json
 ```
 
 ## Fix findings
 
-`plugins --fix` applies worker-declared fixes and rewrites changed files in place;
+`--fix` applies worker-declared fixes and rewrites changed files in place;
 `--fix-dry-run` prints a diff and writes nothing (ADR 0019). Only the `safe` tier
 is applied by default; `--unsafe-fixes` adds the `unsafe` tier, and `display`-tier
 fixes are never applied. `fix-policy.json` enables the phrase rule with a
@@ -157,9 +158,9 @@ fixes are never applied. `fix-policy.json` enables the phrase rule with a
 
 ```sh
 echo 'Please utilise the tool.' > /tmp/draft.md
-target/debug/omnicaliber plugins --config examples/plugins/fix-policy.json \
+target/debug/omnicaliber --config examples/plugins/fix-policy.json \
   --fix-dry-run /tmp/draft.md
-target/debug/omnicaliber plugins --config examples/plugins/fix-policy.json \
+target/debug/omnicaliber --config examples/plugins/fix-policy.json \
   --fix /tmp/draft.md
 ```
 
@@ -169,9 +170,10 @@ finding exits 0; findings that survive still exit 1.
 
 ## Code comments
 
-The [Tree-sitter plugin](../../plugins/tree-sitter/README.md) extracts Rust and
-JS/TS comments, retains nearby syntax, and supplies evidence to semantic workers.
-It also supports built-in prose checks. The `code-comments` example reuses ADR,
+The engine extracts Rust and JS/TS comments with linked grammars, retains nearby
+syntax, and supplies evidence to built-in prose checks and semantic workers. The
+[code-comments plugin](../../plugins/code-comments/README.md) adds semantic comment
+rules. The `code-comments` example reuses ADR,
 file-reference, and URL checks on comment bodies. See its guide for runnable
 policies, dogfood results, and current limitations.
 
@@ -188,7 +190,7 @@ Rules declare `requires: ["prose"]` and `options_schema`. Adapters declare
 Schemas use the host's JSON Schema validator; external references are not
 fetched. Unknown manifest fields and invalid schemas fail during loading.
 
-Manifest paths resolve relative to the policy file. Executable paths containing
+Manifest paths resolve relative to the configuration file. Executable paths containing
 a slash resolve relative to the manifest directory; bare names use `PATH`.
 Arguments beginning with `./` also resolve relative to the manifest directory.
 Other arguments are literal, without shell expansion. Workers inherit the host
@@ -202,27 +204,29 @@ ranges. Commit the package manager's lockfile and install dependencies before
 running lint. A version pin checks metadata; it is not a signature or content
 checksum.
 
-## Select policy
+## Select rules
 
 `policy.json` shows the complete convention. `plugins` lists manifest paths and
-exact versions. `rules` selects qualified IDs with full option objects; omitted
-rules and entries with `null` are disabled. Loading a new plugin version never
-enables an unlisted rule. The policy file is the version-controlled bundle of
-selected rules; there are no implicit presets.
+exact versions. Worker rules sit in `rules` beside built-in ones, with the same
+`enabled`, `severity`, and `options` settings. Rules that you don't list are
+disabled, and loading a new plugin version never enables one.
 
-`formats` maps lowercase suffixes to adapter IDs and options. Built-in Markdown
-and HTML suffixes cannot be replaced. `reporter` selects a reporter with options;
-omitting it selects text output. `--text` overrides only reporter selection.
+`formats` maps lowercase extensions to adapter IDs and options. The main command
+uses these adapters too, so built-in prose rules can check your format. Document
+and data formats with built-in readers, such as `md` and `json`, can't be replaced.
+Source-code extensions and `toml` can. `adapters` maps a code capability to the
+adapter that supplies it. `reporter` selects a reporter with options; omitting it
+selects text output. `--text` overrides only reporter selection.
 
-`overrides` applies in array order to paths relative to the policy directory.
-Each matching entry replaces the entire option value for its named rules;
-other rules retain their earlier values. `null` disables a rule. All configured
-options, including unmatched overrides, are validated before any artifact is
-read. `--rule` restricts the effective enabled selection; it cannot enable a
-disabled or unknown rule. `--inspect FILE...` shows that final selection and
-applicability without reading files or starting workers. With no files, `--inspect` shows
-the base rules, format selections, and ordered overrides; it does not claim
-that the base options are the effective options for every path.
+`overrides` applies in array order to paths relative to the configuration's
+directory. Omitted settings keep their earlier values, and a supplied `options`
+object replaces the earlier one. `"enabled": false` disables a rule. All
+settings, including unmatched overrides, are validated before any artifact is
+read. `--rule` restricts the enabled rules; it cannot enable a disabled or
+unknown rule. `omnicaliber describe FILE...` shows each file's final
+selection without reading the file or starting workers. With no files, it shows
+the base rules, formats, adapters, sources, and reporter. Overrides can change
+the base options for a path.
 
 ## Wire messages
 
@@ -278,7 +282,8 @@ host's gate through their response.
 
 ## Lifecycle, trust, and compatibility
 
-`timeout_ms` defaults to 30000 and allows 1 through 86400000. Each invocation has
+Each `plugins` entry takes `timeout_seconds`, which defaults to 30 and allows 1
+through 86,400. Each invocation has
 its own deadline, including pipe I/O. Ctrl-C cancels pending checks and returns
 partial results. Library callers can use `Cancellation` for the same behavior.
 The host kills the direct worker process; detached descendants are outside this
@@ -295,7 +300,7 @@ workers themselves.
 The protocol number is the host compatibility declaration. Breaking message or
 completion semantics require a new number, author migration instructions, and
 updated contract tests and examples. Release versions identify plugin changes;
-the policy must explicitly accept a new version. Existing Python and JavaScript
+the configuration must explicitly accept a new version. Existing Python and JavaScript
 `check(document)` SDK contracts remain synchronous and unchanged.
 
 ## Structural facts
@@ -305,12 +310,12 @@ facts. It requires only Python's standard library and never reads the artifact.
 Run both consumers with the same policy:
 
 ```sh
-target/debug/omnicaliber plugins --config examples/plugins/facts-policy.json \
-  --text examples/plugins/headings.html examples/plugins/dates.json
+target/debug/omnicaliber --config examples/plugins/facts-policy.json \
+  --output-format text examples/plugins/headings.html examples/plugins/dates.json
 ```
 
 Each fixture produces one finding with both original witnesses; the command
-exits 1. Use `--inspect` to see available capabilities and manifest projections.
+exits 1. Use `omnicaliber describe` to see the plugin's version and options.
 The policy enables heading checks for Markdown/HTML and date checks for JSON/YAML.
 
 Fixed structural exports declare `"requires": ["omnicaliber/fact-inputs@1"]` and an
@@ -403,7 +408,7 @@ cargo run -p omnicaliber-cli -- plugins \
 
 Both fixtures have reversed dates, so the command reports two findings with exit
 status 1. The manifest allows selector overrides for `document` through
-`configurable_inputs`. Policy `projections` supplies its `lower` and `upper`
+`configurable_inputs`. The rule's `projections` supplies its `lower` and `upper`
 selectors. A file override selects the subscription layout. Aliases must match
 the manifest defaults exactly; `allow_equal` remains a predicate option.
 Use this mechanism when only field locations change.
@@ -432,7 +437,7 @@ requests. Adding a target changes the required dependencies without duplicating
 field paths in policy or changing the installed manifest. The evaluator compares
 build identity, approval status, and dates in ordinary Python. This example
 checks a captured deployment record; signature verification and live approval
-retrieval are outside its scope. A missing attestation is an evaluation error,
+retrieval are outside its scope. A missing attestation is an execution failure,
 not a passing release.
 
 ## Protect marketplace contribution margins
@@ -478,7 +483,7 @@ operands, extraction errors, timeouts, and cancellation remain errors, with exit
 Each plan allows 32 inputs and 128 total scalar selectors, with 16384 selector
 bytes and 64 bytes per name. Source captures use `source_memory_mib`; each request,
 stdout, and stderr is limited to 8 MiB. Workers are trusted local programs, not
-sandboxed plugins. `--inspect` and `--plan` do not launch them, so dynamic
+sandboxed plugins. `omnicaliber describe` and `--plan` do not launch them, so dynamic
 requirements remain unresolved in those modes. See the
 [golden contract](../../docs/requirements/rules.md#bounded-worker-planning).
 
@@ -643,7 +648,7 @@ The supplied offer fails both checks. Changing `unit_price` from 80 to 120 passe
 both. Reference dates are checked against `effective_on`, not the machine clock;
 the example does not authenticate the reference records.
 
-Policy `jobs` defaults to four concurrent artifacts (range 1–16). Source buffers
+`--jobs` defaults to four concurrent artifacts (range 1–16). Source buffers
 are shared within the active evaluations and released as work finishes. Individual
 sources share a configurable `source_memory_mib` budget (default 256), independent
 of the smaller fact-payload limits. A 3 MB JSON or JSON-LD file can supply small
@@ -667,7 +672,7 @@ PYTHONPATH=python cargo run -p omnicaliber-cli -- plugins \
   --baseline accepted.json examples/plugins/offer.json
 ```
 
-Built-in IDs use `builtin/`; worker IDs use their manifest's identity. A baseline
+Built-in IDs use `omnicaliber/`; worker IDs use their manifest's identity. A baseline
 accepts findings, never failed checks. JSON retains accepted findings and the
 complete execution coverage; text hides accepted findings. External tools can
 pair this output with Git SHAs to manage history.
@@ -685,7 +690,7 @@ both sources; unsupported or ambiguous promises leave the check incomplete.
 Preview selected coverage without credentials or paid calls:
 
 ```sh
-cargo run --locked --bin omnicaliber -- plugins \
+cargo run --locked -p omnicaliber-cli -- plugins \
   --config examples/plugins/proposal-policy.json --plan \
   examples/plugins/proposal-contradiction.json
 ```
@@ -695,7 +700,7 @@ Replace the synthetic prices in `proposal-budget.json5` with your provider's
 prices before running this paid command:
 
 ```sh
-PYTHONPATH=python cargo run --locked --bin omnicaliber -- plugins \
+PYTHONPATH=python cargo run --locked -p omnicaliber-cli -- plugins \
   --config examples/plugins/proposal-policy.json \
   --budget examples/plugins/proposal-budget.json5 \
   --accounting-report /tmp/proposal-accounting.json --output-format json \
@@ -722,7 +727,7 @@ and environment access. Only host-managed calls appear in this account.
 ## Shared services for prose, graph, and comment checks
 
 `compare_prose.py`, `coverage.py`, and
-[`comment_rules.py`](../../plugins/tree-sitter/comment_rules.py) use `InputRule`
+[`comment_rules.py`](../../plugins/code-comments/comment_rules.py) use `InputRule`
 and `Invocation` for fixed manifest inputs. Install the Python package or set
 `PYTHONPATH=python` from the repository root before running these workers.
 `proposal.py` uses scalar `Facts`; both APIs call the same `Decisions` client.

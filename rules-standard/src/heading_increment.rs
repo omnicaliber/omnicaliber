@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "A heading increases by more than one level from the previous heading in its scope.",
                 rationale: "Skipped levels obscure the hierarchy of a document.",
                 fix: "Review the outline and adjust heading levels manually. The first level is unrestricted.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Headings,
             requires_provider: false,

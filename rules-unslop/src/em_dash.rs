@@ -2,8 +2,8 @@
 use omnicaliber_core::artifacts::prose::{Occurrence, ProseError, ProseView};
 use omnicaliber_core::artifacts::text::ProseArtifact;
 use omnicaliber_core::execution::Finding;
+use omnicaliber_core::finding_management::suppressions::Suppressions;
 use omnicaliber_core::registry::OccurrencePolicy;
-use omnicaliber_core::suppressions::Suppressions;
 use omnicaliber_core::{
     execution::rule_executor::PreparedProse,
     rule_definition::{Metadata, ProseCheck, RuleDefinition},
@@ -41,7 +41,7 @@ impl NoEmDash {
             })
             .map(|occurrence| Finding {
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/no-em-dash"),
-                check_id: None,
+                finding_code: None,
                 structured: None,
                 message: "Avoid em dashes in prose; use a comma, colon, or parentheses.".into(),
                 span: occurrence.spans[0].clone(),
@@ -84,7 +84,7 @@ impl CompiledEmDashFrequency {
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static(
                     "omnicaliber/em-dash-frequency",
                 ),
-                check_id: None,
+                finding_code: None,
                 structured: None,
                 message: format!(
                     "Found {} em dashes in {} words: {} per {} words, above the configured limit of {}.",
@@ -151,7 +151,7 @@ fn dependency(source: &str, span: &std::ops::Range<usize>) -> std::ops::Range<us
 }
 
 struct CompiledEmDashFrequency {
-    policy: omnicaliber_core::FrequencyPolicy,
+    policy: omnicaliber_core::artifacts::markdown::FrequencyPolicy,
 }
 #[derive(Clone, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -159,7 +159,7 @@ pub(crate) struct FrequencyOptions {
     #[schemars(range(min = 0))]
     max_per_1000_words: f64,
     #[serde(skip)]
-    compiled: Option<omnicaliber_core::FrequencyPolicy>,
+    compiled: Option<omnicaliber_core::artifacts::markdown::FrequencyPolicy>,
 }
 
 impl ProseCheck for NoEmDash {
@@ -209,6 +209,7 @@ impl RuleDefinition for NoEmDash {
                 summary: "An em dash appears in prose. Numeric ranges such as '10-20' are exempt.",
                 rationale: "The em dash is a common AI-writing tell and a house-style choice many teams ban; the rule name alone does not convey that intent.",
                 fix: "Replace the em dash with a hyphen, comma, parentheses, or a reworded sentence.",
+                limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
             requires_provider: false,
@@ -246,6 +247,7 @@ impl RuleDefinition for EmDashFrequency {
                 summary: "Em dashes exceed the configured rate per 1,000 prose words. One finding per document.",
                 rationale: "An occasional em dash may be fine while a high density signals machine-generated or over-punctuated prose.",
                 fix: "Reduce em-dash usage below the configured rate, or raise the limit if the density is intended.",
+                limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
             requires_provider: false,
@@ -263,8 +265,11 @@ impl RuleDefinition for EmDashFrequency {
     }
     fn validate(options: &mut Self::Options) -> Result<(), String> {
         options.compiled = Some(
-            omnicaliber_core::FrequencyPolicy::new(1000.0, options.max_per_1000_words)
-                .map_err(|error| format!("max_per_1000_words: {error}"))?,
+            omnicaliber_core::artifacts::markdown::FrequencyPolicy::new(
+                1000.0,
+                options.max_per_1000_words,
+            )
+            .map_err(|error| format!("max_per_1000_words: {error}"))?,
         );
         Ok(())
     }

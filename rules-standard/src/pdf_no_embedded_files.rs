@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "The PDF carries an embedded file stream or a file-attachment annotation.",
                 rationale: "Embedded files travel with the document and can carry stale or unexpected payloads a published PDF should not ship.",
                 fix: "Remove the embedded attachments, or disable this rule where attachments are intended.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Pdf,
             requires_provider: false,

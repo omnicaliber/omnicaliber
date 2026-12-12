@@ -4,7 +4,7 @@ mod common;
 use common::{Primary, lint, lint_prose};
 
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     artifacts::{
         html,
         prose::{ProseBuilder, ProseView},
@@ -267,7 +267,7 @@ fn unsupported_rule_fails_alone_beside_valid_html_findings() {
         artifact
             .failures()
             .iter()
-            .map(|failure| failure.extension.as_str())
+            .map(|failure| failure.subject.as_str())
             .collect::<Vec<_>>(),
         ["omnicaliber/unslop-jev"]
     );

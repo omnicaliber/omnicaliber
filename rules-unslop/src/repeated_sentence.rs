@@ -7,7 +7,7 @@ use omnicaliber_core::execution::{
     Finding, RelatedLocation,
     fix::{Edit, Fix, FixSafety},
 };
-use omnicaliber_core::suppressions::Suppressions;
+use omnicaliber_core::finding_management::suppressions::Suppressions;
 use omnicaliber_core::{
     execution::rule_executor::PreparedProse,
     rule_definition::{Metadata, ProseCheck, RuleDefinition},
@@ -78,7 +78,7 @@ impl RepeatedSentence {
                 related.extend_from_slice(first);
                 findings.push(Finding {
                     rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/repeated-sentence"),
-                    check_id: None,
+                    finding_code: None,
                     structured: None,
                     message: "This sentence repeats an earlier sentence. Review whether the repetition is needed.".into(),
                     span: occurrence.spans[0].clone(),
@@ -118,6 +118,7 @@ impl RuleDefinition for RepeatedSentence {
                 summary: "A sentence of at least eight words repeats an earlier sentence verbatim.",
                 rationale: "Verbatim repetition is usually an editing or generation artifact that wastes the reader's time.",
                 fix: "Remove or reword the duplicate sentence.",
+                limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
             requires_provider: false,

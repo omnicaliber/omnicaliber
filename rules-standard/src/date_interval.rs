@@ -22,6 +22,7 @@ impl RuleDefinition for Definition {
                 summary: "A selected YYYY-MM-DD interval starts after its end, or on an exclusive end date.",
                 rationale: "Calendar-valid dates can still describe a reversed or disallowed empty interval.",
                 fix: "Correct the start and end dates or the inclusive boundary policy.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Structured,
             requires_provider: false,

@@ -13,14 +13,31 @@ pub use crate::execution::Finding;
 pub use crate::rule_definition::ConfiguredRule as Rule;
 pub use definitions::{suite, unused_suppression};
 
-/// Smallest independent judgment supported by the incremental runner.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Which file contents can change a rule's result (ADR 0059).
+///
+/// Locality covers files only. A model, a URL, an issue tracker, or the clock
+/// can also change a result, so locality alone never permits reuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Locality {
     /// An occurrence and its declared source context, after parsing eligibility.
     Occurrence,
-    /// Any document change can affect the result.
-    #[default]
+    /// Any change to the checked file can affect the result. No other file can.
     Document,
+    /// A change to another file can affect the result, even when the checked
+    /// file is unchanged.
+    Project,
+}
+
+impl Locality {
+    /// Stable machine-readable token used by introspection surfaces.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Occurrence => "occurrence",
+            Self::Document => "document",
+            Self::Project => "project",
+        }
+    }
 }
 
 /// Canonical identities of the configured selection.

@@ -260,13 +260,13 @@ model StructuredRecords {
 model InputCheckRequest extends Request {
   operation: "check-inputs@1";
   plan?: string;
-  inputs: Record<HeadingFacts | StructuredFields | StructuredRecords | CodeComments | RelationshipFacts | DependencyFacts | CodeDiagnostics | MappedProse>;
+  inputs: Record<HeadingFacts | StructuredFields | StructuredRecords | CodeComments | Declarations | RelationshipFacts | DependencyFacts | CodeDiagnostics | MappedProse>;
 }
 
 /** Echo every supplied projection, including for zero findings. */
 model InputIdentity {
   identity: string;
-  capability: "omnicaliber/code-diagnostics@1" | "omnicaliber/code-dependencies@1" | "omnicaliber/structured-records@1" | "omnicaliber/mapped-prose@1" | "omnicaliber/relationships@1" | "omnicaliber/headings@1" | "omnicaliber/structured-fields@1" | "omnicaliber/code-comments@1";
+  capability: "omnicaliber/code-diagnostics@1" | "omnicaliber/code-dependencies@1" | "omnicaliber/structured-records@1" | "omnicaliber/mapped-prose@1" | "omnicaliber/relationships@1" | "omnicaliber/headings@1" | "omnicaliber/structured-fields@1" | "omnicaliber/code-comments@1" | "omnicaliber/declarations@1";
   snapshot: Snapshot;
 }
 model InputReference {
@@ -445,6 +445,65 @@ model CodeComments {
   complete: boolean;
   errors: string[];
   comments: CommentFact[];
+}
+
+/**
+ * A declared value compared by meaning. Numbers are exact decimals in canonical
+ * form: an optional `-`, no leading zeros, no exponent, and no trailing
+ * fractional zeros, so `10_000_000`, `1e7`, and `10000000.0` are all `10000000`.
+ */
+model NumberValue { kind: "number"; value: string; }
+/** A value that is not a literal, such as an expression, reference, or collection. */
+model NotEvaluableValue { kind: "not-evaluable"; reason: string; }
+union DeclarationValue { StringValue, NumberValue, BooleanValue, NullValue, NotEvaluableValue }
+/** Declaration forms: Rust/JS `const`, Rust `static`, other bindings, and configuration keys. */
+enum DeclarationKind { constant: "constant", static: "static", variable: "variable", key: "key" }
+
+/** Declaration extraction uses original UTF-8 spans; the host supplies all source text. */
+model ExtractDeclarationsRequest extends Request {
+  operation: "extract-declarations@1";
+  source: string;
+  snapshot: Snapshot;
+}
+model SourceDeclaration {
+  /** Declared name; configuration keys use dotted key paths. */
+  name: string;
+  kind: DeclarationKind;
+  /** The whole declaration statement. */
+  span: Span;
+  name_span: Span;
+  value_span: Span | null;
+  value: DeclarationValue;
+  /** Literal body text of the comments directly above the declaration. */
+  leading_comments: MappedText[];
+}
+model ExtractedDeclarations {
+  snapshot: Snapshot;
+  declarations: SourceDeclaration[];
+  errors: string[];
+}
+model ExtractDeclarationsResponse extends Response { result: ExtractedDeclarations; }
+/** Host-validated declaration evidence for rules. */
+model DeclarationFact {
+  /** Evidence for the whole declaration. */
+  id: string;
+  name: string;
+  kind: DeclarationKind;
+  value: DeclarationValue;
+  /** Evidence for the value expression, when one exists. */
+  value_id?: string;
+  /** Leading comment text joined with newlines, with evidence, when present. */
+  comment?: string;
+  comment_id?: string;
+}
+model Declarations {
+  source: SourceIdentity;
+  identity: string;
+  capability: "omnicaliber/declarations@1";
+  snapshot: Snapshot;
+  complete: boolean;
+  errors: string[];
+  declarations: DeclarationFact[];
 }
 
 /** Dependency extraction operates only on immutable captured files. */

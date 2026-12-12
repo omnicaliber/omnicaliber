@@ -211,7 +211,7 @@ retain caller context; an interrupted waiter may have no known shared origin.
 Local errors and failures before a decision starts may have no request context.
 
 [Context types](../../src/accounting/context.rs),
-[execution errors](../../src/execution/results.rs), and
+[execution failures](../../src/execution/results.rs), and
 [concurrent attribution tests](../../tests/decisions.rs) define and exercise
 this contract across retries, multiple rules, shared failures, and disk reuse.
 
@@ -230,11 +230,10 @@ results shall not erase dispatched costs. Missing usage shall remain unknown;
 estimates shall continue to consume admission capacity until known costs replace
 them. A received response shall be reconciled before answer validation.
 
-The plugin CLI's `--accounting-report` shall serialize the shared account after
-execution, including failed checks. With no selected model work it shall write
-`null` and require no provider initialization. Plugin `--plan` reports coverage
-only and shall not claim a spending estimate for custom calls that were never
-constructed. These guarantees cover host-managed calls only.
+Worker rules shall share the run's account, so `--accounting-report` shall include
+their calls, including those of failed checks. `--plan` starts no worker. It shall
+therefore mark the cost of worker rules that call models as unknown instead of
+claiming an estimate. These guarantees cover host-managed calls only.
 
 ## Proposal generation
 

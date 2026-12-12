@@ -1,5 +1,5 @@
+use crate::artifacts::markdown::{Document, NodeKind};
 use crate::artifacts::text::SourceComment;
-use crate::{Document, NodeKind};
 
 pub(crate) fn extract(document: &Document<'_>) -> Vec<SourceComment> {
     let mut groups: Vec<HtmlGroup> = Vec::new();
@@ -42,7 +42,7 @@ pub(crate) fn extract(document: &Document<'_>) -> Vec<SourceComment> {
 // HTML block events omit Markdown container prefixes. Keep an offset per event
 // so a comment can span quoted/list lines without losing its source location.
 struct HtmlGroup {
-    parent: Option<crate::NodeId>,
+    parent: Option<crate::artifacts::markdown::NodeId>,
     text: String,
     offsets: Vec<(usize, usize)>,
 }

@@ -26,7 +26,7 @@ class Finding:
     frequency: Frequency | None = None
     severity: Literal["info", "warning", "error"] = "error"
     confidence: float | None = None
-    check_id: str | None = None
+    finding_code: str | None = None
 
 
 class Rule(Protocol):

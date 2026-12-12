@@ -1,18 +1,26 @@
 //! Browser composition root and JSON contract, also runnable natively for parity tests.
-use core::{Document, config::Config, execution::run_results::RunReport, rules::Rule};
+use core::{
+    artifacts::markdown::Document, config::Config, execution::comments::Language,
+    execution::run_results::RunReport, rules::Rule,
+};
 use omnicaliber_core as core;
 use serde_json::Value;
+use std::future::Future;
 
 mod output;
 
 mod content;
 pub use content::{lint_extracted_json, lint_records_json};
 mod inspection;
+mod linked;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 #[cfg(target_arch = "wasm32")]
-pub use wasm::{BrowserRun, lint, lint_extracted, lint_records, list_rules, validate_rule_options};
+pub use wasm::{
+    BrowserRun, lint, lint_async, lint_extracted, lint_records, list_rules, set_issue_transport,
+    validate_rule_options,
+};
 
 /// Host identity and optional baseline policy for a browser run.
 #[derive(Default, serde::Deserialize)]
@@ -26,6 +34,18 @@ pub struct RunOptions {
     pub generate_baseline: bool,
     /// Interpret remote input as literal extracted prose instead of Markdown.
     pub extracted_text: bool,
+    /// The host's other loaded files by slash-separated path, which
+    /// `omnicaliber-sync` directives may link. Each is at most 256 KiB.
+    #[serde(deserialize_with = "absent_as_empty")]
+    pub files: std::collections::BTreeMap<String, String>,
+}
+
+/// JavaScript hosts pass `undefined` or `null` for an omitted map.
+fn absent_as_empty<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<std::collections::BTreeMap<String, String>, D::Error> {
+    use serde::Deserialize;
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
 impl RunOptions {
@@ -58,7 +78,11 @@ fn prepare(
     let rules = config.select(&registry, &[])?;
     for rule in &rules {
         if !rule.metadata().available_in_browser()
-            || rule.metadata().analysis() != core::rules::catalog::Analysis::Prose
+            || !matches!(
+                rule.metadata().analysis(),
+                core::rules::catalog::Analysis::Prose
+                    | core::rules::catalog::Analysis::LinkedSource
+            )
         {
             return Err(format!("{} is unavailable in the browser", rule.id()));
         }
@@ -90,10 +114,79 @@ pub fn lint_json(source: &str, config: &str, options: &RunOptions) -> Result<Val
 
 fn lint_config(source: &str, config: Config, options: &RunOptions) -> Result<Value, String> {
     options.validate()?;
-    let (_, rules, policy) = prepare(source, config)?;
+    let (config, rules, policy) = prepare(source, config)?;
+    let (linked, mut rules) = linked::split(&rules);
+    if let Some(language) = code_language(options)? {
+        // Without a provider or URL service, no comment rule awaits I/O, so the
+        // run completes on its first poll. A rule that yields here reports the
+        // error below; `local_code_rules_finish_without_services` guards this.
+        let config = linked::without(&config, &linked);
+        let run = lint_code(
+            source,
+            &config,
+            language,
+            core::execution::Services::new(None),
+            None,
+        );
+        let mut run = std::pin::pin!(run);
+        let std::task::Poll::Ready(report) = run
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+        else {
+            return Err("comment checks did not complete without asynchronous services".into());
+        };
+        let report = linked::combine(report?, source, linked, &mut rules, options);
+        return serialize_code(source, report, &rules, &policy, options);
+    }
     let document = Document::parse(source);
     let report = core::execution::lint_document_sync(&document, &rules);
+    let report = linked::combine(report, source, linked, &mut rules, options);
     serialize_document(&document, report, &rules, &policy, options)
+}
+
+/// The linked grammar selected by the artifact path's extension, if any.
+fn code_language(options: &RunOptions) -> Result<Option<Language>, String> {
+    let language = options.path.as_deref().and_then(Language::from_path);
+    if language.is_some() && options.extracted_text {
+        return Err("extracted text cannot be checked as source code".into());
+    }
+    Ok(language)
+}
+
+/// Check comment bodies extracted with the engine's linked grammar for `language`.
+async fn lint_code(
+    source: &str,
+    config: &Config,
+    language: Language,
+    services: core::execution::Services<'_>,
+    cancel: Option<&core::cancellation::Cancellation>,
+) -> Result<RunReport, String> {
+    let registry = rule_registry()?;
+    let extraction = core::execution::comments::extract(source, language);
+    let uncancelled = core::cancellation::Cancellation::default();
+    core::execution::comments::lint(
+        &registry,
+        source,
+        &extraction,
+        config,
+        services,
+        None,
+        cancel.unwrap_or(&uncancelled),
+    )
+    .await
+}
+
+fn serialize_code(
+    source: &str,
+    report: RunReport,
+    rules: &[Rule],
+    policy: &core::finding_management::FindingPolicy,
+    options: &RunOptions,
+) -> Result<Value, String> {
+    let mut output = output::serialize(source, report, rules, policy, options)?;
+    // Claim overlays are unsupported on comment bodies.
+    output["overlay"] = serde_json::json!({"captures": []});
+    Ok(output)
 }
 
 /// Run the shared semantic pipeline using a host-supplied provider.
@@ -107,33 +200,112 @@ pub async fn lint_remote_json(
     options: &RunOptions,
 ) -> Result<Value, String> {
     let config = serde_json::from_str(config).map_err(|_| "invalid configuration JSON")?;
-    let (_, rules, policy) = prepare(source, config)?;
-    lint_remote_prepared(source, &rules, &policy, provider, cancel, options).await
+    let (config, rules, policy) = prepare(source, config)?;
+    lint_remote_prepared(
+        source, &config, &rules, &policy, provider, None, cancel, options,
+    )
+    .await
 }
 
+/// Run deterministic checks and the linked-source rules that await `issues`.
+/// Model-backed rules need a provider and report an error here.
+/// # Errors
+/// Rejects unsupported configuration and oversized input.
+pub async fn lint_local_json(
+    source: &str,
+    config: Config,
+    options: &RunOptions,
+    issues: Option<&core::issue_state::IssueStates>,
+    cancel: &core::cancellation::Cancellation,
+) -> Result<Value, String> {
+    options.validate()?;
+    let (config, rules, policy) = prepare(source, config)?;
+    let (linked, mut rules) = linked::split(&rules);
+    let services = core::execution::Services {
+        issues,
+        ..core::execution::Services::default()
+    };
+    if let Some(language) = code_language(options)? {
+        let config = linked::without(&config, &linked);
+        let report = lint_code(
+            source,
+            &config,
+            language,
+            core::execution::Services::new(None),
+            Some(cancel),
+        )
+        .await?;
+        let report = linked::combine_with(
+            report, source, linked, &mut rules, options, services, cancel,
+        )
+        .await;
+        return serialize_code(source, report, &rules, &policy, options);
+    }
+    let document = Document::parse(source);
+    let report = core::execution::lint_document_sync(&document, &rules);
+    let report = linked::combine_with(
+        report, source, linked, &mut rules, options, services, cancel,
+    )
+    .await;
+    serialize_document(&document, report, &rules, &policy, options)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the prepared run and its host services are independent inputs"
+)]
 async fn lint_remote_prepared(
     source: &str,
+    config: &Config,
     rules: &[Rule],
     policy: &core::finding_management::FindingPolicy,
     provider: &core::decisions::OpenRouter,
+    issues: Option<&core::issue_state::IssueStates>,
     cancel: &core::cancellation::Cancellation,
     options: &RunOptions,
 ) -> Result<Value, String> {
     options.validate()?;
+    let (linked, mut rules) = linked::split(rules);
+    let services = core::execution::Services {
+        issues,
+        ..core::execution::Services::new(Some(provider))
+    };
+    if let Some(language) = code_language(options)? {
+        let config = linked::without(config, &linked);
+        let report = lint_code(
+            source,
+            &config,
+            language,
+            core::execution::Services::new(Some(provider)),
+            Some(cancel),
+        )
+        .await?;
+        let report = linked::combine_with(
+            report, source, linked, &mut rules, options, services, cancel,
+        )
+        .await;
+        return serialize_code(source, report, &rules, policy, options);
+    }
     if options.extracted_text {
+        // Extracted media text has no source facts, so the source stage
+        // doesn't apply to it.
         let document = content::Transcript::new(source)?;
-        let outcome = core::semantic::lint_prose_async(&document, rules, Some(provider)).await;
-        return content::serialize_extracted(&document, outcome, rules, policy, options);
+        let outcome = core::semantic::lint_prose_async(&document, &rules, Some(provider)).await;
+        return content::serialize_extracted(&document, outcome, &rules, policy, options);
     }
     let document = Document::parse(source);
     let outcome = core::semantic::lint_async(
         &document,
-        rules,
+        &rules,
         omnicaliber_core::execution::Services::new(Some(provider)),
         cancel,
     )
     .await;
-    serialize_document(&document, outcome, rules, policy, options)
+    let outcome = linked::combine_with(
+        outcome, source, linked, &mut rules, options, services, cancel,
+    )
+    .await;
+    serialize_document(&document, outcome, &rules, policy, options)
 }
 
 fn serialize_document(

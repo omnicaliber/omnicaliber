@@ -126,7 +126,7 @@ pub struct VisualFinding {
     /// Rule-owned explanation of the judged condition.
     pub description: String,
     /// Visible defect being judged.
-    pub check_id: &'static str,
+    pub finding_code: &'static str,
     /// Uncalibrated model probability, not certainty or an authorship score.
     pub probability: f64,
     /// Original image extent. No localized defect box is claimed.

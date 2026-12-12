@@ -98,7 +98,7 @@ impl Baseline {
                     entry.revision.snapshot,
                     entry.revision.occurrences.len()
                 );
-                if !finding.low_confidence {
+                if !finding.low_confidence() {
                     entry.accepted.insert(occurrence.id.clone());
                 }
                 entry.revision.occurrences.push(occurrence);
@@ -400,6 +400,17 @@ fn source_revision(
     }
 }
 
+fn rule_identity(
+    artifact: &crate::execution::run_results::ArtifactReport,
+    rule: &crate::rule_id::RuleId,
+) -> Result<String, String> {
+    artifact
+        .evaluation_identities()
+        .get(rule)
+        .cloned()
+        .ok_or_else(|| format!("{rule} has no evaluation identity; was it selected?"))
+}
+
 fn report_revision(
     artifact: &crate::execution::run_results::ArtifactReport,
     predecessor: Option<&Revision>,
@@ -426,7 +437,7 @@ fn report_revision(
     if artifact
         .findings()
         .iter()
-        .flat_map(|finding| &finding.fragments)
+        .flat_map(crate::execution::run_results::Diagnostic::fragments)
         .any(|fragment| {
             fragment.evidence.representation().kind()
                 != crate::artifacts::evidence::RepresentationKind::Source
@@ -446,7 +457,7 @@ fn report_revision(
         .map(|(i, finding)| {
             let identity = diagnostic_fingerprint(finding)?;
             let counts = finding
-                .fragments
+                .fragments()
                 .iter()
                 .map(|f| f.context_occurrences)
                 .collect();
@@ -457,8 +468,8 @@ fn report_revision(
                 counts,
             );
             item.evaluation.complete = artifact.completed().contains(&finding.rule_id);
-            item.evaluation.semantics.clone_from(artifact.semantics());
-            item.positions = finding.fragments.iter().map(|f| f.span.clone()).collect();
+            item.evaluation.semantics = rule_identity(artifact, &finding.rule_id)?;
+            item.positions = finding.fragments().iter().map(|f| f.span.clone()).collect();
             Ok(item)
         })
         .collect::<Result<_, String>>()?;
@@ -480,7 +491,7 @@ fn report_revision(
         for check in std::iter::once(check_identity(rule, None)).chain(prior_checks) {
             let mut scope = evaluation(check);
             scope.complete = artifact.completed().contains(rule);
-            scope.semantics.clone_from(artifact.semantics());
+            scope.semantics = rule_identity(artifact, rule)?;
             if !evaluations.contains(&scope) {
                 evaluations.push(scope);
             }
@@ -544,14 +555,8 @@ pub fn diagnostic_digest(
 fn diagnostic_fingerprint(
     finding: &crate::execution::run_results::Diagnostic,
 ) -> Result<Fingerprint, String> {
-    if finding.fragments.is_empty() {
-        return Err(format!(
-            "{}: baseline requires original evidence",
-            finding.rule_id
-        ));
-    }
     let mut fragments = Vec::new();
-    for fragment in &finding.fragments {
+    for fragment in finding.fragments() {
         let span = &fragment.context_span;
         if fragment.context.get(span.clone()) != Some(fragment.excerpt.as_str()) {
             return Err(format!(
@@ -578,8 +583,8 @@ fn diagnostic_fingerprint(
         })
         .collect();
     Ok(Fingerprint {
-        rule: finding.rule_id.clone(),
-        check: finding.check_id.clone(),
+        rule: finding.rule_id.to_string(),
+        check: finding.finding_code.clone(),
         evidence: fragments,
         cross_artifact,
     })
@@ -619,7 +624,7 @@ fn fingerprint(document: &(impl TextSource + ?Sized), finding: &Finding) -> Fing
     let (spans, cross_artifact) = source_operands(finding);
     Fingerprint {
         rule: finding.rule_id.to_string(),
-        check: finding.check_id.map(str::to_owned),
+        check: finding.finding_code.map(str::to_owned),
         evidence: spans
             .into_iter()
             .map(|span| evidence(document.source(), span))
@@ -632,7 +637,7 @@ fn fingerprint(document: &(impl TextSource + ?Sized), finding: &Finding) -> Fing
 /// part of the identity, so a finding that points at a different artifact
 /// revision does not match a prior baseline entry.
 fn cross_artifact_identity(
-    artifact: &crate::artifacts::evidence::Target,
+    artifact: &crate::artifacts::evidence::ArtifactRef,
     anchor: Option<&Range<usize>>,
 ) -> String {
     let anchor = anchor.map_or_else(String::new, |span| format!("#{}..{}", span.start, span.end));

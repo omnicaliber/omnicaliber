@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "An id attribute repeats a value used earlier in the document.",
                 rationale: "Duplicate ids break the references, styling, and scripting that assume a unique target.",
                 fix: "Make every id unique within the document.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Svg,
             requires_provider: false,

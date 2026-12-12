@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "planning.json",
@@ -8,9 +7,11 @@
   ],
   "rules": {
     "planning/marketplace-margin": {
-      "markets": {
-        "us": "0.20",
-        "eu": "0.25"
+      "options": {
+        "markets": {
+          "us": "0.20",
+          "eu": "0.25"
+        }
       }
     }
   }

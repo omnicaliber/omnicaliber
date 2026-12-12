@@ -30,6 +30,19 @@ class WorkerViewTests(unittest.TestCase):
             self.fail("expected context")
         self.assertEqual(context.text, "code")
         self.assertEqual(context.evidence.alias, "ctx")
+        declarations = invocation.declarations("declarations")
+        self.assertFalse(declarations.complete)
+        declared, other = declarations.declarations
+        self.assertEqual((declared.name, declared.kind), ("MAX", "constant"))
+        self.assertEqual(declared.value.value, "10000000")
+        self.assertIsNotNone(declared.comment)
+        if declared.comment is None or declared.value_evidence is None:
+            self.fail("expected comment and value evidence")
+        self.assertEqual(declared.comment.evidence.alias, "decl-comment")
+        self.assertEqual(declared.value_evidence.alias, "decl-value")
+        self.assertEqual(other.value.reason, "mapping")
+        self.assertIsNone(other.value_evidence)
+        self.assertIsNone(other.comment)
         graph = invocation.relationships("graph")
         self.assertFalse(graph.nodes[0].absence_complete)
         self.assertEqual(graph.nodes[0].id, "node")
@@ -54,6 +67,7 @@ class WorkerViewTests(unittest.TestCase):
         self.assertEqual(len(result["findings"]), 1)
         self.assertIn("prose: incomplete projection", result["errors"])
         self.assertIn("comments: context unavailable", result["errors"])
+        self.assertIn("declarations: incomplete projection", result["errors"])
 
     def test_captured_values_and_handles_survive_mutation(self):
         supplied = inputs()

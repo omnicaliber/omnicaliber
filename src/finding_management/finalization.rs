@@ -2,7 +2,7 @@
 use crate::execution::run_results::{Completion, Gate};
 use crate::severity::Severity;
 
-use super::{Disposition, FindingPolicy};
+use super::{FindingPolicy, GateEffect};
 
 /// Presentation preferences do not participate in the gate.
 #[derive(Clone, Copy, Debug)]
@@ -58,9 +58,9 @@ impl FindingPolicy {
         let findings: Vec<_> = findings
             .into_iter()
             .map(|(finding, rule_id, confidence, accepted)| {
-                let disposition = self.classify(rule_id, confidence);
+                let effect = self.classify(rule_id, confidence);
                 let severity = self.severity(rule_id);
-                let low_confidence = disposition == Disposition::LowConfidence;
+                let low_confidence = effect == GateEffect::LowConfidence;
                 let decision = FindingDecision {
                     severity,
                     gating: self.blocks(rule_id, severity, confidence, accepted),

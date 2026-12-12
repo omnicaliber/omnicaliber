@@ -22,7 +22,7 @@ instructions.
    }
    ```
 
-This configuration selects only `omnicaliber/no-em-dash`. It replaces the default rule set.
+This configuration selects only `omnicaliber/no-em-dash`. It replaces the default ruleset.
 
 ## Use the configuration
 
@@ -35,6 +35,6 @@ This configuration selects only `omnicaliber/no-em-dash`. It replaces the defaul
 2. Read the findings and errors.
 
 For automatic configuration selection, use the filename `omnicaliber.json` in
-the current directory.
+the root directory of your project.
 [Configuration](/omnicaliber/docs/reference/configuration/) gives the rules for file
 selection and the two em dash rules.

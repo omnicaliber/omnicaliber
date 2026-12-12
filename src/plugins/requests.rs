@@ -23,12 +23,13 @@ host_requests!(
     InputCheckRequest,
     InputPlanRequest,
     ExtractCommentsRequest,
+    ExtractDeclarationsRequest,
     ExtractDependenciesRequest,
     ExtractCodeDiagnosticsRequest
 );
 
 pub(super) fn serialize(mut request: impl HostRequest, negotiated: u32) -> Result<Value, String> {
-    if !super::SUPPORTED_PROTOCOLS.contains(&negotiated) {
+    if !super::manifests::SUPPORTED_PROTOCOLS.contains(&negotiated) {
         return Err(format!("unsupported worker protocol {negotiated}"));
     }
     request.stamp_protocol(negotiated.into());
@@ -154,6 +155,18 @@ mod tests {
             },
             "ExtractCommentsRequest",
             "extract-comments@1",
+        );
+        check(
+            ExtractDeclarationsRequest {
+                export: export.clone(),
+                operation: ExtractDeclarationsRequestOperation::ExtractDeclarations1,
+                options: options.clone(),
+                protocol: 99,
+                snapshot: snapshot.clone(),
+                source: source.clone(),
+            },
+            "ExtractDeclarationsRequest",
+            "extract-declarations@1",
         );
     }
 

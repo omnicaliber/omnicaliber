@@ -10,8 +10,9 @@ The CLI shall detect `.png`, `.jpg`, and `.jpeg` case-insensitively and accept
 `--format image`, including binary stdin. It shall check PNG or JPEG signatures
 before extraction. By default it invokes
 `tesseract stdin stdout -l LANGUAGE tsv`. Tesseract and its
-language data must be installed on the host. `--ocr-language` defaults to `eng`
-and accepts Tesseract language combinations such as `eng+fra`.
+language data must be installed on the host. The `image-ocr`
+[extractor](cli.md#extractor-configuration)'s `language` defaults to `eng` and
+accepts Tesseract language combinations such as `eng+fra`.
 
 The built-in Tesseract backend runs locally. Missing executables, unsupported bytes, decoding failures,
 nonzero OCR exits, and malformed TSV shall produce input errors with exit code
@@ -45,14 +46,18 @@ before returning coordinates. Confidence, when supplied, shall be normalized to
 The constructor shall reject zero image dimensions, blank words, invalid scores,
 and zero-sized or out-of-image word boxes. Empty word lists shall be valid.
 
-`--ocr-command EXECUTABLE` shall replace Tesseract with `ocr::CommandBackend`.
-The CLI shall invoke that executable directly with `--language LANGUAGE`, pass
+An `image-ocr` extractor with `"backend": "command"` shall replace Tesseract
+with `ocr::CommandBackend`. Hosts shall invoke that executable directly with `--language LANGUAGE`, pass
 PNG/JPEG bytes through stdin, and parse stdout as JSON matching `Recognition`.
 The command shall write logs to stderr and exit zero on success. Nonzero exits,
 invalid JSON, and invalid recognition evidence shall be errors. No shell shall
 interpret the executable argument. The command owns its dependencies and may
 run locally or call a hosted service; choosing it does not imply local processing.
-The default backend shall remain Tesseract when the option is absent.
+The [MCP server](mcp.md#executables-named-by-configuration) and the
+[bindings](bindings.md#programs-named-by-configuration) shall run it only after an
+opt-in.
+The default backend shall remain Tesseract when no `image-ocr` entry is
+configured.
 
 Example command output:
 
@@ -74,13 +79,13 @@ Example command output:
 ## Process deadlines
 
 Tesseract and command OCR shall default to a 60-second deadline per invocation.
-Rust hosts may set a `Duration` through `with_timeout`. The CLI shall expose
-`--ocr-timeout-seconds`, accepting whole seconds from 1 through 86400 and
-defaulting to 60. A zero Rust duration shall expire immediately.
+Rust hosts may set a `Duration` through `with_timeout`. The `image-ocr`
+extractor's `timeout_seconds` shall accept whole seconds from 1 through 86400
+and default to 60. A zero Rust duration shall expire immediately.
 
 The deadline shall cover stdin transfer, stdout/stderr draining, and child exit.
 On timeout, the adapter shall close its pipes, kill and reap the direct child,
-and report an execution error containing the adapter name, deadline, and
+and report an execution failure containing the adapter name, deadline, and
 captured stderr. It shall not wait for descendants to close inherited pipes.
 Commands remain responsible for their own descendant processes. The CLI shall
 exit 2 and retain completed findings from independent checks and other files.
@@ -191,16 +196,24 @@ Image baselines and reference checks remain unsupported. Visual rules have
 `Document` locality and reject non-image input; comment suppressions do not
 apply to pixels. Disable the rule through path configuration when needed.
 
-Rust hosts shall use `execution::lint_image` to run selected OCR prose and visual
-rules against supplied bytes with a host-selected OCR backend and provider.
+Rust hosts shall run image files through `execution::views::lint_file`. Pixel
+rules use the image's native pixels view; prose rules use the `image-ocr`
+[derivation](cli.md#format-views). Both call `execution::lint_image` with the
+same bytes. Without an `image-ocr` extractor, prose rules shall fail and pixel
+rules shall still run. With both kinds selected, the report shall carry one artifact per
+route. Host-stage failures, such as a failed fix pass, attach to the first
+route's artifact. Prose rules whose `derivations` include an image derivation and
+`image-ocr` read the OCR text of each image extracted from a PDF or DOCX file,
+sharing one extraction with that file's pixel rules; see
+[format views](cli.md#format-views).
 OCR, visual checks, and extracted-image evaluation shall capture findings directly
 in `ArtifactAccumulator`. Capture shall occur while the OCR document or image
 provenance is available. No separate image report shall accumulate findings
-before conversion. The CLI shall combine PDF publishing, native text, and image
-runs before applying policy and rendering.
+before conversion. Core shall combine the PDF structure view and the `pdf-text`
+and image derivations into one report before the host applies policy and renders it.
 
 `RunReport` shall distinguish planning from evaluation and retain execution
-errors beside valid findings. OCR findings shall carry transcript fragments
+failures beside valid findings. OCR findings shall carry transcript fragments
 mapped to original pixels. Visual findings shall carry the original PNG
 snapshot and whole-image pixel evidence. Extracted-image reports shall also
 retain extraction coverage, skipped candidates, facets, and parent origins. Selecting only visual rules shall skip OCR; selecting only
@@ -262,8 +275,8 @@ In SARIF this field shall appear in the result's properties.
 
 Poppler shall run through the shared subprocess adapter, with a private temporary
 directory cleaned up on return. Each invocation shall have a default 60-second
-deadline. `--pdfimages-command` shall select an executable, defaulting to
-`pdfimages` on PATH. Homebrew users can install it with `brew install poppler`.
+deadline. The `pdf-embedded-images` extractor's `command` shall select an
+executable, defaulting to `pdfimages` on PATH. Homebrew users can install it with `brew install poppler`.
 Successful process exits with stderr diagnostics shall retain those diagnostics
 as incomplete extraction. Available images shall remain reportable after a
 failed extraction invocation. Masked images and auxiliary mask streams shall
@@ -290,14 +303,18 @@ larger than 64 MiB or 16 megapixels.
 
 ### Replaceable extraction
 
-`--image-extraction-command EXECUTABLE` shall replace the local backend for both
-formats. It shall invoke the executable directly with `--format pdf` or
+An extractor with `"backend": "command"` for `pdf-embedded-images` or
+`docx-embedded-images` shall replace that derivation's local backend. Hosts
+shall invoke the executable directly with `--format pdf` or
 `--format docx`, send document bytes on stdin, and parse JSON on stdout.
-Diagnostics belong on stderr. This explicitly selected executable owns its
+Diagnostics belong on stderr. The
+[MCP server](mcp.md#executables-named-by-configuration) and the
+[bindings](bindings.md#programs-named-by-configuration) shall run it only after
+an opt-in. This explicitly selected executable owns its
 dependencies and any remote-service credentials; selection shall not imply
 local processing. Planning still invokes extraction; a custom command owns any
 extraction charges, which the decision-provider ledger does not track. The CLI shall not automatically fall back to a remote or
-paid extractor. `--image-extraction-timeout-seconds` shall set the deadline for
+paid extractor. Each extractor's `timeout_seconds` shall set the deadline for
 each command or Poppler invocation, from 1 through 86400 seconds. Cancellation
 shall stop subprocess work when a watch cycle is superseded.
 
@@ -315,8 +332,10 @@ required field.
 
 ### Classification and completion
 
-The execution layer shall classify individual extracted PNGs using the existing
-facet plan restricted to selected image rules. Parent filenames and document
+The execution layer shall classify individual extracted PNGs once, using the
+existing facet plan restricted to the rules over that extraction: pixel rules and
+prose rules that read each image's OCR text. A classification failure shall fail
+only the rules with a type requirement. Parent filenames and document
 front matter shall not classify child images. Rules with no type requirement
 shall run on every successfully extracted picture. A `chart/chart@1` requirement
 shall gate visual review on the chart classifier, preserving `other`, `unknown`,
@@ -326,9 +345,11 @@ visual checks for all candidates because model classification is unresolved.
 
 Completed findings shall survive extraction, classification, or evaluation
 failures elsewhere in the document. Any such failure shall make the CLI exit 2.
-The initial capability shall support `omnicaliber/image-visual-jev` only; OCR over embedded
-pictures, native DOCX text checks, reference checks, baselines, and fixes remain
-unsupported. Selecting visual review shall not invoke OCR.
+Pixel rules such as `omnicaliber/image-visual-jev` read each picture. Prose rules
+whose `derivations` end in `image-ocr` read its OCR text, and an OCR failure on
+one picture fails only those rules. A pixel check's failure fails only that
+check. Native DOCX text checks, reference checks, baselines, and fixes remain
+unsupported. Selecting only pixel rules shall not invoke OCR.
 
 Evidence: [adapters](../../src/image_extraction.rs),
 [execution](../../src/execution/extracted_images.rs),

@@ -1,0 +1,18 @@
+[
+  {
+    "file": "cases/missing-value/events.py",
+    "expected": "finding"
+  },
+  {
+    "file": "cases/reworded/events.py",
+    "expected": "clean"
+  },
+  {
+    "file": "cases/changed-value/status.ts",
+    "expected": "finding"
+  },
+  {
+    "file": "cases/outside-context/retry.rs",
+    "expected": "incomplete"
+  }
+]

@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "grimp.json",
@@ -10,22 +9,26 @@
       "version": "1.0.0"
     }
   ],
-  "code_extractor": {
-    "id": "grimp/imports",
-    "options": {}
-  },
   "sources": {
     "worker": "../../python/omnicaliber_worker/__init__.py",
     "prose": "../../python/omnicaliber_worker/prose.py"
   },
+  "adapters": {
+    "omnicaliber/code-dependencies@1": {
+      "id": "grimp/imports",
+      "options": {}
+    }
+  },
   "rules": {
     "dependency-boundary/standalone": {
-      "roots": [
-        "omnicaliber_worker"
-      ],
-      "forbidden": [
-        "omnicaliber"
-      ]
+      "options": {
+        "roots": [
+          "omnicaliber_worker"
+        ],
+        "forbidden": [
+          "omnicaliber"
+        ]
+      }
     }
   }
 }

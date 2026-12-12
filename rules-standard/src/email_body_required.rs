@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "The message has no visible plain text, HTML prose, or image content.",
                 rationale: "An empty body reads as a mistake or a broken template to the recipient.",
                 fix: "Add inline text, HTML prose, or an image to the body. This is a static content check, not a rendered-visibility guarantee.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Email,
             requires_provider: false,

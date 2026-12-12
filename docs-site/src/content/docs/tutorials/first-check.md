@@ -7,7 +7,7 @@ description: Find and remove a problem in the browser playground.
 In this lesson, you will check an example document. Then you will change its text
 and see the result.
 
-A browser is necessary. This lesson uses local checks. No API key or
+A browser is necessary. This lesson uses deterministic checks. No API key or
 repository access is necessary.
 
 ## Check the example

@@ -1,5 +1,6 @@
 //! Built-in source identities shared by hosts and input adapters.
 use crate::rules::catalog::Analysis;
+use omnicaliber_syntax::Language;
 use std::path::Path;
 
 /// Input accepted by a library runner, independent of file extensions.
@@ -62,6 +63,216 @@ impl InputKind {
     }
 }
 
+/// An analysis of an artifact in its own terms (ADR 0055). A file's native
+/// views read its bytes; a derived artifact's native views read the output of
+/// the [`Derivation`] that produced it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    /// The parsed document of a text format.
+    Document,
+    /// PDF objects, tags, metadata, and page observations.
+    PdfStructure,
+    /// Prose mapped to the original artifact, such as PDF words or OCR boxes.
+    MappedProse,
+    /// Raster image pixels.
+    Pixels,
+    /// A captured website's image occurrences and page context.
+    WebsiteCapture,
+    /// Comment bodies of a source-code file, each read as Markdown.
+    Comments,
+}
+
+impl View {
+    /// Stable name used in failure messages.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Document => "document",
+            Self::PdfStructure => "pdf-structure",
+            Self::MappedProse => "mapped-prose",
+            Self::Pixels => "pixels",
+            Self::WebsiteCapture => "website-capture",
+            Self::Comments => "code-comments",
+        }
+    }
+
+    /// Analyses this view provides to rules over an artifact of `format`.
+    #[must_use]
+    pub fn analyses(self, format: Format) -> &'static [Analysis] {
+        match self {
+            Self::Document => format.definition().kind.analyses(),
+            Self::PdfStructure => &[Analysis::Pdf],
+            Self::MappedProse => &[Analysis::Prose],
+            Self::Pixels => &[Analysis::ImagePixels],
+            Self::WebsiteCapture => &[Analysis::ImageAlt],
+            Self::Comments => InputKind::Markdown.analyses(),
+        }
+    }
+}
+
+/// A host-supplied service that a derivation needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Service {
+    /// Native PDF text extraction, such as Poppler `pdftotext`.
+    PdfText,
+    /// Extraction of images stored in a container, such as `pdfimages`.
+    EmbeddedImages,
+    /// Rasterization of whole PDF pages, such as `pdftoppm`.
+    PageRendering,
+    /// Optical character recognition.
+    Ocr,
+    /// Mapped text of a word-processing document, such as Xberg for DOCX.
+    DocumentText,
+    /// Speech transcription with timed cues.
+    Transcription,
+}
+
+impl Service {
+    /// Human-readable name used in unavailable-view failures.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::PdfText => "PDF text extraction",
+            Self::EmbeddedImages => "embedded image extraction",
+            Self::PageRendering => "page rendering",
+            Self::Ocr => "OCR",
+            Self::DocumentText => "document text extraction",
+            Self::Transcription => "audio transcription",
+        }
+    }
+}
+
+/// An extractor edge from one media type to another. The derived artifact is
+/// evaluated by its own format's native views, and its evidence keeps the
+/// location in the original file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Derivation {
+    /// Stable name, used by extractor configuration, rule route restrictions,
+    /// and the derivations a finding records.
+    pub name: &'static str,
+    /// Source format.
+    pub from: Format,
+    /// Derived format.
+    pub to: Format,
+    /// Host service that performs the extraction.
+    pub service: Service,
+    /// Applicability category for rules over the derived artifact; `None`
+    /// when each derived artifact is classified during evaluation instead.
+    /// OCR prose keeps the image category so image-only restrictions apply.
+    pub kind: Option<InputKind>,
+}
+
+/// Every built-in derivation. Several edges may join the same pair of types,
+/// such as embedded figures and rendered pages of a PDF.
+pub const DERIVATIONS: &[Derivation] = &[
+    Derivation {
+        name: "pdf-text",
+        from: Format::Pdf,
+        to: Format::Text,
+        service: Service::PdfText,
+        kind: Some(InputKind::Prose),
+    },
+    Derivation {
+        name: "pdf-embedded-images",
+        from: Format::Pdf,
+        to: Format::Image,
+        service: Service::EmbeddedImages,
+        kind: None,
+    },
+    Derivation {
+        name: "pdf-rendered-pages",
+        from: Format::Pdf,
+        to: Format::Image,
+        service: Service::PageRendering,
+        kind: None,
+    },
+    Derivation {
+        name: "docx-embedded-images",
+        from: Format::Docx,
+        to: Format::Image,
+        service: Service::EmbeddedImages,
+        kind: None,
+    },
+    Derivation {
+        name: "docx-text",
+        from: Format::Docx,
+        to: Format::Text,
+        service: Service::DocumentText,
+        kind: Some(InputKind::Prose),
+    },
+    Derivation {
+        name: "image-ocr",
+        from: Format::Image,
+        to: Format::Text,
+        service: Service::Ocr,
+        kind: Some(InputKind::Image),
+    },
+    Derivation {
+        name: "audio-transcript",
+        from: Format::Audio,
+        to: Format::Text,
+        service: Service::Transcription,
+        kind: Some(InputKind::Prose),
+    },
+];
+
+/// The built-in derivation with this name.
+#[must_use]
+pub fn derivation(name: &str) -> Option<&'static Derivation> {
+    DERIVATIONS
+        .iter()
+        .find(|derivation| derivation.name == name)
+}
+
+/// How a rule's analysis is reached from a file: zero or more derivations,
+/// then a native view of the last artifact.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Route {
+    /// Derivations applied in order, starting from the file.
+    pub derivations: Vec<Derivation>,
+    /// Native view of the final artifact.
+    pub view: View,
+}
+
+impl Route {
+    /// The artifact format the view reads.
+    #[must_use]
+    pub fn artifact(&self, file: Format) -> Format {
+        self.derivations
+            .last()
+            .map_or(file, |derivation| derivation.to)
+    }
+
+    /// Applicability category for rules on this route, if checked up front.
+    #[must_use]
+    pub fn input_kind(&self, file: Format) -> Option<InputKind> {
+        match self.derivations.last() {
+            Some(derivation) => derivation.kind,
+            None => Some(match self.view {
+                View::Document => file.definition().kind,
+                View::PdfStructure => InputKind::Pdf,
+                View::MappedProse => InputKind::Prose,
+                View::Pixels => InputKind::Image,
+                View::WebsiteCapture => InputKind::Website,
+                View::Comments => InputKind::Markdown,
+            }),
+        }
+    }
+
+    /// Readable chain for messages, such as `pdf -[pdf-text]-> text: mapped-prose`.
+    #[must_use]
+    pub fn describe(&self, file: Format) -> String {
+        let mut text = file.name().to_owned();
+        for derivation in &self.derivations {
+            text = format!("{text} -[{}]-> {}", derivation.name, derivation.to.name());
+        }
+        format!("{text}: {}", self.view.name())
+    }
+}
+
+/// Longest derivation chain the router searches.
+const MAX_DERIVATIONS: usize = 2;
+
 /// A recognized source format; recognition does not imply runner support.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -77,6 +288,8 @@ pub enum Format {
     Jsonl,
     /// CSV input.
     Csv,
+    /// TOML input, which only linked-source rules read.
+    Toml,
     /// PDF input.
     Pdf,
     /// DOCX input.
@@ -93,176 +306,335 @@ pub enum Format {
     Text,
     /// Audio input.
     Audio,
+    /// Source code read through a bundled comment grammar.
+    Code(Language),
+    /// A format that a configuration's `formats` entry maps to an adapter.
+    Configured(FormatId),
+}
+
+/// One `formats` entry of the configuration that produced it. Another
+/// configuration can give the same value a different meaning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FormatId {
+    /// Position among the entries, which are ordered by extension.
+    pub(crate) index: usize,
+    /// Whether the adapter supplies code comments rather than one prose view.
+    pub(crate) comments: bool,
 }
 
 struct Definition {
-    format: Format,
     name: &'static str,
     extensions: &'static [&'static str],
     kind: InputKind,
     capabilities: &'static [&'static str],
+    media_types: &'static [&'static str],
+    views: &'static [View],
     worker: bool,
     cli: bool,
-    extractor: bool,
 }
 
-const DEFINITIONS: &[Definition] = &[
-    Definition {
-        format: Format::Markdown,
-        name: "markdown",
-        extensions: &["md", "markdown"],
-        kind: InputKind::Markdown,
-        capabilities: &["prose", "omnicaliber/headings@1"],
-        worker: true,
-        cli: true,
-        extractor: false,
-    },
-    Definition {
-        format: Format::Html,
-        name: "html",
-        extensions: &["html", "htm"],
-        kind: InputKind::Html,
-        capabilities: &["prose", "omnicaliber/headings@1"],
-        worker: true,
-        cli: true,
-        extractor: false,
-    },
-    Definition {
-        format: Format::Json,
-        name: "json",
-        extensions: &["json", "jsonld"],
-        kind: InputKind::Structured,
-        capabilities: &[
-            "omnicaliber/structured-fields@1",
-            "omnicaliber/structured-records@1",
-        ],
-        worker: true,
-        cli: true,
-        extractor: false,
-    },
-    Definition {
-        format: Format::Yaml,
-        name: "yaml",
-        extensions: &["yaml", "yml"],
-        kind: InputKind::Structured,
-        capabilities: &[
-            "omnicaliber/structured-fields@1",
-            "omnicaliber/structured-records@1",
-        ],
-        worker: true,
-        cli: true,
-        extractor: false,
-    },
-    Definition {
-        format: Format::Jsonl,
-        name: "jsonl",
-        extensions: &["jsonl", "ndjson"],
-        kind: InputKind::Structured,
-        capabilities: &[],
-        worker: false,
-        cli: true,
-        extractor: false,
-    },
-    Definition {
-        format: Format::Csv,
-        name: "csv",
-        extensions: &["csv"],
-        kind: InputKind::Structured,
-        capabilities: &[],
-        worker: false,
-        cli: true,
-        extractor: false,
-    },
-    Definition {
-        format: Format::Pdf,
-        name: "pdf",
-        extensions: &["pdf"],
-        kind: InputKind::Pdf,
-        capabilities: &["omnicaliber/mapped-prose@1"],
-        worker: true,
-        cli: true,
-        extractor: true,
-    },
-    Definition {
-        format: Format::Docx,
-        name: "docx",
-        extensions: &["docx"],
-        kind: InputKind::Pdf,
-        capabilities: &["omnicaliber/mapped-prose@1"],
-        worker: true,
-        cli: true,
-        extractor: true,
-    },
-    Definition {
-        format: Format::Email,
-        name: "email",
-        extensions: &["eml"],
-        kind: InputKind::Email,
-        capabilities: &[],
-        worker: false,
-        cli: true,
-        extractor: false,
-    },
-    Definition {
-        format: Format::Svg,
-        name: "svg",
-        extensions: &["svg"],
-        kind: InputKind::Svg,
-        capabilities: &[],
-        worker: false,
-        cli: true,
-        extractor: false,
-    },
-    Definition {
-        format: Format::Image,
-        name: "image",
-        extensions: &["png", "jpg", "jpeg"],
-        kind: InputKind::Image,
-        capabilities: &[],
-        worker: false,
-        cli: true,
-        extractor: false,
-    },
-    Definition {
-        format: Format::Website,
-        name: "website",
-        extensions: &[],
-        kind: InputKind::Website,
-        capabilities: &[],
-        worker: false,
-        cli: true,
-        extractor: false,
-    },
-    Definition {
-        format: Format::Text,
-        name: "text",
-        extensions: &["txt"],
-        kind: InputKind::Prose,
-        capabilities: &["omnicaliber/mapped-prose@1"],
-        worker: true,
-        cli: false,
-        extractor: false,
-    },
-    Definition {
-        format: Format::Audio,
-        name: "audio",
-        extensions: &["wav", "mp3", "m4a", "flac", "ogg"],
-        kind: InputKind::Prose,
-        capabilities: &["omnicaliber/mapped-prose@1"],
-        worker: true,
-        cli: false,
-        extractor: true,
-    },
+const DEFINITIONS: &[(Format, Definition)] = &[
+    (
+        Format::Markdown,
+        Definition {
+            name: "markdown",
+            extensions: &["md", "markdown"],
+            kind: InputKind::Markdown,
+            capabilities: &["prose", "omnicaliber/headings@1"],
+            media_types: &["text/markdown"],
+            views: &[View::Document],
+            worker: true,
+            cli: true,
+        },
+    ),
+    (
+        Format::Html,
+        Definition {
+            name: "html",
+            extensions: &["html", "htm"],
+            kind: InputKind::Html,
+            capabilities: &["prose", "omnicaliber/headings@1"],
+            media_types: &["text/html"],
+            views: &[View::Document],
+            worker: true,
+            cli: true,
+        },
+    ),
+    (
+        Format::Json,
+        Definition {
+            name: "json",
+            extensions: &["json", "jsonld"],
+            kind: InputKind::Structured,
+            capabilities: &[
+                "omnicaliber/structured-fields@1",
+                "omnicaliber/structured-records@1",
+            ],
+            media_types: &["application/json"],
+            views: &[View::Document],
+            worker: true,
+            cli: true,
+        },
+    ),
+    (
+        Format::Yaml,
+        Definition {
+            name: "yaml",
+            extensions: &["yaml", "yml"],
+            kind: InputKind::Structured,
+            capabilities: &[
+                "omnicaliber/structured-fields@1",
+                "omnicaliber/structured-records@1",
+            ],
+            media_types: &["application/yaml"],
+            views: &[View::Document],
+            worker: true,
+            cli: true,
+        },
+    ),
+    (
+        Format::Jsonl,
+        Definition {
+            name: "jsonl",
+            extensions: &["jsonl", "ndjson"],
+            kind: InputKind::Structured,
+            capabilities: &[],
+            media_types: &["application/x-ndjson", "application/jsonl"],
+            views: &[View::Document],
+            worker: false,
+            cli: true,
+        },
+    ),
+    (
+        Format::Csv,
+        Definition {
+            name: "csv",
+            extensions: &["csv"],
+            kind: InputKind::Structured,
+            capabilities: &[],
+            media_types: &["text/csv"],
+            views: &[View::Document],
+            worker: false,
+            cli: true,
+        },
+    ),
+    (
+        Format::Toml,
+        Definition {
+            name: "toml",
+            extensions: &["toml"],
+            kind: InputKind::Structured,
+            capabilities: &[],
+            media_types: &["application/toml"],
+            views: &[],
+            worker: false,
+            cli: true,
+        },
+    ),
+    (
+        Format::Pdf,
+        Definition {
+            name: "pdf",
+            extensions: &["pdf"],
+            kind: InputKind::Pdf,
+            capabilities: &["omnicaliber/mapped-prose@1"],
+            media_types: &["application/pdf"],
+            views: &[View::PdfStructure],
+            worker: true,
+            cli: true,
+        },
+    ),
+    (
+        Format::Docx,
+        Definition {
+            name: "docx",
+            extensions: &["docx"],
+            kind: InputKind::Pdf,
+            capabilities: &["omnicaliber/mapped-prose@1"],
+            media_types: &[
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ],
+            views: &[],
+            worker: true,
+            cli: true,
+        },
+    ),
+    (
+        Format::Email,
+        Definition {
+            name: "email",
+            extensions: &["eml"],
+            kind: InputKind::Email,
+            capabilities: &[],
+            media_types: &["message/rfc822"],
+            views: &[View::Document],
+            worker: false,
+            cli: true,
+        },
+    ),
+    (
+        Format::Svg,
+        Definition {
+            name: "svg",
+            extensions: &["svg"],
+            kind: InputKind::Svg,
+            capabilities: &[],
+            media_types: &["image/svg+xml"],
+            views: &[View::Document],
+            worker: false,
+            cli: true,
+        },
+    ),
+    (
+        Format::Image,
+        Definition {
+            name: "image",
+            extensions: &["png", "jpg", "jpeg"],
+            kind: InputKind::Image,
+            capabilities: &[],
+            media_types: &["image/png", "image/jpeg"],
+            views: &[View::Pixels],
+            worker: false,
+            cli: true,
+        },
+    ),
+    (
+        Format::Website,
+        Definition {
+            name: "website",
+            extensions: &[],
+            kind: InputKind::Website,
+            capabilities: &[],
+            media_types: &["application/vnd.omnicaliber.website-capture"],
+            views: &[View::WebsiteCapture],
+            worker: false,
+            cli: true,
+        },
+    ),
+    (
+        Format::Text,
+        Definition {
+            name: "text",
+            extensions: &["txt"],
+            kind: InputKind::Prose,
+            capabilities: &["omnicaliber/mapped-prose@1"],
+            media_types: &["text/plain"],
+            views: &[View::MappedProse],
+            worker: true,
+            cli: true,
+        },
+    ),
+    (
+        Format::Audio,
+        Definition {
+            name: "audio",
+            extensions: &["wav", "mp3", "m4a", "flac", "ogg"],
+            kind: InputKind::Prose,
+            capabilities: &["omnicaliber/mapped-prose@1"],
+            media_types: &[
+                "audio/wav",
+                "audio/mpeg",
+                "audio/mp4",
+                "audio/flac",
+                "audio/ogg",
+            ],
+            views: &[],
+            worker: true,
+            cli: true,
+        },
+    ),
 ];
+
+/// Shared by every bundled language, which supplies its own name and extensions.
+const CODE: Definition = Definition {
+    name: "code",
+    extensions: &[],
+    kind: InputKind::Markdown,
+    capabilities: &["prose", "omnicaliber/code-comments@1"],
+    media_types: &[],
+    views: &[View::Comments],
+    worker: true,
+    cli: true,
+};
+
+const ADAPTED_PROSE: Definition = Definition {
+    name: "custom",
+    extensions: &[],
+    kind: InputKind::Prose,
+    capabilities: &["prose"],
+    media_types: &[],
+    views: &[View::MappedProse],
+    worker: true,
+    cli: true,
+};
+
+const ADAPTED_COMMENTS: Definition = Definition {
+    name: "custom",
+    ..CODE
+};
 
 impl Format {
     /// All built-in formats, including formats without a file extension.
     pub fn all() -> impl Iterator<Item = Self> {
-        DEFINITIONS.iter().map(|definition| definition.format)
+        DEFINITIONS
+            .iter()
+            .map(|(format, _)| *format)
+            .chain(Language::ALL.into_iter().map(Self::Code))
     }
 
     fn definition(self) -> &'static Definition {
-        &DEFINITIONS[self as usize]
+        match self {
+            Self::Code(_) => &CODE,
+            Self::Configured(FormatId { comments: true, .. }) => &ADAPTED_COMMENTS,
+            Self::Configured(_) => &ADAPTED_PROSE,
+            registered => DEFINITIONS
+                .iter()
+                .find(|(format, _)| *format == registered)
+                .map_or_else(
+                    || unreachable!("every other format is registered"),
+                    |(_, definition)| definition,
+                ),
+        }
+    }
+
+    /// The format `check` reads a file as when no `formats` entry applies: the
+    /// named one, or the one its extension selects. Stdin (`-`) has no name to
+    /// go by, so it reads as Markdown.
+    ///
+    /// # Errors
+    /// Reports a name that isn't a format the CLI can load, and a file whose
+    /// extension is missing or unknown. Guessing a format could skip text that
+    /// the guessed syntax excludes and still report a clean file.
+    pub fn select(named: Option<&str>, path: &Path) -> Result<Self, String> {
+        match named {
+            Some(name) => Self::from_name(name)
+                .filter(|format| format.nameable())
+                .ok_or_else(|| {
+                    let known: Vec<_> = Self::all()
+                        .filter(|format| format.nameable())
+                        .map(Self::name)
+                        .collect();
+                    format!(
+                        "unknown format {name:?}; use {}, or an extension from `formats`",
+                        known.join(", ")
+                    )
+                }),
+            None if path.as_os_str() == "-" => Ok(Self::Markdown),
+            None => Self::from_path(path)
+                .filter(|format| format.cli_supported())
+                .ok_or_else(|| {
+                    let choose = "choose `--format markdown` or `--format text` on the command \
+                                  line, or `format` in the SDK";
+                    match path.extension() {
+                        None => format!("no file extension to select a format; {choose}"),
+                        Some(extension) => format!(
+                            "unknown file extension `.{}`; {choose}, or map the extension with a \
+                             `formats` entry",
+                            extension.to_string_lossy()
+                        ),
+                    }
+                }),
+        }
     }
 
     /// Recognize an ASCII-case-insensitive extension without its leading dot.
@@ -270,13 +642,14 @@ impl Format {
     pub fn from_extension(extension: &str) -> Option<Self> {
         DEFINITIONS
             .iter()
-            .find(|definition| {
+            .find(|(_, definition)| {
                 definition
                     .extensions
                     .iter()
                     .any(|known| known.eq_ignore_ascii_case(extension))
             })
-            .map(|definition| definition.format)
+            .map(|(format, _)| *format)
+            .or_else(|| Language::from_extension(extension).map(Self::Code))
     }
 
     /// Recognize the final extension of a path, without reading the file.
@@ -288,23 +661,27 @@ impl Format {
     /// Resolve a canonical format name or extension alias.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        DEFINITIONS
-            .iter()
-            .find(|definition| definition.name.eq_ignore_ascii_case(name))
-            .map(|definition| definition.format)
+        Self::all()
+            .find(|format| format.name().eq_ignore_ascii_case(name))
             .or_else(|| Self::from_extension(name))
     }
 
     /// Canonical format name, independent of filename aliases.
     #[must_use]
     pub fn name(self) -> &'static str {
-        self.definition().name
+        match self {
+            Self::Code(language) => language.name(),
+            _ => self.definition().name,
+        }
     }
 
     /// Every filename extension recognized for this format.
     #[must_use]
     pub fn extensions(self) -> &'static [&'static str] {
-        self.definition().extensions
+        match self {
+            Self::Code(language) => language.extensions(),
+            _ => self.definition().extensions,
+        }
     }
 
     /// Input category used by built-in rule applicability checks.
@@ -331,10 +708,136 @@ impl Format {
         self.definition().worker
     }
 
-    /// Configuration key for an external prose extractor, when required.
+    /// The derivation that extracts this format's text, such as `pdf-text`.
     #[must_use]
-    pub fn extractor_key(self) -> Option<&'static str> {
-        self.definition().extractor.then(|| self.name())
+    pub fn text_derivation(self) -> Option<&'static Derivation> {
+        self.derivations()
+            .find(|derivation| derivation.to == Self::Text)
+    }
+
+    /// IANA media types, canonical first. Source code and configured formats
+    /// have none.
+    #[must_use]
+    pub fn media_types(self) -> &'static [&'static str] {
+        self.definition().media_types
+    }
+
+    /// Recognize a media type, ignoring ASCII case and parameters.
+    #[must_use]
+    pub fn from_media_type(media_type: &str) -> Option<Self> {
+        let essence = media_type.split(';').next().unwrap_or_default().trim();
+        DEFINITIONS
+            .iter()
+            .find(|(_, definition)| {
+                definition
+                    .media_types
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(essence))
+            })
+            .map(|(format, _)| *format)
+    }
+
+    /// Views of this format's own content, whether a file or derived.
+    #[must_use]
+    pub fn views(self) -> &'static [View] {
+        self.definition().views
+    }
+
+    /// Derivations that start from this format, in preference order.
+    pub fn derivations(self) -> impl Iterator<Item = &'static Derivation> {
+        DERIVATIONS
+            .iter()
+            .filter(move |derivation| derivation.from == self)
+    }
+
+    /// The default route from a file of this format to `analysis`: the
+    /// shortest, then the earliest in table order.
+    #[must_use]
+    pub fn route(self, analysis: Analysis) -> Option<Route> {
+        self.all_routes(analysis).into_iter().next()
+    }
+
+    /// Every route to `analysis` that uses only the `accepted` derivations,
+    /// shortest first. A native view needs no derivation, so it always counts.
+    #[must_use]
+    pub fn routes(self, analysis: Analysis, accepted: &[&str]) -> Vec<Route> {
+        self.all_routes(analysis)
+            .into_iter()
+            .filter(|route| {
+                route
+                    .derivations
+                    .iter()
+                    .all(|derivation| accepted.contains(&derivation.name))
+            })
+            .collect()
+    }
+
+    /// Routes to `analysis` of at most [`MAX_DERIVATIONS`] steps, shortest
+    /// first and in table order within a length.
+    fn all_routes(self, analysis: Analysis) -> Vec<Route> {
+        let mut routes = Vec::new();
+        let mut chains: Vec<Vec<Derivation>> = vec![Vec::new()];
+        for _ in 0..=MAX_DERIVATIONS {
+            for chain in &chains {
+                let artifact = chain.last().map_or(self, |derivation| derivation.to);
+                for view in artifact.views() {
+                    if view.analyses(artifact).contains(&analysis) {
+                        routes.push(Route {
+                            derivations: chain.clone(),
+                            view: *view,
+                        });
+                    }
+                }
+            }
+            chains = chains
+                .iter()
+                .flat_map(|chain| {
+                    let artifact = chain.last().map_or(self, |derivation| derivation.to);
+                    artifact
+                        .derivations()
+                        // Never derive a type already on the chain.
+                        .filter(|next| {
+                            next.to != self && !chain.iter().any(|step| step.to == next.to)
+                        })
+                        .map(|next| [chain.as_slice(), &[*next]].concat())
+                })
+                .collect();
+        }
+        routes
+    }
+
+    /// Whether a host loads this input as a captured directory, not file bytes.
+    #[must_use]
+    pub fn is_capture(self) -> bool {
+        self.views() == [View::WebsiteCapture]
+    }
+
+    /// Whether the file is UTF-8 text whose findings cite its own bytes. Only
+    /// these inputs support baselines, editor buffers, and the linked-source
+    /// stage. Built-in rules offer no fixes on comments or on adapter output, so
+    /// only worker rules can fix those files.
+    #[must_use]
+    pub fn is_text(self) -> bool {
+        matches!(
+            self,
+            Self::Code(_) | Self::Configured(_) | Self::Text | Self::Toml
+        ) || self.views() == [View::Document]
+    }
+
+    /// Whether directory and glob arguments pick up this format's files.
+    /// Source code and TOML must be named, so that checking a project's
+    /// documents doesn't check its whole codebase too. So must `.txt` files,
+    /// which often hold data, such as `requirements.txt`.
+    #[must_use]
+    pub fn discovered(self) -> bool {
+        self.cli_supported() && !matches!(self, Self::Code(_) | Self::Text | Self::Toml)
+    }
+
+    /// Whether `--format` accepts this format. Only comment rules read TOML, and
+    /// they go by the path's extension, so naming it would check nothing.
+    #[must_use]
+    pub fn nameable(self) -> bool {
+        self.cli_supported() && self != Self::Toml
     }
 
     /// Whether the CLI can load this format directly.

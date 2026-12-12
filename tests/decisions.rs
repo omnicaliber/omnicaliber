@@ -7,7 +7,7 @@ use omnicaliber_core::decision_cassette::Cassette;
 use omnicaliber_core::decisions::DecisionOutcome;
 use omnicaliber_core::execution::Services;
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     cancellation::Cancellation,
     decisions::{NoulQuestion, OpenRouter, OpenRouterConfig},
     rules::Rule,
@@ -185,10 +185,7 @@ async fn unslop_maps_entities_and_keeps_local_findings_on_failure() {
     assert_eq!(captured[0]["questions"].as_object().unwrap().len(), 10);
     assert_eq!(captured[0]["state"]["sentence"], "Café & tea.");
     let finding = &report.findings()[0];
-    assert_eq!(
-        doc.position(finding.fragments[0].span.start).unwrap().line,
-        1
-    );
+    assert_eq!(doc.position(finding.primary().span.start).unwrap().line, 1);
     let result = finding.frequency.as_ref().unwrap();
     assert!(
         result.occurrences.as_ref().unwrap()[0]
@@ -391,7 +388,7 @@ async fn suppressed_sentences_are_not_sent_to_provider() {
     let checks: std::collections::BTreeSet<_> = report
         .findings()
         .iter()
-        .map(|finding| finding.check_id.as_deref())
+        .map(|finding| finding.finding_code.as_deref())
         .collect();
     assert_eq!(
         checks,
@@ -455,19 +452,19 @@ async fn svg_vision_sends_png_and_keeps_local_findings() {
     let overlapping = report
         .findings()
         .iter()
-        .find(|finding| finding.check_id.as_deref() == Some("overlapping_text"))
+        .find(|finding| finding.finding_code.as_deref() == Some("overlapping_text"))
         .unwrap();
     assert!((overlapping.confidence.unwrap() - 0.9).abs() < f64::EPSILON);
     let clipped = report
         .findings()
         .iter()
-        .find(|finding| finding.check_id.as_deref() == Some("clipped_text"))
+        .find(|finding| finding.finding_code.as_deref() == Some("clipped_text"))
         .unwrap();
     assert!((clipped.confidence.unwrap() - 0.1).abs() < f64::EPSILON);
     let pie = report
         .findings()
         .iter()
-        .find(|finding| finding.check_id.as_deref() == Some("pie_chart"))
+        .find(|finding| finding.finding_code.as_deref() == Some("pie_chart"))
         .unwrap();
     assert!((pie.confidence.unwrap() - 0.05).abs() < f64::EPSILON);
     worker.join().unwrap();
@@ -503,7 +500,7 @@ async fn svg_semantic_checks_receive_extracted_text_with_source_evidence() {
     assert!(report.execution_errors().is_empty());
     assert_eq!(report.findings().len(), 10);
     assert_eq!(
-        &source[report.findings()[0].fragments[0].span.clone()],
+        &source[report.findings()[0].primary().span.clone()],
         "Hello "
     );
     worker.join().unwrap();
@@ -549,7 +546,7 @@ async fn language_threshold_mapping_context_and_duplicate_selection() {
         assert!(report.execution_errors().is_empty());
         assert_eq!(report.findings().len(), expected);
         if let Some(finding) = report.findings().first() {
-            assert_eq!(&source[finding.fragments[0].span.clone()], "Café ");
+            assert_eq!(&source[finding.primary().span.clone()], "Café ");
             assert_eq!(finding.rule_id, "omnicaliber/ubiquitous-language-jev");
             assert!(
                 finding
@@ -707,7 +704,7 @@ async fn language_shared_prose_maps_html_entities() {
     assert!(report.execution_errors().is_empty());
     assert_eq!(report.findings().len(), 1);
     assert_eq!(
-        &source[report.findings()[0].fragments[0].span.clone()],
+        &source[report.findings()[0].primary().span.clone()],
         "&#67;af&#233; rules are checks."
     );
     assert_eq!(
@@ -1282,10 +1279,10 @@ async fn image_review_sends_pixels_and_uses_whole_image_evidence() {
     // including the 0.799 one below the default threshold; the host policy, not
     // the check, decides what to hide and gate.
     assert_eq!(findings.len(), 4);
-    assert_eq!(findings[0].check_id, "overlapping_text");
-    assert_eq!(findings[1].check_id, "clipped_text");
-    assert_eq!(findings[2].check_id, "malformed_anatomy");
-    assert_eq!(findings[3].check_id, "pie_chart");
+    assert_eq!(findings[0].finding_code, "overlapping_text");
+    assert_eq!(findings[1].finding_code, "clipped_text");
+    assert_eq!(findings[2].finding_code, "malformed_anatomy");
+    assert_eq!(findings[3].finding_code, "pie_chart");
     assert!((findings[1].probability - 0.799).abs() < f64::EPSILON);
     assert_eq!(findings[0].bounds.width, 32);
     assert_eq!(findings[0].bounds.height, 16);
@@ -1361,7 +1358,6 @@ async fn planned_prose_is_never_an_evaluated_clean_report() {
             common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
         ],
         Services::new(Some(&client)),
-        None,
         &Cancellation::default(),
     )
     .await;
@@ -1757,8 +1753,7 @@ async fn mixed_image_library_preserves_text_on_visual_failure() {
                 common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
                 common::rule("omnicaliber/image-visual-jev", serde_json::json!({})),
             ],
-            &ImageBackend,
-            "eng",
+            Some((&ImageBackend, "eng")),
             Some(&client),
         )
         .await,
@@ -1767,12 +1762,12 @@ async fn mixed_image_library_preserves_text_on_visual_failure() {
     assert_eq!(report.execution_errors().len(), 1);
     assert_eq!(report.findings().len(), 1);
     assert_eq!(report.completed(), ["omnicaliber/no-em-dash"]);
-    assert_eq!(report.findings()[0].fragments[0].span, 1..4);
+    assert_eq!(report.findings()[0].primary().span, 1..4);
     let context = report.execution_errors()[0].context.as_deref().unwrap();
     assert_eq!(context.artifact, "image.png");
     assert_eq!(context.rule_id, "omnicaliber/image-visual-jev");
     assert_eq!(&ledger.report().unwrap().entries[0].context, context);
-    let evidence = &report.findings()[0].fragments[0].evidence;
+    let evidence = &report.findings()[0].primary().evidence;
     let omnicaliber_core::artifacts::evidence::Location::Pixels { bounds, confidence } =
         &evidence.locations()[0]
     else {
@@ -1808,8 +1803,7 @@ async fn mixed_image_library_retains_visuals_and_reuses_cache_after_ocr_failure(
                     common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
                     common::rule("omnicaliber/image-visual-jev", serde_json::json!({})),
                 ],
-                &ImageBackend,
-                language,
+                Some((&ImageBackend, language)),
                 Some(&client),
             )
             .await,
@@ -1821,7 +1815,7 @@ async fn mixed_image_library_retains_visuals_and_reuses_cache_after_ocr_failure(
             .collect();
         assert_eq!(visual.len(), 4);
         let omnicaliber_core::artifacts::evidence::Location::Pixels { bounds, .. } =
-            &visual[0].fragments[0].evidence.locations()[0]
+            &visual[0].primary().evidence.locations()[0]
         else {
             panic!("expected pixels");
         };
@@ -1876,8 +1870,7 @@ async fn mixed_image_library_planning_and_rule_selection() {
         let report = lint_image(
             image_bytes(),
             &rules,
-            &ImageBackend,
-            language,
+            Some((&ImageBackend, language)),
             Some(&client),
         )
         .await;
@@ -1901,8 +1894,7 @@ async fn mixed_image_library_planning_and_rule_selection() {
                 "omnicaliber/no-em-dash",
                 serde_json::json!({}),
             )],
-            &ImageBackend,
-            "eng",
+            Some((&ImageBackend, "eng")),
             None,
         )
         .await,
@@ -1916,8 +1908,7 @@ async fn mixed_image_library_planning_and_rule_selection() {
                 "omnicaliber/image-visual-jev",
                 serde_json::json!({}),
             )],
-            &ImageBackend,
-            "skip",
+            Some((&ImageBackend, "skip")),
             None,
         )
         .await,
@@ -1969,7 +1960,8 @@ async fn structured_execution_keeps_findings_and_remote_failure_attribution() {
     assert_eq!(report.findings().len(), 2);
     assert_eq!(report.findings()[0].rule_id, "omnicaliber/no-em-dash");
     assert_eq!(
-        report.findings()[1].fragments[0]
+        report.findings()[1]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
@@ -2094,13 +2086,13 @@ async fn documentation_retains_findings_uncertainty_and_provider_failures() {
     let report = report.into_artifacts().remove(0);
     assert_eq!(report.findings().len(), 1);
     assert_eq!(
-        report.findings()[0].check_id.as_deref(),
+        report.findings()[0].finding_code.as_deref(),
         Some("page-purpose")
     );
     assert_eq!(report.findings()[0].confidence, Some(0.85));
     assert!(!report.findings()[0].related.is_empty());
     assert_eq!(
-        &source[report.findings()[0].fragments[0].span.clone()],
+        &source[report.findings()[0].primary().span.clone()],
         "A reference document."
     );
     assert_eq!(
@@ -2220,13 +2212,13 @@ async fn documentation_usage_receives_meanings_and_suppressed_content_is_not_sen
         !report
             .findings()
             .iter()
-            .any(|f| f.check_id.as_deref() == Some("required-content"))
+            .any(|f| f.finding_code.as_deref() == Some("required-content"))
     );
     assert!(
         report
             .findings()
             .iter()
-            .any(|finding| finding.check_id.as_deref() == Some("vocabulary-usage"))
+            .any(|finding| finding.finding_code.as_deref() == Some("vocabulary-usage"))
     );
     worker.join().unwrap();
     for request in requests.lock().unwrap().iter() {

@@ -1,11 +1,16 @@
 import type { Page } from 'tesseract.js';
 
-export async function recognizeImage(
-  file: File,
+export interface Recognizer {
+  recognize: (image: Blob) => Promise<Page>;
+  close: () => void;
+}
+
+// One worker reads every image of a run; loading the language data dominates
+// the cost of a page. The caller closes it.
+export async function openRecognizer(
   signal: AbortSignal,
   progress: (message: string) => void,
-): Promise<Page> {
-  const image = new Uint8Array(await file.arrayBuffer());
+): Promise<Recognizer> {
   signal.throwIfAborted();
   const base = new URL('runtime/', document.baseURI).href;
   // Own the pinned Tesseract worker before initialization; createWorker hides
@@ -62,6 +67,10 @@ export async function recognizeImage(
       });
     });
   };
+  const close = () => {
+    signal.removeEventListener('abort', abort);
+    worker.terminate();
+  };
   try {
     await job('load', { options: { lstmOnly: true, corePath: base } });
     await job('loadLanguage', {
@@ -69,13 +78,17 @@ export async function recognizeImage(
       options: { langPath: base, gzip: true, lstmOnly: true },
     });
     await job('initialize', { langs: 'eng', oem: 1, config: {} });
-    return (await job('recognize', {
-      image,
-      options: {},
-      output: { blocks: true, text: true },
-    })) as Page;
-  } finally {
-    signal.removeEventListener('abort', abort);
-    worker.terminate();
+  } catch (error) {
+    close();
+    throw error;
   }
+  return {
+    recognize: async (image) =>
+      (await job('recognize', {
+        image: new Uint8Array(await image.arrayBuffer()),
+        options: {},
+        output: { blocks: true, text: true },
+      })) as Page,
+    close,
+  };
 }

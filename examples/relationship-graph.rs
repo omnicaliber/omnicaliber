@@ -4,22 +4,24 @@
 //! record replaced, or that a requirement has no test. Both answers depend on
 //! how documents relate. This example scans synthetic documents for three kinds
 //! of edge (references, supersession, and test coverage), builds a
-//! [`RelationshipGraph`], and runs the two relationship rules:
+//! [`RelationshipGraph`], and runs two relationship checks:
 //!
-//! - [`stale_adr_references`] follows each referenced record's supersession
-//!   chain to its head ([`RelationshipGraph::chain_head`]) and reports a
-//!   reference that does not point at the current record.
-//! - [`uncovered_requirements`] asks whether anything covers each requirement.
-//!   That is an absence claim, so it is a finding only when the graph is marked
-//!   complete. On an incomplete graph the same requirement is inconclusive.
+//! - [`stale_references`], the evaluator behind `omnicaliber/stale-adr-reference`,
+//!   follows each referenced record's supersession chain to its head
+//!   ([`RelationshipGraph::chain_head`]) and reports a reference that does not
+//!   point at the current record.
+//! - [`uncovered`] asks whether anything covers each requirement. That is an
+//!   absence claim, so it holds only when the graph is marked complete. On an
+//!   incomplete graph the same requirement is inconclusive.
 //!
 //! Run with `cargo run --example relationship-graph`.
-use omnicaliber_core::references::Target;
+use omnicaliber_core::references::ArtifactRef;
 use omnicaliber_core::relationships::{
     DependencyScope, Direction, EdgeKind, NodeRef, Relationship, RelationshipGraph,
-    RelationshipSelector, stale_adr_references, uncovered_requirements,
+    RelationshipSelector,
 };
 use regex::Regex;
+use rules_standard::evaluation::supersession::stale_references;
 
 /// Synthetic project files: (path, contents).
 const FILES: &[(&str, &str)] = &[
@@ -55,7 +57,7 @@ const FILES: &[(&str, &str)] = &[
 ];
 
 fn node(path: &str) -> NodeRef {
-    NodeRef::artifact(Target {
+    NodeRef::artifact(ArtifactRef {
         project: "example".to_owned(),
         path: path.to_owned(),
         revision: "r1".to_owned(),
@@ -129,14 +131,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     cited.sort_unstable();
     println!("specs/sync.md references {cited:?}");
 
-    // A finding's span is relative to the referring file, and the finding does
-    // not name that file. Only specs/sync.md has `References` edges here, so
-    // the span is unambiguous.
-    for finding in stale_adr_references(&graph) {
+    // Each finding's span is relative to its referrer's snapshot.
+    for result in stale_references(&graph) {
+        let finding = result.finding;
         println!(
-            "{} [{}] at bytes {}..{}: {}",
+            "{} [{}] in {} at bytes {}..{}: {}",
             finding.rule_id,
-            finding.check_id.unwrap_or("-"),
+            finding.finding_code.unwrap_or("-"),
+            result.referrer.artifact.path,
             finding.span.start,
             finding.span.end,
             finding.message
@@ -147,17 +149,62 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         node("requirements/offline-edits.md"),
         node("requirements/conflict-merge.md"),
     ];
-    for finding in uncovered_requirements(&graph, &requirements).findings {
-        println!("{}: {}", finding.rule_id, finding.message);
+    for requirement in &requirements {
+        if report(requirement, uncovered(&graph, requirement)) == Some(true) {
+            println!(
+                "requirement {} is covered by nothing",
+                requirement.artifact.path
+            );
+        }
     }
 
     // The same query over a graph that does not claim to hold every test file.
-    let partial = uncovered_requirements(&build(false)?, &requirements);
-    for requirement in partial.inconclusive {
-        println!(
-            "incomplete graph: coverage of {} is inconclusive, not a finding",
-            requirement.artifact.path
-        );
+    let partial = build(false)?;
+    for requirement in &requirements {
+        if report(requirement, uncovered(&partial, requirement)).is_none() {
+            println!(
+                "incomplete graph: coverage of {} is inconclusive, not a finding",
+                requirement.artifact.path
+            );
+        }
     }
     Ok(())
+}
+
+/// Print a failed query and keep going, so one missing target does not hide
+/// the results for the others.
+fn report(
+    requirement: &NodeRef,
+    result: Result<Option<bool>, omnicaliber_core::relationships::RelationshipError>,
+) -> Option<bool> {
+    result.unwrap_or_else(|error| {
+        println!("{}: {error}", requirement.artifact.path);
+        Some(false)
+    })
+}
+
+/// Whether nothing covers `requirement`: `Some(true)` when uncovered,
+/// `Some(false)` when covered, and `None` when the graph is incomplete and no
+/// cover was observed, since the cover may lie outside the loaded scope.
+fn uncovered(
+    graph: &RelationshipGraph,
+    requirement: &NodeRef,
+) -> Result<Option<bool>, omnicaliber_core::relationships::RelationshipError> {
+    let context = graph.resolve(
+        requirement,
+        &RelationshipSelector {
+            relationship: Relationship::Neighbors {
+                kind: EdgeKind::COVERS,
+                direction: Direction::Incoming,
+            },
+            scope: DependencyScope::Project,
+        },
+    )?;
+    Ok(if !context.related().is_empty() {
+        Some(false)
+    } else if context.is_complete() {
+        Some(true)
+    } else {
+        None
+    })
 }

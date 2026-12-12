@@ -779,6 +779,9 @@
                 "$ref": "#/$defs/CodeComments"
               },
               {
+                "$ref": "#/$defs/Declarations"
+              },
+              {
                 "$ref": "#/$defs/RelationshipFacts"
               },
               {
@@ -877,6 +880,147 @@
         "documentation"
       ],
       "description": "Host-validated comment and syntax evidence for semantic rules."
+    },
+    "Declarations": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/SourceIdentity"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string",
+          "const": "omnicaliber/declarations@1"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "declarations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeclarationFact"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "identity",
+        "capability",
+        "snapshot",
+        "complete",
+        "errors",
+        "declarations"
+      ]
+    },
+    "DeclarationFact": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Evidence for the whole declaration."
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/DeclarationKind"
+        },
+        "value": {
+          "$ref": "#/$defs/DeclarationValue"
+        },
+        "value_id": {
+          "type": "string",
+          "description": "Evidence for the value expression, when one exists."
+        },
+        "comment": {
+          "type": "string",
+          "description": "Leading comment text joined with newlines, with evidence, when present."
+        },
+        "comment_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "value"
+      ],
+      "description": "Host-validated declaration evidence for rules."
+    },
+    "DeclarationKind": {
+      "type": "string",
+      "enum": [
+        "constant",
+        "static",
+        "variable",
+        "key"
+      ],
+      "description": "Declaration forms: Rust/JS `const`, Rust `static`, other bindings, and configuration keys."
+    },
+    "DeclarationValue": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/StringValue"
+        },
+        {
+          "$ref": "#/$defs/NumberValue"
+        },
+        {
+          "$ref": "#/$defs/BooleanValue"
+        },
+        {
+          "$ref": "#/$defs/NullValue"
+        },
+        {
+          "$ref": "#/$defs/NotEvaluableValue"
+        }
+      ]
+    },
+    "NumberValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "number"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "description": "A declared value compared by meaning. Numbers are exact decimals in canonical\nform: an optional `-`, no leading zeros, no exponent, and no trailing\nfractional zeros, so `10_000_000`, `1e7`, and `10000000.0` are all `10000000`."
+    },
+    "NotEvaluableValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "not-evaluable"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "description": "A value that is not a literal, such as an expression, reference, or collection."
     },
     "RelationshipFacts": {
       "type": "object",
@@ -1350,6 +1494,10 @@
             {
               "type": "string",
               "const": "omnicaliber/code-comments@1"
+            },
+            {
+              "type": "string",
+              "const": "omnicaliber/declarations@1"
             }
           ]
         },
@@ -1797,6 +1945,121 @@
       "properties": {
         "result": {
           "$ref": "#/$defs/ExtractedComments"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "ExtractDeclarationsRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "extract-declarations@1"
+        },
+        "source": {
+          "type": "string"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        }
+      },
+      "required": [
+        "operation",
+        "source",
+        "snapshot"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Request"
+        }
+      ],
+      "description": "Declaration extraction uses original UTF-8 spans; the host supplies all source text."
+    },
+    "SourceDeclaration": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Declared name; configuration keys use dotted key paths."
+        },
+        "kind": {
+          "$ref": "#/$defs/DeclarationKind"
+        },
+        "span": {
+          "$ref": "#/$defs/Span",
+          "description": "The whole declaration statement."
+        },
+        "name_span": {
+          "$ref": "#/$defs/Span"
+        },
+        "value_span": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Span"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/DeclarationValue"
+        },
+        "leading_comments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MappedText"
+          },
+          "description": "Literal body text of the comments directly above the declaration."
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "span",
+        "name_span",
+        "value_span",
+        "value",
+        "leading_comments"
+      ]
+    },
+    "ExtractedDeclarations": {
+      "type": "object",
+      "properties": {
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "declarations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceDeclaration"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "snapshot",
+        "declarations",
+        "errors"
+      ]
+    },
+    "ExtractDeclarationsResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/ExtractedDeclarations"
         }
       },
       "required": [

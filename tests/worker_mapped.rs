@@ -2,20 +2,26 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
+use omnicaliber_core::execution::run_results::OutcomeStatus;
 use omnicaliber_core::{
     artifacts::evidence::{Location, Snapshot},
     execution::run_results::{Gate, RunReport},
     plugins::{Cancellation, Host},
 };
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, path::Path};
 
 struct Fixture(tempfile::TempDir);
 impl Fixture {
     fn new(format: &str, reference: &str) -> Self {
         let fixture = Self(tempfile::tempdir().unwrap());
+        let (derivation, backend) = match format {
+            "docx" => ("docx-text", "xberg"),
+            "audio" => ("audio-transcript", "command"),
+            _ => ("pdf-text", "poppler"),
+        };
         fixture.write("manifest.json", &json!({"protocol":1,"id":"compare","version":"1.0.0","command":["python3","./worker.py"],"rules":{"compare":{"requires":["omnicaliber/fact-inputs@1"],"inputs":{"left":{"capability":"omnicaliber/mapped-prose@1"},"right":{"capability":"omnicaliber/mapped-prose@1","source":"reference"}},"options_schema":{"type":"object"}}}}));
-        fixture.write("policy.json", &json!({"protocol":1,"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{"compare/compare":{}},"sources":{"reference":reference},"prose_extractors":{format:{"command":"extractor"},"pdf":{"command":"pdf-extractor"}},"source_memory_mib":8}));
+        fixture.write("policy.json", &json!({"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{"compare/compare":{}},"sources":{"reference":reference},"extractors":{derivation:{"backend":backend,"command":"./extractor"},"pdf-text":{"backend":"poppler","command":"./pdf-extractor"}},"source_memory_mib":8}));
         fs::write(fixture.path("worker.py"), r"import json,sys
 r=json.load(sys.stdin)
 inputs=r['inputs']
@@ -33,8 +39,7 @@ print(json.dumps({'protocol':1,'id':'compare','version':'1.0.0','result':result}
     }
     fn executable(&self, name: &str, body: &str) {
         let path = self.path(name);
-        fs::write(&path, format!("#!/usr/bin/env python3\n{body}")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        common::write_executable(&path, &format!("#!/usr/bin/env python3\n{body}"));
     }
     async fn run(&self, name: &str) -> RunReport {
         Host::load(common::registry(), &self.path("policy.json"))
@@ -82,7 +87,7 @@ print('<html><body><doc><page width="612" height="792"><flow><block><line><word 
         artifact.snapshot().as_ref().unwrap(),
         &Snapshot::new(original)
     );
-    let fragments = &artifact.findings()[0].fragments;
+    let fragments = artifact.findings()[0].fragments();
     assert!(matches!(
         fragments[0].evidence.locations()[0],
         Location::DerivedNode { .. }
@@ -99,12 +104,17 @@ print('<html><body><doc><page width="612" height="792"><flow><block><line><word 
         fragments[1].evidence.representation().original(),
         &Snapshot::new(pdf)
     );
-    assert!(artifact.outcomes().iter().any(|o| o.status == "failed"));
     assert!(
         artifact
             .outcomes()
             .iter()
-            .any(|o| o.status == "inconclusive")
+            .any(|o| o.status == OutcomeStatus::Failed)
+    );
+    assert!(
+        artifact
+            .outcomes()
+            .iter()
+            .any(|o| o.status == OutcomeStatus::Inconclusive)
     );
     assert!(!fixture.path("input.docx").exists());
     assert!(!fixture.path("reference.pdf").exists());
@@ -128,7 +138,7 @@ print(json.dumps({{'duration':3,'provider':'fixture','language':'en','complete':
     assert_eq!(artifact.findings().len(), 1, "{:?}", artifact.failures());
     assert_eq!(report.gate(), Gate::Error);
     assert!(matches!(
-        artifact.findings()[0].fragments[0].evidence.locations()[0],
+        artifact.findings()[0].primary().evidence.locations()[0],
         Location::Audio { .. }
     ));
     assert!(
@@ -181,7 +191,7 @@ print(json.dumps({'protocol':1,'id':'compare','version':'1.0.0','result':{'input
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
     assert_eq!(
-        report.artifacts()[0].findings()[0].fragments[0].excerpt,
+        report.artifacts()[0].findings()[0].primary().excerpt,
         "café"
     );
     assert_eq!(report.artifacts()[0].failures().len(), 2);
@@ -247,7 +257,7 @@ async fn equal_text_with_changed_settings_or_executable_has_a_new_identity() {
     let first = fixture.run("input.wav").await;
     let mut policy: Value =
         serde_json::from_str(&fs::read_to_string(fixture.path("policy.json")).unwrap()).unwrap();
-    policy["prose_extractors"]["audio"]["language"] = json!("fr");
+    policy["extractors"]["audio-transcript"]["language"] = json!("fr");
     fixture.write("policy.json", &policy);
     let second = fixture.run("input.wav").await;
     fixture.executable(
@@ -318,7 +328,6 @@ async fn concurrent_selection_does_not_fail_tiny_mapped_inputs_on_admission() {
     fs::write(fixture.path("reference.txt"), "reference").unwrap();
     let mut policy: Value =
         serde_json::from_slice(&fs::read(fixture.path("policy.json")).unwrap()).unwrap();
-    policy["jobs"] = json!(2);
     policy["sources"]["first"] = json!("one.wav");
     policy["sources"]["second"] = json!("two.wav");
     fixture.write("policy.json", &policy);
@@ -327,6 +336,7 @@ print(json.dumps({'duration':1,'provider':'fixture','complete':True,'cues':[{'te
 ");
     let report = Host::load(common::registry(), &fixture.path("policy.json"))
         .unwrap()
+        .with_jobs(2)
         .run(
             &[fixture.path("one.wav"), fixture.path("two.wav")],
             &[],

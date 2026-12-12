@@ -28,6 +28,15 @@ fn capture(
     bytes: &[u8],
     findings: &[SemanticFinding],
 ) -> revision_capture::CapturedRevision {
+    capture_check(artifact, bytes, findings, "rule/check")
+}
+
+fn capture_check(
+    artifact: &impl ProseArtifact,
+    bytes: &[u8],
+    findings: &[SemanticFinding],
+    check: &str,
+) -> revision_capture::CapturedRevision {
     revision_capture::capture(
         artifact,
         &Snapshot::new(bytes),
@@ -36,7 +45,7 @@ fn capture(
             id: "document".into(),
         },
         Evaluation {
-            check: "rule/check".into(),
+            check: check.into(),
             semantics: "v1".into(),
             extraction: "fixture-v1".into(),
             scope: "eligible prose".into(),
@@ -60,12 +69,12 @@ fn decoded_markup_maps_all_operands_and_preserves_valid_findings_on_failure() ->
     let result = capture(&document, source.as_bytes(), &[valid.clone(), invalid]);
     assert_eq!(result.findings.len(), 1);
     assert_eq!(
-        result.findings[0].severity,
+        result.findings[0].severity(),
         omnicaliber_core::Severity::Warning
     );
     assert_eq!(result.revision.failures.len(), 1);
-    assert!(result.findings[0].fragments.len() > 1);
-    assert!(result.findings[0].fragments.iter().all(|f| {
+    assert!(result.findings[0].fragments().len() > 1);
+    assert!(result.findings[0].fragments().iter().all(|f| {
         f.evidence
             .locations()
             .iter()
@@ -115,7 +124,7 @@ fn audio_and_ocr_share_matching_without_losing_timeline_or_pixel_locations() -> 
     assert_eq!(matched.matches[0].state, State::Exact);
     assert!(matched.matches[0].accepted);
     assert!(matches!(
-        current.findings[0].fragments[0].evidence.locations()[0],
+        current.findings[0].primary().evidence.locations()[0],
         Location::Audio { start: 3.0, .. }
     ));
 
@@ -145,7 +154,7 @@ fn audio_and_ocr_share_matching_without_losing_timeline_or_pixel_locations() -> 
     baseline.insert_revision("image", old.revision, ["finding".into()].into())?;
     assert!(baseline.apply_revision(&current.revision)?.matches[0].accepted);
     assert!(matches!(
-        current.findings[0].fragments[0].evidence.locations()[0],
+        current.findings[0].primary().evidence.locations()[0],
         Location::Pixels {
             bounds: image::BoundingBox { y: 50, .. },
             ..
@@ -183,13 +192,39 @@ fn encoded_email_envelopes_do_not_identify_decoded_duplicates() -> Result<(), St
         &[finding(starts[1]..starts[1] + 16)],
     );
     assert_eq!(
-        first.findings[0].fragments[0].span,
-        second.findings[0].fragments[0].span
+        first.findings[0].primary().span,
+        second.findings[0].primary().span
     );
     let mut baseline = Baseline::empty();
     baseline.insert_revision("email", first.revision, ["finding".into()].into())?;
     let result = baseline.apply_revision(&second.revision)?;
     assert_eq!(result.matches[0].state, State::Ambiguous);
     assert!(!result.matches[0].accepted);
+    Ok(())
+}
+
+#[test]
+fn caller_check_identities_attribute_findings_to_their_rule() -> Result<(), String> {
+    let source = "<p>respond promptly</p>";
+    let document = html::Document::parse(source).map_err(|e| e.to_string())?;
+    let span = 0..document.prose().text().len();
+    for check in ["rule/check", "10:rule/check-", "10:rule/check+sentences"] {
+        let result = capture_check(
+            &document,
+            source.as_bytes(),
+            &[finding(span.clone())],
+            check,
+        );
+        assert!(result.revision.failures.is_empty(), "{check}");
+        assert_eq!(result.findings[0].rule_id, "rule/check", "{check}");
+    }
+    let malformed = capture_check(
+        &document,
+        source.as_bytes(),
+        &[finding(span)],
+        "unqualified",
+    );
+    assert!(malformed.findings.is_empty());
+    assert_eq!(malformed.revision.failures.len(), 1);
     Ok(())
 }

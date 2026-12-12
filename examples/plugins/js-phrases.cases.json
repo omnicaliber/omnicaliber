@@ -1,5 +1,5 @@
 {
-  "policy": "js-policy.json",
+  "config": "js-policy.json",
   "rule": "js-phrases/avoid",
   "cases": [
     {

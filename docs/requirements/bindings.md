@@ -113,6 +113,79 @@ Evidence: [shared capture and policy](../../src/execution/sdk.rs),
 [TypeScript wrapper](../../javascript/src/run.ts), and
 [parity tests](../../tests/unified_runs.rs).
 
+## Checking file bytes
+
+Python
+`check_file(data, config=..., config_dir=..., path=..., format=None, baseline=None, generate_baseline=False, allow_config_commands=False)`
+and TypeScript
+`checkFile(data, {config, configDir, path, format, baseline, generateBaseline, allowConfigCommands})`
+shall check one
+file's bytes through `execution::views::lint_file`, the entry point the CLI uses
+([ADR 0055](../decisions/0055-core-owned-format-views.md)). They accept every
+format with a file representation, including PDF, DOCX, audio, and images; a website
+capture is a directory and is rejected. `format` defaults to the one the
+extension of `path` implies. A missing or unknown extension shall fail the call
+unless `format` is set, as in [`check`](cli.md#unknown-extensions).
+
+`config` shall have the schema `check` reads, as a mapping or object. Its rules,
+path overrides, structured selection, severity and confidence policy, and
+[extractors](cli.md#extractor-configuration) apply. `config_dir` anchors
+override globs and extractor commands, as the directory of a configuration file
+does; a relative directory resolves against the working directory. `path` is
+relative to `config_dir` or absolute. It selects overrides and names the report's
+artifacts. A rule the format can't reach fails the call, as it fails the file
+in `check`.
+
+The return value has the shape `run` returns, and baselines work the same way.
+A baseline that can't apply to the run becomes a baseline-stage failure in the
+report, as in `check`; matching and generation together are rejected.
+Findings carry `producer: {"runner": "builtin"}` and, on derived routes, their
+`derivations`. Route failures and extraction outcomes stay in the report beside
+valid findings. Bindings have no CLI source stage, so each linked-source rule
+fails by name on an artifact that selects it, for every format. They pass no model provider, URL retrieval, or project
+inventory. The call is synchronous: Python releases the GIL while it runs, and
+Node blocks its thread until extractors finish.
+
+This follows linters whose library APIs read the CLI's own configuration:
+ESLint's [`lintText`](https://eslint.org/docs/latest/integrate/nodejs-api) with
+a virtual `filePath`, and Stylelint's
+[`lint`](https://stylelint.io/user-guide/node-api/) with `config` and
+`configBasedir`. Custom Python and JavaScript callbacks run through `run` over
+Markdown documents only.
+
+Evidence: [core entry point](../../src/execution/sdk.rs),
+[Python wrapper](../../python/omnicaliber/run.py),
+[TypeScript wrapper](../../javascript/src/run.ts),
+[Python tests](../../python/tests/test_check_file.py), and
+[TypeScript tests](../../javascript/tests/check-file.test.ts).
+
+### Programs named by configuration
+
+`check_file` shall accept `allow_config_commands=False`, and `checkFile` shall
+accept `allowConfigCommands`, with the same default
+([ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md)). Unless it's
+true, the call shall start no `extractors` entry that sets `command`, whether a
+path or a bare name. Each rule that needs one shall fail by name, the message
+shall name the argument, and other rules shall still report. Extractors that use
+their usual tool from `PATH` shall run in either case.
+
+The argument is a boolean where the
+[MCP flag](mcp.md#executables-named-by-configuration) names a folder. The caller
+passes one configuration in each call, so the argument already applies to that
+configuration alone. This follows
+[Deno](https://docs.deno.com/runtime/fundamentals/security/)'s explicit grants.
+We don't follow
+[ESLint's Node.js API](https://eslint.org/docs/latest/integrate/nodejs-api),
+which lists no option for this, because an application may lint files from a
+repository that it doesn't trust.
+
+### Worker plugins in `check_file`
+
+Bindings have no worker host, so they can't run workers or adapters. Each enabled
+worker rule, and each built-in rule whose view comes from a
+[`formats`](rules.md#custom-formats) adapter, shall fail by name, whatever
+`allow_config_commands` says.
+
 ## Command-line scope
 
 The SDKs shall not provide command-line interfaces. Projects check files with
@@ -124,14 +197,15 @@ the Rust CLI and add Python or JavaScript rules to it as workers.
 [Python tests](../../python/tests), and [JavaScript tests](../../javascript/tests).
 
 The Rust-only `parse_with_front_matter` API is not exposed by either SDK.
-SDK parsing continues to use plain CommonMark.
+SDK parsing doesn't look for metadata.
 
 ## Evidence API migration
 
 The additive Rust `GroundedFinding` API retains original and analysis identities.
 Existing Python and JavaScript finding schemas remain unchanged; their supported
-text spans still address the original source. This change does not add audio,
-OCR, or PDF bindings. See [evidence provenance](evidence.md).
+text spans still address the original source. The `GroundedFinding` API itself
+adds no audio, OCR, or PDF bindings; `check_file` reaches those formats
+([checking file bytes](#checking-file-bytes)). See [evidence provenance](evidence.md).
 
 ## Browser playground
 
@@ -151,9 +225,61 @@ The page shall preload an example and offer one example dropdown labeled by
 format and purpose, one file uploader with drag-and-drop, and a shared file queue.
 It shall accept at most 10 files. UTF-8 text and structured records shall be limited
 to 256 KiB per file; binary inputs shall be limited to 10 MiB. Text files shall use
-the CLI's Markdown interpretation. Unsupported formats, invalid UTF-8, oversized
+the CLI's Markdown interpretation. Rust, JavaScript, TypeScript, TSX, and Python files shall
+use the same linked grammars as the CLI's worker host: checks run on comment bodies with
+findings mapped to the source file, and checks that do not support comment bodies
+shall show as inapplicable. An example loads a Rust file whose comments and string
+literal both contain em dashes; only the comments produce findings. Unsupported formats, invalid UTF-8, oversized
 inputs, and per-file failures shall remain visible. Results from an older input
 or configuration snapshot shall not replace current results.
+
+[`omnicaliber/sync`](rules.md#synced-values) shall run its existence and value
+checks on loaded code, JSON, YAML, TOML, and Markdown files. The host passes the other
+loaded text and record files to the engine by name, and the queue acts as the
+checkout: a target resolves to the loaded file whose name equals its
+root-relative path. A target that isn't loaded is an execution failure saying so, not `missing-file`, because the playground doesn't hold the repository. When two loaded files share a name, neither is a target. Each linked file
+keeps the 256 KiB limit. Each sync example loads a pair of files.
+"Rust and TypeScript · Out-of-sync limit" links one constant in both directions,
+so both files report `value-mismatch`. "YAML and JSON · Out-of-sync limit"
+reports `value-mismatch` for one key and `missing-name` for a key that the JSON
+file doesn't declare. "Python and TOML · Out-of-sync timeout" links two Python
+constants to TOML keys; `10_000_000` matches `1e7`, so only the timeout reports
+`value-mismatch`, once in each file. Co-change needs repository history, so the browser
+doesn't run it. The native workflow reference for text files shows the
+`--base` command with recorded output.
+"Two Markdown files · Event list out of date" links a table of webhook events
+that includes `archived` to a guide's list that doesn't.
+[`omnicaliber/sync-consistency`](rules.md#model-consistency) reports it with the
+page's AI provider, Chrome Decisions API or OpenRouter; without one, the check is
+listed as unavailable, like other AI checks. The rule's thresholds are calibrated
+with the OpenRouter model, so Chrome's on-device model can leave this example
+not determined. The page shall say so when that model is in use.
+
+The [TODO condition rules](todo-conditions.md) run in the same stage.
+`omnicaliber/todo-date` uses the page clock and is enabled by default with the
+other local checks. `omnicaliber/todo-issue` looks issues up through
+`setIssueTransport`, a page callback that sends one unauthenticated `GET` to
+the GitHub REST API with `fetch`. The callback rejects a network failure. A
+browser hides a redirect's status and `Location`, so the callback reports a
+redirect as a 301 without a destination, and the rule reports the issue as
+moved without naming where. The engine keeps one issue-state service with
+memory storage for the page session, so a rerun reuses observations and the
+rate limit. The worker's local runs use `lintAsync`, which awaits the lookups;
+the synchronous `lint` entry point reports the rule as unsupported, and
+`BrowserRun.execute` also uses the session service. A missing callback, a
+network failure, or a rate limit leaves the TODO not checked.
+"Markdown · TODOs waiting on upstream issues" holds HTML-comment TODOs that
+name an open issue, an issue closed as completed, an issue closed as not
+planned, and a malformed reference, plus one past and one future date. Its text
+says that running it contacts GitHub. "TypeScript · TODOs waiting on upstream
+issues" holds the same references in TypeScript comments and a string literal
+that the rule ignores. Playwright tests answer GitHub from fixtures.
+"Markdown · TODOs waiting on the world" enables
+`omnicaliber/todo-world-claim`, which runs the local gate with the page's AI
+provider. The browser has no web-grounded verifier, so each cleared condition
+is reported as not checked. The example's native workflow reference shows the
+CLI command and output recorded from a native run with the Parallel Decisions
+verifier.
 
 Selecting an example shall replace input, enabled rules, and rule configuration
 with that example's presets. Uploads shall preserve rule settings. OpenRouter
@@ -191,8 +317,10 @@ priority. Without a key, enabled AI checks shall use Chrome Decisions API when
 its model is available. An explicit provider choice shall use only that provider,
 even when the other provider is ready. If the chosen provider is unavailable, AI
 checks shall remain blocked or report incomplete evaluation; local checks remain usable. Provider detection
-shall not run inference. AI checks shall be checked by default, including when
-the provider is unavailable. Unavailable checks shall be disabled and marked with
+shall not run inference. The default selection and general examples shall check
+every AI check, including when the provider is unavailable. An example that
+demonstrates specific checks shall select only those checks, even when a visitor
+picks it before the catalog loads. Uploaded files shall keep the current selection. Unavailable checks shall be disabled and marked with
 the setup action needed; they become runnable when the chosen provider is ready.
 User-disabled checks shall stay off across provider changes. Runs shall omit
 unavailable AI checks and list them explicitly in results, coverage, overlays,
@@ -276,7 +404,26 @@ claims for inspection. Visitors can enable Fact Check with a session key.
 These checks review extracted wording, not visual branding or tone of voice.
 
 Results shall show readable check names, severity, source locations, and selected
-state. Errors and incomplete status shall remain visible beside valid findings.
+state. They shall group what happened under separate headings, in this order:
+
+- Findings.
+- Not determined: the check ran, but its evidence supports neither a pass nor a
+  finding, such as an unsure model. This group shall not use error
+  styling. Model scores shall appear in Run details.
+- Couldn't finish: failed work, shown as an error.
+- Not run: AI checks without a provider, files that no enabled check applies to,
+  and files left unchecked by a cancelled run.
+
+Each entry shall name its check when one is known, and its source line when the
+engine reports one. Selecting an entry with a location shall highlight its
+source. An entry that cites text in another loaded file shall show that text, up
+to 12 lines, with its path and line. The panel heading and the file list shall count every group that isn't
+empty. They shall say "No findings" only when every check finished.
+A failure that stops several checks shall appear once and name them all.
+The engine response shall supply these entries as `unresolved`, with `rule_id`,
+`stage`, `status` (`failed` or `inconclusive`), `message`, `detail`,
+`related_locations`, and `location`. `errors` is a list of distinct messages for hosts that only show
+text; a located entry's message names its check, line, and scores.
 Coverage, extraction limits, model identity, and input fingerprints shall appear
 together in a collapsed Run details disclosure. The workspace shall identify
 extracted-text checking separately from original-file review; collapsed details
@@ -289,7 +436,7 @@ alternatives. Em Dash Frequency shall use an example limit of one per 1,000 word
 No Em Dash shall stay off. The scoped-suppression example shall select No Em Dash
 instead to demonstrate per-occurrence suppression. Record examples shall include
 stable IDs for uniqueness checks without rounding numeric source values. Example
-settings shall be labeled and editable. Decision-model checks shall be checked by default and run only when the selected
+settings shall be labeled and editable. Decision-model checks shall run only when the selected
 provider is ready. Browser extraction and relationship models shall still require
 explicit selection of their dedicated examples. `validateRuleOptions` shall validate options through
 the engine registry without evaluating content or calling a provider. Invalid
@@ -370,8 +517,11 @@ scores. Missing boxes shall remain explicit omissions. Whisper Tiny English shal
 transcribe recordings of at most 30 seconds and retain supplied time intervals.
 Invalid or missing intervals shall leave text usable but disclose missing audio
 locations. PDF.js shall extract native text from at most ten pages, retaining page
-and text-run locations. Missing text, page failures, and omitted pages shall remain
-visible. Mammoth shall extract DOCX text while explicitly disclaiming original
+and text-run locations. A page without native text shall be rendered at the
+CLI's 1,568-pixel size and read with the same OCR, retaining its page number and
+word boxes on the rendered page. Missing text and omitted pages shall remain
+visible. A page that fails to extract, render, or be read shall be reported as an
+error that leaves the run incomplete beside findings from other pages. Mammoth shall extract DOCX text while explicitly disclaiming original
 node mappings, layout, images, and revision coverage. Extracted prose longer than
 256 KiB shall report incomplete checking.
 
@@ -386,7 +536,21 @@ Quantized model weights shall load only after an explicit run, from pinned publi
 revisions. Inference shall execute in a local WASM worker without uploading inputs.
 Model caching shall not store user content. Cancellation or an input change
 shall terminate model work and prevent late results from replacing current state.
-OCR runtime and language files shall be served from the site's own static assets.
+OCR runtime and language files, and the PDF.js decoders for JBIG2 and JPEG 2000
+scans, shall be served from the site's own static assets.
+
+Each extracted segment shall record its extraction steps in order, using the
+[derivation names](cli.md#format-views) of the native registry: `pdf-text`,
+`pdf-rendered-pages` then `image-ocr`, `image-ocr`, `docx-text`, or
+`audio-transcript`. Findings shall show the steps behind the text they cite, and
+exported evidence shall include them. The page chooses these steps and performs
+the extraction, because the browser binding doesn't call `lint_file`; it ignores
+a rule's `derivations` setting and configured extractors. Unlike the CLI, which
+checks each rendered page separately, the page checks all of a PDF's text as one
+document. "Scanned PDF · Read pages, then check the text" loads
+`examples/pdf/scanned.pdf`, which has one page of native text and one scanned
+page. Its native workflow reference shows the CLI configuration with
+`derivations`.
 
 ### Text findings and remote decisions
 
@@ -543,7 +707,7 @@ A missing field shall have no diagnostic anchor. Findings shall reference fields
 from the current `Facts` instance; fields retained from an earlier invocation
 shall be rejected even when their serialized identities match. Evidence shall be
 validated when collecting or encoding findings. An invalid finding shall produce
-an evaluation error without discarding valid siblings. The SDK shall send these
+an execution failure without discarding valid siblings. The SDK shall send these
 errors through the structural result's `errors` array; the host shall preserve
 them as failures alongside valid findings.
 
@@ -562,7 +726,7 @@ their enclosing context, including when an outer boundary handles a propagated
 error. Other exceptions shall propagate. The SDK shall not infer
 independence, resume failed generators, or suppress arbitrary exceptions at these
 boundaries. At the outer worker boundary, ordinary exceptions shall stop the
-check and become evaluation errors alongside collected and yielded findings.
+check and become execution failures alongside collected and yielded findings.
 Unvisited work shall remain unvisited. Process-control exceptions such as
 `KeyboardInterrupt` and `SystemExit` shall propagate.
 
@@ -613,10 +777,10 @@ for both languages.
 ## Revision-aware baseline inputs
 
 Both `run` entry points shall accept `semantics` and optional `revision` inputs.
-`semantics` defaults to `source-check-v1`; callback authors must change it when
-rule behavior or settings change. An explicit revision shall provide logical
+`semantics` defaults to `source-check-v1` and applies to the callback rules in the
+call; their authors must change it when rule behavior or settings change. An explicit revision shall provide logical
 identity, extraction compatibility, dependency coverage, every required operand,
-and occurrences in diagnostic order. Shared reports use version 2 and preserve
+and occurrences in diagnostic order. Shared reports use version 4 and preserve
 comparison states and mapped display context. See the
 [baseline contract](finding-management.md#shared-run-policy).
 
@@ -652,7 +816,7 @@ Evidence: [invocation services](../../python/omnicaliber_worker/__init__.py),
 [SDK tests](../../python/tests/test_worker_sdk.py),
 [graph coverage tests](../../python/tests/test_coverage_worker.py),
 [prose tests](../../python/tests/test_compare_prose.py), and
-[comment tests](../../plugins/tree-sitter/test_extractor.py).
+[comment rule tests](../../plugins/code-comments/test_comment_rules.py).
 
 ## Evidence-bearing worker views
 
@@ -716,7 +880,7 @@ Python `Field.date()` and return a sortable `YYYY-MM-DD` string with no timezone
 Checks shall accept synchronous or asynchronous iterables, or collect results
 and return nothing. Both SDK collectors shall accept findings and outcomes.
 Constructing an outcome shall not report it until it is collected, returned,
-or yielded. Foreign evidence and outcomes shall become evaluation errors while
+or yielded. Foreign evidence and outcomes shall become execution failures while
 valid siblings survive. Later callback failures shall preserve collected and
 already-yielded results. Failures shall remain errors, never successful empty
 checks. Returned identities shall come from the original invocation inputs.
@@ -824,13 +988,17 @@ reserved scope. SDK-owned built-in handles shall carry registration provenance
 through the shared runner; a caller-provided string or callback cannot create
 that provenance. This is an API validation rule, not a sandbox for native code.
 Third-party callbacks shall retain their own qualified identities.
-Configured built-in options and each definition's evaluation semantics shall
-contribute to SDK baseline identity alongside the caller's semantics token.
+Configured built-in options and each definition's evaluation semantics shall set
+that rule's [evaluation identity](finding-management.md#evaluation-identity). The
+caller's semantics token shall apply only to callback rules.
 
 Python `list_rules()`, Node `listRules()`, and browser `listRules()` shall return
 entries sorted by canonical ID. Each entry shall include its documentation,
-`options_schema`, declared analysis and services, `supports_confidence_threshold`,
-fix safety, evaluation semantics, and `availability`. Unavailable entries shall include a reason. The native Rust
+`options_schema`, declared analysis and services, [`locality`](rules.md#rule-locality-and-incremental-execution), `supports_confidence_threshold`, `supports_comment_bodies`,
+fix safety, evaluation semantics, and `availability`. Unavailable entries shall include a reason.
+`supports_comment_bodies` tells hosts which rules the comment runner accepts on
+source-code files; the [rules specification](rules.md#code-comment-extraction)
+gives the reasons for it. The native Rust
 browser facade exposes the same data through `rule_catalog_json()`.
 
 Metadata and schema listing shall require neither credentials nor evaluator

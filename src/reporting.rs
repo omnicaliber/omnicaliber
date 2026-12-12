@@ -1,7 +1,11 @@
 //! Render captured findings without performing checks or choosing gate policy.
 //! Severity is supplied by the host, which resolves it from policy; the reporter
 //! never defaults or decides it.
-use crate::{artifacts::text::TextSource, execution::Finding, severity::Severity};
+use crate::{
+    artifacts::text::TextSource,
+    execution::{Finding, run_results::OutcomeStatus},
+    severity::Severity,
+};
 
 /// The finding's same-snapshot related spans, which address the inspected
 /// document. Cross-artifact related locations are rendered separately, by
@@ -248,6 +252,16 @@ pub fn write_grounded_finding(
     writeln!(output)
 }
 
+/// How much of a finding's evidence text output carries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Detail {
+    /// Original locations and excerpts.
+    #[default]
+    Readable,
+    /// Also print byte spans and the serialized evidence under each finding.
+    Evidence,
+}
+
 /// Render a library whole-run report using the existing text diagnostic layout.
 ///
 /// # Errors
@@ -256,75 +270,30 @@ pub fn write_run(
     output: &mut dyn std::io::Write,
     report: &crate::execution::run_results::RunReport,
     filter: FindingFilter,
+    detail: Detail,
 ) -> std::io::Result<()> {
     for artifact in report.artifacts() {
         for finding in artifact
             .findings()
             .iter()
-            .filter(|finding| !finding.accepted && filter.includes(finding))
+            .filter(|finding| !finding.accepted() && filter.includes(finding))
         {
-            if let Some(primary) = finding.fragments.first() {
-                if primary.evidence.representation().kind()
-                    == crate::artifacts::evidence::RepresentationKind::Source
-                {
-                    writeln!(
-                        output,
-                        "{}:{}:{}: {}: {}",
-                        primary.path.as_deref().unwrap_or(artifact.path()),
-                        primary.line,
-                        primary.column,
-                        finding.rule_id,
-                        finding.message
-                    )?;
-                } else {
-                    writeln!(
-                        output,
-                        "{}: {}: {}",
-                        artifact.path(),
-                        finding.rule_id,
-                        finding.message
-                    )?;
-                }
-            }
-            for fragment in &finding.fragments {
-                if fragment.evidence.representation().kind()
-                    == crate::artifacts::evidence::RepresentationKind::Source
-                {
-                    writeln!(
-                        output,
-                        "  {}:{}:{}: UTF-8 bytes [{}, {}): {:?}",
-                        fragment.path.as_deref().unwrap_or(artifact.path()),
-                        fragment.line,
-                        fragment.column,
-                        fragment.span.start,
-                        fragment.span.end,
-                        fragment.excerpt
-                    )?;
-                } else {
-                    writeln!(
-                        output,
-                        "  derived UTF-8 bytes [{}, {}): {:?}",
-                        fragment.span.start, fragment.span.end, fragment.excerpt
-                    )?;
-                }
-                serde_json::to_writer(&mut *output, &fragment.evidence)
-                    .map_err(std::io::Error::other)?;
-                writeln!(output)?;
-                if let Some(address) = &fragment.structured {
-                    write!(output, "  structured: ")?;
-                    serde_json::to_writer(&mut *output, address).map_err(std::io::Error::other)?;
-                    writeln!(output)?;
-                }
-            }
+            write_diagnostic(output, artifact.path(), finding, detail)?;
         }
         for failure in artifact.failures() {
             writeln!(
                 output,
-                "{}: {}: error: {}",
-                artifact.path(),
-                failure.extension,
-                failure.message
+                "{}: {}: {}: {failure}",
+                failure.anchor(artifact.path()),
+                failure.subject,
+                match failure.status {
+                    OutcomeStatus::Failed => "error",
+                    OutcomeStatus::Inconclusive => "inconclusive",
+                },
             )?;
+        }
+        for unresolved in artifact.unresolved() {
+            writeln!(output, "{}: {}", artifact.path(), unresolved.message)?;
         }
     }
     writeln!(
@@ -362,9 +331,9 @@ impl FindingFilter {
     #[must_use]
     pub fn includes(self, finding: &crate::execution::run_results::Diagnostic) -> bool {
         !self.quiet
-            && finding.severity >= self.minimum
-            && (self.show_accepted || !finding.accepted)
-            && (self.show_low_confidence || !finding.low_confidence)
+            && finding.severity() >= self.minimum
+            && (self.show_accepted || !finding.accepted())
+            && (self.show_low_confidence || !finding.low_confidence())
     }
     /// Serialize a display projection while preserving the captured gate.
     /// # Errors
@@ -387,6 +356,222 @@ impl FindingFilter {
     }
 }
 
+/// Print where derived text came from in the original file. Source positions and
+/// whole-file evidence are already on the finding's own lines.
+fn write_location(
+    output: &mut dyn std::io::Write,
+    path: &str,
+    location: &crate::artifacts::evidence::Location,
+) -> std::io::Result<()> {
+    use crate::artifacts::evidence::Location;
+    match location {
+        Location::Pixels { bounds, confidence } => {
+            let confidence =
+                confidence.map_or_else(|| "unavailable".into(), |value| format!("{value:.2}"));
+            writeln!(
+                output,
+                "  {path}: pixels x={} y={} width={} height={}; OCR confidence={confidence}",
+                bounds.x, bounds.y, bounds.width, bounds.height
+            )?;
+        }
+        Location::Audio {
+            start,
+            end,
+            speaker,
+        } => {
+            let speaker = speaker
+                .as_deref()
+                .map_or_else(String::new, |speaker| format!("; speaker {speaker}"));
+            writeln!(output, "  {path}: audio {start:.2}-{end:.2}s{speaker}")?;
+        }
+        Location::Pdf {
+            page: Some(page),
+            bounds,
+        } => {
+            write!(output, "  {path}: page {page}")?;
+            if let Some(bounds) = bounds {
+                write!(output, ", PDF coordinates {}", rectangle(*bounds))?;
+            }
+            writeln!(output)?;
+        }
+        Location::DerivedNode { node, .. } => {
+            write!(output, "  {path}: node {}", node.pointer)?;
+            if let Some([row, column]) = node.cell {
+                write!(output, ", table row {} column {}", row + 1, column + 1)?;
+            }
+            if let Some(page) = node.approximate_page {
+                write!(output, ", about page {page}")?;
+            }
+            if !node.headings.is_empty() {
+                write!(output, " under {:?}", node.headings.join(" > "))?;
+            }
+            writeln!(output)?;
+        }
+        // `write_page_regions` covers PDF words.
+        Location::PdfText { .. }
+        | Location::Text(_)
+        | Location::WholeArtifact
+        | Location::Pdf { page: None, .. } => {}
+    }
+    Ok(())
+}
+
+/// Print one enclosing rectangle per page, since PDF text records every word.
+fn write_page_regions(
+    output: &mut dyn std::io::Write,
+    path: &str,
+    locations: &[crate::artifacts::evidence::Location],
+) -> std::io::Result<()> {
+    let mut pages = std::collections::BTreeMap::<usize, [f64; 4]>::new();
+    for location in locations {
+        if let crate::artifacts::evidence::Location::PdfText { page, bounds, .. } = location {
+            pages
+                .entry(*page)
+                .and_modify(|region| {
+                    *region = [
+                        region[0].min(bounds[0]),
+                        region[1].min(bounds[1]),
+                        region[2].max(bounds[2]),
+                        region[3].max(bounds[3]),
+                    ];
+                })
+                .or_insert(*bounds);
+        }
+    }
+    for (page, region) in pages {
+        writeln!(
+            output,
+            "  {path}: page {page}, within {} points from the top left",
+            rectangle(region)
+        )?;
+    }
+    Ok(())
+}
+
+/// A rectangle's four page coordinates, rounded for reading.
+fn rectangle(bounds: [f64; 4]) -> String {
+    let [x0, y0, x1, y1] = bounds;
+    format!("[{x0:.0}, {y0:.0}, {x1:.0}, {y1:.0}]")
+}
+
+/// Print a fragment's record address and excerpt for a reader. The finding's first
+/// line already gives the primary position, so only related fragments repeat theirs.
+fn write_excerpt(
+    output: &mut dyn std::io::Write,
+    path: &str,
+    index: usize,
+    fragment: &crate::execution::run_results::Fragment,
+) -> std::io::Result<()> {
+    use crate::artifacts::evidence::RepresentationKind;
+    let kind = fragment.evidence.representation().kind();
+    let address = fragment.structured.as_ref().and_then(address);
+    let excerpt = match kind {
+        // Generated observations: the message already says what was observed.
+        RepresentationKind::PdfInventory | RepresentationKind::ImagePixels => None,
+        _ => excerpt(fragment),
+    };
+    if index > 0 && kind == RepresentationKind::Source {
+        write!(
+            output,
+            "  {}:{}:{}",
+            fragment.path.as_deref().unwrap_or(path),
+            fragment.line,
+            fragment.column
+        )?;
+        for part in [address, excerpt].into_iter().flatten() {
+            write!(output, ": {part}")?;
+        }
+        return writeln!(output);
+    }
+    for part in [address, excerpt].into_iter().flatten() {
+        writeln!(output, "  {part}")?;
+    }
+    Ok(())
+}
+
+/// The record and field that a structured address names, if it names either.
+fn address(address: &crate::artifacts::structured::RecordLocation) -> Option<String> {
+    let record = address
+        .record_id
+        .as_ref()
+        .map(|id| format!("record {id:?}"));
+    let pointer = format!("{}{}", address.record_pointer, address.field_pointer);
+    let field = (!pointer.is_empty()).then(|| format!("field {pointer:?}"));
+    match (record, field) {
+        (Some(record), Some(field)) => Some(format!("{record}, {field}")),
+        (record, field) => record.or(field),
+    }
+}
+
+/// Quoted evidence, saying when it is wider than the problem. `None` when there
+/// is no text to show.
+fn excerpt(fragment: &crate::execution::run_results::Fragment) -> Option<String> {
+    use crate::artifacts::evidence::{Precision, RepresentationKind};
+    if fragment.excerpt.is_empty() {
+        return None;
+    }
+    let representation = fragment.evidence.representation();
+    if representation.kind() != RepresentationKind::Source {
+        return Some(format!("{:?}", fragment.excerpt));
+    }
+    // Repeating a file of many lines would bury the finding. A root JSON value
+    // ends before the file's final line break.
+    let rest = representation
+        .original()
+        .byte_length()
+        .saturating_sub(fragment.span.len());
+    if fragment.span.start == 0 && rest <= 2 && fragment.excerpt.trim_end().contains('\n') {
+        return Some("(whole file)".into());
+    }
+    let coarse = fragment.evidence.precision() == Precision::Coarse
+        || fragment
+            .structured
+            .as_ref()
+            .is_some_and(|address| address.coarse);
+    let note = if coarse {
+        " (approximate location)"
+    } else {
+        ""
+    };
+    Some(format!("{:?}{note}", fragment.excerpt))
+}
+
+/// Print a fragment's record address and exact byte span.
+fn write_spans(
+    output: &mut dyn std::io::Write,
+    path: &str,
+    index: usize,
+    fragment: &crate::execution::run_results::Fragment,
+) -> std::io::Result<()> {
+    use crate::artifacts::evidence::RepresentationKind;
+    if let Some(address) = &fragment.structured {
+        writeln!(
+            output,
+            "  {}structured: {}",
+            if index == 0 { "" } else { "related " },
+            serde_json::to_string(address).map_err(std::io::Error::other)?
+        )?;
+    }
+    if fragment.evidence.representation().kind() == RepresentationKind::Source {
+        writeln!(
+            output,
+            "  {}:{}:{}: UTF-8 bytes [{}, {}): {:?}",
+            fragment.path.as_deref().unwrap_or(path),
+            fragment.line,
+            fragment.column,
+            fragment.span.start,
+            fragment.span.end,
+            fragment.excerpt
+        )
+    } else {
+        writeln!(
+            output,
+            "  derived UTF-8 bytes [{}, {}): {:?}",
+            fragment.span.start, fragment.span.end, fragment.excerpt
+        )
+    }
+}
+
 /// Render an already captured diagnostic without accessing or reevaluating its input.
 /// # Errors
 /// Rejects absent evidence and propagates output failures.
@@ -394,12 +579,10 @@ pub fn write_diagnostic(
     output: &mut dyn std::io::Write,
     path: &str,
     finding: &crate::execution::run_results::Diagnostic,
+    detail: Detail,
 ) -> std::io::Result<()> {
     use crate::artifacts::evidence::RepresentationKind;
-    let primary = finding
-        .fragments
-        .first()
-        .ok_or_else(|| std::io::Error::other("missing diagnostic evidence"))?;
+    let primary = finding.primary();
     let id = finding.rule_id.as_str();
     let confidence = finding
         .confidence
@@ -408,57 +591,44 @@ pub fn write_diagnostic(
     if primary.evidence.representation().kind() == RepresentationKind::Source {
         writeln!(
             output,
-            "{path}:{}:{}: {}: {id}: {}{confidence}",
-            primary.line, primary.column, finding.severity, finding.message
+            "{}:{}:{}: {}: {id}: {}{confidence}",
+            primary.path.as_deref().unwrap_or(path),
+            primary.line,
+            primary.column,
+            finding.severity(),
+            finding.message
         )?;
     } else {
         writeln!(
             output,
             "{path}: {}: {id}: {}{confidence}",
-            finding.severity, finding.message
+            finding.severity(),
+            finding.message
         )?;
     }
-    for (index, fragment) in finding.fragments.iter().enumerate() {
-        if let Some(address) = &fragment.structured {
-            write!(
-                output,
-                "  {}structured: ",
-                if index == 0 { "" } else { "related " }
-            )?;
-            serde_json::to_writer(&mut *output, address).map_err(std::io::Error::other)?;
-            writeln!(output)?;
+    for (index, fragment) in finding.fragments().iter().enumerate() {
+        match detail {
+            Detail::Readable => write_excerpt(output, path, index, fragment)?,
+            Detail::Evidence => write_spans(output, path, index, fragment)?,
         }
-        if fragment.evidence.representation().kind() == RepresentationKind::Source {
-            writeln!(
-                output,
-                "  {path}:{}:{}: UTF-8 bytes [{}, {}): {:?}",
-                fragment.line,
-                fragment.column,
-                fragment.span.start,
-                fragment.span.end,
-                fragment.excerpt
-            )?;
-        } else {
-            writeln!(
-                output,
-                "  derived UTF-8 bytes [{}, {}): {:?}",
-                fragment.span.start, fragment.span.end, fragment.excerpt
-            )?;
-        }
+        // A worker can ground evidence in another source it declared.
+        let path = fragment.path.as_deref().unwrap_or(path);
         for location in fragment.evidence.locations() {
-            if let crate::artifacts::evidence::Location::Pixels { bounds, confidence } = location {
-                let confidence =
-                    confidence.map_or_else(|| "unavailable".into(), |value| format!("{value:.2}"));
-                writeln!(
-                    output,
-                    "  {path}: pixels x={} y={} width={} height={}; OCR confidence={confidence}",
-                    bounds.x, bounds.y, bounds.width, bounds.height
-                )?;
-            }
+            write_location(output, path, location)?;
         }
+        write_page_regions(output, path, fragment.evidence.locations())?;
     }
+    let mut related = std::collections::BTreeSet::new();
     for location in &finding.related {
         match location {
+            crate::execution::RelatedLocation::CrossArtifact { artifact, .. }
+                if detail == Detail::Readable =>
+            {
+                // An extracted image's parent is the checked file itself.
+                if artifact.path != "<input>" && related.insert(artifact) {
+                    writeln!(output, "  related file {}", artifact.path)?;
+                }
+            }
             crate::execution::RelatedLocation::CrossArtifact { artifact, anchor } => {
                 let anchor = anchor
                     .as_ref()
@@ -487,6 +657,9 @@ pub fn write_diagnostic(
             _ => {}
         }
     }
-    serde_json::to_writer(&mut *output, &finding.fragments).map_err(std::io::Error::other)?;
-    writeln!(output)
+    if detail == Detail::Evidence {
+        serde_json::to_writer(&mut *output, finding.fragments()).map_err(std::io::Error::other)?;
+        writeln!(output)?;
+    }
+    Ok(())
 }

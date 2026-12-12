@@ -1,4 +1,4 @@
-//! Shared occurrence preparation policies declared by rule packages.
+//! Shared occurrence preparation policies declared by rule suites.
 use crate::artifacts::{prose::Occurrence, text::ProseArtifact};
 
 /// One canonical eligibility policy and its complete source dependency.

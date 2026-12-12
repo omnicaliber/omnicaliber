@@ -1,4 +1,4 @@
-//! Tree-sitter extraction, shared policies, and original evidence end to end.
+//! First-party comment extraction, shared policies, and original evidence end to end.
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test fixtures")]
 mod common;
 
@@ -7,14 +7,14 @@ use omnicaliber_core::{
     config::Config,
     execution::{comments, run_results::Gate},
     plugins::{Cancellation, Host},
-    references::{Inventory, ReferenceIndex, ReferenceType, Scope, Target},
+    references::{ArtifactRef, Inventory, ReferenceIndex, ReferenceType, Scope},
 };
 use std::path::Path;
 
 fn host() -> Host {
     Host::load(
         common::registry(),
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins/tree-sitter/policy.json"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins/code-comments-policy.json"),
     )
     .unwrap()
 }
@@ -32,7 +32,7 @@ async fn builtin_evidence_addresses_code_not_comment_copy() {
     assert_eq!(report.gate(), Gate::Clean);
     let findings = report.artifacts()[0].findings();
     assert_eq!(findings.len(), 1);
-    let fragment = &findings[0].fragments[0];
+    let fragment = &findings[0].primary();
     assert_eq!(&source[fragment.span.clone()], "—");
     assert_eq!(fragment.line, 2);
     assert_eq!(fragment.column, 9);
@@ -59,7 +59,7 @@ async fn comments_reuse_adr_and_relative_file_resolution() {
         .extract_comments(Path::new("sample.rs"), source, &Cancellation::default())
         .await
         .unwrap();
-    let from = Target {
+    let from = ArtifactRef {
         project: "self".into(),
         path: "src/sample.rs".into(),
         revision: "test".into(),
@@ -71,12 +71,12 @@ async fn comments_reuse_adr_and_relative_file_resolution() {
         }],
         targets: vec![
             from.clone(),
-            Target {
+            ArtifactRef {
                 project: "self".into(),
                 path: "docs/guide.md".into(),
                 revision: "test".into(),
             },
-            Target {
+            ArtifactRef {
                 project: "self".into(),
                 path: "docs/decisions/0001-example.md".into(),
                 revision: "test".into(),
@@ -90,7 +90,8 @@ async fn comments_reuse_adr_and_relative_file_resolution() {
         }],
     })
     .unwrap();
-    let config: Config = serde_json::from_str(r#"{"rules":{}}"#).unwrap();
+    let config: Config =
+        serde_json::from_str(r#"{"rules":{"omnicaliber/references-exist":{}}}"#).unwrap();
     let report = comments::lint(
         common::registry(),
         source,
@@ -111,7 +112,7 @@ async fn comments_reuse_adr_and_relative_file_resolution() {
     let evidence: Vec<_> = report.artifacts()[0]
         .findings()
         .iter()
-        .map(|finding| &source[finding.fragments[0].span.clone()])
+        .map(|finding| &source[finding.primary().span.clone()])
         .collect();
     assert!(evidence.contains(&"ADR 9999"));
     assert!(evidence.contains(&"[missing](../docs/missing.md)"));
@@ -131,7 +132,7 @@ async fn blank_code_is_complete_but_unsupported_language_is_rejected() {
     assert!(extraction.errors.is_empty());
     assert!(
         host()
-            .extract_comments(Path::new("sample.py"), "", &Cancellation::default())
+            .extract_comments(Path::new("sample.go"), "", &Cancellation::default())
             .await
             .is_err()
     );
@@ -173,6 +174,8 @@ async fn url_findings_map_to_original_comment_links() {
         Services {
             provider: None,
             urls: Some(&urls),
+            issues: None,
+            project: None,
         },
         None,
         &Cancellation::default(),
@@ -182,9 +185,7 @@ async fn url_findings_map_to_original_comment_links() {
     assert!(report.artifacts()[0].execution_errors().is_empty());
     assert_eq!(report.artifacts()[0].findings().len(), 1);
     assert_eq!(
-        &source[report.artifacts()[0].findings()[0].fragments[0]
-            .span
-            .clone()],
+        &source[report.artifacts()[0].findings()[0].primary().span.clone()],
         "[spec](https://example.invalid/missing)"
     );
 }
@@ -244,7 +245,7 @@ async fn semantic_workers_use_host_models_and_ground_comment_and_code() {
     .unwrap();
     let host = Host::load(
         common::registry(),
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins/tree-sitter/semantic-policy.json"),
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins/code-comments/semantic-policy.json"),
     )
     .unwrap()
     .with_models(ModelService::new(provider).unwrap());
@@ -266,17 +267,17 @@ async fn semantic_workers_use_host_models_and_ground_comment_and_code() {
     let finding = &report.artifacts()[0].findings()[0];
     assert!(
         finding
-            .fragments
+            .fragments()
             .iter()
             .any(|fragment| fragment.excerpt.contains("Returns zero"))
     );
     assert!(
         finding
-            .fragments
+            .fragments()
             .iter()
             .any(|fragment| fragment.excerpt.contains("fn f()"))
     );
-    for fragment in &finding.fragments {
+    for fragment in finding.fragments() {
         assert_eq!(&source[fragment.span.clone()], fragment.excerpt);
     }
 }
@@ -336,7 +337,7 @@ async fn rustdoc_symbols_remain_unavailable_and_code_samples_are_excluded() {
         .extract_comments(Path::new("sample.rs"), source, &Cancellation::default())
         .await
         .unwrap();
-    let from = Target {
+    let from = ArtifactRef {
         project: "self".into(),
         path: "sample.rs".into(),
         revision: "test".into(),
@@ -350,8 +351,10 @@ async fn rustdoc_symbols_remain_unavailable_and_code_samples_are_excluded() {
         reference_types: vec![],
     })
     .unwrap();
-    let config: Config =
-        serde_json::from_str(r#"{"rules":{"omnicaliber/no-em-dash":{}}}"#).unwrap();
+    let config: Config = serde_json::from_str(
+        r#"{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/references-exist":{}}}"#,
+    )
+    .unwrap();
     let report = comments::lint(
         common::registry(),
         source,
@@ -404,13 +407,10 @@ async fn prose_workers_keep_valid_findings_when_parsing_is_incomplete() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = tempfile::tempdir().unwrap();
     let policy = serde_json::json!({
-        "protocol":1,
         "plugins":[
-            {"manifest":root.join("plugins/tree-sitter/plugin.json"),"version":"0.1.0"},
             {"manifest":root.join("examples/plugins/phrases.json"),"version":"1.0.0"}
         ],
-        "formats":{"rs":{"id":"tree-sitter/comments","options":{"language":"rust"}}},
-        "rules":{"phrases/avoid":{"phrase":"café"}},
+        "rules":{"phrases/avoid":{"options":{"phrase":"café"}}},
     });
     std::fs::write(dir.path().join("policy.json"), policy.to_string()).unwrap();
     let path = dir.path().join("sample.rs");
@@ -424,19 +424,21 @@ async fn prose_workers_keep_valid_findings_when_parsing_is_incomplete() {
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
     assert_eq!(
-        report.artifacts()[0].findings()[0].fragments[0].excerpt,
+        report.artifacts()[0].findings()[0].primary().excerpt,
         "café"
     );
     assert!(!report.artifacts()[0].failures().is_empty());
 }
 
 #[tokio::test]
-async fn project_baseline_keeps_acceptances_visible_and_blocks_new_findings() {
+async fn a_baseline_keeps_acceptances_visible_and_blocks_new_findings() {
     use omnicaliber_core::finding_management::baseline::Baseline;
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let host = Host::load(common::registry(), &root.join("lint-code-comments.json")).unwrap();
     let directory = tempfile::tempdir().unwrap();
+    let policy = directory.path().join("policy.json");
+    let rules = r#"{"rules": {"omnicaliber/no-em-dash": {"severity": "error"}}}"#;
+    std::fs::write(&policy, rules).unwrap();
+    let host = Host::load(common::registry(), &policy).unwrap();
     let path = directory.path().join("sample.rs");
     let source = "// Accepted rationale — retained for this test.\nfn example() {}\n";
     std::fs::write(&path, source).unwrap();
@@ -456,7 +458,7 @@ async fn project_baseline_keeps_acceptances_visible_and_blocks_new_findings() {
         baseline.apply(&mut report).unwrap();
         assert_eq!(report.gate(), Gate::Clean);
         assert_eq!(report.artifacts()[0].findings().len(), 1);
-        assert!(report.artifacts()[0].findings()[0].accepted);
+        assert!(report.artifacts()[0].findings()[0].accepted());
     }
     std::fs::write(&path, format!("{source}// New rationale — must block.\n")).unwrap();
     let mut report = host
@@ -469,7 +471,7 @@ async fn project_baseline_keeps_acceptances_visible_and_blocks_new_findings() {
         report.artifacts()[0]
             .findings()
             .iter()
-            .filter(|f| f.accepted)
+            .filter(|f| f.accepted())
             .count(),
         1
     );
@@ -477,7 +479,7 @@ async fn project_baseline_keeps_acceptances_visible_and_blocks_new_findings() {
         report.artifacts()[0]
             .findings()
             .iter()
-            .filter(|f| !f.accepted)
+            .filter(|f| !f.accepted())
             .count(),
         1
     );
@@ -498,10 +500,10 @@ async fn documentation_resolver_preserves_unavailable_rendered_links() {
 
     struct Renderer;
     impl DocumentationReferences for Renderer {
-        fn validate(&self, _body: &str, _from: &Target) -> Result<(), String> {
+        fn validate(&self, _body: &str, _from: &ArtifactRef) -> Result<(), String> {
             Ok(())
         }
-        fn resolve(&self, _body: &str, destination: &str, from: &Target) -> Resolution {
+        fn resolve(&self, _body: &str, destination: &str, from: &ArtifactRef) -> Resolution {
             if destination == "crate::Known" {
                 Resolution::Resolved(from.clone())
             } else {
@@ -514,7 +516,7 @@ async fn documentation_resolver_preserves_unavailable_rendered_links() {
         .extract_comments(Path::new("sample.rs"), source, &Cancellation::default())
         .await
         .unwrap();
-    let from = Target {
+    let from = ArtifactRef {
         project: "self".into(),
         path: "sample.rs".into(),
         revision: "test".into(),
@@ -528,7 +530,8 @@ async fn documentation_resolver_preserves_unavailable_rendered_links() {
         reference_types: vec![],
     })
     .unwrap();
-    let config: Config = serde_json::from_str(r#"{"rules":{}}"#).unwrap();
+    let config: Config =
+        serde_json::from_str(r#"{"rules":{"omnicaliber/references-exist":{}}}"#).unwrap();
     let report = comments::lint(
         common::registry(),
         source,
@@ -560,7 +563,7 @@ async fn rustdoc_shortcuts_cannot_pass_without_renderer_coverage() {
         .extract_comments(Path::new("sample.rs"), source, &Cancellation::default())
         .await
         .unwrap();
-    let from = Target {
+    let from = ArtifactRef {
         project: "self".into(),
         path: "sample.rs".into(),
         revision: "test".into(),
@@ -574,7 +577,8 @@ async fn rustdoc_shortcuts_cannot_pass_without_renderer_coverage() {
         reference_types: vec![],
     })
     .unwrap();
-    let config: Config = serde_json::from_str(r#"{"rules":{}}"#).unwrap();
+    let config: Config =
+        serde_json::from_str(r#"{"rules":{"omnicaliber/references-exist":{}}}"#).unwrap();
     let report = comments::lint(
         common::registry(),
         source,
@@ -600,5 +604,36 @@ async fn rustdoc_shortcuts_cannot_pass_without_renderer_coverage() {
                     .message
                     .contains("shortcuts require a language-aware resolver")
             })
+    );
+}
+
+#[tokio::test]
+async fn reference_rules_without_comment_references_fail_once_per_file() {
+    let source = "// See [a](a.md).\nfn f() {}\n// See [b](b.md).\nfn g() {}";
+    let extraction = host()
+        .extract_comments(Path::new("sample.rs"), source, &Cancellation::default())
+        .await
+        .unwrap();
+    let config: Config =
+        serde_json::from_str(r#"{"rules":{"omnicaliber/references-exist":{}}}"#).unwrap();
+    let report = comments::lint(
+        common::registry(),
+        source,
+        &extraction,
+        &config,
+        Services::new(None),
+        None,
+        &Cancellation::default(),
+    )
+    .await
+    .unwrap();
+    let artifact = &report.artifacts()[0];
+    assert!(artifact.findings().is_empty());
+    assert!(artifact.execution_errors().is_empty());
+    assert_eq!(artifact.failures().len(), 1);
+    assert!(
+        artifact.failures()[0]
+            .message
+            .contains("no comment references")
     );
 }

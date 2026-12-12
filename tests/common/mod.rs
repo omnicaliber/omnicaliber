@@ -5,7 +5,7 @@
 )]
 
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     artifacts::text::ProseArtifact,
     execution::run_results::{Diagnostic, RunReport},
     rule_definition::Registry,
@@ -21,7 +21,7 @@ pub(crate) fn findings(report: RunReport) -> Findings {
         .artifacts()
         .iter()
         .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::failures)
-        .map(|failure| format!("{}: {}", failure.extension, failure.message))
+        .map(|failure| format!("{}: {}", failure.subject, failure.message))
         .collect();
     if !failures.is_empty() {
         return Err(failures);
@@ -124,7 +124,7 @@ impl Primary for omnicaliber_core::execution::Finding {
 }
 impl Primary for Diagnostic {
     fn span(&self) -> std::ops::Range<usize> {
-        self.fragments[0].span.clone()
+        self.primary().span.clone()
     }
 }
 
@@ -167,4 +167,70 @@ pub(crate) fn html(rule: rules_standard::evaluation::html::HtmlRule) -> Rule {
 
 pub(crate) fn email(rule: rules_standard::evaluation::email::EmailRule) -> Rule {
     self::rule(rule.id(), serde_json::json!({}))
+}
+
+/// Write a configuration into `directory`: `base` (or the default rules when
+/// `None`) with `patch` merged over it, such as an `extractors` block.
+pub(crate) fn config_file(
+    directory: &std::path::Path,
+    base: Option<&std::path::Path>,
+    patch: &serde_json::Value,
+) -> std::path::PathBuf {
+    fn merge(target: &mut serde_json::Value, patch: &serde_json::Value) {
+        match (target, patch) {
+            (serde_json::Value::Object(target), serde_json::Value::Object(patch)) => {
+                for (key, value) in patch {
+                    merge(target.entry(key).or_insert(serde_json::Value::Null), value);
+                }
+            }
+            (target, patch) => *target = patch.clone(),
+        }
+    }
+    let mut config = base.map_or_else(
+        || {
+            serde_json::json!({"rules": {
+                "omnicaliber/no-em-dash": {},
+                "omnicaliber/unused-suppression": {},
+            }})
+        },
+        |base| {
+            let text = std::fs::read_to_string(base)
+                .unwrap_or_else(|error| panic!("{}: {error}", base.display()));
+            serde_json::from_str(&text)
+                .unwrap_or_else(|error| panic!("{}: {error}", base.display()))
+        },
+    );
+    merge(&mut config, patch);
+    let written = directory.join("omnicaliber-test-config.json");
+    std::fs::write(&written, config.to_string())
+        .unwrap_or_else(|error| panic!("{}: {error}", written.display()));
+    written
+}
+
+/// Write an executable script through a child process so no file descriptor
+/// open for writing reaches a sibling test's fork. Writing it in-process lets
+/// a concurrent fork inherit the descriptor, and executing the script then
+/// fails with `ETXTBSY` ("Text file busy") on Linux.
+#[cfg(unix)]
+pub(crate) fn write_executable(path: &std::path::Path, contents: &str) {
+    use std::{
+        io::Write as _,
+        process::{Command, Stdio},
+    };
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 700 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    child
+        .stdin
+        .take()
+        .unwrap_or_else(|| panic!("{}: stdin unavailable", path.display()))
+        .write_all(contents.as_bytes())
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let status = child
+        .wait()
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    assert!(status.success(), "{}: {status}", path.display());
 }

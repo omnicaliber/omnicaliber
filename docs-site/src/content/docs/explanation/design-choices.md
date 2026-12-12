@@ -133,7 +133,7 @@ See the [configuration retrospective](https://eslint.org/blog/2022/08/new-config
 
 OmniCaliber specifies precedence for ordered path overrides and validates their
 options before checking inputs, including overrides that match no input.
-Plugin policies use explicit manifest paths and rule selection.
+Plugins use explicit manifest paths and rule selection.
 Users can inspect the selected configuration, but must supply more explicit setup.
 
 ### Custom rules that are too difficult to adopt

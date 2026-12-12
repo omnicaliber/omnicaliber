@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn partial_overlay_keeps_valid_siblings_and_extraction_failures() -> Result<(), String> {
         let source = "Requirement R1: respond promptly. Verification R1: check latency. Requirement R2: respond promptly.";
-        let artifact = omnicaliber_core::Document::parse(source);
+        let artifact = omnicaliber_core::artifacts::markdown::Document::parse(source);
         let (captured, _) = evaluate(
             &artifact,
             &Snapshot::new(source.as_bytes()),

@@ -1,0 +1,81 @@
+---
+documentation-type: how-to
+title: Keep a value the same in two files
+description: Link a constant to a setting in another file and check that the values agree.
+---
+
+A CLI build is necessary for this procedure. See
+[Check a local file](/omnicaliber/docs/how-to/check-local-files/) for build
+instructions. Both files must be in one repository.
+
+The rule reads links in Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML,
+TOML, and Markdown files. JSON has no comments, so a JSON key can only be a target.
+
+## Link the two values
+
+1. Find the constant or setting that must agree with a value in another file.
+   This example uses a Python constant and a TOML setting.
+
+2. Put an `omnicaliber-sync` comment on the line above the constant. Write the
+   path of the other file and the name of the value after `#`.
+
+   ```python
+   # worker/settings.py
+   # omnicaliber-sync: /deploy/worker.toml#worker.timeout_seconds
+   TIMEOUT_SECONDS = 30
+   ```
+
+   A path that starts with `/` starts at the repository root. Other paths start
+   at the directory of the file that contains the comment. For a JSON, YAML, or
+   TOML key, write its dotted key path, for example `worker.timeout_seconds`.
+
+3. To check the link from the other file too, put a comment above that value:
+
+   ```toml
+   # deploy/worker.toml
+   [worker]
+   # omnicaliber-sync: /worker/settings.py#TIMEOUT_SECONDS
+   timeout_seconds = 60
+   ```
+
+## Check the values
+
+1. Make `sync-rules.json` with this configuration:
+
+   ```json
+   {
+     "rules": {
+       "omnicaliber/sync": { "enabled": true }
+     }
+   }
+   ```
+
+2. Run this command from the repository root:
+
+   ```sh
+   ./target/release/omnicaliber --config sync-rules.json worker/settings.py deploy/worker.toml
+   ```
+
+   Write the name of each code file and configuration file. A directory in the
+   command gives only document files.
+
+3. Read the findings. A value that is different gives an error, for example:
+
+   ```text
+   worker/settings.py:2:3: error: omnicaliber/sync: `TIMEOUT_SECONDS` is 30 here but 60 in `deploy/worker.toml#worker.timeout_seconds`
+     "omnicaliber-sync: /deploy/worker.toml#worker.timeout_seconds"
+     worker/settings.py:3:19: "30"
+     related file deploy/worker.toml
+   ```
+
+4. Change one of the values so that the two values agree. Then run the command
+   again.
+
+The command shows no `omnicaliber/sync` findings. The rule compares values by
+their meaning, so `10_000_000` in Python and `1e7` in TOML agree. A target file
+or name that does not exist gives a finding. A value that the rule cannot read,
+for example an expression, gives a `not-literal` finding. These findings do not
+show that the values agree.
+
+The [rules reference](/omnicaliber/docs/reference/rules/) describes
+blocks of lines that must change together and the `--base` option.

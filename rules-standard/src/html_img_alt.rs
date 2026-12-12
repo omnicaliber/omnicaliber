@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "An HTML image has no alt attribute. Empty alt passes.",
                 rationale: "Alt text is the accessible and fallback representation of an image.",
                 fix: "Add an alt attribute; use empty alt for a decorative image.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Html,
             requires_provider: false,

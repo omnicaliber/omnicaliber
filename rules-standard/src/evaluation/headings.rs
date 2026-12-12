@@ -33,7 +33,7 @@ pub fn evaluate(facts: &HeadingFacts) -> Vec<HeadingIncrement<'_>> {
 pub(crate) fn lint(
     artifact: &dyn HeadingArtifact,
     source: &dyn omnicaliber_core::artifacts::text::TextSource,
-    suppressions: &omnicaliber_core::suppressions::Suppressions,
+    suppressions: &omnicaliber_core::finding_management::suppressions::Suppressions,
 ) -> Result<Vec<omnicaliber_core::execution::Finding>, omnicaliber_core::artifacts::prose::ProseError>
 {
     use omnicaliber_core::{artifacts::prose::ProseError, execution::Finding};
@@ -54,7 +54,7 @@ pub(crate) fn lint(
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static(
                     "omnicaliber/heading-increment",
                 ),
-                check_id: None,
+                finding_code: None,
                 structured: None,
                 message: format!(
                     "Heading level increases from {} to {}; increase by at most one.",

@@ -6,6 +6,9 @@ visibility: public
 
 # 0020: Gate model-backed rules on the MCP surface behind an opt-in budget
 
+> [ADR 0060](0060-mcp-matches-cli-without-a-budget.md) supersedes what this
+> record says about a server without a budget. The session budget still applies.
+
 ## Context
 
 [ADR 0017](0017-local-mcp-server.md) made the MCP `lint` tool **local-only by

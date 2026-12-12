@@ -4,6 +4,8 @@ export interface RunOptions {
   baseline?: string;
   generate_baseline?: boolean;
   extracted_text?: boolean;
+  // Other loaded files by slash-separated path, for sync directives.
+  files?: Record<string, string>;
 }
 export type RuleId = string;
 export interface CatalogRule {
@@ -15,6 +17,7 @@ export interface CatalogRule {
   summary: string;
   requires_decision_model: boolean;
   supports_confidence_threshold: boolean;
+  supports_comment_bodies: boolean;
   availability: { available: boolean; reason?: string };
 }
 export interface Config {
@@ -53,8 +56,9 @@ export interface Finding {
   producer: { runner: 'browser' };
   rule_id: RuleId;
   related?: { start: number; end: number }[];
+  related_locations?: RelatedLocation[];
   structured?: { field_pointer: string; coarse: boolean };
-  check_id: string | null;
+  finding_code: string | null;
   message: string;
   severity: string;
   accepted: boolean;
@@ -63,12 +67,37 @@ export interface Finding {
   column: number;
   utf16: { start: number; end: number };
 }
+export interface SourceLocation {
+  line: number;
+  column: number;
+  utf16: SourceRange;
+  related?: SourceRange[];
+}
+// Evidence elsewhere. Only references into another file have a path.
+export interface RelatedLocation {
+  CrossArtifact?: {
+    artifact: { path: string };
+    // UTF-8 byte offsets in that file.
+    anchor: SourceRange | null;
+  };
+}
+// A check, or one target of it, that ended without a pass or a finding.
+export interface Unresolved {
+  rule_id: RuleId | null;
+  stage: string;
+  status: 'failed' | 'inconclusive';
+  message: string;
+  detail: string | null;
+  related_locations: RelatedLocation[];
+  location: SourceLocation | null;
+}
 export interface LintResult {
   engine_version: string;
   baseline?: unknown;
   baseline_error?: string | null;
   findings: Finding[];
   errors: string[];
+  unresolved: Unresolved[];
   coverage: {
     rule_id: RuleId;
     status: 'not_run' | 'planned' | 'incomplete' | 'completed';
@@ -97,6 +126,8 @@ export interface MediaResult {
 export interface FileResult {
   id: number;
   skipped?: string[];
+  // Why no check started on this file, which isn't a failure.
+  notRun?: string;
   result?: LintResult;
   media?: MediaResult;
   error?: string;

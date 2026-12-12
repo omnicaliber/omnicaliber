@@ -21,23 +21,43 @@ use crate::severity::Severity;
 
 /// Current `describe` JSON document version. A field rename or type change is
 /// breaking and bumps this, governed like the findings document (ADR 0032, 0024).
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// The effective ruleset for one or more paths, as a versioned document.
 #[derive(Debug, Serialize)]
 pub struct Description {
     /// Document schema version; see [`VERSION`].
     pub version: u32,
+    /// Settings that apply to every file.
+    pub settings: RunSettings,
     /// One entry per requested path, in request order.
     pub files: Vec<FileDescription>,
+}
+
+/// Settings that apply to every file of a run, and the pinned plugins.
+#[derive(Debug, Serialize)]
+pub struct RunSettings {
+    /// The adapter that reads each custom extension.
+    pub formats: serde_json::Value,
+    /// The adapter that supplies each code capability.
+    pub adapters: serde_json::Value,
+    /// Named files that rules can read beside the checked one.
+    pub sources: serde_json::Value,
+    /// The plugin reporter that renders a run, or null.
+    pub reporter: serde_json::Value,
+    /// Memory limit for worker inputs, in MiB.
+    pub source_memory_mib: u32,
+    /// Each plugin's manifest and time limit.
+    pub plugins: Vec<serde_json::Value>,
 }
 
 impl Description {
     /// Wrap per-path projections in the versioned envelope.
     #[must_use]
-    pub fn new(files: Vec<FileDescription>) -> Self {
+    pub fn new(settings: RunSettings, files: Vec<FileDescription>) -> Self {
         Self {
             version: VERSION,
+            settings,
             files,
         }
     }
@@ -111,8 +131,18 @@ pub struct FacetActivation {
     pub rules: Vec<String>,
 }
 
+/// The plugin that supplies a worker rule.
+#[derive(Debug, Serialize)]
+pub struct PluginDescription {
+    /// Plugin identifier, the scope of its rule IDs.
+    pub id: String,
+    /// Version that the configuration pins.
+    pub version: String,
+}
+
 /// One rule as it would run against a path: identity, effective enforcement,
-/// resolved parameters, and the documentation an agent reads to comply.
+/// resolved parameters, and the documentation an agent reads to comply. Worker
+/// rules name their plugin, and have no analysis or documentation.
 #[derive(Debug, Serialize)]
 pub struct RuleDescription {
     /// Stable rule identifier used in configuration, findings, and `--rule`.
@@ -124,8 +154,14 @@ pub struct RuleDescription {
     /// when the effective severity is "error"; a low-confidence finding (see
     /// `confidence_threshold`) never gates regardless.
     pub blocks: bool,
-    /// Artifact analysis this rule needs, e.g. "prose", "html", "pdf".
-    pub analysis: String,
+    /// Artifact analysis a built-in rule needs, e.g. "prose", "html", "pdf".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub analysis: Option<String>,
+    /// Which file contents can change the rule's result: "occurrence" (one
+    /// match and its surrounding text), "document" (the checked file), or
+    /// "project" (other files too). Worker rules are always "project", because
+    /// a worker can open any file.
+    pub locality: String,
     /// Whether the rule needs a remote model; such rules run only on surfaces
     /// started with a budget.
     pub requires_remote_model: bool,
@@ -139,15 +175,35 @@ pub struct RuleDescription {
     /// with a matching type; the facet trace shows how that type is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requires: Option<String>,
+    /// Derivations the rule is restricted to, when configured; the rule then
+    /// runs on every route built from them instead of its default route.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub derivations: Option<Vec<String>>,
     /// Resolved parameter values for the rules that take them; omitted fields
     /// are not configurable for this rule.
     pub options: serde_json::Value,
+    /// The plugin that supplies a worker rule; absent for built-in rules.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<PluginDescription>,
+    /// Configured selectors for a worker rule's inputs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projections: Option<serde_json::Value>,
+    /// Why the host can't run this rule. The rule fails if it's selected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
     /// What triggers a finding from this rule.
-    pub summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
     /// Why a finding from this rule matters.
-    pub rationale: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
     /// How to address a finding from this rule.
-    pub fix: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
+    /// Deliberate omissions and input assumptions; omitted when the rule
+    /// declares none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub limitations: Vec<String>,
 }
 
 impl RuleDescription {
@@ -164,14 +220,26 @@ impl RuleDescription {
             id: id.to_owned(),
             severity: severity.id().to_owned(),
             blocks: severity == Severity::Error,
-            analysis: builtin.analysis().id().to_owned(),
+            analysis: Some(builtin.analysis().id().to_owned()),
+            locality: builtin.locality().id().to_owned(),
             requires_remote_model: builtin.needs_decision_model(),
             confidence_threshold: policy.confidence_threshold(id),
             requires: None,
+            derivations: rule
+                .derivations()
+                .map(|names| names.iter().map(|&name| name.to_owned()).collect()),
             options: rule.options().clone(),
-            summary: docs.summary.to_owned(),
-            rationale: docs.rationale.to_owned(),
-            fix: docs.fix.to_owned(),
+            plugin: None,
+            projections: None,
+            unavailable: None,
+            summary: Some(docs.summary.to_owned()),
+            rationale: Some(docs.rationale.to_owned()),
+            fix: Some(docs.fix.to_owned()),
+            limitations: docs
+                .limitations
+                .iter()
+                .map(|&text| text.to_owned())
+                .collect(),
         }
     }
 }

@@ -222,6 +222,26 @@ impl Dialect {
             Self::ParallelGrounded => "PARALLEL_API_KEY",
         }
     }
+    /// The provider named in request errors.
+    const fn provider(self) -> &'static str {
+        match self {
+            Self::Jev => "OpenRouter",
+            Self::ParallelGrounded => "Parallel",
+            Self::SystemOne => "System One",
+        }
+    }
+    /// The body sent on the wire. Parallel Decisions rejects unknown fields, so
+    /// the model name and the cache-only dialect tag stay out of its requests.
+    fn wire(self, body: &serde_json::Value) -> serde_json::Value {
+        let mut wire = body.clone();
+        if self == Self::ParallelGrounded
+            && let Some(fields) = wire.as_object_mut()
+        {
+            fields.remove("model");
+            fields.remove("dialect");
+        }
+        wire
+    }
     /// A tag folded into the request body so two dialects sharing an endpoint and
     /// model still take distinct cache keys. `None` for Jev keeps its body, and
     /// thus every recorded cassette and cache row, byte-identical to before.
@@ -265,7 +285,7 @@ pub struct Grounded {
 }
 
 /// Provider settings shared by every clone of a client.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OpenRouterConfig {
     /// Decision model identifier.
@@ -307,6 +327,7 @@ pub struct OpenRouter {
     cache: Option<crate::decision_cache::DecisionCache>,
     #[cfg(not(target_arch = "wasm32"))]
     cassette: Option<crate::decision_cassette::Cassette>,
+    #[cfg(not(target_arch = "wasm32"))]
     cache_scope: String,
     artifact: Option<String>,
     sources: BTreeMap<String, crate::accounting::context::SourceSnapshot>,
@@ -356,6 +377,7 @@ impl OpenRouter {
             verifier: None,
             #[cfg(not(target_arch = "wasm32"))]
             endpoint: "host-transport".into(),
+            #[cfg(not(target_arch = "wasm32"))]
             cache_scope: crate::artifacts::evidence::Snapshot::new(cache_identity.as_bytes())
                 .digest()
                 .into(),
@@ -517,13 +539,20 @@ impl OpenRouter {
         self
     }
 
-    /// Bind original source snapshots to every built-in request from this clone.
+    /// Record the checked file's bytes as the source of every request from this clone.
+    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
-    pub fn with_sources(
-        mut self,
-        sources: BTreeMap<String, crate::accounting::context::SourceSnapshot>,
-    ) -> Self {
-        self.sources = sources;
+    pub(crate) fn with_source(mut self, bytes: &[u8]) -> Self {
+        let snapshot = crate::artifacts::evidence::Snapshot::new(bytes);
+        self.sources = BTreeMap::from([(
+            "primary".into(),
+            crate::accounting::context::SourceSnapshot {
+                role: "primary".into(),
+                path: self.artifact.clone().unwrap_or_default(),
+                digest: snapshot.digest().to_owned(),
+                byte_length: bytes.len() as u64,
+            },
+        )]);
         self
     }
 
@@ -569,20 +598,23 @@ impl OpenRouter {
         &self.settings.model
     }
 
-    pub(crate) fn evaluation_identity(&self) -> String {
+    /// Settings that can change a judgment. Credentials, retries, and
+    /// concurrency are left out, so a baseline works for every contributor.
+    /// `grounded` adds the web-grounded verifier.
+    pub(crate) fn identity(&self, grounded: bool) -> serde_json::Value {
         #[cfg(not(target_arch = "wasm32"))]
-        let endpoint = &self.endpoint;
+        let endpoint = self.endpoint.as_str();
         #[cfg(target_arch = "wasm32")]
         let endpoint = "host-transport";
-        crate::artifacts::evidence::Snapshot::new(
-            format!(
-                "{:?}:{:?}:{endpoint}:{}",
-                self.settings, self.dialect, self.cache_scope
-            )
-            .as_bytes(),
-        )
-        .digest()
-        .into()
+        let mut identity = serde_json::json!({
+            "model": self.settings.model,
+            "dialect": format!("{:?}", self.dialect),
+            "endpoint": endpoint,
+        });
+        if grounded && let Some(verifier) = &self.verifier {
+            identity["verifier"] = verifier.identity(false);
+        }
+        identity
     }
 
     /// Whether this client's answers ground in retrieved web evidence.
@@ -860,9 +892,9 @@ impl OpenRouter {
                 .transpose()?;
             let response = self
                 .transport
-                .post(body.clone())
+                .post(self.dialect.wire(&body))
                 .await
-                .map_err(|_| "OpenRouter transport failure")?;
+                .map_err(|_| format!("{} transport failure", self.dialect.provider()))?;
             let status = reqwest::StatusCode::from_u16(response.status)
                 .map_err(|_| "invalid HTTP status")?;
             let retry_delay = response.retry_after.as_deref().and_then(retry_after);
@@ -922,7 +954,7 @@ impl OpenRouter {
                     },
                 });
             }
-            return Err(format!("OpenRouter HTTP {status}"));
+            return Err(format!("{} HTTP {status}", self.dialect.provider()));
         }
         unreachable!("retry loop always returns")
     }
@@ -1046,26 +1078,22 @@ fn contains_image(value: &serde_json::Value) -> bool {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[allow(clippy::expect_used, reason = "test fixtures")]
-mod evaluation_identity_tests {
+mod identity_tests {
     use super::*;
     #[test]
-    fn endpoint_and_credential_scope_distinguish_provider_semantics() {
-        let provider = |key, endpoint| {
-            OpenRouter::with_endpoint(key, OpenRouterConfig::default(), endpoint)
+    fn endpoint_and_model_identify_a_provider_but_its_key_does_not() {
+        let provider = |key, endpoint, model: &str| {
+            let settings = OpenRouterConfig {
+                model: model.into(),
+                ..OpenRouterConfig::default()
+            };
+            OpenRouter::with_endpoint(key, settings, endpoint)
                 .expect("provider")
-                .evaluation_identity()
+                .identity(false)
         };
-        assert_ne!(
-            provider("first", "https://one.example/api"),
-            provider("first", "https://two.example/api")
-        );
-        assert_ne!(
-            provider("first", "https://one.example/api"),
-            provider("second", "https://one.example/api")
-        );
-        assert_eq!(
-            provider("first", "https://one.example/api"),
-            provider("first", "https://one.example/api")
-        );
+        let first = provider("first", "https://one.example/api", "a");
+        assert_ne!(first, provider("first", "https://two.example/api", "a"));
+        assert_ne!(first, provider("first", "https://one.example/api", "b"));
+        assert_eq!(first, provider("second", "https://one.example/api", "a"));
     }
 }

@@ -1,10 +1,7 @@
 //! One bounded request round; domain predicates stay in worker code.
 use super::{Cancellation, Host, local_name, protocol, requests};
 use crate::formats::Format;
-use crate::{
-    artifacts::evidence::Snapshot,
-    config::plugins::{FactInput, Projections},
-};
+use crate::{artifacts::evidence::Snapshot, config::plugins::FactInput};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
@@ -36,6 +33,10 @@ const FACT_CAPABILITIES: &[(&str, &str)] = &[
     (
         "omnicaliber/code-comments@1",
         "comments and bounded syntax context; no selectors",
+    ),
+    (
+        "omnicaliber/declarations@1",
+        "named declarations with typed literal values and leading comments; no selectors",
     ),
     (
         "omnicaliber/headings@1",
@@ -92,6 +93,7 @@ pub(crate) fn validate_inputs(inputs: &BTreeMap<String, FactInput>) -> Result<()
             | "omnicaliber/code-dependencies@1"
             | "omnicaliber/headings@1"
             | "omnicaliber/code-comments@1"
+            | "omnicaliber/declarations@1"
             | "omnicaliber/mapped-prose@1"
                 if input.fields.is_empty() => {}
             "omnicaliber/structured-fields@1" | "omnicaliber/structured-records@1"
@@ -117,69 +119,6 @@ fn bounded_name(name: &str) -> Result<(), String> {
 }
 
 impl Host {
-    pub(super) fn validate_projections(
-        &self,
-        projections: &BTreeMap<String, Projections>,
-    ) -> Result<(), String> {
-        for (id, overrides) in projections {
-            self.resolve_inputs(id, Some(overrides))?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn effective_projections(
-        &self,
-        path: &Path,
-    ) -> Result<BTreeMap<String, Projections>, String> {
-        let absolute = super::policy_path(path)?;
-        let relative = absolute.strip_prefix(&self.root).unwrap_or(&absolute);
-        let mut projections = self.policy.projections.clone();
-        for patch in &self.policy.overrides {
-            if globset::Glob::new(&patch.files)
-                .map_err(|e| e.to_string())?
-                .compile_matcher()
-                .is_match(relative)
-            {
-                projections.extend(patch.projections.clone());
-            }
-        }
-        Ok(projections)
-    }
-
-    pub(super) fn resolve_inputs(
-        &self,
-        id: &str,
-        overrides: Option<&Projections>,
-    ) -> Result<BTreeMap<String, FactInput>, String> {
-        let rule = self.rule_definition(id)?;
-        let mut inputs = rule.inputs.clone();
-        if let Some(overrides) = overrides {
-            if rule.requires != ["omnicaliber/fact-inputs@1"] {
-                return Err(format!(
-                    "{id}: policy projections require fixed fact inputs"
-                ));
-            }
-            for (name, fields) in &overrides.0 {
-                if !rule.configurable_inputs.contains(name) {
-                    return Err(format!(
-                        "{id}/{name}: input does not allow selector overrides"
-                    ));
-                }
-                let input = inputs.get_mut(name).ok_or("unknown input override")?;
-                if !input.fields.keys().eq(fields.0.keys()) {
-                    return Err(format!(
-                        "{id}/{name}: selector aliases must match manifest defaults"
-                    ));
-                }
-                input.fields.clone_from(&fields.0);
-            }
-        }
-        if !inputs.is_empty() {
-            validate_inputs(&inputs)?;
-        }
-        Ok(inputs)
-    }
-
     pub(super) fn supports_fact(&self, path: &Path, capability: &str) -> Result<bool, String> {
         let format = self.format(path)?;
         if matches!(
@@ -187,9 +126,12 @@ impl Host {
             "omnicaliber/code-dependencies@1" | "omnicaliber/code-diagnostics@1"
         ) {
             return Ok(Format::from_extension(&format) == Some(Format::Json)
-                && self.policy.code_extractor.is_some());
+                && self.settings().adapters.contains_key(capability));
         }
-        if self.policy.formats.contains_key(&format) {
+        if capability == super::declarations::CAPABILITY {
+            return Ok(self.declaration_provider(path)?.is_some());
+        }
+        if self.code_format(&format) {
             return Ok(capability == "omnicaliber/code-comments@1" && self.comment_adapter(path)?);
         }
         let Some(source_format) = Format::from_extension(&format) else {
@@ -204,8 +146,8 @@ impl Host {
         Ok(capability != "omnicaliber/mapped-prose@1"
             || source_format == Format::Text
             || source_format
-                .extractor_key()
-                .is_some_and(|key| self.policy.prose_extractors.contains_key(key)))
+                .text_derivation()
+                .is_some_and(|derivation| self.extractors.get(derivation.name).is_some()))
     }
 
     pub(super) async fn plan_inputs(
@@ -225,7 +167,8 @@ impl Host {
             });
         }
         let mut sources = std::collections::HashMap::new();
-        for role in std::iter::once("primary").chain(self.policy.sources.keys().map(String::as_str))
+        for role in
+            std::iter::once("primary").chain(self.settings().sources.keys().map(String::as_str))
         {
             let source_path = self.source_path(path, role)?;
             let supported = FACT_CAPABILITIES
@@ -244,7 +187,7 @@ impl Host {
                 },
             );
         }
-        let worker = self.owner(&self.rules, id)?;
+        let worker = self.plugins.rule_worker(id)?;
         let mut request = protocol::InputPlanRequest {
             protocol: worker.manifest.protocol.into(),
             operation: protocol::InputPlanRequestOperation::PlanInputs1,

@@ -217,11 +217,7 @@ impl ProposalClient {
                 .validation_scope
                 .iter()
                 .any(|id| id == request.finding.rule_id.as_str())
-            || !primary(request.finding).is_some_and(|span| {
-                request.editable.start <= span.start
-                    && span.end <= request.editable.end
-                    && !span.is_empty()
-            })
+            || !contains(&request.editable, &primary(request.finding))
         {
             return Err("proposal requires bounded source, style, configuration, scope, and a contained finding".into());
         }
@@ -275,8 +271,8 @@ impl ProposalClient {
             self.cache.write(&key, &candidate).await?;
         }
         Ok(DecisionOutcome::Evaluated(Proposal {
-            rule_id: request.finding.rule_id.clone(),
-            finding_span: primary(request.finding).unwrap_or_default(),
+            rule_id: request.finding.rule_id.to_string(),
+            finding_span: primary(request.finding),
             source_digest: digest(request.source.as_bytes()),
             requested_model: self.config.model.clone(),
             reported_model: candidate.model,
@@ -304,7 +300,7 @@ impl ProposalClient {
                     "prompt_version": 2, "document": request.source,
                     "editable_text": &request.source[request.editable.clone()],
                     "editable_span": request.editable,
-                    "finding": {"rule": request.finding.rule_id, "check": request.finding.check_id,
+                    "finding": {"rule": request.finding.rule_id, "check": request.finding.finding_code,
                         "span": primary(request.finding), "message": request.finding.message},
                     "style_policy": request.style, "rule_config": request.rule_config,
                     "validation_scope": request.validation_scope,
@@ -352,17 +348,19 @@ fn replace(source: &str, span: &Range<usize>, replacement: &str) -> Result<Strin
     Ok(output)
 }
 
-/// Primary source-byte span; diagnostics always carry at least one fragment.
-fn primary(finding: &Diagnostic) -> Option<Range<usize>> {
-    finding
-        .fragments
-        .first()
-        .map(|fragment| fragment.span.clone())
+/// Whether a nonempty span lies within the editable range.
+fn contains(editable: &Range<usize>, span: &Range<usize>) -> bool {
+    editable.start <= span.start && span.end <= editable.end && !span.is_empty()
+}
+
+/// Primary source-byte span.
+fn primary(finding: &Diagnostic) -> Range<usize> {
+    finding.primary().span.clone()
 }
 
 fn same_finding(a: &Diagnostic, b: &Diagnostic) -> bool {
     a.rule_id == b.rule_id
-        && a.check_id == b.check_id
+        && a.finding_code == b.finding_code
         && primary(a) == primary(b)
         && a.message == b.message
 }
@@ -381,9 +379,7 @@ fn compare(
     let end = span.start + length;
     let mut remaining = before.to_vec();
     for finding in after {
-        let Some(found) = primary(finding) else {
-            return Validation::Incomplete("a finding has no source fragment".into());
-        };
+        let found = primary(finding);
         let mapped = if found.end <= span.start {
             found
         } else if found.start >= end {
@@ -395,8 +391,8 @@ fn compare(
         };
         let Some(index) = remaining.iter().position(|old| {
             old.rule_id == finding.rule_id
-                && old.check_id == finding.check_id
-                && primary(old).as_ref() == Some(&mapped)
+                && old.finding_code == finding.finding_code
+                && primary(old) == mapped
                 && old.message == finding.message
         }) else {
             return Validation::Rejected(
@@ -412,6 +408,6 @@ fn simple_findings(findings: &[Diagnostic]) -> bool {
     findings.iter().all(|finding| {
         finding.related.is_empty()
             && finding.frequency.is_none()
-            && matches!(finding.fragments.as_slice(), [fragment] if fragment.structured.is_none())
+            && matches!(finding.fragments(), [fragment] if fragment.structured.is_none())
     })
 }

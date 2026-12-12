@@ -14,22 +14,6 @@ if (( $# > 1 )); then
   exit 2
 fi
 
-# Include untracked project inputs; exclude fixtures with intentional violations.
-files=()
-while IFS= read -r -d '' path; do
-  [[ -f "$path" ]] && files+=("$path")
-done < <(git ls-files --cached --others --exclude-standard --deduplicate -z -- \
-  '*.md' ':(glob)schemas/**/*.json' ':(glob).github/workflows/*.yml' ':(glob).github/workflows/*.yaml' \
-  '.pre-commit-config.yaml' 'examples/ubiquitous-language-cases.jsonl' \
-  ':!:vendor/**' ':!:examples/*.md' ':!:tests/**' \
-  ':!:python/tests/**' ':!:javascript/tests/**')
-
-if (( ${#files[@]} == 0 )); then
-  echo "No project inputs found for self-lint." >&2
-  exit 2
-fi
-
-echo "Self-lint: ${#files[@]} project inputs" >&2
 SECONDS=0
 cargo build --locked --package omnicaliber-cli --bin omnicaliber
 echo "Self-lint checker build: ${SECONDS}s" >&2
@@ -43,7 +27,22 @@ uv run --locked --only-group dev python scripts/adr_inventory.py | \
 
 echo "ADR inventory check: ${SECONDS}s" >&2
 SECONDS=0
+
+# Discovery finds prose and data files. Name the Rust files whose comments hold
+# project prose, which leaves out tests, examples, bindings, and vendored code.
+rust=()
+while IFS= read -r -d '' path; do
+  [[ -f "$path" ]] && rust+=("$path")
+done < <(git ls-files --cached --others --exclude-standard --deduplicate -z -- \
+  'src/*.rs' 'src/**/*.rs' 'rules-unslop/src/*.rs' 'syntax/src/*.rs' 'rules-standard/src/*.rs' 'tools/rule-codegen/src/*.rs' 'omnicaliber-cli/src/*.rs')
+if (( ${#rust[@]} == 0 )); then
+  echo "No project Rust sources found for comment checks." >&2
+  exit 2
+fi
+
+# omnicaliber.json5 decides what to leave out. Discovery skips hidden paths, so
+# name the ones that hold project prose.
 cargo run --locked --quiet --package omnicaliber-cli --bin omnicaliber -- \
-  --config omnicaliber.json --no-env-file \
-  "$baseline_option" lint-baseline.json -- "${files[@]}"
-echo "Project prose and structured-data analysis: ${SECONDS}s" >&2
+  --no-env-file "$baseline_option" lint-baseline.json -- \
+  . .agents .github .pre-commit-config.yaml "${rust[@]}"
+echo "Project prose, structured-data, and comment analysis: ${SECONDS}s" >&2

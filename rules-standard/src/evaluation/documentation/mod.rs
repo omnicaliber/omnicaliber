@@ -3,7 +3,10 @@ mod counting;
 mod markdown;
 mod semantic;
 
-use omnicaliber_core::{Document, ProseError, execution::Finding};
+use omnicaliber_core::{
+    artifacts::markdown::{Document, ProseError},
+    execution::Finding,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -194,7 +197,7 @@ fn finding(check: &'static str, span: std::ops::Range<usize>, mut message: Strin
     message.insert_str(0, "ASD-STE100 Issue 9 / documentation policy: ");
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/documentation"),
-        check_id: Some(check),
+        finding_code: Some(check),
         message,
         span,
         related: Vec::new(),

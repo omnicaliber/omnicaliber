@@ -1,6 +1,8 @@
 use super::{DocumentType, DocumentationPolicy, counting, finding};
 use omnicaliber_core::{
-    Document, NodeKind, ProseError, ProseView, artifacts::prose::ProseBuilder, execution::Finding,
+    artifacts::markdown::{Document, NodeKind, ProseError, ProseView},
+    artifacts::prose::ProseBuilder,
+    execution::Finding,
 };
 use std::{collections::BTreeMap, ops::Range};
 
@@ -128,7 +130,9 @@ pub(super) fn check(
             .and_then(|m| m.get("documentation-type"));
         let expected = serde_json::to_value(policy.document_type)
             .map_err(|_| ProseError("invalid documentation type".into()))?;
-        if declared.and_then(omnicaliber_core::FrontMatterNode::as_str) != expected.as_str() {
+        if declared.and_then(omnicaliber_core::artifacts::markdown::FrontMatterNode::as_str)
+            != expected.as_str()
+        {
             findings.push(finding("document-type", declared.map_or(0..0, |n| n.span.clone()), format!("Diátaxis placement requires explicit documentation-type {expected}; declaration does not prove purpose")));
         }
         structure(&blocks, policy, &mut findings);

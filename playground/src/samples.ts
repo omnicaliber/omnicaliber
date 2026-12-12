@@ -1,8 +1,9 @@
 import docxSample from '../../examples/docx/sample.docx?url&no-inline';
 import chartSample from '../../examples/embedded-images/pie-chart.png?no-inline';
+import worldTodos from '../../examples/todo-conditions/compat-notes.md?raw';
 import { acronymOptions, examples, initialSettings } from './config';
 import { sampleImage } from './live/extract';
-import { walkthroughs } from './showcase';
+import { type WalkthroughId, walkthroughs } from './showcase';
 import type { Settings, SourceFile } from './types';
 
 export const samples = {
@@ -11,19 +12,178 @@ export const samples = {
   ),
   records: 'JSONL · Invalid dates and numeric bounds',
   pdf: 'PDF · Check extracted text',
+  scanned: 'Scanned PDF · Read pages, then check the text',
   docx: 'DOCX · Check extracted text',
   ocr: 'Image · Read and check text',
   'brand-ad': 'Image · Brand wording and claim candidates',
   chart: 'Image · Classify a chart',
   audio: 'Audio · Transcribe and check speech',
   relationships: 'Two passages · Conflicting refund terms',
+  code: 'Rust · Comment prose with source evidence',
+  'sync-code': 'Rust and TypeScript · Out-of-sync limit',
+  'sync-config': 'YAML and JSON · Out-of-sync limit',
+  'sync-python': 'Python and TOML · Out-of-sync timeout',
+  'sync-blocks': 'Two Markdown files · Event list out of date',
+  'todo-markdown': 'Markdown · TODOs waiting on upstream issues',
+  'todo-code': 'TypeScript · TODOs waiting on upstream issues',
+  'todo-world': 'Markdown · TODOs waiting on the world',
 };
+// Examples whose native reference differs from their file kind's.
+export const exampleWalkthroughs: Partial<Record<string, WalkthroughId>> = {
+  'todo-world': 'todos',
+  scanned: 'scans',
+};
+// Stable public issues: open, closed as completed, and closed as not planned,
+// plus a malformed reference and one past and one future date.
+const todoExamples: Record<string, Omit<SourceFile, 'id'>> = {
+  'todo-markdown': {
+    name: 'docs/upgrade-notes.md',
+    kind: 'text',
+    source: `# Upgrade notes
+
+Running this example looks up each referenced issue on GitHub from your browser, without credentials.
+
+<!-- TODO(microsoft/TypeScript#202): replace the branded ID types with nominal types. -->
+<!-- TODO(golang/go#43651): replace the interface{} helpers with generic functions. -->
+<!-- FIXME https://github.com/golang/go/issues/71203: switch to the ? operator once Go adds it. -->
+<!-- TODO(golang/go#): link the tracking issue. -->
+<!-- TODO(2026-03-01): remove the v1 endpoint after the deprecation window. -->
+<!-- TODO(2099-01-01): revisit the retention policy. -->
+`,
+  },
+  'todo-code': {
+    name: 'src/upgrade.ts',
+    kind: 'text',
+    source: `// Running this example looks up each referenced issue on GitHub from your
+// browser, without credentials.
+
+// TODO(microsoft/TypeScript#202): replace the branded ID types with nominal types.
+export type UserId = string & { readonly brand: unique symbol };
+
+// TODO(golang/go#43651): drop the codegen step once the Go service uses generics.
+// FIXME https://github.com/golang/go/issues/71203: simplify the error mapping.
+export const message = 'TODO(golang/go#43651) in a string is not a TODO';
+
+// TODO(golang/go#): link the tracking issue.
+// TODO(2026-03-01): remove the v1 endpoint after the deprecation window.
+`,
+  },
+};
+// Each file links the other, so both report the mismatch.
+const syncExamples: Record<string, Omit<SourceFile, 'id'>[]> = {
+  'sync-code': [
+    {
+      name: 'server/src/limits.rs',
+      kind: 'text',
+      source: `// omnicaliber-sync: /web/src/limits.ts#MAX_UPLOAD_BYTES
+pub const MAX_UPLOAD_BYTES: u64 = 10_000_000;
+`,
+    },
+    {
+      name: 'web/src/limits.ts',
+      kind: 'text',
+      source: `// omnicaliber-sync: /server/src/limits.rs#MAX_UPLOAD_BYTES
+export const MAX_UPLOAD_BYTES = 20_000_000;
+`,
+    },
+  ],
+  // The second directive names a key the JSON file doesn't declare.
+  'sync-config': [
+    {
+      name: 'limits.yaml',
+      kind: 'records',
+      format: 'yaml',
+      source: `upload:
+  # omnicaliber-sync: /limits.json#upload.max_bytes
+  max_bytes: 10000000
+  # omnicaliber-sync: /limits.json#upload.max_files
+  max_files: 10
+`,
+    },
+    {
+      name: 'limits.json',
+      kind: 'records',
+      format: 'json',
+      source: '{"upload": {"max_bytes": 20000000}}\n',
+    },
+  ],
+  // Values compare by meaning, so `10_000_000` matches `1e7`; only the
+  // timeout differs, and both of its directives report it.
+  'sync-python': [
+    {
+      name: 'worker/settings.py',
+      kind: 'text',
+      source: `"""Worker settings. The deploy config must agree with these values."""
+
+# omnicaliber-sync: /deploy/worker.toml#worker.max_body_bytes
+MAX_BODY_BYTES = 10_000_000
+
+# omnicaliber-sync: /deploy/worker.toml#worker.timeout_seconds
+TIMEOUT_SECONDS = 30
+`,
+    },
+    {
+      name: 'deploy/worker.toml',
+      kind: 'text',
+      source: `[worker]
+max_body_bytes = 1e7
+# omnicaliber-sync: /worker/settings.py#TIMEOUT_SECONDS
+timeout_seconds = 60
+`,
+    },
+  ],
+  // The block lists `archived`; the labeled list it links doesn't.
+  'sync-blocks': [
+    {
+      name: 'docs/api/events.md',
+      kind: 'text',
+      source: `# Webhook events
+
+<!-- omnicaliber-sync-begin: /docs/guide/events.md#event-list -->
+| Event | Sent when |
+| --- | --- |
+| \`created\` | A record is created. |
+| \`deleted\` | A record is deleted. |
+| \`archived\` | A record is archived. |
+<!-- omnicaliber-sync-end -->
+`,
+    },
+    {
+      name: 'docs/guide/events.md',
+      kind: 'text',
+      source: `# Handling events
+
+Subscribe to these events:
+
+<!-- omnicaliber-label: event-list -->
+- \`created\`
+- \`deleted\`
+<!-- omnicaliber-label-end -->
+`,
+    },
+  ],
+};
+// Strings and identifiers stay out of scope; only comment bodies are prose.
+const codeSample = `//! Upload limits shared with the web client.
+
+/// Largest accepted upload — keep in step with the browser form.
+pub const MAX_UPLOAD_BYTES: u64 = 10_000_000;
+
+// Reject early—before buffering the body.
+pub fn accepts(len: u64) -> bool {
+    let _label = "bytes — not characters";
+    len <= MAX_UPLOAD_BYTES
+}
+`;
 export async function loadExample(
   id: string,
-): Promise<{ file: Omit<SourceFile, 'id'>; settings: Settings }> {
+  decisionChecks: string[],
+): Promise<{ files: Omit<SourceFile, 'id'>[]; settings: Settings }> {
   const settings: Settings = {
     ...initialSettings,
-    enabled: [...initialSettings.enabled],
+    // General examples add the AI checks. An example of specific checks
+    // replaces this list, so unrelated results don't hide the one it shows.
+    enabled: [...initialSettings.enabled, ...decisionChecks],
     options: { ...initialSettings.options },
     policies: {},
   };
@@ -31,7 +191,7 @@ export async function loadExample(
     const sample = examples[id as keyof typeof examples];
     if (id === 'suppression') {
       settings.enabled = [
-        ...initialSettings.enabled.filter(
+        ...settings.enabled.filter(
           (rule) => rule !== 'omnicaliber/em-dash-frequency',
         ),
         'omnicaliber/no-em-dash',
@@ -42,7 +202,7 @@ export async function loadExample(
       settings.options['omnicaliber/acronym-expansion'] = acronyms;
     }
     return {
-      file: { name: `${id}.md`, kind: 'text', source: sample.source },
+      files: [{ name: `${id}.md`, kind: 'text', source: sample.source }],
       settings,
     };
   }
@@ -61,31 +221,70 @@ export async function loadExample(
       ),
     };
     return {
-      file: {
-        kind: 'records',
-        name: 'bounds.jsonl',
-        format: 'jsonl',
-        source: walkthroughs.records.source
-          .split('\n')
-          .map((line, index) =>
-            line.startsWith('{')
-              ? `{"id":"record-${index + 1}",${line.slice(1)}`
-              : line,
-          )
-          .join('\n'),
-      },
+      files: [
+        {
+          kind: 'records',
+          name: 'bounds.jsonl',
+          format: 'jsonl',
+          source: walkthroughs.records.source
+            .split('\n')
+            .map((line, index) =>
+              line.startsWith('{')
+                ? `{"id":"record-${index + 1}",${line.slice(1)}`
+                : line,
+            )
+            .join('\n'),
+        },
+      ],
       settings,
     };
+  }
+  if (id === 'code') {
+    settings.enabled = [
+      'omnicaliber/no-em-dash',
+      'omnicaliber/repeated-sentence',
+    ];
+    return {
+      files: [{ name: 'limits.rs', kind: 'text', source: codeSample }],
+      settings,
+    };
+  }
+  if (Object.hasOwn(syncExamples, id)) {
+    settings.enabled =
+      id === 'sync-blocks'
+        ? ['omnicaliber/sync', 'omnicaliber/sync-consistency']
+        : ['omnicaliber/sync'];
+    return { files: syncExamples[id], settings };
+  }
+  if (id === 'todo-world') {
+    // The page's AI provider runs the gate; verification needs a web-grounded
+    // verifier, which the browser doesn't have.
+    settings.enabled = [
+      'omnicaliber/todo-world-claim',
+      'omnicaliber/todo-date',
+    ];
+    return {
+      files: [
+        { name: 'docs/compat-notes.md', kind: 'text', source: worldTodos },
+      ],
+      settings,
+    };
+  }
+  if (Object.hasOwn(todoExamples, id)) {
+    settings.enabled = ['omnicaliber/todo-issue', 'omnicaliber/todo-date'];
+    return { files: [todoExamples[id]], settings };
   }
   if (id === 'relationships') {
     settings.enabled.push('browser/compare-passages');
     return {
-      file: {
-        name: 'Refund policy comparison',
-        kind: 'relationships',
-        source: 'Refunds are available for 30 days.',
-        reference: 'Refunds are available for 14 days.',
-      },
+      files: [
+        {
+          name: 'Refund policy comparison',
+          kind: 'relationships',
+          source: 'Refunds are available for 30 days.',
+          reference: 'Refunds are available for 14 days.',
+        },
+      ],
       settings,
     };
   }
@@ -106,6 +305,7 @@ export async function loadExample(
       audio: ['./samples/repeated-prose.wav', 'repeated-prose.wav'],
       docx: [docxSample, 'sample.docx'],
       pdf: [walkthroughs.documents.download, 'release-draft.pdf'],
+      scanned: [walkthroughs.scans.download, 'scanned.pdf'],
     };
     const [url, name] = assets[id];
     const response = await fetch(url);
@@ -116,16 +316,30 @@ export async function loadExample(
     }
     blob = new File([await response.blob()], name);
   }
-  if (id === 'chart') {
+  if (id === 'scanned') {
+    // The CLI walkthrough's policy; `derivations` selects routes only there.
+    const { rules } = JSON.parse(walkthroughs.scans.policy) as {
+      rules: Record<string, { options?: unknown }>;
+    };
+    settings.enabled = Object.keys(rules);
+    settings.options = Object.fromEntries(
+      Object.entries(rules).map(([rule, { options }]) => [
+        rule,
+        JSON.stringify(options ?? {}, null, 2),
+      ]),
+    );
+  } else if (id === 'chart') {
     settings.enabled.push('browser/chart-type');
   }
   return {
-    file: {
-      name: blob.name,
-      kind: mediaKind(id),
-      blob,
-      source: '',
-    },
+    files: [
+      {
+        name: blob.name,
+        kind: mediaKind(id),
+        blob,
+        source: '',
+      },
+    ],
     settings,
   };
 }

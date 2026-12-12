@@ -12,16 +12,53 @@ use std::ops::Range;
 use crate::artifacts::text::TextSource;
 use crate::execution::Finding;
 use crate::execution::fix::{Edit, Fix, FixSafety};
-use crate::suppressions::Suppressions;
+use crate::finding_management::suppressions::Suppressions;
 
 /// The rule's stable identifier, used to gate emission and to self-suppress.
 pub const ID: &str = "omnicaliber/unused-suppression";
+
+/// Rules that another stage ran over the same file, such as plugin workers, and
+/// how they used its directives.
+#[derive(Clone, Debug, Default)]
+pub struct OtherStage {
+    /// Rules that finished, so a directive naming one can be judged.
+    pub completed: Vec<String>,
+    /// Rules that didn't finish. Any bare directive might have hidden one of
+    /// their findings.
+    pub failed: Vec<String>,
+    /// Suppressed findings: the rule, and the byte offset in the document.
+    pub suppressed: Vec<(String, usize)>,
+}
+
+impl OtherStage {
+    /// The same record for text embedded in the file. Each pair maps a range of
+    /// the embedded text to a range of the file.
+    #[must_use]
+    pub fn within(&self, mappings: &[(Range<usize>, Range<usize>)]) -> Self {
+        let offset = |original: usize| {
+            mappings.iter().find_map(|(derived, source)| {
+                source
+                    .contains(&original)
+                    .then(|| derived.start + (original - source.start))
+            })
+        };
+        Self {
+            suppressed: self
+                .suppressed
+                .iter()
+                .filter_map(|(rule, original)| Some((rule.clone(), offset(*original)?)))
+                .collect(),
+            ..self.clone()
+        }
+    }
+}
 
 /// Append `omnicaliber/unused-suppression` findings for directives that fired nothing.
 ///
 /// A no-op unless `omnicaliber/unused-suppression` is among `rule_ids`. Judges each directive
 /// only against the other rules that actually ran, so a directive naming a rule
-/// absent from this run is left alone rather than reported as stale.
+/// absent from this run is left alone rather than reported as stale. `other`
+/// adds the rules and uses of another stage over the same document.
 ///
 /// Takes rule identifiers rather than `Rule` values so this layer stays free of
 /// `crate::rules` (see `finding_management_isolation` in `pup.ron`).
@@ -30,15 +67,28 @@ pub fn append(
     document: &(impl TextSource + ?Sized),
     suppressions: &Suppressions,
     rule_ids: &[&str],
+    other: Option<&OtherStage>,
 ) {
     if !rule_ids.contains(&ID) {
         return;
     }
     // Judge directives against the other rules that ran; exclude the checker
     // itself so a directive is never measured against omnicaliber/unused-suppression.
-    let active: HashSet<&str> = rule_ids.iter().copied().filter(|id| *id != ID).collect();
+    let mut active: HashSet<&str> = rule_ids.iter().copied().filter(|id| *id != ID).collect();
+    let mut bare_unjudged = false;
+    if let Some(other) = other {
+        active.extend(other.completed.iter().map(String::as_str));
+        bare_unjudged = !other.failed.is_empty();
+        for (rule, offset) in &other.suppressed {
+            // The query records which directives the finding used.
+            let _ = suppressions.suppressed(document, rule, *offset);
+        }
+    }
     let source = document.source();
     for unused in suppressions.unused(&active) {
+        if bare_unjudged && unused.dead_rules.is_empty() {
+            continue;
+        }
         // Honor an explicit `disable omnicaliber/unused-suppression`, so a project can carry a
         // deliberately dead directive. Explicit-only: a blanket disable must not
         // hide the very dead directive this would report.
@@ -55,7 +105,7 @@ pub fn append(
             });
         findings.push(Finding {
             rule_id: crate::rule_id::RuleId::from_static(ID),
-            check_id: None,
+            finding_code: None,
             structured: None,
             message: message(&unused.dead_rules, unused.whole),
             span: unused.span,

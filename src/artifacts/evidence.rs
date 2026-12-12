@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ops::Range;
 
-/// Identity and provenance of a target in an inventory snapshot.
+/// Identity and provenance of an artifact in an inventory snapshot.
 ///
 /// The logical identity of an artifact snapshot (as opposed to [`Snapshot`], its
 /// content digest): a project namespace, a path, and a caller-supplied revision.
@@ -13,7 +13,7 @@ use std::ops::Range;
 /// it for reference analysis.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Target {
+pub struct ArtifactRef {
     /// Project namespace.
     pub project: String,
     /// Slash-separated path relative to the project root.

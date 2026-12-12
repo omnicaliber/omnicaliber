@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "A decision model reviews the rendered SVG and reports overlapping or clipped text.",
                 rationale: "Overlapping or cut-off labels are legibility defects that markup-only checks cannot see.",
                 fix: "Adjust layout, sizing, or the viewport so text is neither overlapped nor clipped. This is an experimental review threshold.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::SvgPixels,
             requires_provider: true,

@@ -67,8 +67,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: mirror-rust
-      - run: cargo fmt --package omnicaliber-core --package omnicaliber-cli --package rules-unslop --package rules-standard --package rule-codegen --package omnicaliber-python --package omnicaliber-javascript --package omnicaliber-browser --check
-      - run: cargo clippy --locked --package omnicaliber-core --package omnicaliber-cli --package rules-unslop --package rules-standard --package rule-codegen --package omnicaliber-python --package omnicaliber-javascript --package omnicaliber-browser --all-targets --no-deps -- -D warnings
+      - run: cargo fmt --package omnicaliber-core --package omnicaliber-syntax --package omnicaliber-cli --package rules-unslop --package rules-standard --package rule-codegen --package omnicaliber-python --package omnicaliber-javascript --package omnicaliber-browser --check
+      - run: cargo clippy --locked --package omnicaliber-core --package omnicaliber-syntax --package omnicaliber-cli --package rules-unslop --package rules-standard --package rule-codegen --package omnicaliber-python --package omnicaliber-javascript --package omnicaliber-browser --all-targets --no-deps -- -D warnings
       - run: bash tools/rule-codegen/generate.sh --check
       - run: cargo build --locked -p omnicaliber-core --example plugin_rule
       - run: cargo test --locked --workspace

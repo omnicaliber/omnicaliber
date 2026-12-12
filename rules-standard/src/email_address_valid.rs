@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "An address header (From, Sender, To, Cc, Bcc, or Reply-To) contains a syntactically invalid mailbox.",
                 rationale: "Malformed addresses bounce or are silently dropped; catching the syntax before send avoids a failed delivery.",
                 fix: "Correct the address syntax. This rule performs no DNS or mailbox-existence check.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Email,
             requires_provider: false,

@@ -23,6 +23,7 @@ impl RuleDefinition for Definition {
                 summary: "A decision model judges prose against a configured glossary and flags misused project terminology.",
                 rationale: "Inconsistent terminology confuses readers and erodes the shared vocabulary a project's docs depend on.",
                 fix: "Use the glossary's preferred term, or update the glossary if the usage is intended.",
+                limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
             requires_provider: true,

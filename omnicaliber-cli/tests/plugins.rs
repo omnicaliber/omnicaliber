@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicUsize, Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 fn examples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -47,7 +47,7 @@ async fn same_rule_maps_unicode_entities_and_markup_across_three_adapters() {
         assert_eq!(artifact.snapshot(), &Some(Snapshot::new(source.as_bytes())));
         let diagnostic = &artifact.findings()[0];
         let excerpts: String = diagnostic
-            .fragments
+            .fragments()
             .iter()
             .map(|f| {
                 assert_eq!(&source[f.span.clone()], f.excerpt);
@@ -67,7 +67,7 @@ async fn same_rule_maps_unicode_entities_and_markup_across_three_adapters() {
             assert_eq!(excerpts, "Café & tea");
         } else {
             assert_eq!(excerpts, "Café &amp; tea");
-            assert!(diagnostic.fragments.len() >= 2);
+            assert!(diagnostic.fragments().len() >= 2);
         }
     }
 }
@@ -96,7 +96,7 @@ async fn native_index_workers_preserve_unicode_evidence_and_reject_markup_edits(
             .unwrap();
         let artifact = &report.artifacts()[0];
         assert_eq!(artifact.findings().len(), 2);
-        assert!(artifact.findings()[0].fragments.len() >= 2);
+        assert!(artifact.findings()[0].fragments().len() >= 2);
         assert!(artifact.findings()[0].fix.is_none());
         assert!(artifact.findings()[1].fix.is_some());
         let outcome = host
@@ -124,7 +124,7 @@ async fn native_index_workers_preserve_unicode_evidence_and_reject_markup_edits(
         assert_eq!(findings.len(), 2);
         for finding in findings {
             let evidence: String = finding
-                .fragments
+                .fragments()
                 .iter()
                 .map(|fragment| {
                     assert_eq!(&source[fragment.span.clone()], fragment.excerpt);
@@ -133,7 +133,7 @@ async fn native_index_workers_preserve_unicode_evidence_and_reject_markup_edits(
                 .collect();
             assert_eq!(evidence, "Café &amp; tea");
         }
-        assert!(findings[0].fragments.len() >= 2);
+        assert!(findings[0].fragments().len() >= 2);
     }
 }
 
@@ -173,6 +173,7 @@ async fn reporters_receive_identical_clean_failed_planned_and_partial_results() 
             &mut text,
             &report,
             omnicaliber_core::reporting::FindingFilter::default(),
+            omnicaliber_core::reporting::Detail::Readable,
         )
         .unwrap();
         let text = String::from_utf8(text).unwrap();
@@ -199,7 +200,7 @@ impl Fixture {
         ));
         fs::create_dir_all(&path).unwrap();
         let fixture = Self(path);
-        fixture.write("policy.json", &json!({"protocol":1,"plugins":[{"manifest":"plugin.json","version":"1.0.0"}],"rules":{"fixture/check":{}},"formats":{"notes":{"id":"fixture/adapt","options":{}}}}));
+        fixture.write("policy.json", &json!({"plugins":[{"manifest":"plugin.json","version":"1.0.0"}],"rules":{"fixture/check":{}},"formats":{"notes":{"id":"fixture/adapt","options":{}}}}));
         fixture.write("plugin.json", &json!({"protocol":1,"id":"fixture","version":"1.0.0","command":["python3","./worker.py"],"rules":{"check":{"requires":["prose"],"options_schema":{"type":"object","additionalProperties":false}}},"adapters":{"adapt":{"provides":["prose"],"options_schema":{"type":"object"}}},"reporters":{"json":{"type":"object"}}}));
         fixture.worker("result = {'findings': []}");
         fs::write(fixture.0.join("a.md"), "Café & tea").unwrap();
@@ -255,12 +256,15 @@ fn preflight_rejects_versions_duplicates_options_and_capabilities_without_spawni
         ),
         (
             "policy.json",
-            |v| v["rules"]["fixture/check"] = json!({"typo":1}),
+            |v| v["rules"]["fixture/check"] = json!({"enabled":false,"options":{"typo":1}}),
             "options",
         ),
         (
             "policy.json",
-            |v| v["overrides"] = json!([{"files":"*.md","rules":{"fixture/check":{"typo":1}}}]),
+            |v| {
+                v["overrides"] =
+                    json!([{"files":["*.txt"],"rules":{"fixture/check":{"options":{"typo":1}}}}]);
+            },
             "options",
         ),
         (
@@ -304,7 +308,7 @@ async fn installed_manifest_paths_and_ordered_overrides_use_explicit_selection()
     .unwrap();
     fixture.edit("policy.json", |v| {
         v["plugins"][0]["manifest"] = json!("node_modules/example/plugin.json");
-        v["overrides"] = json!([{"files":"*.md","rules":{"fixture/check":null}},{"files":"a.md","rules":{"fixture/check":{}}}]);
+        v["overrides"] = json!([{"files":["*.md"],"rules":{"fixture/check":{"enabled":false}}},{"files":["a.md"],"rules":{"fixture/check":{"enabled":true}}}]);
     });
     let host = fixture.load().unwrap();
     let report = host
@@ -313,15 +317,21 @@ async fn installed_manifest_paths_and_ordered_overrides_use_explicit_selection()
         .unwrap();
     assert_eq!(report.gate(), Gate::Clean);
     assert_eq!(report.artifacts()[0].completed(), ["fixture/check"]);
-    assert!(
-        host.inspect(&[fixture.0.join("b.md")], &["fixture/check".into()])
-            .is_err()
-    );
-    assert!(
-        host.inspect(&[fixture.0.join("missing.pdf")], &[])
-            .unwrap_err()
-            .contains("lacks required capability prose")
-    );
+    for (file, selected, expected) in [
+        ("b.md", vec!["fixture/check".to_owned()], "disabled"),
+        ("missing.pdf", vec![], "needs prose"),
+    ] {
+        let error = host
+            .run(
+                &[fixture.0.join(file)],
+                &selected,
+                false,
+                &Cancellation::default(),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
 }
 
 #[tokio::test]
@@ -377,7 +387,9 @@ async fn delayed_completion_deadlines_and_cancellation_preserve_finished_work() 
         .await
         .unwrap();
     assert_eq!(report.gate(), Gate::Clean);
-    fixture.edit("policy.json", |v| v["timeout_ms"] = json!(50));
+    fixture.edit("policy.json", |v| {
+        v["plugins"][0]["timeout_seconds"] = json!(1);
+    });
     fixture.worker("time.sleep(10)\nresult = {'findings': []}");
     let report = fixture
         .load()
@@ -391,11 +403,10 @@ async fn delayed_completion_deadlines_and_cancellation_preserve_finished_work() 
             .contains("timed out")
     );
     fixture.edit("policy.json", |v| {
-        v["timeout_ms"] = json!(30_000);
-        // The cancellation marker must follow the first completed artifact.
-        v["jobs"] = json!(1);
+        v["plugins"][0]["timeout_seconds"] = json!(30);
     });
-    let host = fixture.load().unwrap();
+    // The cancellation marker must follow the first completed artifact.
+    let host = fixture.load().unwrap().with_jobs(1);
     let cancellation = Cancellation::default();
     fs::write(fixture.0.join("b.md"), "Other text").unwrap();
     let paths = vec![fixture.0.join("b.md"), fixture.0.join("a.md")];
@@ -425,7 +436,7 @@ async fn delayed_completion_deadlines_and_cancellation_preserve_finished_work() 
 }
 
 #[test]
-fn cli_reports_failures_without_clean_exit_and_inspects_without_inputs() {
+fn a_failed_reporter_falls_back_to_text_and_fails_the_run() {
     let fixture = Fixture::new();
     fixture.edit("policy.json", |v| {
         v["reporter"] = json!({"id":"fixture/json","options":{}});
@@ -434,7 +445,7 @@ fn cli_reports_failures_without_clean_exit_and_inspects_without_inputs() {
     let command = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
         command
-            .args(["plugins", "--config"])
+            .args(["--config"])
             .arg(fixture.0.join("policy.json"));
         command
     };
@@ -442,9 +453,6 @@ fn cli_reports_failures_without_clean_exit_and_inspects_without_inputs() {
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stdout).contains("retained"));
     assert!(String::from_utf8_lossy(&output.stderr).contains("reporter failed"));
-    let output = command().arg("--inspect").output().unwrap();
-    assert!(output.status.success());
-    assert!(serde_json::from_slice::<Value>(&output.stdout).unwrap()["plugins"].is_array());
 }
 
 #[test]
@@ -455,11 +463,11 @@ fn rejects_duplicate_json_identities_and_exports_across_roles() {
         fixture.0.join("policy.json"),
         policy.replace(
             "\"fixture/check\":{}",
-            "\"fixture/check\":{},\"fixture/check\":null",
+            "\"fixture/check\":{},\"fixture/check\":{}",
         ),
     )
     .unwrap();
-    assert!(fixture.load().err().unwrap().contains("duplicate identity"));
+    assert!(fixture.load().err().unwrap().contains("duplicate key"));
     let fixture = Fixture::new();
     fixture.edit("plugin.json", |v| v["reporters"]["check"] = json!({}));
     assert!(
@@ -483,11 +491,74 @@ fn cli_ctrl_c_during_reporting_falls_back_to_completed_results() {
     check_cli_cancellation(true);
 }
 
+/// Built-in checks have no cancellation point, so the file in progress finishes.
+#[cfg(unix)]
+#[test]
+fn ctrl_c_stops_runs_that_use_only_built_in_rules() {
+    use std::io::{BufRead, BufReader};
+    // Many short files: the run outlasts the signal, and no one file takes long.
+    let text = "The quick brown fox jumps over the lazy dog \u{2014} twice.\n\n".repeat(200);
+    for mode in ["--fix", "--fix-dry-run", "--write-baseline=accepted.json"] {
+        let directory = tempfile::tempdir().unwrap();
+        let files: Vec<_> = (0..400).map(|index| format!("{index}.md")).collect();
+        for file in &files {
+            fs::write(directory.path().join(file), &text).unwrap();
+        }
+        fs::write(
+            directory.path().join("omnicaliber.json"),
+            json!({"rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/repeated-sentence": {}}})
+                .to_string(),
+        )
+        .unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(directory.path())
+            .args(["--jobs", "1", mode])
+            .args(&files)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "{mode}: ended too soon"
+        );
+        let interrupted = Command::new("/bin/kill")
+            .args(["-INT", &child.id().to_string()])
+            .status();
+        assert!(interrupted.unwrap().success());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() > deadline {
+                child.kill().unwrap();
+                panic!("{mode}: still running a minute after Ctrl-C");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let errors: Vec<_> = BufReader::new(child.stderr.take().unwrap())
+            .lines()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(child.wait().unwrap().code(), Some(2), "{mode}: {errors:?}");
+        assert!(
+            errors
+                .iter()
+                .any(|line| line.contains("399.md: input: cancelled")),
+            "{mode}: {errors:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(directory.path().join("399.md")).unwrap(),
+            text
+        );
+        assert!(!directory.path().join("accepted.json").exists(), "{mode}");
+    }
+}
+
 #[cfg(unix)]
 fn check_cli_cancellation(reporting: bool) {
     let fixture = Fixture::new();
-    fixture.edit("policy.json", |value| value["jobs"] = json!(1));
     fs::write(fixture.0.join("b.md"), "Other").unwrap();
+    fs::write(fixture.0.join("c.md"), "Not started").unwrap();
     let marker = fixture.0.join("worker-pid");
     if reporting {
         fixture.edit("policy.json", |v| {
@@ -502,14 +573,16 @@ fn check_cli_cancellation(reporting: bool) {
     let paths = if reporting {
         vec![fixture.0.join("b.md")]
     } else {
-        vec![fixture.0.join("b.md"), fixture.0.join("a.md")]
+        ["b.md", "a.md", "c.md"]
+            .map(|name| fixture.0.join(name))
+            .to_vec()
     };
     fixture.worker(&format!(
         "if {condition}:\n    import os\n    pathlib.Path({:?}).write_text(str(os.getpid()))\n    time.sleep(30)\nresult = {{'findings': [{{'span': {{'start': 0, 'end': 1}}, 'message': 'completed finding'}}]}}",
         marker.to_str().unwrap()
     ));
     let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-        .args(["plugins", "--config"])
+        .args(["--jobs", "1", "--config"])
         .arg(fixture.0.join("policy.json"))
         .args(paths)
         .stdout(std::process::Stdio::piped())
@@ -544,9 +617,11 @@ fn check_cli_cancellation(reporting: bool) {
     assert_eq!(output.status.code(), Some(2));
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("completed finding"));
-    assert!(
-        text.contains("cancelled") || String::from_utf8_lossy(&output.stderr).contains("cancelled")
-    );
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(errors.contains("cancelled"), "{errors}");
+    if !reporting {
+        assert!(errors.contains("c.md: input: cancelled"), "{errors}");
+    }
     let pid = fs::read_to_string(marker).unwrap();
     while Command::new("/bin/kill")
         .args(["-0", pid.trim()])
@@ -564,15 +639,6 @@ fn check_cli_cancellation(reporting: bool) {
 }
 
 #[test]
-fn fileless_inspection_distinguishes_available_exports_and_selected_policy() {
-    let report = host().inspect(&[], &[]).unwrap();
-    assert_eq!(report["rules"]["phrases/avoid"]["phrase"], "Café & tea");
-    assert_eq!(report["formats"]["notes"]["id"], "notes/text");
-    assert_eq!(report["overrides"][0]["files"], "clean.md");
-    assert_eq!(report["artifacts"], json!([]));
-}
-
-#[test]
 fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
     let fixture = Fixture::new();
     fs::write(fixture.0.join("a.md"), "An example—aside.").unwrap();
@@ -585,7 +651,6 @@ fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
     let command = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
         command.current_dir(&fixture.0).args([
-            "plugins",
             "--config",
             "policy.json",
             "--output-format",
@@ -656,8 +721,8 @@ fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
     assert_eq!(report["completion"], "partial");
     assert_eq!(report["gate"], "error");
     assert_eq!(
-        report["artifacts"][0]["findings"][0]["rule_id"],
-        "omnicaliber/no-em-dash"
+        report["artifacts"][0]["completed"],
+        json!(["omnicaliber/no-em-dash"])
     );
 }
 
@@ -665,11 +730,10 @@ fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
 fn baseline_generation_uses_final_fix_results_and_ignores_display_filters() {
     let fixture = Fixture::new();
     fs::write(fixture.0.join("a.md"), "bad text").unwrap();
-    fixture.worker("p = pathlib.Path('calls')\np.write_text(p.read_text() + 'x' if p.exists() else 'x')\nresult = {'findings': [{'message': 'replace bad', 'span': {'start': 0, 'end': 3}, 'fix': {'safety': 'safe', 'edits': [{'span': {'start': 0, 'end': 3}, 'replacement': 'good'}]}}]} if r['prose']['text'].startswith('bad') else {'findings': []}");
+    fixture.worker("result = {'findings': [{'message': 'replace bad', 'span': {'start': 0, 'end': 3}, 'fix': {'safety': 'safe', 'edits': [{'span': {'start': 0, 'end': 3}, 'replacement': 'good'}]}}]} if r['prose']['text'].startswith('bad') else {'findings': []}");
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .current_dir(&fixture.0)
         .args([
-            "plugins",
             "--config",
             "policy.json",
             "--fix",
@@ -688,7 +752,6 @@ fn baseline_generation_uses_final_fix_results_and_ignores_display_filters() {
         fs::read_to_string(fixture.0.join("a.md")).unwrap(),
         "good text"
     );
-    assert_eq!(fs::read_to_string(fixture.0.join("calls")).unwrap(), "xx");
     let saved: Value =
         serde_json::from_slice(&fs::read(fixture.0.join("accepted.json")).unwrap()).unwrap();
     assert_eq!(
@@ -704,7 +767,6 @@ fn baseline_generation_uses_final_fix_results_and_ignores_display_filters() {
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .current_dir(&fixture.0)
         .args([
-            "plugins",
             "--config",
             "policy.json",
             "--quiet",
@@ -731,16 +793,12 @@ fn baseline_generation_uses_final_fix_results_and_ignores_display_filters() {
 }
 
 #[test]
-fn semantic_selection_requires_budget_but_planning_and_local_selection_do_not() {
+fn semantic_selection_requires_budget_but_local_selection_does_not() {
     let config = examples().join("proposal-policy.json");
     let input = examples().join("proposal-supported.json");
-    for mode in [
-        vec!["--plan"],
-        vec!["--rule", "omnicaliber/json-schema"],
-        vec![],
-    ] {
+    for mode in [vec!["--rule", "omnicaliber/json-schema"], vec![]] {
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-            .args(["plugins", "--config"])
+            .args(["--config"])
             .arg(&config)
             .args(&mode)
             .arg(&input)
@@ -749,7 +807,7 @@ fn semantic_selection_requires_budget_but_planning_and_local_selection_do_not() 
             .unwrap();
         if mode.is_empty() {
             assert_eq!(output.status.code(), Some(2));
-            assert!(String::from_utf8_lossy(&output.stderr).contains("require --budget"));
+            assert!(String::from_utf8_lossy(&output.stderr).contains("needs --budget"));
         } else {
             assert!(
                 output.status.success(),
@@ -770,7 +828,7 @@ fn surviving_worker_findings_keep_baseline_acceptance_across_fix_modes() {
             let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
             command
                 .current_dir(&fixture.0)
-                .args(["plugins", "--config", "policy.json"]);
+                .args(["--config", "policy.json"]);
             if fix {
                 command.arg("--fix");
             }
@@ -824,13 +882,12 @@ async fn fix_mode_preserves_findings_and_reports_worker_implementation_changes()
         )
         .await
         .unwrap();
-    assert_eq!(outcome.report.findings().len(), 1);
+    assert_eq!(outcome.report.artifacts()[0].findings().len(), 1);
     assert!(
-        outcome
-            .report
+        outcome.report.artifacts()[0]
             .failures()
             .iter()
-            .any(|failure| failure.extension == "implementation")
+            .any(|failure| failure.subject.as_str() == "fixture/check")
     );
     assert_eq!(outcome.fixed, "bad text");
 }
@@ -846,7 +903,7 @@ async fn artifact_semantics_do_not_depend_on_other_artifacts_rule_implementation
             .unwrap()
             .push(json!({"manifest":"other.json","version":"1.0.0"}));
         policy["overrides"] =
-            json!([{"files":"b.md","rules":{"fixture/check":null,"other/check":{}}}]);
+            json!([{"files":["b.md"],"rules":{"fixture/check":{"enabled":false},"other/check":{}}}]);
     });
     let host = fixture.load().unwrap();
     let cancel = Cancellation::default();
@@ -863,8 +920,8 @@ async fn artifact_semantics_do_not_depend_on_other_artifacts_rule_implementation
         .unwrap();
     assert_eq!(batch.gate(), Gate::Clean);
     assert_eq!(
-        single.artifacts()[0].semantics(),
-        batch.artifacts()[0].semantics()
+        single.artifacts()[0].evaluation_identities(),
+        batch.artifacts()[0].evaluation_identities()
     );
     let fixed = host
         .fix(
@@ -875,7 +932,10 @@ async fn artifact_semantics_do_not_depend_on_other_artifacts_rule_implementation
         )
         .await
         .unwrap();
-    assert_eq!(single.artifacts()[0].semantics(), fixed.report.semantics());
+    assert_eq!(
+        single.artifacts()[0].evaluation_identities(),
+        fixed.report.artifacts()[0].evaluation_identities()
+    );
 }
 
 #[test]
@@ -894,14 +954,7 @@ fn fix_writeback_preserves_intervening_changes_and_independent_results() {
         ));
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .current_dir(&fixture.0)
-            .args([
-                "plugins",
-                "--config",
-                "policy.json",
-                "--fix",
-                "a.md",
-                "b.md",
-            ])
+            .args(["--config", "policy.json", "--fix", "a.md", "b.md"])
             .output()
             .unwrap();
         assert_eq!(
@@ -910,7 +963,7 @@ fn fix_writeback_preserves_intervening_changes_and_independent_results() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(String::from_utf8_lossy(&output.stdout).contains("rerun fixes"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("rerun fixes"));
         assert!(String::from_utf8_lossy(&output.stdout).contains("review result"));
         let path = fixture.0.join("a.md");
         match action {
@@ -927,55 +980,78 @@ fn fix_writeback_preserves_intervening_changes_and_independent_results() {
     }
 }
 
-#[test]
-fn min_severity_and_quiet_filter_display_without_changing_the_gate() {
+#[tokio::test]
+async fn worker_entries_take_the_common_settings() {
     let fixture = Fixture::new();
-    fs::write(fixture.0.join("a.md"), "one—two—three\n").unwrap();
-    let invoke = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-            .current_dir(&fixture.0)
-            .args(["plugins", "--config", "policy.json", "--text", "a.md"])
-            .args(args)
-            .output()
-            .unwrap()
-    };
-    for severity in ["warning", "error"] {
-        fixture.write(
-            "policy.json",
-            &json!({
-                "protocol": 1,
-                "rules": {
-                    "omnicaliber/no-em-dash": {"severity": severity},
-                    "omnicaliber/em-dash-frequency": {"options": {"max_per_1000_words": 0}}
-                }
-            }),
-        );
-        for (flags, show_info, show_warning) in [
-            (vec![], true, true),
-            (vec!["--min-severity", "info"], true, true),
-            (vec!["--min-severity", "warning"], false, true),
-            (vec!["--min-severity", "error"], false, false),
-            (vec!["--quiet"], false, false),
-        ] {
-            let output = invoke(&flags);
-            let text = String::from_utf8(output.stdout).unwrap();
-            assert_eq!(output.status.code(), Some(i32::from(severity == "error")));
-            assert_eq!(
-                text.contains("omnicaliber/em-dash-frequency:"),
-                show_info,
-                "{text}"
-            );
-            assert_eq!(
-                text.contains("omnicaliber/no-em-dash:"),
-                severity == "error" || show_warning,
-                "{text}"
-            );
-        }
-        for format in ["text", "json", "sarif"] {
-            let quiet = invoke(&["--quiet", "--output-format", format]);
-            let explicit = invoke(&["--min-severity", "error", "--output-format", format]);
-            assert_eq!(quiet.status.code(), explicit.status.code());
-            assert_eq!(quiet.stdout, explicit.stdout);
-        }
+    fixture.edit("plugin.json", |v| {
+        v["rules"]["check"]["options_schema"] = json!({"type": "object"});
+    });
+    fixture.edit("policy.json", |v| {
+        v["rules"]["fixture/check"] = json!({"options": {"phrase": "Café"}});
+        v["overrides"] =
+            json!([{"files": ["a.md"], "rules": {"fixture/check": {"severity": "warning"}}}]);
+    });
+    fixture.worker(
+        "assert r['options'] == {'phrase': 'Café'}\nresult = {'findings': [{'message': 'found', 'span': {'start': 0, 'end': 5}}]}",
+    );
+    let report = fixture
+        .load()
+        .unwrap()
+        .run(&fixture.paths(), &[], false, &Cancellation::default())
+        .await
+        .unwrap();
+    assert!(report.artifacts()[0].failures().is_empty(), "{report:?}");
+    assert_eq!(
+        report.artifacts()[0].findings()[0].severity(),
+        omnicaliber_core::Severity::Warning,
+        "{report:?}"
+    );
+    assert_eq!(report.gate(), Gate::Clean);
+}
+
+#[test]
+fn worker_entries_reject_settings_that_workers_cannot_honor() {
+    for (settings, expected) in [
+        (
+            json!({"confidence_threshold": 0.5}),
+            "confidence_threshold is not supported",
+        ),
+        (
+            json!({"derivations": ["pdf-text"]}),
+            "derivations are not supported",
+        ),
+    ] {
+        let fixture = Fixture::new();
+        fixture.edit("policy.json", |v| v["rules"]["fixture/check"] = settings);
+        let error = fixture.load().err().unwrap();
+        assert!(error.contains(expected), "{error}");
+    }
+    let fixture = Fixture::new();
+    fixture.edit("policy.json", |v| {
+        v["rules"]["omnicaliber/no-em-dash"] = json!({"projections": {}});
+    });
+    let error = fixture.load().err().unwrap();
+    assert!(
+        error.contains("projections are for worker rules"),
+        "{error}"
+    );
+}
+
+#[test]
+fn adapters_replace_source_readers_but_not_document_formats() {
+    for extension in ["md", "json", "txt", "pdf"] {
+        let fixture = Fixture::new();
+        fixture.edit("policy.json", |v| {
+            v["formats"] = json!({extension: {"id": "fixture/adapt", "options": {}}});
+        });
+        let error = fixture.load().err().unwrap();
+        assert!(error.contains(&format!("formats.{extension}: ")), "{error}");
+    }
+    for extension in ["rs", "toml"] {
+        let fixture = Fixture::new();
+        fixture.edit("policy.json", |v| {
+            v["formats"] = json!({extension: {"id": "fixture/adapt", "options": {}}});
+        });
+        assert!(fixture.load().is_ok(), "{extension}");
     }
 }

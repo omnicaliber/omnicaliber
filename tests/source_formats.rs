@@ -1,5 +1,6 @@
 //! Format aliases and runner categories remain consistent across hosts.
 use omnicaliber_core::formats::{Format, InputKind};
+use omnicaliber_syntax::Language;
 use std::collections::HashSet;
 
 #[test]
@@ -28,11 +29,23 @@ fn extensions_are_unique_and_round_trip_case_insensitively() {
 #[test]
 fn input_kinds_have_exactly_the_declared_formats() {
     for (kind, expected) in [
-        (InputKind::Markdown, vec![Format::Markdown]),
+        (
+            InputKind::Markdown,
+            // Each comment body is read as Markdown.
+            std::iter::once(Format::Markdown)
+                .chain(Language::ALL.into_iter().map(Format::Code))
+                .collect(),
+        ),
         (InputKind::Html, vec![Format::Html]),
         (
             InputKind::Structured,
-            vec![Format::Json, Format::Yaml, Format::Jsonl, Format::Csv],
+            vec![
+                Format::Json,
+                Format::Yaml,
+                Format::Jsonl,
+                Format::Csv,
+                Format::Toml,
+            ],
         ),
         (InputKind::Pdf, vec![Format::Pdf, Format::Docx]),
         (InputKind::Email, vec![Format::Email]),
@@ -67,21 +80,57 @@ fn worker_capabilities_do_not_overstate_runner_support() {
         assert!(format.capabilities().is_empty());
     }
     for format in [Format::Text, Format::Audio] {
-        assert!(!format.cli_supported());
         assert!(format.worker_supported());
     }
+    assert!(Format::Audio.cli_supported());
 }
 
 #[test]
-fn extractor_aliases_share_configuration_keys() {
-    for format in [Format::Docx, Format::Pdf, Format::Audio] {
-        assert_eq!(format.extractor_key(), Some(format.name()));
+fn extension_aliases_share_text_derivations() {
+    for (format, name) in [
+        (Format::Docx, "docx-text"),
+        (Format::Pdf, "pdf-text"),
+        (Format::Audio, "audio-transcript"),
+    ] {
         for extension in format.extensions() {
             assert_eq!(
-                Format::from_extension(extension).and_then(Format::extractor_key),
-                Some(format.name())
+                Format::from_extension(extension)
+                    .and_then(Format::text_derivation)
+                    .map(|derivation| derivation.name),
+                Some(name)
             );
         }
     }
-    assert_eq!(Format::Text.extractor_key(), None);
+    assert!(Format::Text.text_derivation().is_none());
+}
+
+#[test]
+fn files_need_a_recognized_extension_or_a_named_format() {
+    use std::path::Path;
+    for format in Format::all() {
+        for extension in format.extensions() {
+            assert_eq!(
+                Format::select(None, Path::new(&format!("a.{extension}"))),
+                Ok(format)
+            );
+        }
+    }
+    assert_eq!(Format::select(None, Path::new("-")), Ok(Format::Markdown));
+    for (path, message) in [
+        ("a.tex", "unknown file extension `.tex`"),
+        ("a.md.bak", "unknown file extension `.bak`"),
+        ("README", "no file extension"),
+        (".env", "no file extension"),
+    ] {
+        let path = Path::new(path);
+        let error = Format::select(None, path).err().unwrap_or_default();
+        assert!(error.contains(message), "{error}");
+        assert!(
+            error.contains("--format markdown") && error.contains("--format text"),
+            "{error}"
+        );
+        assert_eq!(Format::select(Some("text"), path), Ok(Format::Text));
+        // Nothing would read the file.
+        assert!(Format::select(Some("toml"), path).is_err());
+    }
 }

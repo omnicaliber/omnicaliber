@@ -2,12 +2,13 @@
 use crate::execution::applicability::Runner;
 use crate::formats::InputKind;
 use crate::plugins::Host;
+use crate::rule_id::RuleId;
 use crate::rules::catalog::Analysis;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
 
 impl Host {
-    /// Resolve ordinary policy selections against a browser capture target.
+    /// Resolve ordinary rule selections against a browser capture target.
     /// Browser modules run in the caller's live session; worker rules consume
     /// the retained HTML. This method reads manifests but executes no plugins.
     ///
@@ -15,16 +16,18 @@ impl Host {
     /// Rejects unknown rules, invalid options, unsupported native analyses, and
     /// missing browser modules before the caller opens the page.
     pub fn browser_plan(&self, path: &Path, selected: &[String]) -> Result<Value, String> {
-        let effective = self.effective(path, selected)?;
+        let path = std::path::absolute(path).map_err(|error| error.to_string())?;
+        let effective = self.file_settings(Some(&path))?;
+        let chosen = self.configuration().select(Some(&path), selected)?.ids();
         let mut native = BTreeMap::new();
         let mut analyses = BTreeMap::new();
         let mut providers: BTreeMap<String, Value> = BTreeMap::new();
         let mut workers = Vec::new();
-        for (id, options) in effective {
+        for (id, settings) in effective.rules.iter().filter(|(id, _)| chosen.contains(id)) {
             if id.starts_with("omnicaliber/") {
                 let rule = self
                     .registry
-                    .get(&id)
+                    .get(id)
                     .ok_or("unknown built-in rule")?
                     .metadata();
                 let kind = match rule.analysis() {
@@ -33,27 +36,32 @@ impl Host {
                     Analysis::Svg | Analysis::SvgPixels => InputKind::Svg,
                     _ => InputKind::Html,
                 };
-                let config = self.builtin_config(&id, &options)?;
+                let config = effective.with_rules(|rule| rule == id);
                 Runner::asynchronous(kind)
-                    .validate(&config.select(&self.registry, &[])?, false, false)
+                    .validate(&config.select(&self.registry, &[])?, false)
                     .map_err(|e| e.to_string())?;
                 analyses.insert(id.clone(), rule.analysis().id());
-                native.insert(id, options);
+                native.insert(id.clone(), settings);
                 continue;
             }
-            if let Some(module) = self.browser_module(&id)? {
+            if let Some(module) = self.browser_module(id)? {
                 let provider = providers.entry(module.id.clone()).or_insert_with(|| {
                     json!({"id": module.id, "version": module.version,
-                        "module": module.path, "rules": {}})
+                        "module": module.path, "rules": {}, "severities": {}})
                 });
-                provider["rules"][id] = options;
+                provider["rules"][id] = settings.options.clone();
+                if let Some(severity) = settings.severity {
+                    provider["severities"][id] = json!(severity);
+                }
             } else {
-                self.inspect(&[path.to_path_buf()], std::slice::from_ref(&id))?;
-                workers.push(id);
+                if let Some(reason) = self.worker_rejection(&path, &RuleId::new(id)?)? {
+                    return Err(format!("{id}: {reason}"));
+                }
+                workers.push(id.clone());
             }
         }
         Ok(
-            json!({"protocol": 1, "providers": providers.into_values().collect::<Vec<_>>(),
+            json!({"providers": providers.into_values().collect::<Vec<_>>(),
             "native": {"rules": native}, "analyses": analyses, "workers": workers}),
         )
     }

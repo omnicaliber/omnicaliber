@@ -1,6 +1,7 @@
 //! Artifact-specific representations and analysis capabilities.
 //! Loading belongs to the host; each representation preserves its source snapshot.
 pub mod audio;
+pub mod declarations;
 pub mod email;
 pub mod evidence;
 pub mod headings;

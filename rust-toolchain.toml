@@ -6,4 +6,6 @@
 [toolchain]
 channel = "1.100.1"
 profile = "minimal"
-components = ["rustfmt", "clippy"]
+# llvm-tools supplies llvm-ar for the browser engine's C grammars; see
+# scripts/wasm-c-toolchain.sh.
+components = ["rustfmt", "clippy", "llvm-tools"]

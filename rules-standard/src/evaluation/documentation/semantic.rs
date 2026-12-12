@@ -1,9 +1,9 @@
 use super::{DocumentationPolicy, finding, markdown};
 use omnicaliber_core::rules::CheckResult;
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     decisions::{DecisionOutcome, NoulQuestion, OpenRouter},
-    suppressions::Suppressions,
+    finding_management::suppressions::Suppressions,
 };
 use std::collections::BTreeMap;
 
@@ -63,7 +63,7 @@ pub(crate) async fn lint(
     }
     let omitted_literals = opaque_literals(&parsed);
     let title_node = parsed.front_matter().and_then(|m| m.get("title"));
-    let title = title_node.and_then(omnicaliber_core::FrontMatterNode::as_str);
+    let title = title_node.and_then(omnicaliber_core::artifacts::markdown::FrontMatterNode::as_str);
     let context: Vec<_> = eligible
         .iter()
         .map(|(block, _)| serde_json::json!({"text": block.view.text(), "heading": block.heading}))
@@ -174,7 +174,16 @@ fn record(
         report.findings.push(item);
     }
     if answers["sufficient_context"] < threshold || (score > 1.0 - threshold && score < threshold) {
-        report.errors.push(format!("omnicaliber/documentation-jev {check} incomplete: uncertain judgment (violation {score:.3}, sufficient context {:.3})", answers["sufficient_context"]).into());
+        report
+            .errors
+            .push(omnicaliber_core::execution::ExecutionError::inconclusive(
+                format!("omnicaliber/documentation-jev {check} incomplete: uncertain judgment"),
+                evidence[0].clone(),
+                format!(
+                    "violation {score:.3}, sufficient context {:.3}",
+                    answers["sufficient_context"]
+                ),
+            ));
     }
 }
 
@@ -183,8 +192,9 @@ fn opaque_literals(document: &Document<'_>) -> usize {
         .nodes()
         .iter()
         .filter(|node| match node.kind() {
-            omnicaliber_core::NodeKind::Code(_) | omnicaliber_core::NodeKind::CodeBlock(_) => true,
-            omnicaliber_core::NodeKind::HtmlBlock => {
+            omnicaliber_core::artifacts::markdown::NodeKind::Code(_)
+            | omnicaliber_core::artifacts::markdown::NodeKind::CodeBlock(_) => true,
+            omnicaliber_core::artifacts::markdown::NodeKind::HtmlBlock => {
                 !only_comments(&document.source()[node.span()])
             }
             _ => false,

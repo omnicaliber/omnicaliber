@@ -4,7 +4,7 @@ mod common;
 use common::Primary;
 
 use common::lint;
-use omnicaliber_core::{Document, config::Config};
+use omnicaliber_core::{artifacts::markdown::Document, config::Config};
 
 #[test]
 fn shared_fixtures() {

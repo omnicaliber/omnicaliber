@@ -4,7 +4,11 @@ use std::{path::PathBuf, time::Duration};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{adapter_process, artifacts::evidence::Snapshot};
+use crate::{
+    adapter_process,
+    artifacts::evidence::Snapshot,
+    extractors::{Gap, GapStatus},
+};
 
 const MIME: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const LIMIT: u64 = 64 * 1024 * 1024;
@@ -139,6 +143,55 @@ impl Extraction {
             }
         }
         Ok(mapped)
+    }
+
+    /// What every host must report beside findings over `mapped` text from
+    /// this extraction. Coverage is always unverified, so the list is never
+    /// empty, and text with no mapped node is inconclusive too. Omitted nodes,
+    /// stderr, and provider warnings are failures.
+    #[must_use]
+    pub fn gaps(&self, mapped: &crate::artifacts::mapped_text::MappedText) -> Vec<Gap> {
+        let warnings = self
+            .result
+            .get("processing_warnings")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|warning| {
+                warning
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map_or_else(|| warning.to_string(), str::to_owned)
+            });
+        let failed = |label: &str, reasons: Vec<String>| {
+            reasons
+                .into_iter()
+                .enumerate()
+                .map(|(index, reason)| Gap {
+                    target: format!("{label}-{index}"),
+                    status: GapStatus::Failed,
+                    reason,
+                })
+                .collect::<Vec<_>>()
+        };
+        let inconclusive = |target: &str, reason: &str| Gap {
+            target: target.into(),
+            status: GapStatus::Inconclusive,
+            reason: reason.into(),
+        };
+        let empty = mapped
+            .segments()
+            .iter()
+            .all(|segment| segment.location.is_none());
+        std::iter::once(inconclusive(
+            "coverage",
+            "DOCX original coverage is unverified",
+        ))
+        .chain(empty.then(|| inconclusive("content", "no mapped prose was extracted")))
+        .chain(failed("omission", mapped.omissions().to_vec()))
+        .chain(failed("diagnostic", self.diagnostics.clone()))
+        .chain(failed("warning", warnings.collect()))
+        .collect()
     }
 
     /// Whether provider warnings or stderr require review. False does not prove coverage.

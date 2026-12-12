@@ -25,9 +25,11 @@ independently of input discovery and lint configuration.
   endings and reject invalid UTF-8. Image inputs shall accept binary bytes.
 - Input detection and discovery shall use the shared core
   [format registry](../../src/formats.rs). Extension aliases shall be
-  ASCII-case-insensitive, including `.jsonld` for JSON. Explicit `--format`
-  shall override detection; unknown extensions on literal inputs shall retain
-  the Markdown fallback. Recognition shall not grant capabilities that a runner
+  ASCII-case-insensitive, including `.jsonld` for JSON. A configuration's
+  [`formats`](rules.md#custom-formats) can add extensions. Explicit `--format`
+  shall override detection and accept a built-in name or a configured extension.
+  A named file with a missing or unknown extension shall fail
+  ([unknown extensions](#unknown-extensions)). Recognition shall not grant capabilities that a runner
   or configured extractor cannot supply.
 - `--` shall allow filenames beginning with a hyphen.
 - Before checking, the CLI shall expand each input argument into concrete files,
@@ -54,38 +56,68 @@ independently of input discovery and lint configuration.
     This reconciles with the reference-inventory walker, which also skips `.git`
     and refuses to follow symlinks; discovery skips what that walker rejects
     because selection is best-effort where inventory completeness is not.
+  - **Discovery shall skip paths that match the configuration's `exclude`**, an
+    array of globs relative to the configuration directory. The glob syntax is
+    the one above. A pattern that matches a directory shall exclude everything
+    below it, so `vendor`, `vendor/`, and `vendor/**` all exclude that tree. A
+    trailing `/` matches directories only. The walk shall not read an excluded
+    directory. Negated patterns (`!`) shall fail, because the matcher would
+    otherwise treat `!` as a literal character. An invalid pattern shall fail
+    the run even when no input needs discovery. `--no-ignore`
+    shall not disable `exclude`, and paths outside the configuration directory
+    are never excluded. As with overrides, symlinks are not resolved when paths
+    are compared with that directory. `check`, `describe`, and `suggest` share this behavior.
+    MCP paths and editor buffers name one file each, so they are literal paths.
+    [Exclusion format](#exclusion-format) compares this with other tools.
+  - Discovery shall skip the files given to `--baseline` and `--write-baseline`,
+    because they hold the run's own results. Their paths are compared after
+    resolving symlinks. [Baseline files](#baseline-files-in-discovery) compares
+    this with other tools.
   - Discovery shall keep only files whose extension the engine can lint
-    (Markdown, JSON, JSONL, CSV, YAML, HTML, SVG, EML, PDF, DOCX, PNG, JPEG). An
+    (Markdown, JSON, JSONL, CSV, YAML, HTML, SVG, EML, PDF, DOCX, PNG, JPEG,
+    WAV, MP3, M4A, FLAC, OGG). An
     explicit `--format` shall disable this filter and apply that format to every
     discovered file.
-  - **A literal path shall always be checked**, bypassing ignore-file and
-    extension filtering, so naming a file explicitly overrides discovery, the
+  - **A literal path shall always be checked**, bypassing ignore-file, `exclude`,
+    and extension filtering, so naming a file explicitly overrides discovery, the
     same rule ripgrep and Ruff use for paths passed directly. Filtering applies
     only to files reached by directory or glob traversal.
+  - `--force-exclude` shall apply the configuration's `exclude` to literal paths
+    too. It is for hooks and other callers that pass changed files by name. It
+    shall change nothing else: stdin, ignore files, the extension filter, and the
+    error for a directory or glob with no files to check stay the same. The CLI
+    shall report on standard error how many named files it skipped. If that
+    leaves no files, the run shall say so and succeed, with an empty document for
+    `json` and `sarif`, because a hook can't choose which files it is given.
+    `--write-baseline` shall fail in that case and leave the existing file
+    unchanged, because an empty baseline would erase its recorded findings. Only
+    the check command has this flag; people choose the paths for `describe` and
+    `suggest`. [Exclusion format](#exclusion-format) compares this with other
+    tools, and the [pre-commit hook](#pre-commit-hook) passes it.
   - A glob that matches no file, or a directory that contains no lintable file,
     shall fail, so an unmatched pattern is a usage error rather than a silent
-    empty run.
+    empty run. The error shall say when `exclude` skipped some paths.
 - The CLI shall report files in argument order and skip repeated file keys.
   Each directory or glob expansion shall be ordered deterministically and
   deduplicated. An input read error shall still allow remaining files to be
   checked.
 - `--config PATH` shall select an explicit JSON or JSON5 configuration. Files
   whose extension is `.json5` use JSON5; other names use strict JSON. Otherwise
-  the CLI shall discover `omnicaliber.json` or `omnicaliber.json5` in the
-  current directory. If both exist, it shall fail and require `--config`.
-  If neither exists, it shall use the default rules. Invalid or unreadable
-  configuration, including a missing explicit file, shall fail.
+  the CLI shall search for `omnicaliber.json` or `omnicaliber.json5`, as
+  specified in [configuration search](#configuration-search). Invalid or
+  unreadable configuration, including a missing explicit file, shall fail.
 - Repeated `--rule ID` options and comma-separated IDs shall select rules as
   specified in [configuration](rules.md). `--list-rules` shall list the
   built-in IDs and exit successfully without requiring input files.
   `--explain <RULE>` shall print that rule's documentation (its identifier, the
   facts line of default severity, required analysis, and remote-model
-  requirement, then the trigger, rationale, and fix from the
+  requirement, then the trigger, rationale, fix, and any limitations from the
   [rule-documentation contract](rules.md#rule-documentation)) and exit
   successfully without requiring input files. An unknown rule ID shall fail with
   exit status 2. `--explain` and `--list-rules` conflict.
 - Text-format diagnostics shall include path, resolved severity, rule ID,
-  message, one-based line and byte column, and exact half-open source spans. A
+  message, one-based line and byte column, and excerpt, as specified in
+  [text layout](#original-evidence-reporting). A
   finding carrying a model confidence shall append a space and then
   `(confidence X.XX)`.
   Aggregate findings shall include every supporting source fragment. Image
@@ -141,7 +173,7 @@ driver-relative `ruleIndex`. Every result shall carry `properties.runner`.
 Producer metadata shall not change rule IDs, baseline matching, finding order,
 or fingerprints. Worker versions describe the implementation used for the run.
 
-Text output shall remain unchanged by default. `--verbose` shall show producer
+Default text output shall omit producers. `--verbose` shall show producer
 attribution for visible findings, including worker names and versions in mixed
 runs. Quiet and severity filters shall also apply to these annotations.
 
@@ -162,11 +194,33 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
   reports and emit a single document after every file is checked. A clean run
   shall retain its artifact records with empty finding arrays. Per-file `error` diagnostics
   continue to go to standard error.
-- `json` shall emit the shared version-2 `RunReport`: top-level `version`,
+- Every format shall say why a run is incomplete. Standard error shall name each
+  failure, each target outcome, and each input that a rule declared but the host
+  couldn't capture. Rules that share a target, status, and reason shall share one
+  line.
+- `json` shall emit the shared version-4 `RunReport`: top-level `version`,
   `artifacts`, `completion`, `gate`, and `planned` fields, with optional adapter
   details. Each artifact shall retain its path, selected and completed checks,
-  snapshot, findings, and failures. Findings shall retain their qualified rule
+  snapshot, findings, and failures. An artifact shall list in `skipped` the
+  `rule` and `reason` for each rule that [can't check it](rules.md#rules-that-cant-check-a-file),
+  and shall omit the field when there is none. It shall do the same in `unread`,
+  with a `span`, `line`, `column`, and `reason`, for
+  [text that prose rules didn't read](prose.md#text-that-isnt-read). Findings shall retain their qualified rule
   IDs, severity, confidence, acceptance state, producer, and evidence fragments.
+  Each failure's `extension` field shall name what failed: a qualified rule ID
+  contributed by core, a plugin, a callback, or the browser binding, or a bare
+  host stage (`input`,
+  `output`, `selection`, `comments`, `implementation`, `fix`, or `baseline`).
+  Rule IDs always contain `/`, so the two never collide. A malformed selected
+  rule ID shall be a `selection` failure and shall not appear among selected
+  checks. Each failure's `status` shall be `failed`, or `inconclusive` when the
+  evaluation finished without support for a pass or a finding, such as an unsure
+  model. Both leave the rule incomplete. A failure shall include `location`
+  (`span`, `line`, and `column`) when the rule reports one, and `detail` for
+  the measurements behind an inconclusive status. It shall list in `related` any
+  other evidence the rule cites. Text output shall start the
+  line with `path:line:column` when a location is known and label the status
+  `error` or `inconclusive`. Target outcomes shall have the same two statuses.
   Display filters shall project findings without changing completion or gate.
   The former flat version-1 native finding document is replaced by this shared
   contract; no alternate serializer shall remain.
@@ -175,13 +229,15 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
   `kind: "fail"`. Rules shall be deduplicated into `tool.driver.rules[]` and
   referenced by `ruleIndex` through the same formatter for native and plugin runs.
   Built-in descriptors shall include `shortDescription.text` from the catalog
-  trigger and `help.text` containing the trigger, rationale, and remedy used by
+  trigger and `help.text` containing the trigger, rationale, remedy, and any
+  limitations used by
   `--explain`. Shared runs shall resolve only the `omnicaliber/` owner against the
   catalog; custom and unknown rule IDs shall retain an ID-only descriptor.
   Accepted findings shall not contribute shared-run descriptors.
-  `helpUri` shall link only to a published rule-specific documentation page,
-  using that page's canonical URL. No such pages are published yet, so reporters
-  shall omit `helpUri`; they shall not synthesize URLs from rule IDs.
+  `helpUri` shall link each first-party rule to its section of the
+  [published rule reference](rules.md#links-to-rule-documentation).
+  `help.markdown` shall hold the same documentation as `help.text`, escaped for
+  Markdown, and end with that link. Custom and unknown rules shall omit both.
   A finding's `artifactLocation.uri` shall mirror the
   input path argument, so callers shall pass repo-relative paths for GitHub
   code-scanning upload. A source finding's `region` shall carry exact byte offsets
@@ -190,11 +246,18 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
   baseline fingerprint shall be carried in `partialFingerprints` so GitHub alert
   tracking matches baseline matching. A model confidence shall populate
   `result.rank` (0–100) and a `properties.confidence` bag. Findings shall appear
-  in a deterministic order: artifact path, then source offset, rule, check ID,
+  in a deterministic order: artifact path, then source offset, rule, finding code,
   and message. Baseline and SARIF fingerprints shall use the same captured
   evidence digest.
-- `json` and `sarif` shall be rejected with exit code 2 in watch mode, which
-  streams per-cycle text.
+  `invocations[0].toolExecutionNotifications` shall hold each failure and failed
+  target outcome at level `error`, each inconclusive outcome at level `warning`,
+  and each [skipped rule](rules.md#rules-that-cant-check-a-file) at level `note`.
+  [Unread text](prose.md#text-that-isnt-read) shall also be a `note`, with its
+  location.
+- In every format, `check` shall print one line to standard error for each piece
+  of unread text, starting with `path:line:column`.
+- In [watch mode](#watch-mode), `json` and `sarif` shall write one complete
+  document for each reported cycle.
 
 ## GitHub publishing adapter
 
@@ -229,12 +292,57 @@ Implementation: [`github/report.py`](../../github/report.py). Acceptance tests:
 The comparison survey records the choice
 to reuse SARIF and reviewdog's GitHub client.
 
+## Pre-commit hook
+
+[`.pre-commit-hooks.yaml`](../../.pre-commit-hooks.yaml) shall define one hook,
+`omnicaliber`, for projects that use [pre-commit](https://pre-commit.com/).
+
+- The hook shall run `omnicaliber --force-exclude` on the files that pre-commit
+  passes, so the configuration's `exclude` applies to them.
+- It shall use `language: system`, which runs the `omnicaliber` on `PATH`. The
+  hook's `rev` therefore selects the hook definition and not the CLI version. A
+  missing program fails the hook. pre-commit 4.4 renamed this language to
+  `unsupported` and plans to deprecate `system`. We keep `system` because earlier
+  versions accept only that name.
+- It shall offer the extensions of the text formats that the CLI supports. It
+  shall leave out PDF, DOCX, image, and audio files. Their text needs extractors
+  that a contributor may not have, and a missing extractor fails the run. A
+  project can replace `files` to add them.
+- It shall leave out hidden files and directories, as discovery does. Many hold
+  editor settings, such as JSON with comments, that the CLI reports as invalid. A
+  project can replace the hook's `exclude` to check them.
+- It shall set `require_serial`, so one commit runs as few processes as
+  possible. Each process already checks files in parallel and has its own limit
+  on model requests.
+
+A test shall compare the hook's extensions with the format registry and run its
+command on an excluded file.
+
+### Comparable hooks
+
+These hook definitions were reviewed on 2026-12-11.
+
+| Hook                                                                                           | What it does                                                                                                                             | What we follow                                                                                                            | What we don't follow, and why                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Ruff](https://github.com/astral-sh/ruff-pre-commit/blob/main/.pre-commit-hooks.yaml)          | Puts `--force-exclude` in `entry`, sets `require_serial`, and installs a prebuilt PyPI package from a separate hook repository           | The flag in `entry`, so a project that sets `args` keeps it, and `require_serial`                                         | The PyPI package and the separate repository. We publish no package yet.                                                                                                                                                                                                                                                                                         |
+| [typos](https://github.com/crate-ci/typos/blob/master/.pre-commit-hooks.yaml)                  | Puts `--force-exclude` and `--write-changes` in `args`. Offers PyPI, Docker, and Rust source installs                                    | Passing the flag                                                                                                          | The flag in `args`, which a project's own `args` would replace. `--write-changes`, because a hook that edits files is a choice for each project; add `--fix` to `args` for it. A `language: rust` install runs `cargo install --path .` at the repository root. Our root package is a library, so that installs no program, and a full build would take minutes. |
+| [Black](https://github.com/psf/black/blob/main/.pre-commit-hooks.yaml)                         | Passes no exclusion flag, so each project adds `--force-exclude` or pre-commit's `exclude`                                               | `require_serial`                                                                                                          | Leaving exclusion to each project. Excluded files would be checked until someone noticed.                                                                                                                                                                                                                                                                        |
+| [ESLint mirror](https://github.com/pre-commit/mirrors-eslint/blob/main/.pre-commit-hooks.yaml) | Installs from npm. Passes no `--no-warn-ignored`. Runs several processes at once                                                         | Nothing                                                                                                                   | Several processes at once would multiply the limit on model requests.                                                                                                                                                                                                                                                                                            |
+| [Biome](https://github.com/biomejs/pre-commit/blob/main/.pre-commit-hooks.yaml)                | Selects files with an extension pattern in `files`. Passes flags that accept unknown files and empty runs                                | Selecting by extension. Pre-commit has no file type for JSONL, EML, and some others, so `types_or` can't list our formats | Accepting any file. Our CLI fails on an unknown extension, so the hook must not pass one.                                                                                                                                                                                                                                                                        |
+| [lychee](https://github.com/lycheeverse/lychee/blob/master/.pre-commit-hooks.yaml)             | Offers a script that downloads a release, a Docker image, and `lychee-system`, which uses the program on `PATH`                          | The program on `PATH`                                                                                                     | The download, which [could follow](#someday-install-the-cli-with-the-hook) our releases. The `-system` suffix, because we have one hook to name.                                                                                                                                                                                                                 |
+| [Gitleaks](https://github.com/gitleaks/gitleaks/blob/master/.pre-commit-hooks.yaml)            | `gitleaks` and `gitleaks-docker` pass no file names and read the staged changes themselves. `gitleaks-system` uses the program on `PATH` | The program on `PATH`                                                                                                     | Reading the staged changes. Pre-commit already selects the changed files and sets unstaged changes aside.                                                                                                                                                                                                                                                        |
+
+### Someday: install the CLI with the hook
+
+A hook that installs a prebuilt CLI would let `rev` select its version. It needs
+tagged releases with a package or binaries for each platform.
+
 ## Describe the effective ruleset
 
 `omnicaliber describe [FILE...]` shall report the effective ruleset for the
 given files or globs: for each resolved path, the rules that would run against
 it with configuration resolved to effective values. It shall resolve through the
-same path the built-in runner uses (`select` for the rules and the severity and
+same path a check uses (`select` for the rules and the severity and
 confidence policy for enforcement), reading no artifacts, requesting no
 credentials, calling no model, and spending no budget
 ([ADR 0024](../decisions/0024-describe-effective-ruleset.md)). This surface is
@@ -248,17 +356,29 @@ from what is enforced.
   read-the-rules-before-writing case. Because it inspects paths rather than
   content, `-` (stdin) shall be rejected with exit status 2. `--rule ID` shall
   restrict the reported rules; `--no-ignore` shall apply to discovery as it does
-  for a check.
+  for a check. Rules that [can't check a file](rules.md#rules-that-cant-check-a-file)
+  shall be left out of its entry and summarized on standard error.
 - Each rule entry shall report the effective severity after overrides, a
   `blocks` flag (true exactly when that severity is `error`), the required
-  analysis, whether the rule needs a remote model, any effective confidence
+  analysis, its [locality](rules.md#rule-locality-and-incremental-execution), whether the rule needs a remote model, any effective confidence
   threshold (including a rule's declared default), the resolved parameters a rule
   carries (frequency maximum, HTML character limit, JSON Schema, glossary and its
-  threshold), and the rule's trigger, rationale, and fix from the
-  [rule-documentation contract](rules.md#rule-documentation).
+  threshold), its configured [`derivations`](#rule-derivations), and the rule's trigger, rationale, and fix from the
+  [rule-documentation contract](rules.md#rule-documentation). JSON entries
+  shall also carry `limitations` when the rule declares any.
+- A [worker rule](rules.md#worker-plugins) shall have an entry with the plugin's
+  ID and version, effective options and projections, and severity. Its manifest
+  supplies no analysis or documentation text, so the entry shall omit `analysis`,
+  `summary`, `rationale`, and `fix`. `describe` shall read manifests and start no
+  worker. `--explain` with a worker rule ID shall fail and name `describe`, and
+  `--list-rules` shall list only built-in rules, because neither reads a
+  configuration.
+- JSON shall also carry `settings`, which apply to the whole run: `formats`,
+  `adapters`, `sources`, the `reporter`, the source memory limit, and each
+  plugin's manifest and time limit.
 - `--output-format <json|text|markdown>` shall select the serialization,
   defaulting to `json`. `json` shall emit a document carrying a top-level integer
-  `version` (currently `1`) and a `files` array; the `version` is a public
+  `version` (currently `3`) and a `files` array; the `version` is a public
   contract bumped by any breaking field change. `text` shall emit a
   human-readable listing grouped by path. `markdown` shall emit a fragment
   suitable to paste into an agent-guidance file.
@@ -271,10 +391,11 @@ The CLI shall detect `.csv`, `.json`, `.jsonl`, `.ndjson`, `.yaml`, and `.yml`
 extensions without regard to case. `--format csv`, `--format json`, `--format jsonl`, and
 `--format yaml` shall override detection, including for stdin. Structured inputs
 accept schema and selected-field prose rules as defined by
-[structured records](structured.md). Incompatible rules and reference checks
-shall fail with exit code 2. Malformed inputs shall also exit with code 2.
+[structured records](structured.md). Other rules are
+[skipped](rules.md#rules-that-cant-check-a-file). Malformed inputs shall also exit with code 2.
 Violations shall produce source-located findings and exit with code 1.
-Prose rules require explicit field selectors for structured inputs.
+Prose rules require explicit field selectors for structured inputs, and are
+skipped without them.
 
 ## Front-matter validation
 
@@ -283,13 +404,20 @@ YAML front-matter parsing for that input.
 Metadata is excluded from the Markdown body and other prose rules in that run.
 Malformed metadata is an input error with exit code 2; other files still run.
 Schema violations are findings with exit code 1. Without this selected rule,
-parsing retains the existing plain CommonMark behavior.
+parsing doesn't look for metadata.
 
 ## Reference checks
 
-`--references FILE.json` shall add the [reference checks](references.md) using
-explicit local project roots. Its inventory traversal is separate from the
-literal file arguments that select documents to lint.
+`--project FILE.json` shall load project inputs from explicit local project
+roots as the inventory for [project relationships](references.md#project-relationships)
+and the [reference checks](references.md). Its inventory traversal is separate
+from the literal file arguments that select documents to lint. It enables no
+rule. The configuration enables rules such as `omnicaliber/references-exist`
+and `omnicaliber/stale-adr-reference`, and each reports an execution failure
+without the inventory. `--project` does not accept stdin. It replaces the configuration's
+`project` file, which the CLI loads otherwise. It does not restrict input
+formats; a document outside the declared projects receives no project
+relationships.
 
 ## Credentials
 
@@ -308,22 +436,29 @@ or home directories.
 
 ## Repository self-check
 
-`scripts/lint-self.sh` shall invoke the Rust CLI from the repository root with
-`omnicaliber.json` and `lint-baseline.json`. It shall select tracked and
-untracked project inputs, respecting Git ignores for untracked files and
-skipping deleted files. Filenames containing spaces shall remain single
-arguments. Its input inventory shall include:
+`scripts/lint-self.sh` shall invoke the Rust CLI on the repository root with
+`omnicaliber.json5` and `lint-baseline.json`. Discovery, ignore files, and the
+configuration's `exclude` shall select the inputs. Discovery skips hidden paths,
+so the script shall also name `.agents`, `.github`, and
+`.pre-commit-config.yaml`. The configuration shall exclude vendored files,
+fixtures and demos with intentional violations, formats that baselines don't
+support, and the baseline itself. The checks shall cover:
 
-- Markdown, excluding `vendor/`, `examples/`, `tests/`, `python/tests/`, and
-  `javascript/tests/`.
+- Markdown, HTML, and SVG outside the excluded paths.
+- Comments in the Rust sources of the core, CLI, rule, syntax, and code-generation
+  crates. Discovery leaves source code out, so the script shall name these files.
 - `schemas/**/*.json`, selecting titles and descriptions for prose checks.
 - `.github/workflows/*.yml`, `.github/workflows/*.yaml`, and
   `.pre-commit-config.yaml`, selecting names for prose checks.
 - `examples/ubiquitous-language-cases.jsonl`, selecting each record's `text`.
 
+Discovery also selects other JSON, JSONL, CSV, and YAML files. An override shall
+disable the prose rules for them, because those rules need field selectors. The
+run parses these files and reports invalid syntax, but checks no prose in them.
+
 The repository configuration shall enable local `omnicaliber/no-em-dash` checks on those
-fields. The JSONL dataset shall also require unique nonempty string `name` IDs
-and schema validation of nonempty `name`/`text` strings and a boolean `violation`,
+fields and comments, and `omnicaliber/repeated-sentence` on the comments. The
+JSONL dataset shall also require unique nonempty string `name` IDs and schema validation of nonempty `name`/`text` strings and a boolean `violation`,
 with no extra properties. Intentional terminology violations shall not trigger
 semantic checks. Structured demonstration fixtures with intentional violations
 shall remain excluded.
@@ -335,9 +470,9 @@ configured base paths before deployment. Prose checks cannot establish that
 a pending deployment is available.
 
 The default invocation shall check against the baseline; `--write-baseline`
-shall regenerate it with the same file selection. Other arguments and an empty
-file selection shall fail. The check shall run on pre-push and in the applicable
-CI gate for every pull request and push to `main`, without model calls or API keys.
+shall regenerate it with the same file selection. Other arguments shall fail. The
+check shall run on pre-push and in the applicable CI gate for every pull request
+and push to `main`, without model calls or API keys.
 Documentation-only PRs use the documentation job; other changes use the Rust job.
 
 ## Evidence
@@ -347,9 +482,10 @@ Python and JavaScript have separate [binding interfaces](bindings.md).
 
 ## Rust composition and reporting
 
-`execution::lint_document` shall compose the configured prose rules with an
-optional `ReferenceCheck` using a caller-supplied resolver and occurrences from
-the same document snapshot. Findings shall survive reference failures and remain
+`execution::lint_document` shall compose the configured rules. Project
+relationships, including a caller-supplied resolver and the
+[reference overlay](references.md#reference-overlay) from the same document
+snapshot, reach rules through `Services::project`. Findings shall survive reference failures and remain
 in the single canonical finding order every entry point shares: source offset,
 then rule ID, then detector and message as deterministic tie-breaks so findings
 that share an offset stay stable under the concurrent runner. Each entry point
@@ -409,19 +545,142 @@ for resolution and source comparisons.
 ## Input formats
 
 Files ending in `.html` or `.htm`, case-insensitively, shall select the HTML
-adapter. Other paths and stdin shall retain Markdown behavior. `--format html`
+adapter. Stdin shall read as Markdown. `--format html`
 or `--format markdown` shall override detection for all supplied inputs,
 including stdin. One invocation may mix Markdown and HTML files.
 
-Per-file rule overrides shall resolve before capability checks. Selecting a
-rule unsupported by HTML, or combining HTML with reference checks, shall fail
-with exit code 2 before provider credential loading or input checking. Selecting
-only supported rules with `--rule` shall allow a shared configuration to be used.
+Per-file rule overrides shall resolve before capability checks. Rules that HTML
+doesn't support, including reference checks, shall be [skipped](rules.md#rules-that-cant-check-a-file)
+before provider credential loading or input checking.
 HTML source and mapping errors shall not prevent checking remaining files.
 
 Supported HTML rules and extraction behavior are specified in [HTML snapshots](html.md).
 Reporting, baseline generation, and baseline matching shall use original HTML
 source evidence with the existing exit-code and atomic-write semantics.
+
+### Plain text
+
+`.txt` files and `--format text` shall read the whole file as prose. A blank line
+ends a paragraph. Indentation and punctuation have no other meaning, so no text
+is left out. The file has no comments, so it holds no suppressions, and its
+findings carry no fix. Directory and glob inputs shall leave out `.txt` files,
+because many hold data, such as `requirements.txt`. Name them to check them.
+
+### Unknown extensions
+
+A named file whose extension is missing or unknown shall fail. Reading it as
+Markdown can skip text, such as an indented line, and still report a clean file.
+
+- The message shall suggest `--format markdown` and `--format text`. For an
+  unknown extension, it shall also name the extension and mention the
+  [`formats`](rules.md#custom-formats) setting.
+- The failure shall belong to that file. Other files shall still report, and the
+  run shall be partial with exit status 2.
+- When a file is checked or fixed, a path that doesn't exist shall fail as a
+  missing file, not as an unknown extension.
+- The CLI, the [bindings](bindings.md#checking-file-bytes), the
+  [MCP server](mcp.md), and the [language server](lsp.md) shall use the same rule,
+  for built-in and plugin rules.
+  MCP tools take no format, so only a `formats` entry applies there.
+- `describe` shall fail, because it has no rules to list for the file. It accepts
+  `--format`. It doesn't report missing files, because it also describes files
+  that aren't written yet.
+- `--format` shall reject `toml`. Only [comment rules](#linked-source-files) read
+  TOML, and they go by the path's extension, so the option would check nothing.
+- Stdin shall read as Markdown unless `--format` names another format, because it
+  has no extension to misread. An editor buffer that was never saved and has no
+  extension follows stdin.
+
+To check a file with an unusual extension, a project can:
+
+- pass `--format markdown` or `--format text`, which applies to every file in the
+  run; or
+- add a [`formats`](rules.md#custom-formats) entry, which maps the extension to an
+  adapter. Directory and glob inputs then include it.
+
+#### How other tools treat an unknown extension
+
+The tools were run and their sources reviewed on 2026-12-12.
+
+| Tool                                                                                                      | What it does with a named file it doesn't recognize                                                                                                                                                                                                                             | What we follow                                                           | What we don't follow, and why                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Prettier](https://github.com/prettier/prettier/blob/main/src/main/normalize-format-options.js) 3.10.2    | Reports `No parser could be inferred for file` and exits with 2. Other files are still processed. [Directories](https://github.com/prettier/prettier/blob/main/src/cli/expand-patterns.js) skip unknown files.                                                                  | Failing the named file, and skipping unknown files only during discovery | [Guessing from file names and `#!` lines](https://github.com/prettier/prettier/blob/main/src/utilities/infer-parser.js). It reads `README` as Markdown, but a `README` can be plain text. [`--ignore-unknown`](https://prettier.io/docs/cli#--ignore-unknown), which still prints that all matched files pass. Stdin without a name is also an error there; ours has documented Markdown behavior. |
+| [Biome](https://biomejs.dev/reference/cli/) 2.6.11                                                        | Fails when no other file was processed. With another valid file, it succeeds and doesn't mention the unknown one. The reason needs [`--verbose`](https://github.com/biomejs/biome/blob/main/crates/biome_cli/tests/snapshots/main_commands_lint/unsupported_file_verbose.snap). | Nothing                                                                  | A result that depends on the other files. One unread file must fail any run.                                                                                                                                                                                                                                                                                                                       |
+| [ESLint](https://github.com/eslint/eslint/blob/main/lib/eslint/eslint-helpers.js) 10.17.0                 | Warns that no configuration matched, and exits with 0                                                                                                                                                                                                                           | Naming each file that wasn't checked                                     | Exiting with 0. A script that reads only the exit status would take the file as checked.                                                                                                                                                                                                                                                                                                           |
+| [Vale](https://docs.vale.sh/formats/text) 3.31.0                                                          | Reads the file as plain text if a configuration section matches it. Otherwise it reports 0 files and exits with 0.                                                                                                                                                              | Plain text as a format that leaves nothing out                           | Choosing it without being asked. Markup and code in the file would be checked as prose.                                                                                                                                                                                                                                                                                                            |
+| [Ruff](https://github.com/astral-sh/ruff/blob/main/crates/ruff_python_ast/src/lib.rs) 0.17.7              | Reads the file as Python                                                                                                                                                                                                                                                        | Nothing                                                                  | A default language. Prose read as Python fails with syntax errors, but prose read as Markdown doesn't, so a wrong guess would go unnoticed.                                                                                                                                                                                                                                                        |
+| [Stylelint](https://github.com/stylelint/stylelint/blob/main/lib/getPostcssResult.mjs) 18.2.0             | Reads the file as CSS unless `customSyntax` is set. Version 14 [stopped choosing a syntax from the file](https://stylelint.io/migration-guide/to-14).                                                                                                                           | Asking the user to name the syntax                                       | The default language, as for Ruff                                                                                                                                                                                                                                                                                                                                                                  |
+| [textlint](https://github.com/textlint/textlint/blob/master/packages/textlint/src/createLinter.ts) 16.1.4 | Skips the file without a message and exits with 0                                                                                                                                                                                                                               | Nothing                                                                  | Skipping without a message                                                                                                                                                                                                                                                                                                                                                                         |
+| [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2) 0.24.2                               | Reads every named file as Markdown                                                                                                                                                                                                                                              | Nothing                                                                  | The tool checks only Markdown, so the name settles the format. We read many formats.                                                                                                                                                                                                                                                                                                               |
+
+Choosing a parser isn't enough if the parser drops text. Vale read
+reStructuredText through Docutils, which
+[dropped the body of every directive it didn't know](https://github.com/vale-cli/vale/releases/tag/v3.23.0)
+until Vale 3.23.0. Our Markdown reader did the same to a `versionadded` body, so
+we don't guess a format for `.rst`.
+
+#### Someday: map an extension to a built-in format
+
+[Vale](https://docs.vale.sh/topics/.vale.ini),
+[Ruff](https://docs.astral.sh/ruff/settings/#extension), and
+[Prettier](https://prettier.io/docs/configuration#setting-the-parser-option) can
+map an extension to a built-in parser in configuration. Our `formats` setting
+accepts only adapters, so a project that reads `.mdx` as Markdown needs a separate
+run with `--format markdown`. A `formats` entry that names a built-in format would
+remove that step.
+
+## Linked source files
+
+`omnicaliber check`, the MCP server, and the language server run
+[`omnicaliber/sync`](rules.md#synced-values) in a source stage. The stage runs for
+each checked file with a first-party provider (code, JSON, YAML, TOML, and
+Markdown), whichever reader handles the file's other rules, and its results join
+the same artifact report. Other rules read a code file through
+[its comments](rules.md#code-comment-extraction). No other rule reads TOML, so each
+one is [skipped and reported](rules.md#rules-that-cant-check-a-file).
+
+Directory and glob inputs expand only to document formats and the extensions in
+[`formats`](rules.md#custom-formats). Name code and TOML
+files explicitly, for example with `git ls-files '*.rs' '*.ts'`, to check their
+directives.
+
+For `check`, the checkout root is the Git work tree that contains the working
+directory. The MCP server and the language server start from their workspace
+root instead. Outside Git, the root is that starting directory. A checked file
+outside the root is a failure for the rule, unless no provider reads it. Linked
+files are read only inside the root, after resolving symlinks, at most 32
+distinct files for one checked file, and at most 4 MiB each. Each run, including
+each watch cycle, reads them afresh. `--watch` doesn't
+[observe](#watch-mode) a linked target that isn't itself an input, so an edit to
+one shows on the next cycle.
+
+### Co-change base
+
+`omnicaliber check --base <ref>` runs the rule's
+[co-change](rules.md#co-change) check. The base is the merge-base of `HEAD` and
+`<ref>`, so changes that landed on `<ref>` after the branch point never count as
+this change's. The current side is the work tree, including uncommitted edits.
+The host reads each file at the base with `git cat-file`, follows renames from
+`git diff -M` between the base and the work tree, and lists files deleted since
+the base so the rule can mark ambiguous moves. It never parses patch text, so
+mode-only changes, binary files, and missing final newlines don't affect it.
+
+Choose `<ref>` by how the change will merge:
+
+| Workflow                             | Base                                                                                                |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| Pull request, squash or rebase merge | The target branch, such as `--base origin/main`                                                     |
+| Pull request, merge commit           | The target branch; the merge-base excludes commits merged into it since                             |
+| Merge queue                          | The queue entry's base, `--base "${{ github.event.merge_group.base_sha }}"`, after fetching it      |
+| A push to the default branch         | The commit before the push, `--base "${{ github.event.before }}"`, which covers every pushed commit |
+| A local check of uncommitted work    | `--base HEAD`                                                                                       |
+
+A shallow clone needs enough history for the merge-base; fetch the base branch
+first. A `<ref>` with no merge-base with `HEAD`, or with several (criss-cross
+history), or a checkout outside Git,
+leaves co-change incomplete with an execution failure, and existence and value
+checks still run. Without `--base`, co-change doesn't run and the report records
+the omission. The MCP server and the language server take no base.
 
 ## SVG inputs
 
@@ -430,7 +689,8 @@ Selected model rules shall load credentials only when their configured provider
 requires them. Local System One shall require no credentials; image decisions
 shall fail with an unsupported-input error.
 SVG text, markup, and visual findings shall use the existing diagnostic and
-baseline formats; unsupported format/rule combinations shall fail explicitly.
+baseline formats. Rules that SVG doesn't support shall be
+[skipped](rules.md#rules-that-cant-check-a-file).
 
 ## Website capture inputs
 
@@ -439,17 +699,16 @@ neighboring manifest and PNG artifacts without fetching URLs. `omnicaliber/image
 shall use ordinary rule configuration, `--rule`, discovery, model settings,
 accounting, and native text/JSON/SARIF reporting. `--explain` and `describe` shall
 expose its requirements. Captured website input supplies the image-alt analysis;
-standalone HTML and raster inputs do not. Missing pixels and inconclusive model
-judgments shall remain errors beside valid findings. Baselines and fixes are
+standalone HTML and raster inputs do not. Missing pixels shall be `failed` and unsure
+model judgments `inconclusive`, both beside valid findings. Baselines and fixes are
 unsupported for this adapter. See the [website contract](websites.md#semantic-image-alt-correspondence).
 
 ## Raster image inputs
 
 PNG and JPEG input detection, local OCR, supported prose rules, and pixel
 diagnostics follow [Raster images and OCR](images.md). Use `--format image` for
-binary stdin and `--ocr-language` to select the OCR language.
-`--ocr-command EXECUTABLE` shall replace Tesseract with an external JSON adapter
-as specified in the image contract.
+binary stdin. The `image-ocr` [extractor](#extractor-configuration) selects
+Tesseract or an external JSON adapter and the OCR language.
 
 ## File concurrency
 
@@ -479,6 +738,61 @@ bytes and baseline entries can still grow with the number of findings.
 The concurrency review records comparisons,
 content-splitting boundaries, and filesystem tradeoffs.
 
+### Configuration search
+
+- Without `--config`, the CLI shall look in the current directory and then in
+  each parent, and use the first directory that holds a configuration. It shall
+  read that one file and merge nothing from other directories. If the directory
+  has both file names, the run shall fail and require `--config`.
+- The search shall stop at the root of the Git work tree, which is the nearest
+  directory with a `.git` file or directory. A submodule or linked worktree is
+  its own work tree. Outside Git, the search shall read only the current
+  directory.
+- On Unix, a configuration found in a parent shall apply only if the owner of the
+  current directory also owns the file, every parent in the work tree, and the
+  `.git` entry. Otherwise the run shall fail and name the file and the path whose
+  owner differs. `--config` shall skip this check. The CLI doesn't compare owners
+  on other platforms.
+- If the search can't read a parent's `.git` entry, it shall read only the current
+  directory, and the message below shall give the reason.
+- Override patterns, `exclude`, `project`, and configured programs shall resolve
+  against the configuration's directory, wherever the command runs.
+- If the search finds nothing, the run shall use the default rules and say so on
+  standard error, naming the directories that it searched. An explicit `--config`
+  shall not print this message.
+- `describe`, `suggest`, and the model settings of `plugins --budget` shall use
+  the same search. `plugins` shall not print the message, because it reads its
+  rules from its own `--config`. The [MCP server](mcp.md) and [language server](lsp.md) shall
+  start it from their workspace root.
+- The default [`.env` file](#credentials) and [cache directory](#caching-options)
+  shall stay relative to the current directory. A run from a subdirectory that
+  uses model-backed rules needs the key in the environment or `--env-file`, and
+  has its own cache unless `--cache-dir` names a shared one.
+
+Evidence: [search and its tests](../../omnicaliber-cli/src/config_file.rs).
+
+The sources were reviewed on 2026-12-11.
+
+| Tool                                                                                                                              | How it finds configuration                                                                                                   | What we follow                                                                                 | What we don't follow, and why                                                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Biome](https://biomejs.dev/guides/configure-biome/)                                                                              | From the working directory through its parents, then the user's configuration directory                                      | Starting from the working directory, and resolving patterns from the configuration's directory | The user-level file. Two people would get different results from the same checkout.                                                                                                                                      |
+| [Vale](https://docs.vale.sh/topics/.vale.ini)                                                                                     | From the working directory through its parents, then the home directory. A user-level file applies underneath the project's. | Starting from the working directory                                                            | The user-level file, and merging it with the project's, for the same reason.                                                                                                                                             |
+| [golangci-lint](https://golangci-lint.run/docs/configuration/file/)                                                               | The working directory, then the first analyzed path and its parents up to the filesystem root, then the home directory       | Using one file for the whole run                                                               | Starting again from the analyzed path, and going on to the filesystem root                                                                                                                                               |
+| [Ruff](https://docs.astral.sh/ruff/configuration/#config-file-discovery)                                                          | The closest file above each checked file, then a user-level file                                                             | The closest file wins, and parents aren't merged                                               | A separate search for each file. One run has one set of providers, extractors, and project inputs, so it needs one configuration. Overrides cover differences between paths.                                             |
+| [ESLint](https://eslint.org/docs/latest/use/configure/configuration-files) and [Prettier](https://prettier.io/docs/configuration) | Upward from each checked file                                                                                                | No user-level file, which Prettier also rejects                                                | A separate search for each file, as with Ruff                                                                                                                                                                            |
+| [EditorConfig](https://editorconfig.org/)                                                                                         | Upward from each file until one sets `root=true`, merging the files it finds                                                 | An explicit place to stop                                                                      | A `root` key. A project would have to set it before it was protected.                                                                                                                                                    |
+| [ripgrep](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md)                                                             | Reads `.gitignore` files from parents in the same Git repository                                                             | Stopping at the repository                                                                     | Nothing                                                                                                                                                                                                                  |
+| [Git](https://git-scm.com/docs/git-config#Documentation/git-config.txt-safedirectory)                                             | Upward to the nearest repository, and refuses one that another user owns                                                     | Failing, instead of trusting or ignoring a repository that another user owns                   | Comparing with the current user. We compare with the owner of the current directory, so a container that runs as root can check a mounted project. `safe.directory` exceptions, because `--config` already names a file. |
+
+We found no other linter here that documents the Git root as its stopping point.
+We stop there because a configuration can name programs to run through
+`extractors`. One from an unrelated parent directory, such as a shared temporary
+folder, must not run them. Anyone can create a `.git` entry in such a folder, so
+the search also compares owners. The cost is that a project outside Git has to run the
+CLI from the configuration's directory or pass `--config`. None of
+these pages says whether the tool reports a run without configuration. We do,
+because a check that passes under the wrong policy looks the same as a clean one.
+
 ### Comparison and rationale
 
 These comparisons were reviewed on 2026-12-01. The linked sources describe
@@ -489,12 +803,65 @@ other tools; the requirements above define this CLI's behavior.
 | [ESLint multithread linting](https://eslint.org/blog/2025/08/multithread-linting/)                         | Complete files are worker jobs, with an explicit concurrency setting capped by file count.                                                                                                                 | ESLint defaults to concurrency off; its automatic mode uses half the available CPUs for sufficiently large projects. We enable file workers by default, capped at eight CPUs and the input count, and provide `--jobs 1`. Eight is an initial resource limit, not a measured optimum.                                                                                                                                                                                                 |
 | [Ruff check implementation](https://github.com/astral-sh/ruff/blob/main/crates/ruff/src/commands/check.rs) | Resolve inputs and configuration before parallel file checks; combine diagnostics deterministically.                                                                                                       | Ruff uses Rayon and sorts combined diagnostics. We use Tokio blocking workers and preserve argument order with bounded buffering. A slow early file can delay later scheduling, which bounds the backlog of completed results. Ruff also persists caches; we cache remote decisions but not complete CLI file results.                                                                                                                                                                |
 | [ripgrep traversal and filtering](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md)              | Keep file selection separate from checking; recurse directories, respect `.gitignore`/`.ignore` by default, skip hidden paths, and do not follow symlinks. Discovery runs on ripgrep's own `ignore` crate. | ripgrep applies this filtering only to recursive traversal and searches a path named explicitly even if ignored; we take the same rule, so a literal input is always checked and only directory/glob discovery is filtered. We additionally keep only lintable extensions, and an unmatched glob is an error. Reference inventories still walk declared roots and reject symlinks outright; discovery skips them, since selection is best-effort where inventory completeness is not. |
-| [Ruff `force-exclude`](https://docs.astral.sh/ruff/settings/#force-exclude)                                | Explicitly passed paths are analyzed even when an exclude rule would drop them.                                                                                                                            | Ruff defaults to analyzing paths passed directly and added `force-exclude` so pre-commit (which passes explicit paths) can re-apply excludes. We make the same explicit-path rule the default and have no ignore-file concept for literal inputs, so no `force-exclude` toggle is needed yet; if a pre-commit integration later needs it, that is a follow-up.                                                                                                                        |
+| [Ruff `force-exclude`](https://docs.astral.sh/ruff/settings/#force-exclude)                                | Explicitly passed paths are analyzed even when an exclude rule would drop them.                                                                                                                            | Ruff defaults to analyzing paths passed directly and added `force-exclude` so pre-commit (which passes explicit paths) can re-apply excludes. We match both behaviors. Ruff also accepts `force-exclude` in its configuration file; ours is only a flag, for the reason in [Exclusion format](#exclusion-format).                                                                                                                                                                     |
 
 Our additional remote workload requires a separate provider request limit.
 File-worker count controls local work and OCR processes; the shared provider
 semaphore controls requests across all files. The rule-level splitting contract
 is in [content splitting and parallel files](rules.md#content-splitting-and-parallel-files).
+
+### Exclusion format
+
+Tools exclude files either with a dedicated field or with `!` entries in an
+include list. We use a dedicated field, `exclude`. Its name, glob library, and
+handling of files named directly follow Ruff. Its directory-relative patterns
+follow ESLint.
+
+| Tool                                                                               | How it excludes files                    | What we follow                                                                                                       | What we don't follow, and why                                                                                                                                                                                                     |
+| ---------------------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Ruff](https://docs.astral.sh/ruff/settings/#exclude)                              | `exclude` and `extend-exclude`           | The field name, `globset` patterns, skipping excluded directories during the walk, and checking files named directly | Ruff also matches a bare name at any depth. Our `overrides` patterns don't, and one configuration file should have one pattern syntax. Write `**/name`. We have no default exclusions to extend, so there is no `extend-exclude`. |
+| [ESLint](https://eslint.org/docs/latest/use/configure/ignore)                      | `globalIgnores()`                        | Patterns relative to the configuration, and `dir/**` excluding the directory itself                                  | ESLint skips a file named directly and warns. We check it, because the user asked for that file. ESLint uses `!` to include a path again; see below.                                                                              |
+| [typos](https://github.com/crate-ci/typos/blob/master/docs/reference.md)           | `files.extend-exclude`                   | A dedicated field, and skipping excluded directories during the walk                                                 | It uses gitignore syntax, which would be a second pattern syntax beside `overrides`.                                                                                                                                              |
+| [Oxlint](https://oxc.rs/docs/guide/usage/linter/ignore-files.html)                 | `ignorePatterns`                         | A dedicated field with patterns relative to the configuration                                                        | It uses `!` to include a path again; see below.                                                                                                                                                                                   |
+| [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2#configuration) | `ignores`                                | A dedicated field, applied before files are listed                                                                   | It also reads `ignores` from nested configuration files. We read one configuration file.                                                                                                                                          |
+| [Biome](https://biomejs.dev/guides/configure-biome/)                               | `!` and `!!` entries in `files.includes` | Nothing                                                                                                              | This format needs an include list whose order matters. Our inputs come from the command line and the supported formats, so there is no include list to negate.                                                                    |
+
+We reject `!` patterns for two reasons. To include a path again, the walk would
+have to enter directories that it can otherwise skip. ESLint's documentation
+shows the result: after `build/**`, a later `!build/test.js` has no effect.
+Second, `globset` reads `!` literally, so accepting the pattern would silently
+exclude nothing. The cost is that excluding all but one file in a directory takes
+several patterns.
+
+An override's field is also `exclude`, with the same pattern rules. At the top
+level it keeps files out of discovery. In an override it stops that override from
+applying. Ruff uses one name at several levels the same way, with `exclude`,
+`lint.exclude`, and `format.exclude`.
+
+#### Excluding files named directly
+
+By default we check a file named directly, even if `exclude` covers it.
+`--force-exclude` is for callers that don't choose the paths. The sources were
+reviewed on 2026-12-11.
+
+| Tool                                                                                                  | What it does with a named file that is excluded                                                                                                | What we follow                                                                                          | What we don't follow, and why                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Ruff](https://docs.astral.sh/ruff/settings/#force-exclude)                                           | Checks it, unless `--force-exclude` or the `force-exclude` setting is on. With no files left, it warns and succeeds.                           | The default, the flag's name and meaning, and success with a message when no files are left             | The setting. It would change what naming a file means for everyone who uses the configuration, and only the hook's command needs it.                                                                                                                            |
+| [typos](https://github.com/crate-ci/typos/blob/master/docs/reference.md)                              | Checks it, unless `--force-exclude` is on. It then skips the file without a message.                                                           | The flag, which reuses the existing exclusion patterns, and checking each parent directory against them | Skipping without a message. The caller named the file, so a run that didn't check it says so.                                                                                                                                                                   |
+| [Black](https://black.readthedocs.io/en/stable/usage_and_configuration/the_basics.html#force-exclude) | Formats it, unless it matches `--force-exclude`, which takes its own regular expression. With no files left, it prints a message and succeeds. | Success with a message when no files are left                                                           | A separate pattern. A project would have to list the same paths twice, and the two lists could come to differ.                                                                                                                                                  |
+| [ESLint](https://eslint.org/docs/latest/use/command-line-interface#--no-warn-ignored)                 | Skips it and reports a warning. `--no-warn-ignored` hides the warning.                                                                         | Telling the user that a named file was skipped                                                          | Skipping by default, because a person who types a path wants that file checked. ESLint's message is a lint warning, so `--max-warnings 0` fails on it. Ours is a note on standard error and never affects the exit code, so it needs no second flag to hide it. |
+| [Biome](https://biomejs.dev/reference/cli/)                                                           | Skips it. A run with no files left fails unless `--no-errors-on-unmatched` is on.                                                              | Nothing                                                                                                 | A second flag for the empty case. With `--force-exclude` that case is always expected. A directory or glob that matches nothing is still an error, because it is probably a typing mistake.                                                                     |
+
+### Baseline files in discovery
+
+| Tool                                                                                                  | What it does                                                                     | What we follow                              | What we don't follow, and why                                                                |
+| ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [Gitleaks](https://github.com/gitleaks/gitleaks/blob/master/detect/detect.go)                         | Skips the baseline and the configuration file that the run uses, by path         | Skipping the run's own baseline by path     | We still check the configuration file, because a project can write rules for it.             |
+| [detect-secrets](https://github.com/Yelp/detect-secrets/blob/master/detect_secrets/filters/common.py) | Skips every file with the baseline's name                                        | Skipping the baseline with no configuration | We compare the whole path. A file with the same name in another directory is ordinary input. |
+| [ESLint](https://eslint.org/docs/latest/use/suppressions)                                             | Stores suppressions in a JSON file, which its default configuration doesn't lint | Nothing                                     | We lint JSON by default, so we need the rule above.                                          |
+
+Both scanners also skip a baseline that the user names as an input. We report an
+error for `--write-baseline`, because the run would overwrite that input.
 
 ## Cost accounting
 
@@ -532,14 +899,19 @@ or bypass caching for independent repeated evaluations.
 
 ## Watch mode
 
-`--watch` shall re-run the per-file pipeline whenever a watched input changes and
+`--watch` shall re-run the per-file pipeline, including
+[worker rules](#worker-rules-in-the-main-command), whenever a watched file changes and
 keep running until interrupted with Ctrl-C, exiting with status 0. Each cycle
 shall re-read, re-parse, and re-check the current files, so a cycle's findings
 equal a fresh one-shot run of those files. Findings shall be rebuilt against the
 current snapshot every cycle, even when a reused judgment comes from the cache.
 Cycle findings shall print to standard output and a one-line status to standard
 error; input and configuration failures shall be reported without ending the
-session so a mistake corrected on disk recovers on the next cycle.
+session so a mistake corrected on disk recovers on the next cycle. Directory and
+glob inputs shall expand once, at startup, using the configuration's `exclude`.
+`--force-exclude` filters named files at the same point, and the session shall
+end at once if that leaves none. An invalid configuration at startup shall
+therefore fail the run in both cases. Files created later and later edits to `exclude` take effect on restart.
 
 Watch is only a trigger and saves no remote cost by itself. The saving comes from
 holding the [decision cache](decisions.md#persistent-decision-cache) warm
@@ -554,35 +926,69 @@ cycle's checks shall run off the watcher's thread so the watcher observes the
 supersession mid-extraction rather than after it.
 
 Cancellable work shall abort: a subprocess-backed extraction (Tesseract or an
-`--ocr-command`) shall be killed rather than run to its deadline, so no paid
+OCR command adapter) shall be killed rather than run to its deadline, so no paid
 extraction is billed for a superseded cycle, and an in-flight remote decision
 request shall be abandoned rather than paying for an answer against stale input.
 Extraction with no cancellation point, in-process PDF parsing, shall run to
 completion, but its result shall be discarded with the superseded cycle; from
 the session's view the cycle was cancelled. Any charge already incurred shall be
 retained for budgeting, not erased. Ctrl-C during a subprocess-backed extraction
-shall end the session promptly rather than waiting out `--ocr-timeout-seconds`;
+shall end the session promptly rather than waiting out the extractor's deadline;
 in-process PDF parsing has no cancellation point and is drained first.
 
+A change that arrives while a cycle runs shall start another cycle, even when the
+first one finishes before the session can cancel it. The session shall not report
+a cycle that a change has made stale.
+
 `--watch-debounce-ms` shall coalesce a burst of filesystem events, defaulting to
-250 and accepting integers from 0 through 60,000. `--watch-poll` shall poll for
-changes instead of using native events, for filesystems without reliable native
-events such as Docker bind mounts and network drives. Both options require
-`--watch`.
+250 and accepting integers from 0 through 60,000. Reading a watched file shall not count as a change.
+`--watch-poll` shall poll for changes instead of using native events, for
+filesystems without reliable native events such as Docker bind mounts and
+network drives. Both options require `--watch`.
 
-The watcher shall observe exactly the named input paths plus the active
-configuration file, through their containing directories and without recursing
-into parent trees, so it neither misses an editor's write-temp-then-rename save
-nor exhausts the operating system's file-watch handles on a large tree. The
-configuration is re-read every cycle and a change to it re-runs the pipeline, so
-a stale rule set, model, or provider is never served.
+The watcher shall observe the named inputs, the configuration, and the files that
+the configuration makes a check depend on: plugin manifests, worker programs and
+scripts, `sources`, and extractor programs. It shall also observe the budget file
+and the environment file. Without `--config`, it shall observe every path where the
+[configuration search](#configuration-search) looks for a file, so a configuration
+created later takes effect. If another file becomes the active configuration, or
+the default rules start to apply, the session shall say so on standard error. It
+shall also observe the target of a symbolic link to any of these files. It shall watch containing directories without recursing into them, so it
+neither misses an editor's write-temp-then-rename save nor exhausts the operating
+system's file-watch handles on a large tree. A missing file shall be observed
+through its nearest existing parent. A watch error shall start a new cycle,
+because the lost event may have been for an observed file. So shall a notice that
+the system dropped events. A directory that is removed and created again shall be
+watched again. A directory that can't
+be watched shall end the session with an error. The session shall re-read the
+configuration every cycle, so it never serves a stale ruleset, model, or provider.
 
-`--watch` shall reject stdin and conflict with `--plan`, `--budget`,
-`--accounting-report`, `--git-baseline`, and `--write-baseline`. A read-only
-`--baseline` and `--references` remain supported and are re-read each cycle.
+A worker can read files that the configuration doesn't name, such as modules that
+its script imports. When a cycle runs a worker rule or reads a file with a
+[format adapter](rules.md), the session shall therefore
+run again after `--watch-refresh-seconds` without a change. The default is 30, from
+1 through 86,400. A refresh shall check every input and shall print only when the
+report differs from the last one. It shall reuse cached model decisions, so it
+repeats a paid request only with `--no-cache` or after the cache entry expires. A
+refresh shall not cancel a running cycle. Built-in rules on bundled formats alone
+shall not cause refreshes.
 
-[Watch loop](../../omnicaliber-cli/src/watch.rs) and [CLI tests](../../omnicaliber-cli/tests/cli.rs) cover this
-behavior.
+`--watch` shall accept `--budget`. One account shall cover the whole session,
+including cancelled cycles, and the session shall print its ledger to standard
+error when it ends. A changed budget file shall fail each cycle with an error that
+asks for a restart, because the new assumptions can't apply to money already
+counted. Restoring the file shall let checks continue. Changes to process
+environment variables also need a restart.
+
+A configured `reporter` shall not run in watch mode, and the session shall say so
+once. Output shall be text unless `--output-format` names another format.
+
+`--watch` shall reject stdin and conflict with `--plan`, `--accounting-report`,
+`--git-baseline`, and `--write-baseline`. A read-only `--baseline` and `--project`
+remain supported and are re-read each cycle.
+
+[Watch loop](../../omnicaliber-cli/src/watch.rs), [CLI tests](../../omnicaliber-cli/tests/cli.rs), and
+[worker rule tests](../../omnicaliber-cli/tests/plugin_watch.rs) cover this behavior.
 
 ## Live website inputs
 
@@ -591,12 +997,12 @@ browser evidence, and can invoke this CLI on the resulting HTML and images.
 The Rust CLI itself continues to accept local files and stdin. Website capture
 options and exit semantics belong to the host contract.
 
-## OCR deadlines
+## Extractor deadlines
 
-`--ocr-timeout-seconds` shall bound each OCR invocation, including pipe I/O,
-with a default of 60 seconds and a range of 1 through 86400 whole seconds.
-Timeouts shall produce exit status 2 while retaining independent completed
-findings. See the [image lifecycle contract](images.md#process-deadlines) and
+Each extractor's `timeout_seconds` shall bound each invocation, including pipe
+I/O. The default is 60 seconds, or 600 for `audio-transcript`, and the range is
+1 through 86400 whole seconds. Timeouts shall produce exit status 2 while
+retaining independent completed findings. See the [image lifecycle contract](images.md#process-deadlines) and
 [CLI deadline test](../../omnicaliber-cli/tests/adapter_deadlines.rs).
 
 ## Email input
@@ -604,8 +1010,215 @@ findings. See the [image lifecycle contract](images.md#process-deadlines) and
 The CLI shall detect `.eml` case-insensitively and accept `--format email` for
 files or stdin. Email rules shall be explicitly configured and use the same
 selection, overrides, baseline and exit-status contracts as other text formats.
-Unsupported rules and MIME parsing failures shall produce input errors.
+MIME parsing failures shall produce input errors. Rules that email doesn't
+support shall be [skipped](rules.md#rules-that-cant-check-a-file).
 See [Email snapshots](email.md) for decoding and evidence limits.
+
+## Format views
+
+Core shall decide how each file type is visited
+([ADR 0055](../decisions/0055-core-owned-format-views.md)). Each `Format`
+shall list its media types and native views. `formats::DERIVATIONS` shall list
+named extractor edges between formats:
+
+| Derivation             | From  | To                  | Service                       |
+| ---------------------- | ----- | ------------------- | ----------------------------- |
+| `pdf-text`             | PDF   | text (mapped prose) | PDF text extraction (Poppler) |
+| `pdf-embedded-images`  | PDF   | image               | embedded image extraction     |
+| `pdf-rendered-pages`   | PDF   | image               | page rendering (`pdftoppm`)   |
+| `docx-embedded-images` | DOCX  | image               | embedded image extraction     |
+| `docx-text`            | DOCX  | text (mapped prose) | document text extraction      |
+| `image-ocr`            | image | text (mapped prose) | OCR                           |
+| `audio-transcript`     | audio | text (mapped prose) | audio transcription           |
+
+Native views: a parsed document for Markdown, HTML, email, SVG, JSON, YAML,
+JSONL, and CSV; PDF structure for PDF; pixels for images; mapped prose for
+plain and derived text; comments for source code; and the capture for websites.
+DOCX, audio, and TOML have none. A [custom format](rules.md#custom-formats)'s adapter supplies
+mapped prose or comments.
+
+`Format::route` shall pick a rule's default route: the shortest chain of
+derivations that reaches a native view providing its analysis, then table order.
+A rule configured with `derivations` shall instead run on every route that uses
+only those derivations, on formats that some listed derivation starts from. A native view needs no derivation, so a restriction
+never hides it ([rule derivations](#rule-derivations)).
+
+`execution::views::validate` shall reject, before credentials load or inputs are
+read, a rule that no route reaches, a route core has no adapter for (naming the
+derivation), a rule on source code that doesn't support comment bodies, and
+reference checks on any format but Markdown and comments. Core adapts PDF
+text, [DOCX text](docx.md#docx-text-in-check), [audio transcripts](audio.md#audio-in-check),
+and OCR of a whole image to mapped prose, and extracted or
+rendered images to pixels or, through `image-ocr`, to the mapped prose of each
+image.
+
+`execution::views::lint_file` shall run each extraction at most once per file
+and return one `RunReport`. Routes that start from the same image derivation
+share one extraction, one artifact in the report, and one conceptual-type
+classification per image: pixel rules read each image, and prose rules read
+its OCR transcript, so `image-ocr` runs once per extracted image. A native image
+file still reports one artifact per route. A finding over
+that transcript chains two hops of evidence. Its fragments locate the words in
+the image, its `origin` locates the image in the document, and its
+`derivations` list both steps, such as `["pdf-rendered-pages", "image-ocr"]`.
+A route whose extractor is missing or disabled, or whose input fails to load,
+shall fail each of its rules by name, and the message shall start with the
+route's derivation chain. A missing `image-ocr` extractor fails only the OCR
+routes of a shared extraction. Findings from the other routes shall remain.
+A single-derivation text route whose rules read no prose, such as one holding only
+`omnicaliber/unused-suppression`, shall complete without running its
+extractor. A text format's decoding or parse failure shall fail the file. Each finding from
+a derived route shall record its derivations, in order, in `derivations`; JSON
+and SARIF output carry the field, and `--verbose` text names it after the
+producer.
+
+The CLI `check` and `--fix` paths, the LSP server, MCP lint and fix, and the
+Python and JavaScript `check_file` bindings shall call this entry point. They shall supply bytes and extractors, and project inventory when they have
+one, and resolve policy and the display filter in one finalization step. They shall not
+choose a pipeline by format or filter low-confidence findings themselves.
+[Host boundary test](../../omnicaliber-cli/src/policy_tests.rs),
+[routing](../../src/execution/views.rs), [registry](../../src/formats.rs).
+
+### Extractor configuration
+
+A configuration's `extractors` block shall name the backend for each derivation
+([ADR 0056](../decisions/0056-configured-extractors-and-rule-derivations.md)).
+`check`, `--fix`, the LSP server, MCP, and the plugin host shall build backends
+from the same block, so a derivation has one implementation in every host.
+
+```json
+{
+  "rules": {"omnicaliber/prose-placeholder": {}},
+  "extractors": {
+    "pdf-text": {"backend": "poppler", "command": "/opt/poppler/bin/pdftotext"},
+    "image-ocr": {"backend": "tesseract", "language": "eng+fra"},
+    "pdf-embedded-images": null
+  }
+}
+```
+
+| Derivation             | Backends               | Default               |
+| ---------------------- | ---------------------- | --------------------- |
+| `pdf-text`             | `poppler`              | `pdftotext` on `PATH` |
+| `pdf-embedded-images`  | `poppler`, `command`   | `pdfimages` on `PATH` |
+| `pdf-rendered-pages`   | `poppler`              | `pdftoppm` on `PATH`  |
+| `docx-embedded-images` | `builtin`, `command`   | built-in DOCX media   |
+| `docx-text`            | `xberg`                | none                  |
+| `image-ocr`            | `tesseract`, `command` | `tesseract`, `eng`    |
+| `audio-transcript`     | `command`              | none                  |
+
+An entry shall replace its derivation's default, and `null` shall disable the
+derivation. Each entry takes `backend` and optionally `command`,
+`timeout_seconds`, `output_limit_mib` (`pdf-text`, `docx-text`, and
+`audio-transcript` only), and `language`
+(`image-ocr` and `audio-transcript` only). A bare `command` name shall be looked
+up on `PATH`; a path shall resolve against the configuration's directory.
+`command` is required for the `command` backend and forbidden for `builtin`.
+Without it, `poppler`, `tesseract`, and `xberg` run the usual tool from `PATH`.
+The CLI runs each configured `command`. The
+[MCP server](mcp.md#executables-named-by-configuration) and the
+[bindings](bindings.md#programs-named-by-configuration) need an opt-in first.
+Each host shall state its choice when it resolves the extractors, and a blocked
+entry shall have no executable to run. The `command` backends speak the
+versioned JSON contracts in [images](images.md) and [audio](audio.md).
+Configuration loading shall reject an unknown derivation, an unsupported
+backend, and an out-of-range setting, naming the entry. Extractors apply to the
+whole configuration; path overrides can't change them. [Extractors](../../src/extractors.rs).
+
+### Rule derivations
+
+A rule's `derivations` setting shall list the derivations it runs over, and an
+override may replace the list. Unknown and repeated names shall be rejected when
+the configuration loads. On a file whose format some listed derivation starts
+from, the rule shall run on every route built only from the listed derivations,
+so one rule can check a PDF's embedded figures and its rendered pages in the
+same run. On any other format the rule shall keep its default route, so a
+PDF-only list leaves DOCX and image files unchanged:
+
+```json
+{
+  "rules": {
+    "omnicaliber/image-visual-jev": {
+      "derivations": ["pdf-embedded-images", "pdf-rendered-pages"]
+    }
+  }
+}
+```
+
+Two rules with different lists split one file's routes between them. A rule
+without `derivations` runs on its default route. `describe` reports the list.
+The list, sorted, is part of the rule's evaluation identity, so changing it invalidates baseline comparisons and cached
+results for that rule. The plugin host rejects `derivations`, because plugin
+rules read mapped prose rather than routes.
+
+### Format view limitations
+
+These limits describe current behavior. Each names the issue that tracks it.
+
+- **DOCX text runs are always partial.** Xberg can't establish complete
+  coverage of the original document, so every rule on the `docx-text` route
+  carries an inconclusive `coverage` outcome and the gate is `error`. Findings
+  still report. See [DOCX text in `check`](docx.md#docx-text-in-check).
+- **Hosts can't restrict extractors.** Every host that calls `lint_file` uses
+  the configured extractors. A host may pass none, and then each derived route
+  fails as unavailable while native views still run. The browser doesn't call
+  `lint_file`.
+- **Mixed image runs report per route.** An image checked with OCR and pixel
+  rules yields one artifact per route under the same path. Host-stage failures,
+  such as a failed fix pass or a source-stage failure, attach to the first
+  route's artifact.
+- **OCR text completes `omnicaliber/unused-suppression` unconditionally.**
+  Recognized image text has no comments, so it can hold no suppression, and the
+  finalizer reports complete even when a text rule failed.
+- **Bindings run no source stage or model provider.** `check_file` in the
+  Python and JavaScript bindings fails linked-source rules by name, passes no
+  model provider, URL retrieval, or project inventory, and blocks until
+  extractors finish ([checking file bytes](bindings.md#checking-file-bytes)).
+- **References come only from Markdown.** Core extracts references from the
+  Markdown document view. HTML links and derived PDF text produce none
+  (internal/522).
+- **Media type lookup is unused by hosts.** `Format::from_media_type`
+  recognizes types, but the CLI still selects formats by extension or
+  `--format`. JSONL has no registered type; core accepts
+  `application/x-ndjson` and `application/jsonl`.
+
+### Format view comparisons
+
+The format views research
+compares how other tools route file types. This design follows these:
+
+- **Vale [views](https://docs.vale.sh/topics/views).** Vale declares named
+  extracts per file type, each with its own scope. Native views and named
+  derivations are the same idea, applied to binary containers as well as markup.
+- **veraPDF's [layered model](https://docs.verapdf.org/validation/rules/).** A
+  PDF is several typed layers in one object graph. PDF structure stays a native
+  view beside derived text and images rather than being flattened into prose.
+- **lychee's [extractors](https://github.com/lycheeverse/lychee/blob/master/lychee-lib/src/extract/mod.rs).**
+  Each format has its own extractor, every extractor returns the same span-bearing
+  type, and checking never looks at the format. Derivations likewise produce
+  mapped prose or images with original-file provenance.
+- **MegaLinter descriptors and Semgrep's language table.** Both keep the mapping
+  from file type to parser in core or configuration, not in each integration.
+- **Stylelint's `Document` with several roots.** One file yields one report
+  with an artifact per route.
+
+It rejects these:
+
+- **Host-side extraction, as in LanguageTool's `AnnotatedText` and Acrolinx
+  integrations.** Each host rebuilds extraction and offset mapping, which is the
+  drift between the CLI, LSP, and MCP that this design removes.
+- **ESLint processors.** Each processor remaps its own locations, and linting a
+  file's content and its embedded code takes separate runs and configurations.
+  Here, adapters in core keep provenance, and one run covers every route.
+- **One shared text tree, as in textlint's TxtAST.** PDF structure and pixels
+  have no text form. textlint's shared link nodes still inform the planned
+  reference overlay.
+- **General recursive extraction, as in Semgrep's removed extract mode.**
+  Routes are bounded, each edge is named, and only one-hop routes run until
+  evidence can chain through two extractions.
+- **Media type as an artifact's identity.** A rendered page and an embedded
+  figure are both `image/png`. Core uses media types to recognize inputs, and
+  the derivation name and the extractor's location to identify a derived artifact.
 
 ## PDF inputs
 
@@ -622,155 +1235,208 @@ the affected rules. A title-only selection shall not interpret page content.
 
 Text and binary adapters shall validate primary, related, and frequency evidence
 before reporting. Unsupported or missing original mappings shall produce errors.
-Text output shall append serialized snapshot evidence to its readable excerpts.
-PDF diagnostics shall report typed original observations rather than printable
-source-byte excerpts. OCR output shall include serialized original identity and
-word locations alongside its existing readable rectangles. See
-[evidence provenance](evidence.md).
+These errors shall stay visible at every level of detail.
+
+By default, text output shall give each finding a line with its location,
+severity, rule ID, and message, followed by indented lines for:
+
+- The record ID and field, for structured data.
+- The excerpt, quoted and escaped so that it stays on one line. It shall be left
+  out when it's empty, and for PDF and image observations, whose message already
+  says what was observed. Evidence that covers a whole file of several lines shall
+  print `(whole file)` instead.
+- `(approximate location)` after the excerpt, when the evidence is wider than the
+  problem, such as a whole CSV row or a transformed YAML value.
+- Each related fragment in source text, with its own location, record ID, and
+  field. The primary location shall not be repeated.
+- The original location of derived text: a word rectangle in pixels for OCR,
+  start and end times for audio, a page and rectangle for PDF, or a node and its
+  headings for DOCX. The words of native PDF text shall be reduced to one
+  enclosing rectangle per page.
+- The path of each related file, and the URL, title, and quotations of each cited
+  source.
+
+```text
+guide.md:1:3: warning: omnicaliber/no-em-dash: Avoid em dashes in prose; use a comma, colon, or parentheses.
+  "—"
+```
+
+`--verbose` shall replace the record and excerpt lines with byte spans and full
+structured addresses, give related files their project, digest, and span, and add
+the evidence fragments as JSON with snapshot digests and every word location. `--output-format json`
+shall carry the same evidence at either level. `plugins` shall use the same
+layout for its built-in text reporter. The library's `write_finding`,
+`write_image_finding`, and `write_grounded_finding` functions shall always
+serialize evidence, because their callers have no separate JSON report.
+See [evidence provenance](evidence.md) and the
+[text reporter](../../src/reporting.rs).
+
+### Text layout in comparable tools
+
+The sources were reviewed on 2026-12-11. For Ruff, Semgrep, ShellCheck, and
+Gitleaks, we also ran the installed release on a small file.
+
+| Tool                                                                                                                                    | Default text for one finding                                                                                         | What we follow                                                    | What we don't follow, and why                                                                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Ruff 0.17](https://docs.astral.sh/ruff/settings/#output-format)                                                                        | `full`: rule, message, location, and the source lines with a caret. `concise` prints one line.                       | Source text by default, with machine data only in the JSON format | The source frame. A Markdown paragraph is often one long line, and PDF, OCR, and audio have no source line to frame. A separate `concise` format, until someone needs it. |
+| [ESLint](https://eslint.org/docs/latest/use/formatters/)                                                                                | `stylish`: findings grouped under a path, without source text. Byte ranges are only in JSON.                         | Byte ranges stay out of the default                               | Grouping by path. A full location on each line works with editors and `grep`. Omitting the source text, because many of our messages don't quote it.                      |
+| [Vale](https://docs.vale.sh/topics/cli)                                                                                                 | A table for each file. The matched text and its span are only in JSON.                                               | Spans stay out of the default                                     | The table, for the same reason as ESLint's grouping, and leaving out the matched text.                                                                                    |
+| [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2/blob/main/formatter-default/markdownlint-cli2-formatter-default.js) | One line with location, severity, rule, and message, then a quoted `[Context: "..."]`                                | A full location on the first line and a quoted excerpt            | Putting the excerpt on that line. Ours can be a whole sentence.                                                                                                           |
+| [Semgrep 1.164](https://docs.semgrep.dev/cli-reference)                                                                                 | A path heading, the rule, the message, and numbered source lines. It limits a finding to 10 lines of 160 characters. | Source text by default                                            | The length limits. An excerpt is the finding's evidence, so shortening it could hide the reason for the finding.                                                          |
+| [ShellCheck](https://github.com/koalaman/shellcheck/blob/master/shellcheck.1.md)                                                        | `tty`: the source line with a caret, the message, and a suggested fix                                                | Source text by default                                            | The caret, for the same reason as Ruff's frame.                                                                                                                           |
+| [Gitleaks 8.30](https://github.com/gitleaks/gitleaks)                                                                                   | Only a count. `--verbose` prints each finding, including its fingerprint.                                            | Identity data belongs under `--verbose`                           | Hiding the findings. A failed check has to say what failed.                                                                                                               |
 
 ## Rule preflight
 
 `--list-rules` and provider provisioning shall derive from the library's
 [built-in contract](rules.md#built-in-applicability). Preflight shall validate
 every file's effective selection and structured field selectors after path
-overrides, before credentials, cache initialization, file reads, or OCR.
-Unsupported selections shall fail with exit status 2, even when another selected
-rule could run. Missing structured field selectors shall fail before requesting
-credentials for remote prose checks.
+overrides, before credentials, cache initialization, file reads, or OCR. It
+shall [skip and report](rules.md#rules-that-cant-check-a-file) the rules that
+can't check each file, so a rule that runs on no file needs no credentials.
 
 [CLI preparation](../../omnicaliber-cli/src/main.rs) and
 [contract tests](../../omnicaliber-cli/tests/applicability.rs) cover this ordering.
 
-## Plugin workflow and whole-run reports
-
-`omnicaliber plugins --config POLICY FILE...` shall run built-in deterministic
-checks and worker checks through the explicit policy described in
-[rules](rules.md#worker-plugin-policy). It shall use the shared Rust baseline
-implementation and library run results. It shall not implicitly load another
-configuration, provider credentials, or paid-call budgets. Mixed execution
-supports built-in Markdown, HTML, JSON, JSON-LD, and YAML checks when their
-required analysis is available. Unsupported capabilities shall fail preflight.
-
-`--inspect` shall show resolved manifest versions, options, and applicability
-without reading artifacts or executing workers. With no input paths it shall
-include base rules, format selections, and ordered overrides. `--rule` shall restrict enabled
-rules. `--plan` shall return selected coverage without reading input files or
-executing adapters or rules; the configured reporter may still run. `--text`
-shall select the built-in text reporter instead of the configured reporter.
-
-`--baseline` and `--write-baseline` shall use the same format and matching policy
-as the built-in CLI. They shall be mutually exclusive and incompatible with
-planning, inspection, and author test mode. Input paths shall be normalized
-relative to the invocation directory for baseline matching. Incomplete runs
-shall retain reportable findings and shall not replace an existing baseline.
-Generation shall return 0 only after writing a complete baseline. A baseline
-output shall not overwrite an input. Fixes shall reuse captured final validation
-results for baselines and reporting; a dry run shall not write a baseline.
+## Whole-run reports
 
 `--output-format text|json|sarif` shall render captured results. JSON shall expose
-the library report with `version: 2`, independently of worker protocol envelopes.
+the library report with `version: 4`, independently of worker protocol envelopes.
 Accepted findings shall remain present with `accepted: true` in JSON. Text and
-SARIF shall omit accepted findings. Both CLI runners, including watch mode, shall
-share the same visibility flags. `--min-severity info|warning|error` shall default
-to `info`. `--quiet` shall mean `--min-severity error` and conflict with an
+SARIF shall omit accepted findings. `--min-severity info|warning|error` shall
+default to `info`. `--quiet` shall mean `--min-severity error` and conflict with an
 explicit `--min-severity`. Invalid severity values shall fail argument parsing.
 These flags shall filter only displayed findings after baseline handling and
 gate computation, retaining error details and execution failures. Fix output
-shall require text format. An explicit JSON/SARIF format shall override a
-configured worker reporter.
+shall require text format.
 
 Whole-run reports shall retain artifact paths and original snapshots, findings,
 execution failures, selected and completed checks, completion state, and the
 host's gate outcome. Named fact inputs shall retain source roles, paths, and
 capture outcomes per rule, including clean checks. Text diagnostics shall use each
-evidence fragment's original path. Policy `jobs` shall bound concurrent primary
-artifacts (default four, range 1–16); report order shall follow input order. This
-setting is separate from the built-in runner's `--jobs` flag. Policy
-`source_memory_mib` shall bound shared and active source buffers independently
-of worker transport limits, as specified in the worker-source contract. Unreadable files and planned inputs shall have no snapshot.
-Text and worker reporters shall consume those captured results without rerunning
-rules. Rule failures shall retain independent completed results. A reporter
-failure or cancellation shall fall back to text and return status 2. Ctrl-C
-shall remain active during reporting. Cancellation of checks shall still allow
-a separate rendering attempt for completed results.
-
-A successful process exit and complete response shall establish worker
-completion. `timeout_ms` shall bound each worker call including pipe I/O.
-Cancellation shall stop pending work and kill the direct in-flight worker,
-retaining completed results. The CLI shall support Ctrl-C; library hosts shall
-use a cancellation token. Descendant process containment is not guaranteed.
+evidence fragment's original path. Unreadable files and planned inputs shall have
+no snapshot. Text and worker reporters shall consume the captured results without
+rerunning rules. Rule failures shall retain independent completed results.
 
 Complete runs with unmatched error-severity findings shall return 1; complete
 runs with only accepted or advisory findings shall return 0. Runtime failures
-shall return 2. Planned
-runs shall return 0 with `not_evaluated`, never `clean`. Partial runs shall have
-an `error` gate even if their findings are empty. Reporters shall not choose the
-gate. Workers are trusted local code with inherited permissions and environment.
-The process boundary is a reliability boundary, not a security boundary: it
-contains crashes and bounds pipe I/O, but a worker keeps the ambient filesystem,
-network, and environment access the operating system grants any child process.
-Running an untrusted plugin requires the capability-sandboxed WebAssembly tier
-in [ADR 0010](../decisions/0010-sandboxed-plugin-tier.md), which denies those by
-default; this CLI subcommand loads the trusted tier only.
+shall return 2. Planned runs shall return 0 with `not_evaluated`, never `clean`.
+Partial runs shall have an `error` gate even if their findings are empty.
+Reporters shall not choose the gate.
 
-[CLI host](../../omnicaliber-cli/src/plugin_cli.rs), [report contract](../../src/execution/run_results.rs),
-[text renderer](../../src/reporting.rs), and [tests](../../omnicaliber-cli/tests/plugins.rs)
-define this workflow. [ADR 0037](../decisions/0037-shared-run-results-and-baselines.md)
-records the shared result and baseline ownership. [ADR 0008](../decisions/0008-worker-plugins.md) and
-[ADR 0015](../decisions/0015-protocol-version-negotiation.md) define protocol
-versioning, negotiation, and migration requirements.
+### Interrupting a run
+
+Ctrl-C shall cancel the run, report the results that finished, and return 2, even
+if every check finished. It shall write no baseline, and `--fix` shall rewrite no
+more files. A
+worker or subprocess-backed extractor that is running shall be killed. A file
+that hadn't started shall fail with `cancelled`. Ctrl-C during a worker reporter
+shall stop the reporter and fall back to text. A second Ctrl-C shall end the
+process at once, because in-process PDF parsing has no cancellation point.
+Library hosts shall use a cancellation token. Neither kind contains processes
+that a worker starts.
+
+[Report contract](../../src/execution/run_results.rs),
+[text renderer](../../src/reporting.rs), and
+[tests](../../omnicaliber-cli/tests/plugins.rs) define this behavior.
+[ADR 0037](../decisions/0037-shared-run-results-and-baselines.md) records the
+shared result and baseline ownership.
 
 ## DOCX embedded images
 
 The CLI shall infer `.docx` case-insensitively and accept `--format docx`,
 including binary stdin. Directory discovery shall include DOCX. DOCX shall
-support only embedded-image visual review through the
+support only embedded-image visual review, its one [route](#format-views), through the
 [image extraction capability](images.md#embedded-images-in-pdf-and-docx).
 References, baselines, and fixes shall be rejected before execution.
 
-### Model calls in mixed runs
-
-`plugins --budget FILE` shall use the existing host decision configuration and
-credentials when selected checks need a model. One provider and account shall
-serve all files and rules, including fix validation passes. Model selection shall
-come from the ordinary workspace configuration. `--accounting-report FILE` shall
-write the run's shared ledger, or `null` when no model was initialized.
-Planning, inspection, and deterministic-only selections shall require no model
-credentials or budget assumptions. Planning shall continue to report coverage
-without executing worker code or estimating custom model spend.
-
 ## Derived node locations in shared reports
 
-Text output shall label mapped-text offsets as derived and omit original-file
+Text output shall label mapped-text offsets as derived under `--verbose`, leave
+them out otherwise, and always omit original-file
 line/column prefixes for those findings. SARIF locations for derived evidence
 shall retain artifact identity, provider node pointers as logical locations, and
 full evidence properties. They shall not emit a physical byte or line region
 from derived-text coordinates. Source-text findings retain their original ranges.
 
-## Worker-policy watch sessions
+## Worker rules in the main command
 
-`plugins --watch --config POLICY FILES...` performs conservative full reruns of
-all selected checks. It uses the [relationship rerun contract](rules.md#relationship-execution-and-reruns)
-for dependency observation, cancellation, and publication. Native text, JSON, and
-SARIF rendering remain available; custom reporter workers are not invoked in watch
-mode. Aggregate output consists of one complete report per published evaluation.
+Architecture: [ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md).
 
-`--watch-refresh-seconds` selects the idle full-refresh interval, from 1 through
-86,400 seconds, defaulting to 30. Refresh rebuilds inputs and provider settings
-without reusing relationship verdicts or model decisions. It provides a bound on
-idle staleness for provider changes that produce no filesystem event.
+### One run
 
-Watch conflicts with inspection, planning, rule tests, fixes, baseline operations,
-and accounting-report file output. The session retains one model spending account
-across cycles, including cancelled attempts. Changing budget assumptions requires
-restarting the session; it cannot reset the account during a refresh. Model
-configuration is reread per cycle, including hosted or local provider selection.
-Local System One providers require no OpenRouter key. Process environment changes
-require a restart. Execution and configuration failures are reported and the
-session keeps watching; watcher registration failures terminate it with an error.
+- `omnicaliber FILE...` shall run every rule that the configuration enables,
+  including [worker rules](rules.md#worker-plugins). No flag shall be needed to
+  start a worker. This follows [Biome](https://biomejs.dev/linter/plugins/) and
+  [TFLint](https://github.com/terraform-linters/tflint/blob/master/docs/user-guide/plugins.md),
+  whose plugins run as part of the normal lint command. We don't follow
+  [golangci-lint](https://golangci-lint.run/docs/plugins/module-plugins/), which
+  needs a separate build step first.
+- The command shall execute programs that the configuration names, with the
+  user's permissions and environment. Help text and user documentation shall say
+  so.
+- The host shall capture each file once. Built-in and worker rules shall read
+  the same snapshot.
+- One run shall produce one report, baseline, and exit status. A failed worker
+  shall fail its own rule and leave other rules' findings in the report.
+- `--jobs` shall bound concurrent files. Worker calls for one file shall run one
+  at a time, so the same limit applies to running rule and adapter workers.
+- `--format` shall apply to worker rules too, but not to configured `sources`.
+- `source_memory_mib` shall bound the bytes retained for worker inputs. A file
+  with no worker rule shall not count toward it. A file over the limit shall fail
+  its worker rules and keep its built-in findings.
+- A file whose worker rule reads mapped prose, or plans its inputs, shall wait
+  for the whole source-memory allowance. Files that use no worker inputs shall
+  continue meanwhile.
+- A selection with a worker rule that calls models shall fail preflight without
+  `--budget`. Built-in model rules shall keep their current requirements. Both
+  kinds shall share one provider and one ledger.
+- The plugin entry's `timeout_seconds` shall bound each worker call, including
+  pipe I/O. A successful process exit and a complete response shall establish
+  that the worker finished.
+- The process boundary contains crashes and bounds pipe I/O. It is not a security
+  boundary: a worker keeps the filesystem, network, and environment access of any
+  child process. An untrusted plugin needs the WebAssembly tier in
+  [ADR 0010](../decisions/0010-sandboxed-plugin-tier.md), which denies those by
+  default.
+- [ADR 0008](../decisions/0008-worker-plugins.md) and
+  [ADR 0015](../decisions/0015-protocol-version-negotiation.md) define protocol
+  versions and negotiation.
 
-[Worker watch implementation](../../omnicaliber-cli/src/plugin_cli/watch.rs) and
-[integration tests](../../omnicaliber-cli/tests/plugin_watch.rs) cover this surface.
+### Output
+
+Text shall remain the default output. When the configuration names a `reporter`
+and the user passes no `--output-format`, the reporter shall render the run. An
+explicit `--output-format`, including `text`, shall override it. A failed
+reporter shall fall back to text and exit 2. A `--plan` run shall not start the
+reporter.
+
+### Planning
+
+`--plan` shall start no worker and shall require `--budget`. It shall list each
+selected worker rule that calls models in `unpriced_worker_rules`, with the number
+of files and a null cost. When that list isn't empty, `estimated_usd` shall be
+null and `priced_estimated_usd` shall hold the sum of the known costs. The
+optimization totals shall be null too. No total may count an unknown cost as zero.
+
+### Worker fixes
+
+`--fix` and `--fix-dry-run` shall apply worker and built-in fixes in the same
+passes, under the same tiers and conflict rules. Rules that call models shall run
+once, after the last pass.
+
+## Plugin author commands
+
+Architecture: [ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md).
+
+`omnicaliber plugins` shall have two subcommands and shall not lint:
+
+- `plugins test SUITE...` shall run
+  [rule-test suites](rules.md#rule-testing-harness-for-plugin-authors).
+- `plugins browser-plan --config FILE [--rule ID]... CAPTURE.html` shall print the
+  [live-page plan](rules.md#live-page-scanner-providers).
+
+[Commands](../../omnicaliber-cli/src/plugin_cli.rs).
 
 ## Someday
 
@@ -835,7 +1501,7 @@ contracts require it, without retaining an old output path.
 
 ## Fix writeback
 
-Native `--fix` and `plugins --fix` shall capture file identity, UTF-8 contents,
+`--fix` shall capture file identity, UTF-8 contents,
 modification time, and permissions before evaluating fixes. Before writing, the
 captured contents must match the fix engine's original source. The CLI shall
 stage the complete replacement in the destination directory, copy permission bits,

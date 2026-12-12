@@ -3,21 +3,23 @@
 [Open the playground](https://omnicaliber.github.io/omnicaliber/).
 
 The playground uses the shared Rust engine in a Web Worker. OpenRouter decisions
-are optional and use a visitor's session-only key. It supports UTF-8 text and
-Markdown, with the same Markdown interpretation that the CLI applies to text
-files. Each file is limited to 256 KiB; a selection can contain 10 files.
+are optional and use a visitor's session-only key. It supports UTF-8 text,
+Markdown, code, structured records, and TOML, plus the binary formats below.
+Text files use the same Markdown interpretation as the CLI. Each text file is
+limited to 256 KiB; a selection can contain 10 files.
 
 The shared example picker and uploader support these local checks:
 
-| Input                  | Browser execution                                             | Evidence and limits                                                               |
-| ---------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| JSON, JSONL, YAML, CSV | Shared Rust schema, numeric, date, and uniqueness checks      | Original source ranges and record/field identities; 256 KiB per source and policy |
-| PNG, JPEG              | Tesseract.js English OCR followed by shared prose rules       | Recognized word boxes and extraction scores; at most 16 million pixels            |
-| Audio                  | Quantized Whisper Tiny English followed by shared prose rules | Approximate transcript time intervals; at most 30 seconds                         |
-| PDF                    | PDF.js native-text extraction followed by shared prose rules  | Page and extracted-text-run locations; first 10 pages only                        |
-| DOCX                   | Mammoth text extraction followed by shared prose rules        | Derived text only; original node locations unavailable                            |
-| Chart type             | Quantized MobileCLIP-S0 with five candidate labels            | Whole-image evidence and relative label scores                                    |
-| Passage comparison     | Quantized MobileBERT-MNLI                                     | Both input passages and entailment, neutral, and contradiction scores             |
+| Input                     | Browser execution                                                                 | Evidence and limits                                                               |
+| ------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| JSON, JSONL, YAML, CSV    | Shared Rust schema, numeric, date, and uniqueness checks                          | Original source ranges and record/field identities; 256 KiB per source and policy |
+| Rust, JS, TS, TSX, Python | Shared Rust tree-sitter comment extraction and prose rules                        | Comment bodies only, mapped to source lines; parse errors stay visible            |
+| PNG, JPEG                 | Tesseract.js English OCR followed by shared prose rules                           | Recognized word boxes and extraction scores; at most 16 million pixels            |
+| Audio                     | Quantized Whisper Tiny English followed by shared prose rules                     | Approximate transcript time intervals; at most 30 seconds                         |
+| PDF                       | PDF.js native text, or OCR of rendered pages without any, then shared prose rules | Page with extracted text run or OCR word box; first 10 pages only                 |
+| DOCX                      | Mammoth text extraction followed by shared prose rules                            | Derived text only; original node locations unavailable                            |
+| Chart type                | Quantized MobileCLIP-S0 with five candidate labels                                | Whole-image evidence and relative label scores                                    |
+| Passage comparison        | Quantized MobileBERT-MNLI                                                         | Both input passages and entailment, neutral, and contradiction scores             |
 
 Binary uploads are limited to 10 MiB. Extracted prose checks accept 256 KiB of
 UTF-8 text. Images, audio, and documents retain the SHA-256 identity of the supplied
@@ -25,8 +27,8 @@ bytes. Passage comparisons hash the pair of input strings. Chart and comparison
 scores are experimental, uncalibrated assessments, not production rule findings.
 There is no inference upload or API key for these demos.
 
-PDF extraction does not inspect scanned text, images, annotations, or redaction
-safety. DOCX extraction does not inspect layout, images, or revisions. Scope
+PDF extraction reads a page with OCR only when the page has no native text. It
+does not inspect images on other pages, annotations, or redaction safety. DOCX extraction does not inspect layout, images, or revisions. Scope
 omissions and failures remain visible alongside completed findings. Original
 coordinates are never inferred from flattened DOCX text. Extracted text is literal
 prose; Markdown syntax and suppression-looking comments do not exclude it.
@@ -37,6 +39,45 @@ Cancel a run before changing examples.
 Sample data and policies come from repository fixtures. The short audio sample is
 synthetic speech of the repeated-prose example, generated with macOS `say` and
 converted to 16 kHz PCM WAV. OCR uses a canvas-generated text sample.
+
+## Chained extraction
+
+"Scanned PDF · Read pages, then check the text" loads a PDF with one page of
+native text and one page that is only an image. The playground renders the second
+page at the CLI's size, reads it with Tesseract.js, and runs the same prose rules
+over both pages. Each finding on extracted text names its extraction steps with
+the CLI's [derivation names](../docs/requirements/cli.md#format-views), such as
+`pdf-text` or `pdf-rendered-pages → image-ocr`. Original file outlines the words
+that a selected OCR finding cites.
+
+The playground picks these steps itself: it doesn't read a rule's `derivations`
+setting or run configured extractors. It doesn't read images embedded in DOCX
+files. A page that fails to render or to be read leaves the run incomplete and
+keeps findings from the other pages.
+
+## Linked files and TODOs
+
+Examples that load more than one file treat the file queue as the checkout.
+`omnicaliber/sync` compares values that `omnicaliber-sync` comments link across
+Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, and Markdown files:
+
+- "Rust and TypeScript · Out-of-sync limit" links one constant in both files.
+- "YAML and JSON · Out-of-sync limit" reports a changed key and a missing one.
+- "Python and TOML · Out-of-sync timeout" compares values by meaning: Python's
+  `10_000_000` matches TOML's `1e7`, and only the timeout is reported.
+- "Two Markdown files · Event list out of date" asks the page's AI provider
+  whether a linked block still agrees with its labeled list.
+
+A link to a file that isn't loaded is reported as not checked. Co-change
+against a base commit needs repository history and runs only in the CLI.
+
+The TODO examples check comments that wait on something. `omnicaliber/todo-date`
+reports past dates using the page clock. `omnicaliber/todo-issue` looks up each
+referenced GitHub issue with an unauthenticated request from the page to
+`api.github.com`, so running the "TODOs waiting on upstream issues" examples
+contacts GitHub. A rate limit or network failure leaves that TODO not checked.
+"TODOs waiting on the world" runs only the AI gate in the browser; verifying a
+condition needs the CLI's web-grounded verifier.
 
 ## Local AI availability
 
@@ -66,8 +107,9 @@ Supported local checks start enabled with editable example settings. Em Dash
 Frequency uses a limit of one per 1,000 words; the overlapping No Em Dash check
 starts off. The scoped-suppression example uses No Em Dash instead. Record checks
 start with example selectors for `id`, `lower`, `upper`, `start`, and `end`;
-change those selectors for your own data. AI checks stay off until selected,
-even when a provider is available. Experimental model checks require opt-in or selecting
+change those selectors for your own data. AI checks start checked and run when the
+selected provider is ready. An example of specific checks, such as the sync
+examples, starts with only those checks. Experimental model checks require opt-in or selecting
 their dedicated example.
 
 Choose a rule's settings icon to edit its JSON options and inspect its schema in a right-side drawer. The engine
@@ -81,8 +123,10 @@ edits and the session key remain available.
 
 The review workspace separates original files from extracted text. Select a
 finding to highlight its source; use the tabs to compare that evidence with the
-original. Results show check names, severity, and source locations. Run details
-contains coverage and extraction limits, including what was not checked. File
+original. Results separate findings, checks that ran without a conclusion (Not
+determined), failures (Couldn't finish), and AI checks without a provider (Not
+run). Run details
+contains model scores, coverage and extraction limits, including what was not checked. File
 switching appears when multiple inputs are loaded.
 
 Editable text uses Edit source and Highlighted source tabs, showing one view at a
@@ -131,8 +175,8 @@ session; no baseline is saved automatically.
 
 ## Local models and downloads
 
-The build copies Tesseract runtime files and English language data from locked npm
-packages into same-origin static assets. Model inference uses Transformers.js and
+The build copies Tesseract runtime files, English language data, and PDF.js image
+decoders from locked npm packages into same-origin static assets. Model inference uses Transformers.js and
 single-threaded ONNX Runtime WASM in a dedicated worker. Model weights load only
 after Run checks and use these pinned revisions:
 
@@ -258,7 +302,9 @@ before use as production policy judgments.
 
 On an Apple M1 Max with Chrome 158 and macOS 27.2.1, a fresh browser context
 served over localhost reached its first finding in 292 ms. The Wasm file was
-about 5.13 MB, or 1.61 MB with gzip. An 11,008-byte prose fixture took
+about 5.13 MB, or 1.61 MB with gzip. Linking the code grammars
+([ADR 0051](../docs/decisions/0051-shared-source-code-extraction.md)) later added
+about 0.5 MB gzipped to an optimized engine. An 11,008-byte prose fixture took
 6.8 ms median and 7.3 ms p95 across 30 warm runs. Wasm linear memory after those
 runs was 5,308,416 bytes; this excludes the browser, JavaScript heap, and Worker
 overhead. Measurements were taken during other local builds.

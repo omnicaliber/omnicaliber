@@ -1,5 +1,16 @@
 import type { CatalogRule, Settings, SourceFile } from './types';
 
+// Node's unit tests load this module directly, so it keeps no runtime imports.
+// Extensions the engine parses as source code, checking only comment bodies.
+const codeExtension = /\.(rs|js|jsx|mjs|cjs|ts|mts|cts|tsx|py|pyi)$/i;
+// Files with a first-party provider, which sync directives read.
+// Mirrors `has_source_facts` in src/execution/linked_source.rs.
+const syncExtension =
+  /\.(rs|js|jsx|mjs|cjs|ts|mts|cts|tsx|py|pyi|json|yaml|yml|toml|md|markdown)$/i;
+function isCode(name: string) {
+  return codeExtension.test(name);
+}
+
 export const browserChecks: CatalogRule[] = [
   [
     'browser/chart-type',
@@ -19,6 +30,7 @@ export const browserChecks: CatalogRule[] = [
   requires_decision_model: false,
   requires_async_service: false,
   supports_confidence_threshold: false,
+  supports_comment_bodies: false,
   availability: { available: true },
   options_schema: { type: 'object', properties: {} },
 }));
@@ -40,11 +52,20 @@ export function applicability(
       ? undefined
       : 'Requires JSON, JSONL, YAML, or CSV records.';
   }
+  if (rule.analysis === 'linked-source') {
+    return ['text', 'records'].includes(file.kind) &&
+      syncExtension.test(file.name)
+      ? undefined
+      : 'Requires a code, JSON, YAML, TOML, or Markdown file.';
+  }
   if (rule.analysis !== 'prose') {
     return `Requires ${rule.analysis} analysis, unavailable for this input.`;
   }
   if (file.kind === 'records' || file.kind === 'relationships') {
     return 'Requires a prose document or extracted text.';
+  }
+  if (isCode(file.name) && !rule.supports_comment_bodies) {
+    return 'Unsupported on source-code comments.';
   }
   if (rule.id === 'omnicaliber/unused-suppression' && file.kind !== 'text') {
     return 'Requires Markdown suppression comments; extracted text is literal.';
@@ -57,7 +78,9 @@ export function ruleScope(rule: CatalogRule): string {
     return 'Markdown · suppression comments';
   }
   if (rule.analysis === 'prose') {
-    return 'Markdown, text, and extracted text · prose';
+    return rule.supports_comment_bodies
+      ? 'Markdown, text, extracted text, and code comments · prose'
+      : 'Markdown, text, and extracted text · prose';
   }
   const scopes: Record<string, string> = {
     headings: 'Markdown · headings',
@@ -73,6 +96,8 @@ export function ruleScope(rule: CatalogRule): string {
     'image-alt': 'Images · alternative text and page context',
     images: 'Images · chart or photograph',
     relationships: 'Text pairs · statement and reference',
+    'linked-source':
+      'Code, JSON, YAML, TOML, Markdown · comments, declarations, and the loaded files they link',
   };
   return scopes[rule.analysis] ?? rule.analysis.replaceAll('-', ' ');
 }

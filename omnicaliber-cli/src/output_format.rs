@@ -8,8 +8,10 @@
 //! See the machine-readable output survey
 //! and [ADR 0032](../../docs/decisions/0032-machine-readable-output.md).
 
+use omnicaliber_core::execution::run_results::OutcomeStatus;
 use omnicaliber_core::execution::run_results::Producer;
-use omnicaliber_core::rule_definition::Metadata;
+use omnicaliber_core::rule_definition::{Metadata, markdown_text};
+use omnicaliber_core::rules::catalog::RuleDoc;
 use serde_json::{Value, json};
 
 /// Serialization chosen for the run's findings. Text is the human default and is
@@ -33,15 +35,48 @@ impl OutputFormat {
     }
 }
 
+/// A rule's documentation, with `text` applied to each field.
+fn help(docs: RuleDoc, text: impl Fn(&str) -> String) -> String {
+    let mut help = format!(
+        "Trigger: {}\n\nWhy it matters: {}\n\nHow to address it: {}",
+        text(docs.summary),
+        text(docs.rationale),
+        text(docs.fix)
+    );
+    if !docs.limitations.is_empty() {
+        // Markdown needs the blank line before a list.
+        help.push_str("\n\nLimitations:\n");
+        for limitation in docs.limitations {
+            help.push_str("\n- ");
+            help.push_str(&text(limitation));
+        }
+    }
+    help
+}
+
+/// Text detail selected by `--verbose`.
+pub(crate) const fn detail(verbose: bool) -> omnicaliber_core::reporting::Detail {
+    if verbose {
+        omnicaliber_core::reporting::Detail::Evidence
+    } else {
+        omnicaliber_core::reporting::Detail::Readable
+    }
+}
+
 fn sarif_rule_descriptor(id: &str, builtin: Option<&Metadata>) -> Value {
     let mut descriptor = json!({"id": id});
     if let Some(rule) = builtin {
         let docs = rule.docs();
         descriptor["shortDescription"] = json!({"text": docs.summary});
-        descriptor["help"] = json!({"text": format!(
-            "Trigger: {}\n\nWhy it matters: {}\n\nHow to address it: {}",
-            docs.summary, docs.rationale, docs.fix
-        )});
+        descriptor["help"] = json!({"text": help(docs, str::to_owned)});
+        if let Some(url) = rule.documentation_url() {
+            // GitHub code scanning shows `help.markdown` and ignores `helpUri`.
+            descriptor["help"]["markdown"] = json!(format!(
+                "{}\n\n[Rule documentation]({url})",
+                help(docs, markdown_text)
+            ));
+            descriptor["helpUri"] = json!(url);
+        }
     }
     descriptor
 }
@@ -56,7 +91,7 @@ pub(crate) fn write_producers(
         for finding in artifact
             .findings()
             .iter()
-            .filter(|f| !f.accepted && filter.includes(f))
+            .filter(|f| !f.accepted() && filter.includes(f))
         {
             write!(
                 output,
@@ -80,8 +115,9 @@ pub(crate) fn write_run(
     report: &omnicaliber_core::execution::run_results::RunReport,
     filter: omnicaliber_core::reporting::FindingFilter,
 ) -> std::io::Result<()> {
+    // Callers render text themselves, with `--verbose`, and pass JSON or SARIF.
     if format == OutputFormat::Text {
-        return omnicaliber_core::reporting::write_run(output, report, filter);
+        return omnicaliber_core::reporting::write_run(output, report, filter, detail(false));
     }
     let mut ordered = report.clone();
     ordered.sort_artifacts_by_path();
@@ -98,7 +134,7 @@ pub(crate) fn write_run(
             .artifacts()
             .iter()
             .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::findings)
-            .filter(|finding| !finding.accepted && filter.includes(finding))
+            .filter(|finding| !finding.accepted() && filter.includes(finding))
         {
             if !matches!(finding.producer, Producer::Worker { .. })
                 && !rule_ids.contains(&finding.rule_id.as_str())
@@ -124,18 +160,41 @@ pub(crate) fn write_run(
             for finding in artifact
                 .findings()
                 .iter()
-                .filter(|f| !f.accepted && filter.includes(f))
+                .filter(|f| !f.accepted() && filter.includes(f))
             {
-                let rule_index = rule_ids.iter().position(|id| *id == finding.rule_id);
+                let rule_index = rule_ids.iter().position(|id| finding.rule_id == *id);
                 results.push(
                     run_result(finding, artifact.path(), rule_index, &mut extensions)
                         .map_err(std::io::Error::other)?,
                 );
             }
         }
-        let notifications: Vec<_> = report.artifacts().iter().flat_map(|artifact| artifact.failures().iter().map(|failure| {
-            json!({"level": "error", "message": {"text": format!("{}: {}: {}", artifact.path(), failure.extension, failure.message)}})
-        })).collect();
+        let notifications: Vec<_> = report.artifacts().iter().flat_map(|artifact| {
+            let failures = artifact.failures().iter().map(|failure| {
+                let level = match failure.status {
+                    omnicaliber_core::execution::run_results::OutcomeStatus::Failed => "error",
+                    omnicaliber_core::execution::run_results::OutcomeStatus::Inconclusive => "warning",
+                };
+                json!({"level": level, "message": {"text": format!("{}: {}: {failure}", failure.anchor(artifact.path()), failure.subject)}})
+            });
+            let unresolved = artifact.unresolved().into_iter().map(|unresolved| {
+                let level = match unresolved.status {
+                    OutcomeStatus::Failed => "error",
+                    OutcomeStatus::Inconclusive => "warning",
+                };
+                json!({"level": level, "message": {"text": format!("{}: {}", artifact.path(), unresolved.message)}})
+            });
+            let skips = artifact.skipped().iter().map(|skip| {
+                json!({"level": "note", "message": {"text": format!("{}: skipped {}: {}", artifact.path(), skip.rule, skip.reason)}})
+            });
+            let unread = artifact.unread().iter().map(|unread| {
+                json!({"level": "note", "message": {"text": unread.describe(artifact.path())},
+                    "locations": [{"physicalLocation": {"artifactLocation": {"uri": artifact.path()},
+                        "region": {"byteOffset": unread.location.span.start, "byteLength": unread.location.span.len(),
+                            "startLine": unread.location.line}}}]})
+            });
+            failures.chain(unresolved).chain(skips).chain(unread).collect::<Vec<_>>()
+        }).collect();
         let document = json!({"version": "2.1.0", "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "runs": [{
             "tool": {"driver": {"name": "omnicaliber", "version": env!("CARGO_PKG_VERSION"), "rules": rules}, "extensions": extensions}, "results": results,
             "invocations": [{"executionSuccessful": report.completion() == omnicaliber_core::execution::run_results::Completion::Complete,
@@ -154,7 +213,7 @@ fn run_result(
     extensions: &mut Vec<Extension>,
 ) -> Result<Value, String> {
     let locations: Vec<_> = finding
-        .fragments
+        .fragments()
         .iter()
         .map(|fragment| run_location(fragment, path))
         .collect();
@@ -165,7 +224,7 @@ fn run_result(
     let mut result = json!({
         "ruleId": finding.rule_id,
         "kind": "fail",
-        "level": finding.severity.sarif_level(),
+        "level": finding.severity().sarif_level(),
         "message": {"text": finding.message},
         "locations": locations.first().into_iter().collect::<Vec<_>>(),
         "relatedLocations": locations.iter().skip(1).collect::<Vec<_>>(),
@@ -253,22 +312,22 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "test fixtures and assertions")]
     use super::*;
 
-    use omnicaliber_core::{Severity, execution::run_results::*};
+    use omnicaliber_core::{Severity, execution::run_results::*, rule_id::RuleId};
 
     fn report(ids: &[&str]) -> RunReport {
         report_with(ids, |_| Producer::Builtin)
     }
 
     fn report_with(ids: &[&str], producer: impl Fn(&str) -> Producer) -> RunReport {
-        let selected: Vec<String> = ids
+        let selected: Vec<RuleId> = ids
             .iter()
-            .map(|id| (*id).into())
+            .map(|id| RuleId::new(id).unwrap())
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
         let mut artifact = omnicaliber_core::execution::run_results::ArtifactAccumulator::new(
             "example.md".into(),
-            "source-check-v1".into(),
+            "source-check-v1",
             selected.clone(),
         );
         artifact.capture_snapshot(omnicaliber_core::artifacts::evidence::Snapshot::new(
@@ -276,22 +335,15 @@ mod tests {
         ));
         let findings: Vec<_> = ids
             .iter()
-            .map(|id| Diagnostic {
-                producer: producer(id),
-                rule_id: (*id).into(),
-                check_id: None,
-                severity: Severity::Warning,
-                confidence: None,
-                accepted: false,
-                low_confidence: false,
-                origin: None,
-                related: vec![],
-                frequency: None,
-                message: "Example finding".into(),
-                fragments: vec![
-                    omnicaliber_core::execution::capture::fragment("example", 0..1).unwrap(),
-                ],
-                fix: None,
+            .map(|id| {
+                Diagnostic::new(
+                    producer(id),
+                    RuleId::new(id).unwrap(),
+                    "Example finding",
+                    vec![omnicaliber_core::execution::capture::fragment("example", 0..1).unwrap()],
+                )
+                .unwrap()
+                .with_severity(Severity::Warning)
             })
             .collect();
         for id in selected {
@@ -409,13 +461,13 @@ mod tests {
             },
         );
         let mut finding = report(&["example/check"]).artifacts()[0].findings()[0].clone();
-        finding.fragments[0].evidence = mapped.resolve_evidence(0..1).unwrap();
+        finding.fragments_mut()[0].evidence = mapped.resolve_evidence(0..1).unwrap();
         let mut artifact = omnicaliber_core::execution::run_results::ArtifactAccumulator::new(
             "example.docx".into(),
-            "test".into(),
-            vec!["example/check".into()],
+            "test",
+            vec![finding.rule_id.clone()],
         );
-        artifact.record("example/check", [Ok(finding)]);
+        artifact.record(&finding.rule_id.clone(), [Ok(finding)]);
         let report = RunReport::new(vec![artifact.finish()], false);
         let json = render_run(&report);
         let location = &json["runs"][0]["results"][0]["locations"][0];
@@ -429,10 +481,11 @@ mod tests {
             &mut text,
             &report,
             omnicaliber_core::reporting::FindingFilter::default(),
+            omnicaliber_core::reporting::Detail::Readable,
         )
         .unwrap();
         let text = String::from_utf8(text).unwrap();
-        assert!(text.contains("derived UTF-8 bytes"));
+        assert!(text.contains("example.docx: node /document/nodes/2"));
         assert!(!text.contains("example.docx:1:1"));
     }
 
@@ -446,10 +499,21 @@ mod tests {
             let descriptor = &shared["runs"][0]["tool"]["driver"]["rules"][0];
             assert_eq!(descriptor["shortDescription"]["text"], rule.docs().summary);
             let help = descriptor["help"]["text"].as_str().unwrap();
-            for text in [rule.docs().summary, rule.docs().rationale, rule.docs().fix] {
+            let docs = rule.docs();
+            for text in [docs.summary, docs.rationale, docs.fix]
+                .into_iter()
+                .chain(docs.limitations.iter().copied())
+            {
                 assert!(help.contains(text));
             }
-            assert!(descriptor.get("helpUri").is_none());
+            let name = rule.id().strip_prefix("omnicaliber/").unwrap();
+            let url = format!(
+                "https://omnicaliber.github.io/omnicaliber/docs/reference/rules/#omnicaliber{name}"
+            );
+            assert_eq!(descriptor["helpUri"], url);
+            let markdown = descriptor["help"]["markdown"].as_str().unwrap();
+            assert!(markdown.contains(&markdown_text(docs.fix)), "{markdown}");
+            assert!(markdown.ends_with(&format!("({url})")), "{markdown}");
         }
     }
 
@@ -492,10 +556,13 @@ mod tests {
     #[test]
     fn sarif_partial_runs_keep_findings_and_failures() {
         let mut partial = report(&["omnicaliber/no-em-dash"]);
-        let artifact = partial.into_artifacts().remove(0).with_failure(Failure {
-            extension: "custom/check".into(),
-            message: "failed".into(),
-        });
+        let artifact = partial
+            .into_artifacts()
+            .remove(0)
+            .with_failure(Failure::rule(
+                RuleId::new("custom/check").unwrap(),
+                "failed",
+            ));
         partial = RunReport::new(vec![artifact], false);
         let document = render_run(&partial);
         assert_references(&document, 1);
@@ -518,7 +585,7 @@ mod tests {
         let visual = VisualFinding {
             snapshot: Snapshot::new(b"normalized PNG"),
             rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/image-visual-jev"),
-            check_id: "pie_chart",
+            finding_code: "pie_chart",
             description: "Review the pie chart".into(),
             probability: 0.95,
             bounds: BoundingBox {
@@ -534,7 +601,7 @@ mod tests {
                 .map_err(std::io::Error::other)?;
         let raw = omnicaliber_core::execution::Finding {
             rule_id: visual.rule_id,
-            check_id: Some(visual.check_id),
+            finding_code: Some(visual.finding_code),
             structured: None,
             message: "review image".into(),
             span: 0..1,
@@ -549,12 +616,9 @@ mod tests {
         finding.origin = Some(
             json!({"parent": Snapshot::new(b"original PDF"), "location": {"kind":"pdf", "page":2, "image":0}, "image":visual.snapshot}),
         );
-        let mut artifact = ArtifactAccumulator::new(
-            "report.pdf".into(),
-            "test".into(),
-            vec![finding.rule_id.clone()],
-        );
-        artifact.record("omnicaliber/image-visual-jev", [Ok(finding)]);
+        let mut artifact =
+            ArtifactAccumulator::new("report.pdf".into(), "test", vec![finding.rule_id.clone()]);
+        artifact.record(&finding.rule_id.clone(), [Ok(finding)]);
         let report = RunReport::new(vec![artifact.finish()], false);
         let mut bytes = Vec::new();
         write_run(

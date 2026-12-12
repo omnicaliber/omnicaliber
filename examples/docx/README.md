@@ -45,8 +45,11 @@ default. The library lets hosts choose another deadline.
 
 The sample checks apply to extracted text only. They cannot prove that the
 original DOCX has no prohibited terms, contains every required section, or has
-valid heading adjacency. Native DOCX prose is not added to the main CLI's
-`--format docx` path, which continues to check embedded images.
+valid heading adjacency. The main CLI also checks DOCX prose directly when the
+configuration names the extractor, as in
+`{"extractors": {"docx-text": {"backend": "xberg"}}}`. Those runs report
+Xberg's node locations rather than JSON coordinates, and they exit 2 because
+coverage stays unverified.
 
 Regenerate the deterministic fixture with:
 

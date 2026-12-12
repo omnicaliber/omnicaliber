@@ -20,6 +20,7 @@ impl RuleDefinition for Definition {
                 summary: "A redaction annotation is still marked on a page rather than applied.",
                 rationale: "Marking a region for redaction does not remove anything; the sensitive content stays in the file until the redaction is applied.",
                 fix: "Apply (burn in) every redaction before publishing so the marked content is actually removed.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Pdf,
             requires_provider: false,

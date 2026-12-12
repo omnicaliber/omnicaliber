@@ -93,6 +93,54 @@ fn failure(path: &Path, error: &io::Error) -> String {
     )
 }
 
+/// A compact unified-style diff of a single fixed file, trimming the common
+/// leading and trailing lines so only the changed region is shown. Lines are
+/// split inclusive of their newline so a change confined to the trailing newline
+/// still produces a visible hunk rather than an empty one.
+pub(crate) fn unified_diff(path: &str, old: &str, new: &str) -> String {
+    use std::fmt::Write as _;
+    let before: Vec<&str> = old.split_inclusive('\n').collect();
+    let after: Vec<&str> = new.split_inclusive('\n').collect();
+    let mut prefix = 0;
+    while prefix < before.len() && prefix < after.len() && before[prefix] == after[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < before.len() - prefix
+        && suffix < after.len() - prefix
+        && before[before.len() - 1 - suffix] == after[after.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    let mut diff = String::new();
+    let _ = writeln!(diff, "--- a/{path}");
+    let _ = writeln!(diff, "+++ b/{path}");
+    let _ = writeln!(
+        diff,
+        "@@ -{},{} +{},{} @@",
+        prefix + 1,
+        before.len() - prefix - suffix,
+        prefix + 1,
+        after.len() - prefix - suffix,
+    );
+    // Each segment carries its own newline; a final segment without one (no
+    // trailing newline in the file) gets one added so the prefix stays readable.
+    let mut emit = |sign: char, line: &str| {
+        if line.ends_with('\n') {
+            let _ = write!(diff, "{sign}{line}");
+        } else {
+            let _ = writeln!(diff, "{sign}{line}");
+        }
+    };
+    for line in &before[prefix..before.len() - suffix] {
+        emit('-', line);
+    }
+    for line in &after[prefix..after.len() - suffix] {
+        emit('+', line);
+    }
+    diff
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test assertions")]
@@ -195,5 +243,31 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(&path)?, "original");
         Ok(())
+    }
+
+    #[test]
+    fn diff_shows_a_trailing_newline_only_change() {
+        // A fix that only removes the trailing newline still produces a visible
+        // hunk rather than an empty one.
+        let diff = unified_diff("f.md", "text\n", "text");
+        assert!(diff.contains("-text\n"), "{diff}");
+        assert!(diff.contains("+text\n"), "{diff}");
+    }
+
+    #[test]
+    fn diff_trims_common_context_to_the_changed_line() {
+        let diff = unified_diff("f.md", "keep\nutilise\nkeep\n", "keep\nuse\nkeep\n");
+        assert!(diff.contains("-utilise\n"), "{diff}");
+        assert!(diff.contains("+use\n"), "{diff}");
+        assert!(
+            !diff.contains("keep\nkeep"),
+            "common lines should not repeat: {diff}"
+        );
+    }
+
+    #[test]
+    fn diff_handles_full_deletion_without_panicking() {
+        let diff = unified_diff("f.md", "gone\n", "");
+        assert!(diff.contains("-gone\n"), "{diff}");
     }
 }

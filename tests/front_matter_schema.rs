@@ -5,7 +5,9 @@ mod common;
 use common::{Primary, lint};
 
 use omnicaliber_core::execution::Services;
-use omnicaliber_core::{Document, cancellation::Cancellation, config::Config, rules::Rule};
+use omnicaliber_core::{
+    artifacts::markdown::Document, cancellation::Cancellation, config::Config, rules::Rule,
+};
 use rules_standard::evaluation::front_matter::JsonSchema;
 use serde_json::json;
 

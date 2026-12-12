@@ -1,34 +1,203 @@
 //! Declared implementation identities and filesystem invalidation scope.
 use super::{Cancellation, Host, Worker};
+use crate::config::{Config, RuleConfig, plugins::Selection};
+use crate::execution::{Identities, identity::digest};
 use crate::formats::Format;
-use std::{collections::BTreeSet, path::PathBuf};
+use crate::rule_id::RuleId;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
 
 impl Host {
-    pub(crate) fn implementation_revision(
+    /// Revision of the programs each rule runs for this file, for comparison
+    /// within one run. It covers programs found on `PATH`, unlike
+    /// [`Self::evaluation_identities`]. Declared inputs compare their own
+    /// producers while they're prepared.
+    pub(crate) fn implementation_revisions(
         &self,
-        paths: &[PathBuf],
-        selected: &[String],
+        path: &Path,
+        config: &Config,
         cancellation: &Cancellation,
-    ) -> Result<String, String> {
-        let mut files = BTreeSet::new();
-        for path in paths {
-            for id in self.effective(path, selected)?.keys() {
-                let prose = if id.starts_with("omnicaliber/") {
-                    true
-                } else {
-                    files.extend(self.owner(&self.rules, id)?.implementation_files()?);
-                    self.rule_definition(id)?.requires == ["prose"]
-                };
-                if prose {
-                    files.extend(self.adapter_implementation_files(path)?);
+    ) -> BTreeMap<String, Result<String, String>> {
+        config
+            .rules
+            .keys()
+            .map(|id| {
+                let revision = self
+                    .rule_files(path, id)
+                    .and_then(|files| fingerprint(files, &self.root, cancellation, &self.digests));
+                (id.clone(), revision)
+            })
+            .collect()
+    }
+
+    fn rule_files(&self, path: &Path, id: &str) -> Result<BTreeSet<PathBuf>, String> {
+        let mut files = self.plugins.rule_worker(id)?.implementation_files()?;
+        if self.rule_definition(id)?.requires == ["prose"] {
+            files.extend(self.adapter_implementation_files(path)?);
+        }
+        Ok(files)
+    }
+
+    /// What each worker rule's judgments on this file depend on, for baseline matching.
+    /// A program named by path counts by its bytes and one from `PATH` by its
+    /// name, so accepted findings carry over between machines.
+    pub(crate) fn evaluation_identities(
+        &self,
+        path: &Path,
+        config: &Config,
+        cancellation: &Cancellation,
+    ) -> Result<Identities, String> {
+        let mut identities = Identities::new();
+        for (id, settings) in &config.rules {
+            let facts = self.worker_rule_facts(path, id, settings, cancellation)?;
+            identities.insert(RuleId::new(id)?, digest("worker-rule-v1", &facts));
+        }
+        Ok(identities)
+    }
+
+    fn worker_rule_facts(
+        &self,
+        path: &Path,
+        id: &str,
+        settings: &RuleConfig,
+        cancellation: &Cancellation,
+    ) -> Result<Value, String> {
+        let worker = self.plugins.rule_worker(id)?;
+        let rule = self.rule_definition(id)?;
+        let mut facts = json!({
+            "plugin": self.plugin_facts(worker, cancellation),
+            "rule": id,
+            "manifest": rule,
+            "options": settings.options,
+        });
+        // Planning chooses inputs from every configured source, and the choice
+        // isn't known until the worker runs.
+        let planned = rule.requires == ["omnicaliber/plan-inputs@1"];
+        let inputs = if planned || rule.requires == ["prose"] {
+            BTreeMap::new()
+        } else {
+            self.plugins
+                .resolve_inputs(id, settings.projections.as_ref())?
+        };
+        let roles: BTreeSet<&str> = if planned {
+            self.settings().sources.keys().map(String::as_str).collect()
+        } else {
+            inputs
+                .values()
+                .map(|input| input.source.as_str())
+                .filter(|role| *role != "primary")
+                .collect()
+        };
+        let sources: BTreeMap<_, _> = roles
+            .iter()
+            .filter_map(|role| Some((*role, self.settings().sources.get(*role)?)))
+            .collect();
+        let mut producers = BTreeMap::new();
+        if rule.requires == ["prose"] {
+            producers.insert(
+                "prose".to_owned(),
+                self.producer_facts(path, "prose", cancellation)?,
+            );
+        }
+        for (name, input) in &inputs {
+            let source = self.source_path(path, &input.source)?;
+            let producer = self.producer_facts(&source, &input.capability, cancellation)?;
+            producers.insert(name.clone(), producer);
+        }
+        if planned {
+            for role in std::iter::once("primary").chain(roles.iter().copied()) {
+                let source = self.source_path(path, role)?;
+                for capability in [
+                    "omnicaliber/code-comments@1",
+                    "omnicaliber/code-dependencies@1",
+                    "omnicaliber/code-diagnostics@1",
+                    "omnicaliber/mapped-prose@1",
+                ] {
+                    let producer = self.producer_facts(&source, capability, cancellation)?;
+                    producers.insert(format!("{role}:{capability}"), producer);
                 }
             }
         }
-        fingerprint(files, &self.root, cancellation, &self.digests)
+        producers.retain(|_, producer| !producer.is_null());
+        facts["inputs"] = json!(inputs);
+        facts["sources"] = json!(sources);
+        facts["producers"] = json!(producers);
+        if planned || inputs.values().any(|input| input.graph.is_some()) {
+            facts["relationships"] = json!(self.settings().relationship_declarations);
+        }
+        if !rule.services.is_empty()
+            && let Some(models) = &self.models
+        {
+            facts["model"] = models.provider.identity(false);
+        }
+        Ok(facts)
     }
+
+    /// The configured adapter or extractor that supplies `capability` from a
+    /// file, or null when core supplies it.
+    fn producer_facts(
+        &self,
+        path: &Path,
+        capability: &str,
+        cancellation: &Cancellation,
+    ) -> Result<Value, String> {
+        let selection = match capability {
+            "omnicaliber/code-dependencies@1" | "omnicaliber/code-diagnostics@1" => {
+                self.settings().adapters.get(capability)
+            }
+            "prose" | "omnicaliber/code-comments@1" | "omnicaliber/declarations@1" => {
+                self.settings().formats.get(&self.extension(path))
+            }
+            "omnicaliber/mapped-prose@1" => {
+                return Ok(Format::from_extension(&self.extension(path))
+                    .and_then(Format::text_derivation)
+                    .and_then(|derivation| self.extractors.get(derivation.name))
+                    .map_or(Value::Null, crate::extractors::Resolved::identity));
+            }
+            _ => None,
+        };
+        selection.map_or(Ok(Value::Null), |selection| {
+            self.adapter_facts(selection, cancellation)
+        })
+    }
+
+    pub(super) fn adapter_facts(
+        &self,
+        selection: &Selection,
+        cancellation: &Cancellation,
+    ) -> Result<Value, String> {
+        let worker = self.plugins.adapter_worker(&selection.id)?;
+        Ok(json!({
+            "plugin": self.plugin_facts(worker, cancellation),
+            "adapter": selection.id,
+            "manifest": worker.manifest.adapters[super::local_name(&selection.id)?],
+            "options": selection.options,
+        }))
+    }
+
+    /// A plugin's version and command, without its other rules or adapters.
+    fn plugin_facts(&self, worker: &Worker, cancellation: &Cancellation) -> Value {
+        let digests: Vec<_> = worker
+            .files_named_by_path()
+            .iter()
+            // An unreadable program fails its rules in the run's own comparison.
+            .map(|file| self.digests.digest(file, cancellation).ok())
+            .collect();
+        json!({
+            "id": worker.manifest.id,
+            "version": worker.manifest.version,
+            "protocol": worker.manifest.protocol,
+            "command": worker.manifest.command,
+            "digests": digests,
+        })
+    }
+
     pub(crate) fn input_implementation_revision(
         &self,
-        path: &std::path::Path,
+        path: &Path,
         capability: &str,
         cancellation: &Cancellation,
     ) -> Result<String, String> {
@@ -37,23 +206,26 @@ impl Host {
             "omnicaliber/code-dependencies@1" | "omnicaliber/code-diagnostics@1"
         ) {
             let selection = self
-                .policy
-                .code_extractor
-                .as_ref()
+                .settings()
+                .adapters
+                .get(capability)
                 .ok_or("missing dependency extractor")?;
-            self.owner(&self.adapters, &selection.id)?
+            self.plugins
+                .adapter_worker(&selection.id)?
                 .implementation_files()?
-        } else if capability == "omnicaliber/code-comments@1" {
+        } else if matches!(
+            capability,
+            "omnicaliber/code-comments@1" | "omnicaliber/declarations@1"
+        ) {
             self.adapter_implementation_files(path)?
         } else if capability == "omnicaliber/mapped-prose@1" {
             let format = self.format(path)?;
-            let key = Format::from_extension(&format)
-                .and_then(Format::extractor_key)
-                .unwrap_or(&format);
-            self.policy
-                .prose_extractors
-                .get(key)
-                .map(|extractor| self.root.join(&extractor.command))
+            Format::from_extension(&format)
+                .and_then(Format::text_derivation)
+                .and_then(|derivation| self.extractors.get(derivation.name))
+                .map(crate::extractors::Resolved::executable_file)
+                .transpose()?
+                .flatten()
                 .into_iter()
                 .collect()
         } else {
@@ -61,59 +233,41 @@ impl Host {
         };
         fingerprint(files, &self.root, cancellation, &self.digests)
     }
-    fn adapter_implementation_files(
-        &self,
-        path: &std::path::Path,
-    ) -> Result<BTreeSet<PathBuf>, String> {
-        let suffix = path
-            .extension()
-            .and_then(|suffix| suffix.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        match self.policy.formats.get(&suffix) {
+    fn adapter_implementation_files(&self, path: &Path) -> Result<BTreeSet<PathBuf>, String> {
+        match self.settings().formats.get(&self.extension(path)) {
             Some(selection) => self
-                .owner(&self.adapters, &selection.id)?
+                .plugins
+                .adapter_worker(&selection.id)?
                 .implementation_files(),
             None => Ok(BTreeSet::new()),
         }
     }
-    /// Files and directories that can invalidate a declared worker evaluation.
-    /// Watch parents recursively to observe replacement, missing inputs, and membership.
-    /// Trusted workers' undeclared external effects require a separate refresh policy.
+    /// Files that a check can depend on because the configuration names them:
+    /// `sources`, extractor programs, and each plugin's program and scripts. A
+    /// plugin can also read files that nothing declares.
     #[must_use]
-    pub fn watch_paths(&self) -> Vec<PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn observed_files(&self) -> Vec<PathBuf> {
         let mut paths = BTreeSet::new();
         paths.extend(
-            self.policy
-                .prose_extractors
-                .values()
-                .map(|extractor| self.root.join(&extractor.command)),
+            self.extractors
+                .iter()
+                .filter_map(|(_, extractor)| extractor.path().map(std::path::Path::to_path_buf)),
         );
-        paths.insert(self.root.clone());
         paths.extend(
-            self.policy
+            self.settings()
                 .sources
                 .values()
                 .map(|path| self.root.join(path)),
         );
+        // A program that isn't installed has no file to observe.
         paths.extend(
-            self.policy
-                .plugins
-                .iter()
-                .map(|pin| self.root.join(&pin.manifest)),
+            self.plugins
+                .workers
+                .values()
+                .filter_map(|worker| worker.implementation_files().ok())
+                .flatten(),
         );
-        paths.extend(self.workers.values().map(|worker| worker.directory.clone()));
-        for worker in self.workers.values() {
-            if let Ok((executable, arguments)) = worker.command() {
-                paths.insert(executable);
-                paths.extend(
-                    arguments
-                        .iter()
-                        .map(PathBuf::from)
-                        .filter(|path| path.is_file() || path.is_dir()),
-                );
-            }
-        }
         // Observe the target as well as the logical path when a dependency is a symlink.
         let targets: Vec<_> = paths
             .iter()
@@ -124,7 +278,7 @@ impl Host {
     }
 }
 
-fn fingerprint(
+pub(super) fn fingerprint(
     files: BTreeSet<PathBuf>,
     root: &std::path::Path,
     cancellation: &Cancellation,
@@ -148,7 +302,40 @@ fn fingerprint(
 }
 
 impl Worker {
-    fn implementation_files(&self) -> Result<BTreeSet<PathBuf>, String> {
+    /// Program and script files that the command names by path, in command
+    /// order. A program found on `PATH` is left out.
+    fn files_named_by_path(&self) -> Vec<PathBuf> {
+        let command = &self.manifest.command;
+        let program = command
+            .first()
+            .filter(|program| program.contains('/') || program.contains('\\'))
+            .map(|program| self.directory.join(program));
+        program
+            .into_iter()
+            .chain(
+                self.arguments()
+                    .into_iter()
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_file()),
+            )
+            .collect()
+    }
+
+    fn arguments(&self) -> Vec<String> {
+        self.manifest
+            .command
+            .iter()
+            .skip(1)
+            .map(|argument| {
+                argument.strip_prefix("./").map_or_else(
+                    || argument.clone(),
+                    |path| self.directory.join(path).to_string_lossy().into_owned(),
+                )
+            })
+            .collect()
+    }
+
+    pub(super) fn implementation_files(&self) -> Result<BTreeSet<PathBuf>, String> {
         let (executable, arguments) = self.command()?;
         let mut files = BTreeSet::from([executable]);
         files.extend(
@@ -175,16 +362,7 @@ impl Worker {
         let executable = std::env::current_dir()
             .map_err(|error| error.to_string())?
             .join(executable);
-        let arguments = command[1..]
-            .iter()
-            .map(|argument| {
-                argument.strip_prefix("./").map_or_else(
-                    || argument.clone(),
-                    |path| self.directory.join(path).to_string_lossy().into_owned(),
-                )
-            })
-            .collect();
-        Ok((executable, arguments))
+        Ok((executable, self.arguments()))
     }
 }
 
@@ -263,9 +441,36 @@ mod tests {
         );
     }
     #[test]
+    fn only_files_named_by_path_count_toward_a_baseline() {
+        let root = tempfile::tempdir().unwrap();
+        for file in ["run", "worker.py"] {
+            std::fs::write(root.path().join(file), file).unwrap();
+        }
+        let files = |command: &[&str]| {
+            Worker {
+                directory: root.path().into(),
+                timeout: std::time::Duration::from_secs(30),
+                manifest: serde_json::from_value(
+                    json!({"id":"fixture","version":"1.0.0","protocol":1,"command":command}),
+                )
+                .unwrap(),
+            }
+            .files_named_by_path()
+        };
+        let script = root.path().join("worker.py");
+        assert_eq!(
+            files(&["python3", "./worker.py"]),
+            std::slice::from_ref(&script)
+        );
+        let program = files(&["./run", "./worker.py"]);
+        assert_eq!(program.len(), 2);
+        assert_eq!(program[1], script);
+    }
+    #[test]
     fn operand_resolution_matches_the_executed_command() {
         let worker = Worker {
             directory: PathBuf::from("/manifest"),
+            timeout: std::time::Duration::from_secs(30),
             manifest: serde_json::from_value(serde_json::json!({"id":"fixture","version":"1.0.0","protocol":1,"command":["/bin/example","./local.py","other.py","scripts/run.py","--endpoint=https://example.test"]})).unwrap(),
         };
         let (_, arguments) = worker.command().unwrap();

@@ -1,16 +1,20 @@
 use crate::artifacts::text::SourceIndex;
 use std::borrow::Cow;
 
-use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Parser, Tag};
+use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag};
 
-use crate::{Document, Link, LinkKind, Node, NodeKind, ReferenceDefinition};
+use crate::artifacts::markdown::{Document, Link, LinkKind, Node, NodeKind, ReferenceDefinition};
+
+/// CommonMark plus GFM footnotes. Without footnotes, a one-word `[^1]: note` is a
+/// link definition and an indented second paragraph is code.
+pub(crate) const OPTIONS: Options = Options::ENABLE_FOOTNOTES;
 
 pub(super) fn parse(source: &str) -> Document<'_> {
     parse_body(source, 0)
 }
 
 pub(super) fn parse_body(source: &str, body_start: usize) -> Document<'_> {
-    let parser = Parser::new(&source[body_start..]);
+    let parser = Parser::new_ext(&source[body_start..], OPTIONS);
     let mut definitions: Vec<_> = parser
         .reference_definitions()
         .iter()
@@ -50,7 +54,8 @@ pub(super) fn parse_body(source: &str, body_start: usize) -> Document<'_> {
             Event::SoftBreak => NodeKind::SoftBreak,
             Event::HardBreak => NodeKind::HardBreak,
             Event::Rule => NodeKind::ThematicBreak,
-            _ => unreachable!("extension event with CommonMark options"),
+            Event::FootnoteReference(label) => NodeKind::FootnoteReference(text(label)),
+            _ => unreachable!("event from a disabled extension"),
         };
         let id = nodes.len();
         nodes.push(Node {
@@ -91,6 +96,7 @@ fn tag_kind(tag: Tag<'_>) -> NodeKind<'_> {
         Tag::CodeBlock(CodeBlockKind::Indented) => NodeKind::CodeBlock(None),
         Tag::CodeBlock(CodeBlockKind::Fenced(info)) => NodeKind::CodeBlock(Some(text(info))),
         Tag::HtmlBlock => NodeKind::HtmlBlock,
+        Tag::FootnoteDefinition(label) => NodeKind::FootnoteDefinition(text(label)),
         Tag::Emphasis => NodeKind::Emphasis,
         Tag::Strong => NodeKind::Strong,
         Tag::Link {
@@ -105,7 +111,7 @@ fn tag_kind(tag: Tag<'_>) -> NodeKind<'_> {
             title,
             id,
         } => NodeKind::Image(link(link_type, dest_url, title, id)),
-        _ => unreachable!("extension tag with CommonMark options"),
+        _ => unreachable!("tag from a disabled extension"),
     }
 }
 
@@ -122,7 +128,7 @@ fn link<'a>(
         LinkType::Shortcut => LinkKind::Shortcut,
         LinkType::Autolink => LinkKind::Autolink,
         LinkType::Email => LinkKind::Email,
-        _ => unreachable!("extension or callback link with CommonMark options"),
+        _ => unreachable!("link from a disabled extension or callback"),
     };
     Link {
         kind,

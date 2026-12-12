@@ -328,7 +328,7 @@ fn shared_prose_maps_html_entities_and_rejects_other_format_rules() {
     );
     assert!(
         common::lint(
-            &omnicaliber_core::Document::parse("text"),
+            &omnicaliber_core::artifacts::markdown::Document::parse("text"),
             &[common::email(EmailRule::SubjectRequired)]
         )
         .is_err()

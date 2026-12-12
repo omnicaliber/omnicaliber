@@ -230,3 +230,12 @@ separate paid binary for cross-file reach because it could not be added to its
 single-file engine. [ADR 0016](0016-relationship-overlay.md) designed the overlay
 into the data model precisely to avoid that second-engine fracture; this contract
 keeps cross-fragment rules in the one core finding path rather than a bolt-on.
+
+## Later context
+
+[ADR 0047](0047-self-contained-rule-definitions.md) gave rule suites ownership
+of their rules, and the overlay now builds no findings. The stale-ADR evaluator
+moved to `rules-standard` as `stale_references`, behind
+`omnicaliber/stale-adr-reference`. The uncovered-requirement example became a
+helper in `examples/relationship-graph.rs` and no longer emits findings. The
+selector contract recorded above is unchanged.

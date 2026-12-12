@@ -1,30 +1,32 @@
 //! Reference existence policy, independent of lookup strategy.
 use crate::rules::CheckResult;
 use crate::{
-    Document,
+    artifacts::markdown::Document,
     execution::Finding,
-    references::{Reference, ReferenceResolver, Resolution, Target},
-    suppressions::Suppressions,
+    finding_management::suppressions::Suppressions,
+    references::{ArtifactRef, Reference, ReferenceResolver, Resolution},
 };
 
 /// Apply existence and uniqueness policy to references using any resolver.
-/// Suppressions affect findings; unavailable checks remain execution failures.
+/// Suppressions affect findings and record which directives were used, so
+/// pass the document's shared suppressions. Unavailable checks remain
+/// execution failures.
 #[must_use]
 pub fn check_references(
     rule_id: &'static str,
     document: &Document<'_>,
-    from: &Target,
+    from: &ArtifactRef,
     references: &[Reference],
     resolver: &dyn ReferenceResolver,
+    suppressions: &Suppressions,
 ) -> CheckResult {
     let mut report = CheckResult::default();
-    let suppressions = Suppressions::new(document);
     for reference in references {
         if document.source_text(reference.span.clone()).is_none() {
             report.errors.push("invalid reference source span".into());
             continue;
         }
-        let (check_id, message) = match resolver.resolve(&reference.kind, from) {
+        let (finding_code, message) = match resolver.resolve(&reference.kind, from) {
             Resolution::Resolved(_) => continue,
             Resolution::Unavailable(reason) => {
                 report
@@ -51,7 +53,7 @@ pub fn check_references(
         if !suppressions.suppressed(document, rule_id, reference.span.start) {
             report.findings.push(Finding {
                 rule_id: crate::rule_id::RuleId::from_static(rule_id),
-                check_id: Some(check_id),
+                finding_code: Some(finding_code),
                 structured: None,
                 message,
                 span: reference.span.clone(),

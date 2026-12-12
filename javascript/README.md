@@ -17,6 +17,27 @@ const preferred = listRules().find(rule => rule.id === 'omnicaliber/preferred-te
 console.log(preferred?.options_schema);
 ```
 
+`checkFile()` checks one file's bytes, including PDF, DOCX, audio, and images, with
+the configuration the CLI reads. Extractors such as `pdftotext` run as
+subprocesses, and `configDir` anchors their commands and override globs:
+
+```typescript
+import { readFileSync } from 'node:fs';
+import { checkFile } from './src/index.ts';
+
+// Run from the javascript/ directory.
+const result = checkFile(readFileSync('../examples/pdf/release-draft.pdf'), {
+  config: { rules: { 'omnicaliber/pdf-title-required': {} } },
+  configDir: '..',
+  path: 'examples/pdf/release-draft.pdf',
+});
+console.log(result.report.gate);
+```
+
+A configuration can name its own extractor program with `command`. That runs only
+when you pass `allowConfigCommands: true`, because it executes with your
+process's permissions. Without it, rules that need the program fail by name.
+
 ## Deployment readiness
 
 [`examples/deployment.ts`](examples/deployment.ts) implements the tested-build

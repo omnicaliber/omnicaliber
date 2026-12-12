@@ -5,9 +5,15 @@
 > commands, configuration, APIs, and plugin protocols can change in breaking ways
 > between revisions.
 
-OmniCaliber checks documents with local rules and optional model judgments.
+OmniCaliber checks documents with deterministic checks and optional model checks.
 This mirror contains the Rust core and CLI, Python and JavaScript
 bindings, browser bindings, example rules, and developer documentation.
+
+## Install
+
+Download a prebuilt CLI from the [releases page](https://github.com/omnicaliber/omnicaliber/releases).
+The [installation guide](docs-site/src/content/docs/how-to/install.md) covers
+supported platforms, checksums, and what a version number promises.
 
 ## Build and test
 

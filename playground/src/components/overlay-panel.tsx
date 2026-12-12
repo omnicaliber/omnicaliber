@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { outcome } from '../results';
 import type { Playground } from '../use-playground';
 import { SettingsDrawer } from './settings-drawer';
 
@@ -8,11 +9,13 @@ export function OverlayPanel({ model }: { model: Playground }) {
   const [status, setStatus] = useState('');
   const entry = model.results[model.file.id];
   const captures = entry?.result?.overlay.captures ?? [];
+  // Undetermined checks appear in Results; they don't affect extraction.
   const errors = [
-    entry?.error,
-    ...(entry?.result?.errors ?? []),
-    ...captures.flatMap((capture) => capture.errors),
-  ].filter(Boolean);
+    ...new Set([
+      ...outcome(entry).failed.map((item) => item.message),
+      ...captures.flatMap((capture) => capture.errors),
+    ]),
+  ];
   const concepts = captures.flatMap((capture) => capture.concepts);
   const selected = model.concept;
   const inspected = concepts.find((concept) => concept.id === drawer);

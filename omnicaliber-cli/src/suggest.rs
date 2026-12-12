@@ -2,8 +2,8 @@
 use std::{ops::Range, path::PathBuf, time::Duration};
 
 use omnicaliber_core::{
-    Document, NodeKind,
     accounting::{Account, Assumptions, RequestContext},
+    artifacts::markdown::{Document, NodeKind},
     cancellation::Cancellation,
     config::ScopedConfig,
     decisions::DecisionOutcome,
@@ -142,10 +142,11 @@ async fn client(
     let key = if options.plan {
         "planning".into()
     } else {
-        crate::env_api_key(
+        crate::env_api_key_at(
             "OPENROUTER_API_KEY",
             options.no_env_file,
             options.env_file.as_deref(),
+            std::path::Path::new("."),
         )?
     };
     let cache = ProposalCache::open(
@@ -165,9 +166,27 @@ pub(crate) async fn run(options: Options) -> Result<u8, String> {
     let assumptions: Assumptions = read_json(&options.budget)?;
     let account = Account::new(assumptions, options.plan)?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let (config, root) = crate::read_config_from(options.config.as_deref(), &cwd)?;
+    let crate::Loaded {
+        config,
+        root,
+        notice,
+        ..
+    } = crate::read_config_from(options.config.as_deref(), &cwd)?;
+    if let Some(notice) = notice {
+        eprintln!("{notice}");
+    }
     let config = config.compile(&crate::composition::registry()?, &root)?;
-    let files = crate::discovery::resolve(&options.files, !options.no_ignore, true)?;
+    let files = crate::discovery::resolve(
+        &options.files,
+        &crate::discovery::Filters {
+            respect_ignore: !options.no_ignore,
+            // Suggestions need Markdown, so configured formats are left out.
+            extensions: Some(Vec::new()),
+            exclusions: config.exclusions(),
+            force_exclude: false,
+            baselines: &[],
+        },
+    )?;
     validate_cache(&options, &files)?;
     let client = client(&options, &generation, account.clone()).await;
     let setup_errors: Vec<_> = client.as_ref().err().cloned().into_iter().collect();
@@ -253,7 +272,7 @@ async fn process_file(
     {
         return Err("suggest does not yet support facet-routed rules".into());
     }
-    let rules = config.select(Some(&absolute), &options.selected)?;
+    let rules = crate::only_builtin(config.select(Some(&absolute), &options.selected)?)?.builtin;
     // Unsupported checks fail individually; their failures block generation below.
     let (findings, failures) = check(&report.source, &rules)?;
     report.errors.extend(failures);
@@ -263,7 +282,7 @@ async fn process_file(
         .collect::<Result<_, _>>()?;
     report.fixes = findings
         .iter()
-        .filter_map(|f| f.fix.clone().map(|fix| (f.rule_id.clone(), fix)))
+        .filter_map(|f| f.fix.clone().map(|fix| (f.rule_id.to_string(), fix)))
         .collect();
     if !report.errors.is_empty() {
         return Ok(());
@@ -288,11 +307,7 @@ async fn process_file(
         if finding.fix.is_some() {
             continue;
         }
-        let Some(editable) = finding
-            .fragments
-            .first()
-            .and_then(|fragment| editable(&document, &fragment.span))
-        else {
+        let Some(editable) = editable(&document, &finding.primary().span) else {
             report.errors.push(format!(
                 "{}: finding is not contained in an editable paragraph or heading",
                 finding.rule_id
@@ -347,7 +362,7 @@ fn check(source: &str, rules: &[Rule]) -> Result<(Vec<Diagnostic>, Vec<String>),
             artifact
                 .failures()
                 .iter()
-                .map(|failure| format!("{}: {}", failure.extension, failure.message)),
+                .map(|failure| format!("{}: {}", failure.subject, failure.message)),
         );
     }
     Ok((findings, failures))
@@ -391,6 +406,7 @@ fn structure(document: &Document<'_>) -> Vec<String> {
             | NodeKind::List(_)
             | NodeKind::CodeBlock(_)
             | NodeKind::HtmlBlock
+            | NodeKind::FootnoteDefinition(_)
             | NodeKind::BlockQuote
             | NodeKind::ThematicBreak => {
                 let mut depth = 0;

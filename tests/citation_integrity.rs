@@ -1,8 +1,8 @@
 //! Execution contracts only; mock scores do not measure semantic accuracy.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 use omnicaliber_core::{
-    Document,
-    artifacts::evidence::Target,
+    artifacts::evidence::ArtifactRef,
+    artifacts::markdown::Document,
     decisions::{
         OpenRouter, OpenRouterConfig,
         transport::{DecisionResponse, DecisionTransport, TransportFuture},
@@ -39,8 +39,8 @@ impl DecisionTransport for Mock {
         })
     }
 }
-fn target(path: &str) -> Target {
-    Target {
+fn target(path: &str) -> ArtifactRef {
+    ArtifactRef {
         project: "test".into(),
         path: path.into(),
         revision: "v1".into(),
@@ -376,6 +376,27 @@ async fn unsupported_forms_and_failed_decisions_remain_incomplete() {
             .all(|e| matches!(e.status, Status::Unsupported(_)))
     );
     assert!(mock.requests.lock().unwrap().is_empty());
+    let report = citation::check(
+        &Document::parse("A footnote[^1].\n\n[^1]: source.md\n\n    Later [missing].\n"),
+        &target("proposal.md"),
+        &index(),
+        &[source()],
+        &provider,
+        &policy(),
+    )
+    .await;
+    let cited: Vec<_> = report
+        .evaluations
+        .iter()
+        .map(|evaluation| evaluation.destination.as_str())
+        .collect();
+    assert_eq!(cited, ["^1", "missing"]);
+    assert!(
+        report
+            .evaluations
+            .iter()
+            .all(|e| matches!(e.status, Status::Unsupported(_)))
+    );
     mock.values.lock().unwrap().clear();
     let report = citation::check(
         &Document::parse("A [claim](source.md)."),

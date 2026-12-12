@@ -13,19 +13,15 @@ pub struct Runner {
 /// An explicitly selected check cannot run with the supplied capabilities.
 #[derive(Clone, Debug)]
 pub struct ApplicabilityError {
-    /// Selected rule, absent for reference-check failures.
-    pub rule: Option<crate::rule_id::RuleId>,
+    /// Selected rule.
+    pub rule: crate::rule_id::RuleId,
     /// Static explanation, also usable by synchronous prose APIs.
     pub reason: &'static str,
 }
 impl std::fmt::Display for ApplicabilityError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let Some(rule) = self
-            .rule
-            .as_ref()
-            .filter(|_| self.reason.starts_with("does not"))
-        {
-            write!(f, "{} {}", rule.as_str(), self.reason)
+        if self.reason.starts_with("does not") {
+            write!(f, "{} {}", self.rule.as_str(), self.reason)
         } else {
             f.write_str(self.reason)
         }
@@ -77,22 +73,23 @@ impl Runner {
                     | Executor::Headings(_)
                     | Executor::Markdown(_)
                     | Executor::AsyncMarkdown(_)
-                    | Executor::SuppressionFinalizer
+                    | Executor::SuppressionFinalizer(_)
+                    | Executor::ProjectRelationships(_)
             ),
             InputKind::Prose => matches!(
                 executor,
-                Executor::Prose(_) | Executor::AsyncProse(_) | Executor::SuppressionFinalizer
+                Executor::Prose(_) | Executor::AsyncProse(_) | Executor::SuppressionFinalizer(_)
             ),
             InputKind::Html => matches!(
                 executor,
                 Executor::Prose(_)
                     | Executor::Headings(_)
                     | Executor::Html(_)
-                    | Executor::SuppressionFinalizer
+                    | Executor::SuppressionFinalizer(_)
             ),
             InputKind::Email => matches!(
                 executor,
-                Executor::Prose(_) | Executor::Email(_) | Executor::SuppressionFinalizer
+                Executor::Prose(_) | Executor::Email(_) | Executor::SuppressionFinalizer(_)
             ),
             InputKind::Pdf => matches!(executor, Executor::Pdf { .. }),
             InputKind::Svg => matches!(
@@ -101,14 +98,14 @@ impl Runner {
                     | Executor::AsyncProse(_)
                     | Executor::Svg(_)
                     | Executor::AsyncSvg(_)
-                    | Executor::SuppressionFinalizer
+                    | Executor::SuppressionFinalizer(_)
             ),
             InputKind::Image => matches!(
                 executor,
                 Executor::Prose(_)
                     | Executor::AsyncProse(_)
                     | Executor::ImagePixels(_)
-                    | Executor::SuppressionFinalizer
+                    | Executor::SuppressionFinalizer(_)
             ),
             InputKind::Structured => matches!(
                 executor,
@@ -116,7 +113,7 @@ impl Runner {
                     | Executor::AsyncProse(_)
                     | Executor::Record(_)
                     | Executor::Collection(_)
-                    | Executor::SuppressionFinalizer
+                    | Executor::SuppressionFinalizer(_)
             ),
             InputKind::Website => matches!(executor, Executor::Website(_)),
         }
@@ -128,7 +125,7 @@ impl Runner {
         let mut supported = Vec::new();
         let mut rejected = Vec::new();
         for rule in rules {
-            match self.validate(std::slice::from_ref(rule), false, true) {
+            match self.validate(std::slice::from_ref(rule), true) {
                 Ok(()) => supported.push(rule.clone()),
                 Err(error) => rejected.push((rule.clone(), error)),
             }
@@ -140,19 +137,8 @@ impl Runner {
     /// `fields_selected` indicates explicit structured prose selectors.
     ///
     /// # Errors
-    /// Rejects unsupported checks, references, and missing field selection.
-    pub fn validate(
-        self,
-        rules: &[Rule],
-        references: bool,
-        fields_selected: bool,
-    ) -> Result<(), ApplicabilityError> {
-        if references && self.input != InputKind::Markdown {
-            return Err(ApplicabilityError {
-                rule: None,
-                reason: "reference checks require Markdown input",
-            });
-        }
+    /// Rejects unsupported checks and missing field selection.
+    pub fn validate(self, rules: &[Rule], fields_selected: bool) -> Result<(), ApplicabilityError> {
         for rule in rules {
             let executor_supported = self.supports_executor(rule.executor());
             let rule = rule.metadata();
@@ -197,6 +183,9 @@ impl Runner {
                                     "image-alternative checks require captured image occurrences and page context"
                                 }
                                 Analysis::ImagePixels => "pixel checks require the image runner",
+                                Analysis::LinkedSource => {
+                                    "linked-source rules require the host source stage"
+                                }
                             }
                         }
                     }
@@ -211,7 +200,7 @@ impl Runner {
             };
             if let Some(reason) = reason {
                 return Err(ApplicabilityError {
-                    rule: Some(rule.id.clone()),
+                    rule: rule.id.clone(),
                     reason,
                 });
             }

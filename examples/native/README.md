@@ -16,15 +16,13 @@ transport, including supported, contradictory, and ambiguous answers.
 
 ## Request, evaluate, finish
 
-Load a policy with `Host::load`. Its `sources` bind auxiliary source roles to
-paths; `prose_extractors` configure DOCX, PDF, or audio extraction. A native
-comparison needs no worker manifest or executable. For plain text, a policy can
+Load a configuration with `Host::load`. Its `sources` bind auxiliary source roles to
+paths; `extractors` configure DOCX, PDF, or audio text extraction. A native
+comparison needs no worker manifest or executable. For plain text, it can
 contain:
 
 ```json
 {
-  "protocol": 1,
-  "plugins": [],
   "rules": {},
   "sources": { "reference": "terms.txt" },
   "source_memory_mib": 8
@@ -70,7 +68,7 @@ leaves other price violations reportable. The
 [executable](../native-compare-records.rs) binds `offers -> primary` and
 `reference -> reference`. It uses no model service or worker executable.
 
-Create a policy with `sources: { "reference": "reference.json" }`, an offers
+Create a configuration with `sources: { "reference": "reference.json" }`, an offers
 file containing `{"offers":[{"price":9},{"price":[]},{"price":8}]}`, and a
 reference containing `{"minimum":10}`. Then run:
 
@@ -177,7 +175,7 @@ consistency. It distinguishes public analysis APIs from host-managed preparation
 | Statement/reference prose                            | `TextSource::resolve_evidence`, `ProseView`, typed `Evidence`, `ModelService`, shared `RunReport` | `prepare_prose_check` now connects configured capture and extraction to typed native inputs. `finding`, `inconclusive`, and `finish` remove response-envelope bookkeeping.                                                                                                        |
 | Original/derived locations                           | `ProseView` location mapping and native evidence representations                                  | No new location model. Grounding continues through the existing captured-source path.                                                                                                                                                                                             |
 | Structured predicates                                | Structured records and cells, including `Cell::date()` and `Cell::decimal()`                      | Public analysis supports caller-owned documents. `prepare_structured_check` supplies managed named scalar and bounded record inputs with shared capture, dependencies, and evidence.                                                                                              |
-| Distinct approved reviewers in `coverage.py`         | `RelationshipGraph`, `NodeRef`, and `uncovered_requirements`                                      | Public graph APIs support caller-assembled overlays. The bounded inventory request, projection, and preparation types in `relationships::inventory` remain private. Target-specific `absence_complete` requires inventory semantics, so it is not replaced by prose completeness. |
+| Distinct approved reviewers in `coverage.py`         | `RelationshipGraph`, `NodeRef`, `resolve`, and `ResolvedContext::is_complete`                     | Public graph APIs support caller-assembled overlays. The bounded inventory request, projection, and preparation types in `relationships::inventory` remain private. Target-specific `absence_complete` requires inventory semantics, so it is not replaced by prose completeness. |
 | Comments versus syntax context in `comment_rules.py` | `execution::comments::lint` accepts `protocol::ExtractedComments`                                 | Built-in comment execution is public but uses protocol types. Managed capture and a protocol-independent custom comment/context input remain gaps. Context ownership and omissions cannot be inferred from prose segments.                                                        |
 | Shared extraction across independent native rules    | Worker execution already shares a run-local fact cache                                            | This entry point owns one native check. A multi-rule native scheduler needs a concrete consumer before adding public cache or scheduling APIs.                                                                                                                                    |
 

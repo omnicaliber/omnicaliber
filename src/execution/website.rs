@@ -13,10 +13,10 @@ pub async fn lint(
 ) -> super::run_results::RunReport {
     let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
         .with_finding_policy(crate::execution::capture::rule_policy(rules))
-        .with_evaluation_semantics(crate::execution::evaluation_identity(rules));
+        .with_identities(crate::execution::identity::run_identities(rules, provider));
     let mut sink = super::capture::CheckSink::new(document, &mut artifact);
     let planned = provider.is_some_and(OpenRouter::planning);
-    if let Err(error) = Runner::asynchronous(InputKind::Website).validate(rules, false, false) {
+    if let Err(error) = Runner::asynchronous(InputKind::Website).validate(rules, false) {
         sink.error(error.to_string().into());
     } else {
         for rule in super::rule_executor::distinct(rules) {

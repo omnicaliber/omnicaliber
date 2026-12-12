@@ -1,0 +1,97 @@
+name: Release
+
+# A maintainer pushes a version tag on an exported main commit. This builds the
+# CLI archives and attaches them to a draft prerelease, which the maintainer
+# reviews and publishes by hand. The operating guide lists the steps.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-release-${{ github.ref }}
+
+jobs:
+  tag:
+    # Forks and a private mirror skip the whole workflow.
+    if: github.repository == 'omnicaliber/omnicaliber' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.tag.outputs.commit }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag
+        id: tag
+        run: |
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::Release tags look like v0.2.0 or v0.2.0-rc.1, not $GITHUB_REF_NAME."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$GITHUB_REF_NAME does not point to an exported commit on main."
+            exit 1
+          fi
+          # The Python package reads its version from Cargo.toml, and the CLI build
+          # checks that one. npm needs its own copy.
+          npm_version="$(jq -r .version javascript/package.json)"
+          if [ "$npm_version" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::$GITHUB_REF_NAME does not match $npm_version in javascript/package.json."
+            exit 1
+          fi
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "version=${GITHUB_REF_NAME#v}"
+          } >> "$GITHUB_OUTPUT"
+
+  cli:
+    needs: tag
+    uses: $/.github/workflows/cli-archives.yml
+    with:
+      name: ${{ needs.tag.outputs.version }}
+      release-version: ${{ needs.tag.outputs.version }}
+
+  draft:
+    needs: [tag, cli]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The only job that can write. It runs no code from the checkout.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: omnicaliber-${{ needs.tag.outputs.version }}
+          path: dist
+      - name: Draft the release
+        env:
+          COMMIT: ${{ needs.tag.outputs.commit }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.tag.outputs.version }}
+        run: |
+          # A maintainer can move an unpublished tag while this run builds.
+          current="$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)"
+          if [ "$current" != "$COMMIT" ]; then
+            echo "::error::$GITHUB_REF_NAME now points to $current, but this run built $COMMIT."
+            exit 1
+          fi
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "::error::A release for $GITHUB_REF_NAME exists. Delete its draft before you retry."
+            exit 1
+          fi
+          # Exported commits share one message, so generated notes would be empty.
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          TODO before publishing: describe the changes, with breaking changes first.
+
+          To install the CLI, see
+          [Install the CLI](https://omnicaliber.github.io/omnicaliber/docs/how-to/install/).
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --draft --prerelease \
+            --title "OmniCaliber $VERSION" --notes-file "$RUNNER_TEMP/notes.md"

@@ -6,7 +6,7 @@ mod common;
 use omnicaliber_core::artifacts::text::TextSource;
 use omnicaliber_core::execution::Services;
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     cancellation::Cancellation,
     decisions::{Dialect, OpenRouter, OpenRouterConfig},
     execution::RelatedLocation,
@@ -24,8 +24,8 @@ use std::{
 
 /// A mock decision endpoint that answers each request by inspecting its
 /// questions: a `score` question gets the configured salience, every named
-/// `noul` gets the value registered for it. A `parallel-grounded` request also
-/// returns a citation. Serves `rounds` connections, asserting the auth header.
+/// `noul` gets the value registered for it. A Parallel request (`x-api-key`)
+/// also returns a citation. Serves `rounds` connections, asserting the auth header.
 fn server(
     expect_auth: &'static str,
     rounds: usize,
@@ -68,7 +68,7 @@ fn server(
             }
             let request: Value =
                 serde_json::from_slice(&data[header_end..header_end + length]).unwrap();
-            let grounded = request["dialect"] == json!("parallel-grounded");
+            let grounded = headers.contains("x-api-key");
             let answers: serde_json::Map<String, Value> = request["questions"]
                 .as_object()
                 .unwrap()
@@ -162,7 +162,7 @@ async fn jev_verifier_reports_a_supported_verdict_without_citations() {
         .await,
     );
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check_id.as_deref(), Some("supported"));
+    assert_eq!(findings[0].finding_code.as_deref(), Some("supported"));
     assert!(findings[0].related.is_empty(), "jev is ungrounded");
     assert_eq!(findings[0].confidence, Some(0.96));
     assert_eq!(
@@ -197,7 +197,10 @@ async fn internal_claim_is_withheld_and_never_sent() {
         .await,
     );
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check_id.as_deref(), Some("withheld-internal"));
+    assert_eq!(
+        findings[0].finding_code.as_deref(),
+        Some("withheld-internal")
+    );
     assert_eq!(
         requests.lock().unwrap().len(),
         1,
@@ -230,7 +233,7 @@ async fn salience_floor_skips_a_low_salience_claim() {
     );
     assert_eq!(findings.len(), 1);
     assert_eq!(
-        findings[0].check_id.as_deref(),
+        findings[0].finding_code.as_deref(),
         Some("skipped-low-salience")
     );
 }
@@ -275,7 +278,7 @@ async fn parallel_verifier_grounds_the_verdict_with_citations() {
         .await,
     );
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check_id.as_deref(), Some("supported"));
+    assert_eq!(findings[0].finding_code.as_deref(), Some("supported"));
     assert!(
         matches!(
             findings[0].related.as_slice(),
@@ -285,7 +288,10 @@ async fn parallel_verifier_grounds_the_verdict_with_citations() {
         findings[0].related
     );
     let recorded = parallel_requests.lock().unwrap();
-    assert_eq!(recorded[0]["dialect"], json!("parallel-grounded"));
+    // Parallel rejects unknown fields, so the model and the cache-only
+    // dialect tag stay off the wire.
+    let fields: Vec<_> = recorded[0].as_object().unwrap().keys().collect();
+    assert_eq!(fields, ["questions", "state"]);
 }
 
 #[tokio::test]
@@ -323,7 +329,10 @@ async fn grounded_verifier_with_no_evidence_is_a_retrieval_failure() {
         .await,
     );
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check_id.as_deref(), Some("retrieval-failure"));
+    assert_eq!(
+        findings[0].finding_code.as_deref(),
+        Some("retrieval-failure")
+    );
 }
 
 #[tokio::test]
@@ -358,7 +367,10 @@ async fn a_raised_suitability_threshold_tightens_the_gate() {
         .await,
     );
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check_id.as_deref(), Some("withheld-internal"));
+    assert_eq!(
+        findings[0].finding_code.as_deref(),
+        Some("withheld-internal")
+    );
     assert_eq!(
         requests.lock().unwrap().len(),
         1,
@@ -372,9 +384,9 @@ fn assert_fragmented_evidence(
     has_citation: bool,
 ) {
     let source = document.source();
-    assert_eq!(&source[finding.fragments[0].span.clone()], "The ");
+    assert_eq!(&source[finding.primary().span.clone()], "The ");
     let fragments: Vec<_> = finding
-        .fragments
+        .fragments()
         .iter()
         .skip(1)
         .map(|fragment| &source[fragment.span.clone()])
@@ -384,7 +396,7 @@ fn assert_fragmented_evidence(
         "The café &amp; tower are in Paris."
     );
     assert!(fragments.contains(&"café"));
-    for fragment in &finding.fragments {
+    for fragment in finding.fragments() {
         assert_eq!(
             fragment.evidence,
             document.resolve_evidence(fragment.span.clone()).unwrap()
@@ -464,7 +476,7 @@ async fn fragmented_claim_evidence_survives_every_outcome() {
             );
             assert_eq!(result.len(), 1);
             let finding = &result[0];
-            assert_eq!(finding.check_id.as_deref(), Some(expected));
+            assert_eq!(finding.finding_code.as_deref(), Some(expected));
             assert_fragmented_evidence(document, finding, verifies && cite);
             let local_requests = local_requests.lock().unwrap();
             let remote_requests = remote_requests.lock().unwrap();
@@ -554,8 +566,8 @@ async fn failed_verifier_call_retains_fragmented_claim_evidence() {
     assert_eq!(report.execution_errors().len(), 1);
     assert_eq!(report.findings().len(), 1);
     let finding = &report.findings()[0];
-    assert_eq!(finding.check_id.as_deref(), Some("retrieval-failure"));
-    assert_eq!(finding.fragments[0].span, 0..4);
+    assert_eq!(finding.finding_code.as_deref(), Some("retrieval-failure"));
+    assert_eq!(finding.primary().span, 0..4);
     assert_eq!(
         finding.related,
         vec![
@@ -565,7 +577,7 @@ async fn failed_verifier_call_retains_fragmented_claim_evidence() {
     );
     assert!(
         report.findings()[0]
-            .fragments
+            .fragments()
             .iter()
             .all(|fragment| fragment.evidence
                 == document.resolve_evidence(fragment.span.clone()).unwrap())
@@ -835,6 +847,21 @@ fn claim_candidates_do_not_span_block_boundaries() {
     );
 }
 
+#[test]
+fn punctuation_without_words_is_not_a_claim() {
+    // Without table support, inline code leaves a row's pipes as prose.
+    let markdown = Document::parse("| `created` | Made. |\n| `deleted` |\n");
+    let analysis = inspect_claims(&markdown);
+    let claims = claim_texts(&analysis);
+    assert!(!claims.is_empty());
+    assert!(
+        claims
+            .iter()
+            .all(|claim| claim.contains(char::is_alphanumeric)),
+        "{claims:?}"
+    );
+}
+
 /// Run the rule on one claim with the given mock answers, returning findings
 /// and the number of provider requests.
 async fn run_one(
@@ -877,7 +904,10 @@ async fn the_prior_never_overrides_the_gate_or_a_weak_prior() {
         FactCheckPolicy::default(),
     )
     .await;
-    assert_eq!(withheld[0].check_id.as_deref(), Some("withheld-internal"));
+    assert_eq!(
+        withheld[0].finding_code.as_deref(),
+        Some("withheld-internal")
+    );
     assert_eq!(requests, 1);
 
     let (weak, requests) = run_one(
@@ -891,7 +921,7 @@ async fn the_prior_never_overrides_the_gate_or_a_weak_prior() {
         FactCheckPolicy::default(),
     )
     .await;
-    assert_eq!(weak[0].check_id.as_deref(), Some("supported"));
+    assert_eq!(weak[0].finding_code.as_deref(), Some("supported"));
     assert_eq!(
         requests, 2,
         "a prior below the threshold reaches the verifier"
@@ -926,7 +956,10 @@ async fn strong_background_prior_reports_contradicted_without_the_verifier() {
         .await,
     );
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check_id.as_deref(), Some("prior-contradicted"));
+    assert_eq!(
+        findings[0].finding_code.as_deref(),
+        Some("prior-contradicted")
+    );
     assert_eq!(findings[0].confidence, Some(0.97));
     assert!(findings[0].message.contains("no retrieved evidence"));
     assert_eq!(requests.lock().unwrap().len(), 1, "gate call only");
@@ -965,7 +998,7 @@ async fn disabled_prior_threshold_always_calls_the_verifier() {
         .await,
     );
     assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check_id.as_deref(), Some("contradicted"));
+    assert_eq!(findings[0].finding_code.as_deref(), Some("contradicted"));
     assert_eq!(findings[0].confidence, Some(0.96));
     assert_eq!(requests.lock().unwrap().len(), 2);
 }

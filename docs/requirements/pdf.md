@@ -137,11 +137,12 @@ attachment contents. See [evidence provenance](evidence.md).
 
 ## Native prose extraction
 
-When prose rules are selected, the CLI shall invoke installed Poppler
-`pdftotext -bbox-layout -enc UTF-8` on the captured PDF bytes. The default
-executable shall be `pdftotext`; `--pdftotext-command` shall override it.
-`--pdf-text-timeout-seconds` shall default to 60 and bound process execution and
-pipe transfer. Watch cancellation shall stop the subprocess. No OCR or remote
+When prose rules are selected, hosts shall invoke installed Poppler
+`pdftotext -bbox-layout -enc UTF-8` on the captured PDF bytes through the
+`pdf-text` [extractor](cli.md#extractor-configuration). The default executable
+shall be `pdftotext`; the extractor's `command` shall override it. Its
+`timeout_seconds` shall default to 60 and bound process execution and pipe
+transfer. `check` and the plugin host shall use the same extractor. Watch cancellation shall stop the subprocess. No OCR or remote
 fallback shall occur. Native publishing-only selections shall require no
 external text executable.
 
@@ -174,15 +175,18 @@ This library capability does not change the CLI baseline flag restrictions. See 
 
 ## Rendered-page visual review
 
-`--pdf-image-mode pages` shall use installed Poppler `pdftoppm` instead of
-embedded-image extraction for `omnicaliber/image-visual-jev`. The default mode shall remain
-`embedded`. `--pdftoppm-command` shall override the page renderer. Custom image
-extraction commands shall conflict with an explicit image mode.
+The `pdf-rendered-pages` derivation shall use installed Poppler `pdftoppm`. A
+pixel rule such as `omnicaliber/image-visual-jev` runs over rendered pages when
+its [`derivations`](cli.md#rule-derivations) include `pdf-rendered-pages`;
+without that setting it reviews embedded images. Listing both derivations
+reviews figures and pages in one run, and each finding records which one it
+came from. The `pdf-rendered-pages` extractor's `command` shall override the
+page renderer.
 
 Each original page shall render independently as PNG with its longest edge at
 1568 pixels, preserving aspect ratio. Rendering shall use the full media box
-and Poppler's default annotation/layer visibility. The image extraction timeout
-shall apply per page. Warnings and failed renders shall remain errors while
+and Poppler's default annotation/layer visibility. The extractor's
+`timeout_seconds` shall apply per page. Warnings and failed renders shall remain errors while
 other completed page findings survive. Watch cancellation shall stop remaining
 page work. Temporary output shall not be reused across pages.
 
@@ -192,4 +196,7 @@ identities and identify the complete page. They shall not claim localized defect
 rectangles or infer retained text beneath a cover. Existing Jev checks, provider
 planning, caching, confidence policy, and budget controls shall apply. Native
 publishing, prose, and visual checks shall compose independently over the same
-captured bytes, including binary stdin.
+captured bytes, including binary stdin. They are the PDF structure view and the
+`pdf-text`, `pdf-embedded-images`, and `pdf-rendered-pages`
+[derivations](cli.md#format-views), which core runs and combines. See
+[format view limitations](cli.md#format-view-limitations).

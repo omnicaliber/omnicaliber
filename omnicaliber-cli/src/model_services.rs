@@ -1,0 +1,372 @@
+//! Connects a run's rules to the models they call.
+//!
+//! The CLI and the MCP server share this module, so a configuration needs the
+//! same credentials and budget, and reaches the same models, on both (ADR 0060).
+use std::{path::PathBuf, sync::Arc};
+
+use omnicaliber_core::{
+    accounting::Account,
+    config::{Config, Selected},
+    decision_cache::DecisionCache,
+    decisions::{
+        Dialect, OpenRouter, OpenRouterConfig, PARALLEL_DECISIONS_ENDPOINT, ProviderConfig,
+    },
+    execution::model_calls::ModelService,
+    extractors::ConfiguredPrograms,
+    plugins::Host,
+};
+
+use crate::{Arguments, CacheArguments, env_api_key_at};
+
+/// The providers that a configuration names.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Providers {
+    decisions: ProviderConfig,
+    parallel: OpenRouterConfig,
+}
+
+impl Providers {
+    pub(crate) fn of(config: &Config) -> Self {
+        Self {
+            decisions: config.decisions.clone(),
+            parallel: config.parallel.clone(),
+        }
+    }
+}
+
+/// Which model services the selected rules use.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Needs {
+    /// Any rule calls the decision model.
+    model: bool,
+    /// A worker rule calls models through the host.
+    workers: bool,
+    /// An `omnicaliber/fact-check` rule uses the web-grounded verifier.
+    verifier: bool,
+}
+
+impl Needs {
+    /// Built-in rules gate on the decision model, not on host services in
+    /// general: rules such as `omnicaliber/url-reachability` use other services,
+    /// so they must not force a credential (ADR 0028).
+    ///
+    /// # Errors
+    /// Reports a worker rule that calls models when there is no budget. A worker
+    /// decides its own requests, so only an account can bound them.
+    pub(crate) fn of<'a>(
+        host: &Host,
+        rules: impl IntoIterator<Item = &'a Selected>,
+        access: &ModelAccess,
+    ) -> Result<Self, String> {
+        // A blocked or planned worker starts nothing, so it calls no model.
+        let workers_run =
+            !access.planning && !matches!(host.programs(), ConfiguredPrograms::Blocked { .. });
+        let mut needs = Self::default();
+        for selected in rules {
+            for rule in &selected.builtin {
+                needs.model |= rule.metadata().needs_decision_model();
+                needs.verifier |= rule.metadata().requires_web_grounding;
+            }
+            for rule in selected.workers.iter().filter(|_| workers_run) {
+                if host.calls_models(rule)? {
+                    if access.account.is_none() {
+                        return Err(format!(
+                            "{} calls models, which needs --budget with price assumptions",
+                            rule.id()
+                        ));
+                    }
+                    needs.workers = true;
+                }
+            }
+        }
+        needs.model |= needs.workers;
+        Ok(needs)
+    }
+}
+
+/// Connected providers; each is absent when no selected rule needs it.
+#[derive(Default)]
+pub(crate) struct ModelServices {
+    pub(crate) provider: Option<OpenRouter>,
+    /// Serves worker rules that call models.
+    pub(crate) workers: Option<ModelService>,
+}
+
+impl ModelServices {
+    fn new(model: OpenRouter, verifier: Option<OpenRouter>, needs: Needs) -> Result<Self, String> {
+        // Worker rules share the ledger and the cache, but not the verifier.
+        let workers = needs
+            .workers
+            .then(|| ModelService::new(model.clone()))
+            .transpose()?;
+        let provider = match verifier {
+            Some(verifier) => model.with_verifier(verifier),
+            None => model,
+        };
+        Ok(Self {
+            provider: Some(provider),
+            workers,
+        })
+    }
+}
+
+/// Where a host finds credentials and its decision cache, and what it meters.
+#[derive(Clone)]
+pub(crate) struct ModelAccess {
+    /// Relative dotenv and cache paths resolve here.
+    root: PathBuf,
+    env_file: Option<PathBuf>,
+    no_env_file: bool,
+    cache: CacheArguments,
+    account: Option<Account>,
+    /// Estimates requests without sending them, so it needs no credential.
+    planning: bool,
+}
+
+impl ModelAccess {
+    pub(crate) fn new(args: &Arguments, root: PathBuf, account: Option<Account>) -> Self {
+        Self {
+            root,
+            env_file: args.env_file.clone(),
+            no_env_file: args.no_env_file,
+            cache: args.cache.clone(),
+            account,
+            planning: args.plan,
+        }
+    }
+
+    pub(crate) const fn account(&self) -> Option<&Account> {
+        self.account.as_ref()
+    }
+
+    fn key(&self, variable: &str) -> Result<String, String> {
+        if self.planning {
+            return Ok("planning-only".into());
+        }
+        env_api_key_at(
+            variable,
+            self.no_env_file,
+            self.env_file.as_deref(),
+            &self.root,
+        )
+    }
+
+    fn model_key(&self, providers: &Providers) -> Result<String, String> {
+        if providers.decisions.requires_key() {
+            self.key("OPENROUTER_API_KEY")
+        } else {
+            Ok(String::new())
+        }
+    }
+
+    /// Connect what `needs` names. `cache` is opened once and reused by later
+    /// runs, so its warm in-memory layer survives between them.
+    ///
+    /// # Errors
+    /// Reports a missing credential, or a model that the budget doesn't price.
+    pub(crate) async fn connect(
+        &self,
+        providers: &Providers,
+        needs: Needs,
+        cache: &mut Option<DecisionCache>,
+    ) -> Result<ModelServices, String> {
+        if !needs.model {
+            return Ok(ModelServices::default());
+        }
+        let key = self.model_key(providers)?;
+        let model = self.model(providers, &key, cache).await?;
+        let verifier = needs
+            .verifier
+            .then(|| self.verifier(providers, &self.key("PARALLEL_API_KEY")?, cache.as_ref()))
+            .transpose()?;
+        ModelServices::new(model, verifier, needs)
+    }
+
+    async fn model(
+        &self,
+        providers: &Providers,
+        key: &str,
+        cache: &mut Option<DecisionCache>,
+    ) -> Result<OpenRouter, String> {
+        let provider = providers.decisions.clone().build(key)?;
+        if !self.cache.no_cache && !self.planning && cache.is_none() {
+            *cache = Some(
+                DecisionCache::open(
+                    self.root
+                        .join(&self.cache.cache_dir)
+                        .join("decisions.sqlite3"),
+                    std::time::Duration::from_secs(self.cache.cache_ttl_seconds),
+                    &self.cache.cache_namespace,
+                )
+                .await?,
+            );
+        }
+        self.metered(provider, cache.as_ref())
+    }
+
+    /// The web-grounded verifier for `omnicaliber/fact-check`.
+    fn verifier(
+        &self,
+        providers: &Providers,
+        key: &str,
+        cache: Option<&DecisionCache>,
+    ) -> Result<OpenRouter, String> {
+        let verifier = OpenRouter::with_endpoint_dialect(
+            key,
+            providers.parallel.clone(),
+            PARALLEL_DECISIONS_ENDPOINT,
+            Dialect::ParallelGrounded,
+        )?;
+        self.metered(verifier, cache)
+    }
+
+    fn metered(
+        &self,
+        mut provider: OpenRouter,
+        cache: Option<&DecisionCache>,
+    ) -> Result<OpenRouter, String> {
+        if let Some(cache) = cache {
+            provider = provider.with_cache(cache.clone());
+        }
+        match &self.account {
+            Some(account) => provider.with_account(account.clone()),
+            None => Ok(provider),
+        }
+    }
+}
+
+/// A connected client, and the settings and credential that it was built from.
+struct Connected {
+    providers: Providers,
+    key: String,
+    client: OpenRouter,
+}
+
+impl Connected {
+    fn serves(&self, providers: &Providers, key: &str) -> bool {
+        self.providers == *providers && self.key == key
+    }
+}
+
+/// What a session keeps between calls.
+#[derive(Default)]
+struct Connections {
+    cache: Option<DecisionCache>,
+    model: Option<Connected>,
+    verifier: Option<Connected>,
+}
+
+/// Model access for a server session. Calls share one cache and one client, so
+/// the configured concurrency and rate-limit pauses hold across simultaneous
+/// calls. With a budget they also share one ledger, so the ceiling covers the
+/// whole session (ADR 0020).
+#[derive(Clone)]
+pub(crate) struct SessionModels {
+    access: ModelAccess,
+    /// The launch configuration's providers, which the budget priced. Without a
+    /// budget, each call uses the configuration that it reads.
+    priced: Option<Providers>,
+    connections: Arc<tokio::sync::Mutex<Connections>>,
+}
+
+impl SessionModels {
+    /// With a budget, connect the decision model at once, so that its missing
+    /// credential or price stops the launch and not a later call. The verifier
+    /// connects when a call first needs it.
+    pub(crate) async fn launch(
+        access: ModelAccess,
+        config: impl FnOnce() -> Result<Providers, String>,
+    ) -> Result<Self, String> {
+        let priced = access.account.is_some().then(config).transpose()?;
+        let session = Self {
+            access,
+            priced,
+            connections: Arc::default(),
+        };
+        if let Some(providers) = &session.priced {
+            let mut connections = session.connections.lock().await;
+            session.model(providers, &mut connections).await?;
+        }
+        Ok(session)
+    }
+
+    pub(crate) const fn account(&self) -> Option<&Account> {
+        self.access.account()
+    }
+
+    /// Connect what `rules` need for one call, where `configured` is the
+    /// configuration that the call read.
+    pub(crate) async fn connect<'a>(
+        &self,
+        configured: &Providers,
+        host: &Host,
+        rules: impl IntoIterator<Item = &'a Selected>,
+    ) -> Result<ModelServices, String> {
+        let needs = Needs::of(host, rules, &self.access)?;
+        // A budgeted session is already connected. Offer the model to every call,
+        // because classifying a file's type can need it when no rule does.
+        if !needs.model && self.priced.is_none() {
+            return Ok(ModelServices::default());
+        }
+        let providers = self.priced.as_ref().unwrap_or(configured);
+        let mut connections = self.connections.lock().await;
+        let model = self.model(providers, &mut connections).await?;
+        let verifier = if needs.verifier {
+            Some(self.verifier(providers, &mut connections)?)
+        } else {
+            None
+        };
+        ModelServices::new(model, verifier, needs)
+    }
+
+    async fn model(
+        &self,
+        providers: &Providers,
+        connections: &mut Connections,
+    ) -> Result<OpenRouter, String> {
+        // The launch credential lasts for a budgeted session.
+        if self.priced.is_some()
+            && let Some(connected) = &connections.model
+        {
+            return Ok(connected.client.clone());
+        }
+        let key = self.access.model_key(providers)?;
+        if let Some(connected) = &connections.model
+            && connected.serves(providers, &key)
+        {
+            return Ok(connected.client.clone());
+        }
+        let client = self
+            .access
+            .model(providers, &key, &mut connections.cache)
+            .await?;
+        connections.model = Some(Connected {
+            providers: providers.clone(),
+            key,
+            client: client.clone(),
+        });
+        Ok(client)
+    }
+
+    fn verifier(
+        &self,
+        providers: &Providers,
+        connections: &mut Connections,
+    ) -> Result<OpenRouter, String> {
+        let key = self.access.key("PARALLEL_API_KEY")?;
+        if let Some(connected) = &connections.verifier
+            && connected.serves(providers, &key)
+        {
+            return Ok(connected.client.clone());
+        }
+        let client = self
+            .access
+            .verifier(providers, &key, connections.cache.as_ref())?;
+        connections.verifier = Some(Connected {
+            providers: providers.clone(),
+            key,
+            client: client.clone(),
+        });
+        Ok(client)
+    }
+}

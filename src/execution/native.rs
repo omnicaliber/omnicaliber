@@ -107,6 +107,7 @@ impl ProseInput {
 
 /// One native rule evaluation. Finalization preserves findings alongside failures.
 pub struct NativeCheck<I> {
+    rule: crate::rule_id::RuleId,
     inputs: BTreeMap<String, I>,
     facts: BTreeMap<String, Arc<PreparedFacts>>,
     report: ArtifactAccumulator,
@@ -158,11 +159,7 @@ impl Host {
         cancellation: &Cancellation,
         convert: impl Fn(&str, &PreparedFacts, &Arc<()>, Snapshot) -> Result<I, String>,
     ) -> Result<NativeCheck<I>, String> {
-        let (owner, name) = rule
-            .split_once('/')
-            .ok_or("native rule requires owner/name")?;
-        crate::config::plugins::identity(owner)?;
-        crate::config::plugins::identity(name)?;
+        let id = crate::rule_id::RuleId::new(rule)?;
         if requests.is_empty() || requests.len() > 32 {
             return Err("native check requires 1 to 32 named inputs".into());
         }
@@ -171,7 +168,7 @@ impl Host {
             crate::config::plugins::identity(&input.source)?;
             self.source_path(path, &input.source)?;
         }
-        let mut check = NativeCheck::new(rule, path, cancellation);
+        let mut check = NativeCheck::new(id, path, cancellation);
         if cancellation.cancelled() {
             check.fail("cancelled");
             return Ok(check);
@@ -245,7 +242,6 @@ impl Host {
             check.report.capture_snapshot(snapshot);
         }
         check.report.set_dependencies(
-            rule.into(),
             BTreeMap::from([(rule.into(), dependencies)]),
             cache.outcomes,
         );
@@ -253,7 +249,7 @@ impl Host {
     }
 }
 impl<I> NativeCheck<I> {
-    fn new(rule: &str, path: &Path, cancellation: &Cancellation) -> Self {
+    fn new(rule: crate::rule_id::RuleId, path: &Path, cancellation: &Cancellation) -> Self {
         Self {
             facts: BTreeMap::new(),
             inputs: BTreeMap::new(),
@@ -262,9 +258,10 @@ impl<I> NativeCheck<I> {
             evidence_bytes: 0,
             report: ArtifactAccumulator::new(
                 path.display().to_string(),
-                rule.into(),
-                vec![rule.into()],
+                rule.as_str(),
+                vec![rule.clone()],
             ),
+            rule,
         }
     }
 
@@ -290,10 +287,7 @@ impl<I> NativeCheck<I> {
             .iter()
             .any(|failure| failure.message == message)
         {
-            self.report.fail(Failure {
-                extension: self.report.selected()[0].clone(),
-                message,
-            });
+            self.report.fail(Failure::rule(self.rule.clone(), message));
         }
     }
     fn resolve(
@@ -334,7 +328,7 @@ impl<I> NativeCheck<I> {
                 return Err("rule evidence excerpts exceed 8 MiB".into());
             }
             super::plugins::fact_diagnostic(
-                &self.report.selected()[0],
+                &self.rule,
                 FactDiagnostic {
                     message: message.into(),
                     evidence,
@@ -343,10 +337,7 @@ impl<I> NativeCheck<I> {
             )
         })();
         match result {
-            Ok(finding) => {
-                let id = self.report.selected()[0].clone();
-                self.report.push_finding(&id, finding);
-            }
+            Ok(finding) => self.report.push_finding(&self.rule, finding),
             Err(error) => self.fail(error),
         }
     }
@@ -374,10 +365,10 @@ impl<I> NativeCheck<I> {
             return;
         }
         self.report.record_outcome(TargetOutcome {
-            rule: self.report.selected()[0].clone(),
+            rule: self.rule.clone(),
             input: target.input.clone(),
             target: target.fact.clone(),
-            status: "inconclusive".into(),
+            status: super::run_results::OutcomeStatus::Inconclusive,
             reason,
         });
     }
@@ -398,11 +389,9 @@ impl<I> NativeCheck<I> {
                 .models
                 .as_ref()
                 .ok_or("native check requires host model services")?;
-            let mut context = crate::accounting::RequestContext::new(
-                self.report.path(),
-                &self.report.selected()[0],
-            );
-            for (name, input) in &self.report.inputs()[&self.report.selected()[0]] {
+            let mut context =
+                crate::accounting::RequestContext::new(self.report.path(), self.rule.as_str());
+            for (name, input) in &self.report.inputs()[self.rule.as_str()] {
                 let snapshot = input
                     .snapshot
                     .as_ref()
@@ -448,8 +437,7 @@ impl<I> NativeCheck<I> {
         if self.cancellation.cancelled() {
             self.fail("cancelled");
         }
-        let id = self.report.selected()[0].clone();
-        self.report.mark_returned(&id);
+        self.report.mark_returned(&self.rule);
         super::run_results::RunReport::new(vec![self.report.finish()], false)
     }
 }

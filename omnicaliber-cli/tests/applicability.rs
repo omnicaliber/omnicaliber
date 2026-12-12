@@ -6,7 +6,7 @@ use omnicaliber_core::execution::Services;
 use omnicaliber_core::formats::InputKind;
 
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     artifacts::{html, structured},
     config::Config,
     execution::{self, applicability::Runner, lint_image},
@@ -88,11 +88,15 @@ fn catalog_documents_every_rule() {
     for descriptor in common::registry().definitions() {
         let identity = descriptor.metadata();
         let docs = identity.docs();
+        let limitations = docs.limitations.iter().map(|&text| ("limitation", text));
         for (field, text) in [
             ("summary", docs.summary),
             ("rationale", docs.rationale),
             ("fix", docs.fix),
-        ] {
+        ]
+        .into_iter()
+        .chain(limitations)
+        {
             assert!(
                 !text.trim().is_empty(),
                 "{} has a blank {field}",
@@ -136,6 +140,16 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
             &[Website]
         } else if id == "omnicaliber/image-visual-jev" {
             &[Image]
+        } else if matches!(
+            id,
+            "omnicaliber/sync"
+                | "omnicaliber/sync-consistency"
+                | "omnicaliber/todo-issue"
+                | "omnicaliber/todo-date"
+                | "omnicaliber/todo-world-claim"
+        ) {
+            // The host source stage runs it beside every format runner (ADR 0052).
+            &[]
         } else if id == "omnicaliber/heading-increment" {
             &[Markdown, Html]
         } else if matches!(
@@ -144,6 +158,8 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
                 | "omnicaliber/documentation"
                 | "omnicaliber/documentation-jev"
                 | "omnicaliber/url-reachability"
+                | "omnicaliber/stale-adr-reference"
+                | "omnicaliber/references-exist"
         ) {
             &[Markdown]
         } else if matches!(
@@ -168,7 +184,12 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
                 | "omnicaliber/image-alt-jev"
                 | "omnicaliber/svg-visual-jev"
                 | "omnicaliber/fact-check"
+                | "omnicaliber/sync-consistency"
+                | "omnicaliber/todo-issue"
+                | "omnicaliber/todo-world-claim"
                 | "omnicaliber/url-reachability"
+                | "omnicaliber/stale-adr-reference"
+                | "omnicaliber/references-exist"
         );
         assert_eq!(identity.requires_provider(), remote);
         let rule = configured(id);
@@ -177,14 +198,14 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
         ] {
             assert_eq!(
                 Runner::asynchronous(input)
-                    .validate(std::slice::from_ref(&rule), false, true)
+                    .validate(std::slice::from_ref(&rule), true)
                     .is_ok(),
                 expected.contains(&input),
                 "{id} {input:?}"
             );
             assert_eq!(
                 Runner::synchronous(input)
-                    .validate(std::slice::from_ref(&rule), false, true)
+                    .validate(std::slice::from_ref(&rule), true)
                     .is_ok(),
                 expected.contains(&input) && !remote,
                 "{id} {input:?} sync"
@@ -229,7 +250,7 @@ fn assert_rejection_is_explicit(
     label: &str,
 ) {
     let id = identity.id();
-    match runner.validate(std::slice::from_ref(rule), false, true) {
+    match runner.validate(std::slice::from_ref(rule), true) {
         Ok(()) => assert!(
             runner.supports(identity),
             "{id} {label}: validate accepted a pair supports rejects"
@@ -244,8 +265,7 @@ fn assert_rejection_is_explicit(
                 "{id} {label}: blank rejection reason"
             );
             assert_eq!(
-                err.rule,
-                Some(identity.id.clone()),
+                err.rule, identity.id,
                 "{id} {label}: rejection not attributed to the rule"
             );
             assert!(
@@ -297,7 +317,7 @@ async fn entry_points_reject_before_remote_work_or_ocr() {
         )
         .is_err()
     );
-    let report = lint_image(vec![], &invalid, &NoOcr, "eng", None).await;
+    let report = lint_image(vec![], &invalid, Some((&NoOcr, "eng")), None).await;
     assert!(!report.planned());
     let report = report.into_artifacts().remove(0);
     assert_eq!(report.execution_errors().len(), 1);
@@ -338,18 +358,19 @@ async fn structured_prose_requires_fields_even_without_records() {
 }
 
 #[test]
-fn cli_rejects_missing_fields_before_credentials_or_reading_input() {
+fn cli_skips_rules_without_fields_before_credentials() {
     let dir = std::env::temp_dir().join(format!("lint-contract-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let config = dir.join("config.json");
     std::fs::write(&config, r#"{"rules":{"omnicaliber/unslop-jev":{}}}"#).unwrap();
+    std::fs::write(dir.join("data.json"), "{}").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .args([
             "--config",
             config.to_str().unwrap(),
             "--format",
             "json",
-            "missing.json",
+            "data.json",
         ])
         .current_dir(&dir)
         .env_remove("OPENROUTER_API_KEY")
@@ -357,7 +378,7 @@ fn cli_rejects_missing_fields_before_credentials_or_reading_input() {
         .output()
         .unwrap();
     std::fs::remove_dir_all(dir).unwrap();
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("explicit fields"));
 }
 

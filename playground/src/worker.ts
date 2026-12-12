@@ -3,11 +3,53 @@ import {
   lint_records,
   validateRuleOptions,
 } from '../generated/engine';
-import init, { BrowserRun, lint, listRules } from './engine';
+import init, {
+  BrowserRun,
+  lintAsync,
+  listRules,
+  setIssueTransport,
+} from './engine';
 import type { DecisionTransport, WorkerRequest, WorkerResponse } from './types';
 
+// One unauthenticated GET to the GitHub REST API per call. The engine owns
+// caching for the page session, conditional requests, and rate limits.
+async function issueRequest(url: string, etag: string | null) {
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  if (etag) {
+    headers['If-None-Match'] = etag;
+  }
+  const response = await fetch(url, {
+    headers,
+    credentials: 'omit',
+    // The engine follows redirects itself and revalidates with ETags.
+    redirect: 'manual',
+    cache: 'no-store',
+  });
+  // A browser hides a redirect's status and Location, so every redirect,
+  // including a temporary 307, reads as a 301 without a destination: the
+  // engine reports the issue moved and can't name where.
+  if (response.type === 'opaqueredirect') {
+    return { status: 301, body: '' };
+  }
+  return {
+    status: response.status,
+    etag: response.headers.get('ETag'),
+    retry_after: response.headers.get('Retry-After'),
+    rate_limit_remaining: response.headers.get('X-RateLimit-Remaining'),
+    rate_limit_reset: response.headers.get('X-RateLimit-Reset'),
+    location: response.headers.get('Location'),
+    body: await response.text(),
+  };
+}
+
 function startWorker() {
-  const ready = init();
+  const ready = (async () => {
+    await init();
+    setIssueTransport(issueRequest);
+  })();
   let active: AbortController | undefined;
   let epoch = 0;
   globalThis.addEventListener(
@@ -58,7 +100,7 @@ function startWorker() {
               data.options,
             );
           } else {
-            result = lint(source, config, data.options);
+            result = await lintAsync(source, config, data.options);
           }
           globalThis.postMessage({ id, result } satisfies WorkerResponse);
           return;

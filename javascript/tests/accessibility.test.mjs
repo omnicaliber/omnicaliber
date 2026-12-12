@@ -16,7 +16,7 @@ const axeModule = path.resolve(
 );
 const axeManifest = path.resolve(
   import.meta.dirname,
-  '../plugins/axe-core/omnicaliber.json',
+  '../plugins/axe-core/plugin.json',
 );
 function axeSelection(rules, exclude = []) {
   return {
@@ -297,7 +297,7 @@ test('CLI combines findings, manual review, and capture errors with exit precede
         'utf8',
       ),
     );
-    assert.equal(report.version, 2);
+    assert.equal(report.version, 4);
   }
 });
 
@@ -370,7 +370,6 @@ test('runs Rust lint beside browser findings but prevents it after capture failu
   await writeFile(
     config,
     JSON.stringify({
-      protocol: 1,
       plugins: [{ manifest: axeManifest, version: '0.1.0' }],
       rules: {
         'omnicaliber/no-em-dash': { enabled: true, severity: 'error' },
@@ -672,7 +671,7 @@ test('generic provider deadlines revoke late writes and isolate report namespace
       },
       async finish() {
         if (options.hangFinish) { await new Promise(() => {}); }
-        return {report: {version: 2, completion:'complete', gate:'clean', artifacts:[{
+        return {report: {version: 4, completion:'complete', gate:'clean', artifacts:[{
           selected:[id], completed: options.hang ? [] : [id], findings:[], failures:[], outcomes:[]
         }]}};
       }
@@ -738,7 +737,7 @@ test('malformed provider entries retain valid findings and cannot stop finalizat
     module,
     `export function createProvider({rules}) {
     const [id] = Object.keys(rules);
-    return {analyze() {}, finish() {return {report:{version:2, completion:'complete', gate:'clean', artifacts:[{
+    return {analyze() {}, finish() {return {report:{version:4, completion:'complete', gate:'clean', artifacts:[{
       selected:[id], completed:[id], findings:[null, {rule_id:id, severity:'error', accepted:false}],
       failures:[], outcomes:[null, {rule:id,input:'page',target:'page',status:'failed',reason:'failed'}]
     }]}};}};
@@ -766,6 +765,41 @@ test('malformed provider entries retain valid findings and cannot stop finalizat
   assert.equal(report.artifacts[0].findings.length, 1);
   assert.equal(report.artifacts[0].failures.length, 2);
   assert.equal(report.artifacts[0].outcomes[0].status, 'failed');
+});
+
+test('configured severities replace provider severities before the gate', async () => {
+  const { BrowserProviders } = await import('../src/browser-providers.mjs');
+  const module = path.join(root, 'severity-provider.mjs');
+  await writeFile(
+    module,
+    `export function createProvider({rules}) {
+    const [id] = Object.keys(rules);
+    return {analyze() {}, finish() {return {report:{version:4, completion:'complete', gate:'findings', artifacts:[{
+      selected:[id], completed:[id], findings:[{rule_id:id, severity:'error', accepted:false}],
+      failures:[], outcomes:[]
+    }]}};}};
+  }`,
+  );
+  const gate = async (severities) => {
+    const host = await BrowserProviders.load([
+      {
+        id: 'vendor',
+        version: '1.0.0',
+        module,
+        rules: { 'vendor/check': {} },
+        severities,
+      },
+    ]);
+    await host.prepare({});
+    await host.analyze({ page: {}, save: async () => {} });
+    const [summary] = await host.finish(
+      { requestedUrl: 'https://example.com', complete: true, errors: [] },
+      async (file) => ({ path: file }),
+    );
+    return summary.gate;
+  };
+  assert.equal(await gate({}), 'findings');
+  assert.equal(await gate({ 'vendor/check': 'warning' }), 'clean');
 });
 
 test('optional axe package manifest matches the pinned engine exports', async () => {

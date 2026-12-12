@@ -1,6 +1,10 @@
 {
-  "protocol": 1,
-  "plugins": [{ "manifest": "project.json", "version": "1.0.0" }],
+  "plugins": [
+    {
+      "manifest": "project.json",
+      "version": "1.0.0"
+    }
+  ],
   "rules": {
     "project/no-todo": {}
   }

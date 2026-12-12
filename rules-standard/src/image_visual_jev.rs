@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "A decision model reviews PNG pixels for overlapping text, clipped text, or malformed anatomy.",
                 rationale: "These are visible defects in generated or captured images that OCR and markup checks cannot see.",
                 fix: "Regenerate or edit the image to remove the flagged defect. This is an experimental review threshold.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::ImagePixels,
             requires_provider: true,

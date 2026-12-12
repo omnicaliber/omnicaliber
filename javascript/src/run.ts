@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import type { Document } from './document.ts';
 import {
   type BuiltinRule,
@@ -14,6 +15,16 @@ const native = require('../native.node') as {
     request: string,
     baseline: string | undefined,
     generate: boolean,
+  ): string;
+  checkFile(
+    data: Uint8Array,
+    config: string,
+    configDir: string,
+    path: string,
+    format: string | undefined,
+    baseline: string | undefined,
+    generate: boolean,
+    allowConfigCommands: boolean,
   ): string;
 };
 
@@ -70,7 +81,7 @@ export function run(
             message: finding.message,
             severity: finding.severity,
             confidence: finding.confidence,
-            check_id: finding.checkId,
+            finding_code: finding.findingCode,
             spans: locations.map(({ start, end }) => ({ start, end })),
             frequency: frequency && {
               count: frequency.count,
@@ -113,6 +124,42 @@ export function run(
   ) as RunResult;
 }
 
+// Check one file's bytes the way the CLI does. `config` has the CLI's schema:
+// its rules, overrides, severity policy, and extractors apply. `configDir`
+// anchors override globs and extractor commands and resolves against the
+// working directory. `path` is relative to `configDir` or absolute; `format`
+// defaults to the one its extension implies, and a missing or unknown extension
+// needs it. Extractors run as subprocesses, and the call blocks until they
+// finish. An extractor that sets `command` runs only with
+// `allowConfigCommands: true`; otherwise the rules that need it fail by name.
+// Pass it only for a configuration you trust, because the command runs with
+// this process's permissions.
+export function checkFile(
+  data: Uint8Array,
+  options: {
+    config: unknown;
+    configDir: string;
+    path: string;
+    format?: string;
+    baseline?: string;
+    generateBaseline?: boolean;
+    allowConfigCommands?: boolean;
+  },
+): RunResult {
+  return JSON.parse(
+    native.checkFile(
+      data,
+      JSON.stringify(options.config ?? {}),
+      path.resolve(options.configDir),
+      options.path,
+      options.format,
+      options.baseline,
+      options.generateBaseline ?? false,
+      options.allowConfigCommands ?? false,
+    ),
+  ) as RunResult;
+}
+
 export interface RunFragment {
   path: string | null;
   source: string;
@@ -132,16 +179,30 @@ export interface RunResult {
     version: number;
     completion: 'complete' | 'partial' | 'planned';
     gate: 'clean' | 'findings' | 'error' | 'not_evaluated';
+    // Run provenance, such as image extraction details.
+    details?: unknown;
     artifacts: {
       path: string;
       revision: unknown | null;
       comparison: unknown | null;
-      semantics: string;
+      // What each selected rule's judgments depend on, by rule ID.
+      evaluation_identities: Record<string, string>;
       selected: string[];
+      // Rules left out because they can't check this artifact; absent when none.
+      skipped?: { rule: string; reason: string }[];
+      // Text that prose rules didn't check because it may not be prose; absent when none.
+      unread?: {
+        span: { start: number; end: number };
+        line: number;
+        column: number;
+        reason: string;
+      }[];
       completed: string[];
       findings: {
         producer: { runner: 'sdk' | 'builtin' };
         rule_id: string;
+        // Derivations that produced the finding's artifact; absent for a native view.
+        derivations?: string[];
         message: string;
         accepted: boolean;
         severity: string;
@@ -156,7 +217,27 @@ export interface RunResult {
           exceeded: boolean;
         } | null;
       }[];
-      failures: { extension: string; message: string }[];
+      snapshot: unknown | null;
+      execution_errors: unknown[];
+      failures: {
+        extension: string;
+        message: string;
+        status: 'failed' | 'inconclusive';
+        location?: {
+          span: { start: number; end: number };
+          line: number;
+          column: number;
+        };
+        detail?: string;
+        related?: unknown[];
+      }[];
+      outcomes: {
+        rule: string;
+        input: string;
+        target: string;
+        status: 'failed' | 'inconclusive';
+        reason: string;
+      }[];
       inputs: Record<string, unknown>;
     }[];
   };
@@ -172,6 +253,11 @@ export interface RuleCatalogEntry {
   requires_async_service: boolean;
   requires_decision_model: boolean;
   supports_confidence_threshold: boolean;
+  /**
+  Which file contents can change the result; `project` includes other files.
+  */
+  locality: 'occurrence' | 'document' | 'project';
+  supports_comment_bodies: boolean;
   availability: { available: boolean; reason?: string };
   summary: string;
   rationale: string;

@@ -71,7 +71,7 @@ fn the_four_verdicts_cover_the_support_contradict_quadrant() {
     // The threshold is inclusive, matching the decision-threshold convention.
     assert_eq!(Verdict::from_scores(0.5, 0.49, 0.5), Verdict::Supported);
     assert_eq!(
-        Verdict::InsufficientEvidence.check_id(),
+        Verdict::InsufficientEvidence.finding_code(),
         "insufficient-evidence"
     );
 }

@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "rust-phrases.json",
@@ -14,20 +13,21 @@
       "version": "1.0.0"
     }
   ],
-  "rules": {
-    "rust-phrases/avoid": {
-      "phrase": "Café & tea"
-    }
-  },
   "formats": {
     "notes": {
       "id": "notes/text",
       "options": {}
     }
   },
+  "rules": {
+    "rust-phrases/avoid": {
+      "options": {
+        "phrase": "Café & tea"
+      }
+    }
+  },
   "reporter": {
     "id": "reports/json",
     "options": {}
-  },
-  "overrides": []
+  }
 }

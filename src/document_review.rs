@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Document,
     accounting::RequestContext,
+    artifacts::markdown::Document,
     cancellation::Cancellation,
     decisions::{ChoiceQuestion, DecisionOutcome, NoulQuestion, OpenRouter},
     generation,
@@ -42,6 +42,10 @@ pub struct Policy {
     pub context_bytes: usize,
     /// Bypass discovery when the entire eligible corpus fits the evidence limit.
     pub whole_corpus: bool,
+    /// Rule whose Markdown suppression comments exclude candidates. Rule-less
+    /// suppression comments exclude candidates whether or not a rule is named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suppression_rule: Option<crate::rule_id::RuleId>,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -53,6 +57,7 @@ impl Default for Policy {
             max_steps: 8,
             context_bytes: 65_536,
             whole_corpus: true,
+            suppression_rule: None,
         }
     }
 }
@@ -127,7 +132,7 @@ pub struct Report {
 }
 
 impl Report {
-    /// Exit status for a contradiction-focused review: 2 for execution errors,
+    /// Exit status for a contradiction-focused review: 2 for execution failures,
     /// 1 for contradictions or reference-coherence warnings, otherwise 0.
     /// Insufficient, irrelevant, uncertain, and absent evidence remain in the report
     /// without asserting that the target has been verified.
@@ -189,7 +194,7 @@ pub async fn review(
             "document review requires generation and decisions to share one account".into(),
         );
     }
-    let (claims, suppressed, errors) = extract(target)?;
+    let (claims, suppressed, errors) = extract(target, policy.suppression_rule.as_ref())?;
     let mut report = Report {
         target: target.path.clone(),
         target_digest: crate::decision_cache::digest(target.text.as_bytes()),
@@ -498,7 +503,7 @@ fn action_schema(first: bool, corpus: &Corpus, read: &BTreeSet<usize>) -> Value 
 
 struct PlainText<'a> {
     source: &'a str,
-    prose: crate::ProseView,
+    prose: crate::artifacts::markdown::ProseView,
 }
 impl<'a> PlainText<'a> {
     fn new(source: &'a str) -> Result<Self, String> {
@@ -524,7 +529,7 @@ impl crate::artifacts::text::TextSource for PlainText<'_> {
     }
 }
 impl crate::artifacts::text::ProseArtifact for PlainText<'_> {
-    fn prose(&self) -> crate::ProseView {
+    fn prose(&self) -> crate::artifacts::markdown::ProseView {
         self.prose.clone()
     }
     fn comments(&self) -> Vec<crate::artifacts::text::SourceComment> {
@@ -537,15 +542,18 @@ struct SelectedClaim {
     context: Range<usize>,
 }
 
-fn extract(target: &Source) -> Result<(Vec<SelectedClaim>, usize, Vec<String>), String> {
+fn extract(
+    target: &Source,
+    suppression_rule: Option<&crate::rule_id::RuleId>,
+) -> Result<(Vec<SelectedClaim>, usize, Vec<String>), String> {
     let document = Document::parse(&target.text);
-    let suppressions = crate::suppressions::Suppressions::new(&document);
+    let suppressions = crate::finding_management::suppressions::Suppressions::new(&document);
     let ranges: Vec<Range<usize>> = if target.markdown {
         document
             .nodes()
             .iter()
-            .filter(|node| matches!(node.kind(), crate::NodeKind::Paragraph))
-            .map(crate::Node::span)
+            .filter(|node| matches!(node.kind(), crate::artifacts::markdown::NodeKind::Paragraph))
+            .map(crate::artifacts::markdown::Node::span)
             .collect()
     } else {
         let mut ranges = Vec::new();
@@ -602,8 +610,12 @@ fn extract(target: &Source) -> Result<(Vec<SelectedClaim>, usize, Vec<String>), 
             if begin >= finish {
                 continue;
             }
+            let offset = start + begin;
             if target.markdown
-                && suppressions.suppressed(&document, "omnicaliber/fact-check", start + begin)
+                && suppression_rule.map_or_else(
+                    || suppressions.suppressed_by_blanket(&document, offset),
+                    |rule| suppressions.suppressed(&document, rule.as_str(), offset),
+                )
             {
                 suppressed += 1;
                 continue;

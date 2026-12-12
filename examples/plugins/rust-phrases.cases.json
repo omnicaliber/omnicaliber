@@ -1,5 +1,5 @@
 {
-  "policy": "rust-policy.json",
+  "config": "rust-policy.json",
   "rule": "rust-phrases/avoid",
   "cases": [
     {

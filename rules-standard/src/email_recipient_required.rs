@@ -20,6 +20,7 @@ impl RuleDefinition for Definition {
                 summary: "No valid mailbox appears in the To, Cc, or Bcc headers.",
                 rationale: "A message whose header carries no recipient has nowhere to go unless the SMTP envelope supplies one.",
                 fix: "Add at least one valid recipient, or disable this rule when recipients come only from the envelope.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Email,
             requires_provider: false,

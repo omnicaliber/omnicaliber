@@ -1,6 +1,8 @@
 //! Validated comment extraction shared by prose and semantic consumers.
 use super::{Cancellation, Host, local_name, protocol};
 use crate::artifacts::{evidence::Snapshot, prose::ProseBuilder};
+use crate::config::plugins::Selection;
+pub use omnicaliber_syntax::Language;
 use serde_json::json;
 use std::{ops::Range, path::Path};
 
@@ -14,12 +16,27 @@ pub(crate) fn span(source: &str, span: &protocol::Span) -> Result<Range<usize>, 
 }
 
 impl Host {
+    /// Whether this extension is selected for a configured adapter or a
+    /// first-party grammar, rather than a built-in document format.
+    pub(crate) fn code_format(&self, format: &str) -> bool {
+        self.settings().formats.contains_key(format) || self.native_language(format).is_some()
+    }
+
+    /// A first-party grammar applies unless the policy selects an adapter for
+    /// the extension; explicit selection lets workers replace or add languages.
+    fn native_language(&self, format: &str) -> Option<Language> {
+        if self.settings().formats.contains_key(format) {
+            return None;
+        }
+        Language::from_extension(format)
+    }
+
     pub(crate) fn comment_adapter(&self, path: &Path) -> Result<bool, String> {
         let format = self.format(path)?;
-        let Some(selection) = self.policy.formats.get(&format) else {
-            return Ok(false);
+        let Some(selection) = self.settings().formats.get(&format) else {
+            return Ok(self.native_language(&format).is_some());
         };
-        let worker = self.owner(&self.adapters, &selection.id)?;
+        let worker = self.plugins.adapter_worker(&selection.id)?;
         Ok(worker.manifest.adapters[local_name(&selection.id)?]
             .provides
             .iter()
@@ -35,11 +52,15 @@ impl Host {
     ) -> Result<protocol::ExtractedComments, String> {
         let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let format = self.format(path)?;
-        let selection = self
-            .policy
-            .formats
-            .get(&format)
-            .ok_or("missing comment adapter")?;
+        let selection = match self.native_language(&format) {
+            Some(language) => json!({"builtin": language.name()}),
+            None => json!(
+                self.settings()
+                    .formats
+                    .get(&format)
+                    .ok_or("missing comment adapter")?
+            ),
+        };
         let producer =
             self.input_implementation_revision(path, "omnicaliber/code-comments@1", cancellation)?;
         let key = super::planning::digest(&json!({
@@ -91,7 +112,8 @@ impl Host {
         }
     }
 
-    /// Run the explicitly selected code extractor and validate original-byte evidence.
+    /// Extract comments with the selected adapter, or the first-party grammar for
+    /// the extension, and validate original-byte evidence.
     /// Parsing errors remain in the result alongside usable comments.
     ///
     /// # Errors
@@ -107,8 +129,28 @@ impl Host {
             return Err("adapter lacks code-comments@1".into());
         }
         let format = self.format(path)?;
-        let selection = &self.policy.formats[&format];
-        let worker = self.owner(&self.adapters, &selection.id)?;
+        if let Some(language) = self.native_language(&format) {
+            // In-process parsing is bounded by the source size. The policy's
+            // worker timeout and memory limits apply only to adapter processes.
+            if cancellation.cancelled() {
+                return Err("cancelled".into());
+            }
+            let result = extract(source, language);
+            validate(source, &result)?;
+            return Ok(result);
+        }
+        self.adapt_comments(&self.settings().formats[&format], source, cancellation)
+            .await
+    }
+
+    /// Run a comment adapter and validate its original-byte evidence.
+    pub(super) async fn adapt_comments(
+        &self,
+        selection: &Selection,
+        source: &str,
+        cancellation: &Cancellation,
+    ) -> Result<protocol::ExtractedComments, String> {
+        let worker = self.plugins.adapter_worker(&selection.id)?;
         let snapshot = Snapshot::new(source.as_bytes());
         let value = self
             .call(
@@ -129,6 +171,42 @@ impl Host {
             serde_json::from_value(value).map_err(|e| e.to_string())?;
         validate(source, &result)?;
         Ok(result)
+    }
+}
+
+/// Extract comments with a first-party grammar, as the `omnicaliber/code-comments@1` fact.
+#[must_use]
+pub fn extract(source: &str, language: Language) -> protocol::ExtractedComments {
+    let extraction = omnicaliber_syntax::extract_comments(
+        source,
+        language,
+        omnicaliber_syntax::DEFAULT_CONTEXT_BYTES,
+    );
+    let span = |range: &Range<usize>| protocol::Span {
+        start: range.start as u64,
+        end: range.end as u64,
+    };
+    protocol::ExtractedComments {
+        comments: extraction
+            .comments
+            .iter()
+            .map(|comment| protocol::CodeComment {
+                context: comment.context.as_ref().map(span),
+                context_complete: comment.context_complete,
+                documentation: comment.documentation,
+                fragments: comment
+                    .fragments
+                    .iter()
+                    .map(|fragment| protocol::MappedText {
+                        text: fragment.text.clone(),
+                        span: span(&fragment.span),
+                    })
+                    .collect(),
+                span: span(&comment.span),
+            })
+            .collect(),
+        errors: extraction.errors,
+        snapshot: (&Snapshot::new(source.as_bytes())).into(),
     }
 }
 
@@ -193,7 +271,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         std::fs::write(root.join("manifest.json"), json!({"protocol":1,"id":"comments","version":"1.0.0","command":["python3","./extract.py"],"adapters":{"source":{"provides":["prose","omnicaliber/code-comments@1"],"options_schema":{"type":"object"}}}}).to_string()).unwrap();
-        std::fs::write(root.join("policy.json"), json!({"protocol":1,"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{},"formats":{"rs":{"id":"comments/source","options":{}}}}).to_string()).unwrap();
+        std::fs::write(root.join("policy.json"), json!({"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{},"formats":{"rs":{"id":"comments/source","options":{}}}}).to_string()).unwrap();
         let path = root.join("sample.RS");
         let source = "// reason";
         std::fs::write(&path, source).unwrap();
@@ -212,17 +290,9 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::unwrap_used, reason = "test fixture")]
     async fn aliased_sources_keep_their_selected_grammar() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let directory = tempfile::tempdir().unwrap();
-        let mut policy: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(root.join("plugins/tree-sitter/policy.json")).unwrap(),
-        )
-        .unwrap();
-        policy["rules"] = serde_json::json!({});
-        policy["plugins"][0]["manifest"] =
-            serde_json::json!(root.join("plugins/tree-sitter/plugin.json"));
         let policy_path = directory.path().join("policy.json");
-        std::fs::write(&policy_path, policy.to_string()).unwrap();
+        std::fs::write(&policy_path, r#"{"rules":{}}"#).unwrap();
         let host = Host::load(crate::test_registry(), &policy_path).unwrap();
         let rust = directory.path().join("sample.rs");
         let typescript = directory.path().join("sample.ts");

@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "code-first.json",
@@ -8,26 +7,30 @@
   ],
   "rules": {
     "code-first/margin-floor": {
-      "markets": {
-        "us": {
-          "minimum_margin": "0.25",
-          "maximum_fee": "0.18"
-        },
-        "eu": {
-          "minimum_margin": "0.25",
-          "maximum_fee": "0.18"
+      "options": {
+        "markets": {
+          "us": {
+            "minimum_margin": "0.25",
+            "maximum_fee": "0.18"
+          },
+          "eu": {
+            "minimum_margin": "0.25",
+            "maximum_fee": "0.18"
+          }
         }
       }
     },
     "code-first/fee-ceiling": {
-      "markets": {
-        "us": {
-          "minimum_margin": "0.25",
-          "maximum_fee": "0.18"
-        },
-        "eu": {
-          "minimum_margin": "0.25",
-          "maximum_fee": "0.18"
+      "options": {
+        "markets": {
+          "us": {
+            "minimum_margin": "0.25",
+            "maximum_fee": "0.18"
+          },
+          "eu": {
+            "minimum_margin": "0.25",
+            "maximum_fee": "0.18"
+          }
         }
       }
     }

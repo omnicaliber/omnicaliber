@@ -5,18 +5,21 @@ use omnicaliber_core::execution::Services;
 use std::io;
 
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     cancellation::Cancellation,
-    execution::{Finding, ReferenceCheck, lint_document},
+    execution::{Finding, ProjectRelationships, lint_document},
     finding_management::baseline::Baseline,
-    references::{ReferenceKind, ReferenceResolver, Resolution, Target, extract_references},
+    references::{
+        ArtifactRef, ReferenceKind, ReferenceOverlay, ReferenceResolver, Resolution,
+        extract_references,
+    },
     reporting::write_finding,
     severity::Severity,
 };
 
 struct Unavailable;
 impl ReferenceResolver for Unavailable {
-    fn resolve(&self, _: &ReferenceKind, _: &Target) -> Resolution {
+    fn resolve(&self, _: &ReferenceKind, _: &ArtifactRef) -> Resolution {
         Resolution::Unavailable("inventory incomplete".into())
     }
 }
@@ -24,24 +27,27 @@ impl ReferenceResolver for Unavailable {
 #[tokio::test]
 async fn custom_resolution_failure_preserves_local_findings() {
     let document = Document::parse("A — B [link](other.md)");
-    let occurrences = extract_references(&document, &[]);
-    let from = Target {
+    let references = ReferenceOverlay::new(document.source(), extract_references(&document, &[]));
+    let from = ArtifactRef {
         project: "test".into(),
         path: "doc.md".into(),
         revision: "1".into(),
     };
     let report = lint_document(
         &document,
-        &[common::rule(
-            "omnicaliber/no-em-dash",
-            serde_json::json!({}),
-        )],
-        Services::new(None),
-        Some(ReferenceCheck {
-            from: &from,
-            occurrences: &occurrences,
-            resolver: &Unavailable,
-        }),
+        &[
+            common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
+            common::rule("omnicaliber/references-exist", serde_json::json!({})),
+        ],
+        Services {
+            project: Some(ProjectRelationships {
+                from: &from,
+                references: &references,
+                resolver: &Unavailable,
+                supersession: None,
+            }),
+            ..Services::new(None)
+        },
         &Cancellation::default(),
     )
     .await;
@@ -52,10 +58,62 @@ async fn custom_resolution_failure_preserves_local_findings() {
     assert!(report.execution_errors()[0].contains("inventory incomplete"));
 }
 
+#[tokio::test]
+async fn project_relationship_rules_reject_an_overlay_from_another_snapshot() {
+    let document = Document::parse("[link](other.md)");
+    let references = ReferenceOverlay::new("[link](other.md)\n", Vec::new());
+    let from = ArtifactRef {
+        project: "test".into(),
+        path: "doc.md".into(),
+        revision: "1".into(),
+    };
+    let report = lint_document(
+        &document,
+        &[common::rule(
+            "omnicaliber/references-exist",
+            serde_json::json!({}),
+        )],
+        Services {
+            project: Some(ProjectRelationships {
+                from: &from,
+                references: &references,
+                resolver: &Unavailable,
+                supersession: None,
+            }),
+            ..Services::new(None)
+        },
+        &Cancellation::default(),
+    )
+    .await;
+    let report = evaluated_report(report);
+    assert!(report.findings().is_empty());
+    assert_eq!(report.execution_errors().len(), 1);
+    assert!(report.execution_errors()[0].contains("describes a different snapshot"));
+}
+
+#[tokio::test]
+async fn references_exist_without_project_inputs_is_an_evaluation_error() {
+    let document = Document::parse("[link](missing.md)");
+    let report = lint_document(
+        &document,
+        &[common::rule(
+            "omnicaliber/references-exist",
+            serde_json::json!({}),
+        )],
+        Services::new(None),
+        &Cancellation::default(),
+    )
+    .await;
+    let report = evaluated_report(report);
+    assert!(report.findings().is_empty());
+    assert_eq!(report.execution_errors().len(), 1);
+    assert!(report.execution_errors()[0].contains("project relationships are unavailable"));
+}
+
 fn finding() -> Finding {
     omnicaliber_core::rules::Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static("test/test"),
-        check_id: None,
+        finding_code: None,
         structured: None,
         message: "message".into(),
         span: 0..2,

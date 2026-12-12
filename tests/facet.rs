@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use omnicaliber_core::Document;
+use omnicaliber_core::artifacts::markdown::Document;
 use omnicaliber_core::classify::{self, ArtifactSignals, Modality};
 use omnicaliber_core::config::Config;
 use omnicaliber_core::decisions::{OpenRouter, OpenRouterConfig};
@@ -127,7 +127,7 @@ async fn run(
     provider: Option<&OpenRouter>,
 ) -> Vec<String> {
     let plan = config.facet_plan(Some(path)).unwrap();
-    let rules = config.select(Some(path), &[]).unwrap();
+    let rules = config.select(Some(path), &[]).unwrap().builtin;
     let (facets, errors) = classify::classify(&plan, &signals, modality, provider).await;
     assert!(errors.is_empty(), "classification failed: {errors:?}");
     let gated = classify::gate(rules, &plan, &facets, |rule| rule.id());
@@ -326,9 +326,12 @@ async fn image_modality_classifies_a_chart_and_gates_the_visual_rule() {
     .await;
     assert!(errors.is_empty(), "{errors:?}");
     assert!(facets.satisfies(&chart_type));
-    let gated = classify::gate(scoped.select(None, &[]).unwrap(), &plan, &facets, |rule| {
-        rule.id()
-    });
+    let gated = classify::gate(
+        scoped.select(None, &[]).unwrap().builtin,
+        &plan,
+        &facets,
+        |rule| rule.id(),
+    );
     assert!(
         gated
             .iter()
@@ -350,9 +353,12 @@ async fn image_modality_classifies_a_chart_and_gates_the_visual_rule() {
     )
     .await;
     assert!(!facets.satisfies(&chart_type));
-    let gated = classify::gate(scoped.select(None, &[]).unwrap(), &plan, &facets, |rule| {
-        rule.id()
-    });
+    let gated = classify::gate(
+        scoped.select(None, &[]).unwrap().builtin,
+        &plan,
+        &facets,
+        |rule| rule.id(),
+    );
     assert!(
         !gated
             .iter()
@@ -537,6 +543,7 @@ async fn extracted_images_gate_visual_checks_and_preserve_parent_and_partial_fai
             "omnicaliber/image-visual-jev",
             serde_json::json!({}),
         )],
+        None,
         Some(&plan),
         Some(&provider),
     )
@@ -558,11 +565,14 @@ async fn extracted_images_gate_visual_checks_and_preserve_parent_and_partial_fai
         artifact
             .findings()
             .iter()
-            .any(|finding| finding.check_id.as_deref() == Some("pie_chart")
-                && (finding.confidence.unwrap() - 0.95).abs() < f64::EPSILON)
+            .any(
+                |finding| finding.finding_code.as_deref() == Some("pie_chart")
+                    && (finding.confidence.unwrap() - 0.95).abs() < f64::EPSILON
+            )
     );
     assert_eq!(
-        artifact.findings()[0].fragments[0]
+        artifact.findings()[0]
+            .primary()
             .evidence
             .representation()
             .original(),

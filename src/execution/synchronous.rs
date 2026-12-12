@@ -5,14 +5,14 @@ use super::{
     run_results::RunReport,
 };
 use crate::{
-    Document,
+    artifacts::markdown::Document,
     artifacts::{
         prose::{Occurrence, ProseError, ProseView},
         text::{ProseArtifact, TextSource},
     },
+    finding_management::suppressions::Suppressions,
     rule_definition::ProseCheck,
     rules::{CheckResult, Rule},
-    suppressions::Suppressions,
 };
 
 pub(crate) struct OccurrenceGroup {
@@ -136,8 +136,9 @@ fn run_local(
     let suppressions = Suppressions::new(document);
     let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
         .with_finding_policy(super::capture::rule_policy(rules))
-        .with_evaluation_semantics(super::evaluation_identity(rules));
+        .with_identities(super::evaluation_identities(rules));
     let mut sink = CheckSink::new(document, &mut artifact);
+    sink.unread(prose, rules);
     for error in suppressions.errors() {
         sink.error(error.clone().into());
     }
@@ -147,7 +148,7 @@ fn run_local(
             Executor::Prose(check) => {
                 evaluate_prose_check(check.as_ref(), document, prose, prepared, &suppressions)
             }
-            Executor::SuppressionFinalizer => continue,
+            Executor::SuppressionFinalizer(_) => continue,
             executor => {
                 stage(executor, &suppressions).unwrap_or_else(|| unsupported(document, rule))
             }
@@ -157,11 +158,12 @@ fn run_local(
     }
     if complete {
         let mut unused = Vec::new();
-        crate::unused_suppression::append(
+        crate::finding_management::unused_suppression::append(
             &mut unused,
             document,
             &suppressions,
             &crate::rules::rule_ids(rules),
+            crate::execution::rule_executor::other_stage(rules),
         );
         sink.findings(unused);
     } else {
@@ -239,7 +241,7 @@ pub(crate) fn finalize_suppressions(
 ) {
     if !rules
         .iter()
-        .any(|rule| matches!(rule.executor(), Executor::SuppressionFinalizer))
+        .any(|rule| matches!(rule.executor(), Executor::SuppressionFinalizer(_)))
     {
         return;
     }
@@ -263,11 +265,12 @@ pub(crate) fn finalize_suppressions(
     });
     result.merge(failures);
     if result.errors.is_empty() {
-        crate::unused_suppression::append(
+        crate::finding_management::unused_suppression::append(
             &mut result.findings,
             document,
             suppressions,
             &crate::rules::rule_ids(rules),
+            crate::execution::rule_executor::other_stage(rules),
         );
     } else {
         result.merge(super::rule_executor::incomplete_finalizer(document, rules));

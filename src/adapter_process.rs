@@ -63,7 +63,7 @@ pub(crate) fn run_bounded_diagnostics<S: AsRef<OsStr> + Sync>(
     limit: Option<u64>,
 ) -> Result<ProcessOutput, String> {
     // A superseded cycle drains its remaining inputs; an extraction that has not
-    // started must not spawn a subprocess (and bill a paid `--ocr-command`) once
+    // started must not spawn a subprocess (and bill a paid OCR command adapter) once
     // cancelled, so short-circuit before the child exists rather than kill it after.
     if cancel.is_some_and(Cancellation::cancelled) {
         return Err(format!("{name} cancelled"));

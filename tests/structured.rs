@@ -47,29 +47,23 @@ async fn selects_assistant_text_with_exact_json_escapes_and_original_lines() {
     );
     assert_eq!(result.findings().len(), 2);
     assert_eq!(
-        input.source_text(result.findings()[0].fragments[0].span.clone()),
+        input.source_text(result.findings()[0].primary().span.clone()),
         Some("\\u2014")
     );
     assert_eq!(
-        input.source_text(result.findings()[1].fragments[0].span.clone()),
+        input.source_text(result.findings()[1].primary().span.clone()),
         Some("—")
     );
     for (index, finding) in result.findings().iter().enumerate() {
-        let address = finding.fragments[0].structured.as_ref().unwrap();
+        let address = finding.primary().structured.as_ref().unwrap();
         assert_eq!(address.record_line, Some(index + 1));
         assert_eq!(
-            input
-                .position(finding.fragments[0].span.start)
-                .unwrap()
-                .line,
+            input.position(finding.primary().span.start).unwrap().line,
             index + 1
         );
         assert!(!address.coarse);
     }
-    let address = result.findings()[0].fragments[0]
-        .structured
-        .as_ref()
-        .unwrap();
+    let address = result.findings()[0].primary().structured.as_ref().unwrap();
     assert_eq!(address.record_id.as_deref(), Some("case-1"));
     assert_eq!(address.field_pointer, "/messages/1/content");
 }
@@ -94,12 +88,7 @@ async fn record_identity_survives_array_reordering_and_escaped_property_names() 
         .await;
         assert!(result.execution_errors().is_empty());
         assert_eq!(result.findings().len(), 1);
-        locations.push(
-            result.findings()[0].fragments[0]
-                .structured
-                .clone()
-                .unwrap(),
-        );
+        locations.push(result.findings()[0].primary().structured.clone().unwrap());
     }
     assert_eq!(locations[0].record_id, locations[1].record_id);
     assert_eq!(locations[0].field_pointer, "/é~1a~0b");
@@ -122,11 +111,12 @@ async fn jsonl_errors_preserve_later_schema_findings_at_absolute_offsets() {
     assert!(result.execution_errors()[1].contains("line 3"));
     assert_eq!(result.findings().len(), 2);
     assert_eq!(
-        input.source_text(result.findings()[0].fragments[0].span.clone()),
+        input.source_text(result.findings()[0].primary().span.clone()),
         Some("7")
     );
     assert_eq!(
-        result.findings()[0].fragments[0]
+        result.findings()[0]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
@@ -134,7 +124,8 @@ async fn jsonl_errors_preserve_later_schema_findings_at_absolute_offsets() {
         Some(4)
     );
     assert_eq!(
-        result.findings()[1].fragments[0]
+        result.findings()[1]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
@@ -143,7 +134,7 @@ async fn jsonl_errors_preserve_later_schema_findings_at_absolute_offsets() {
     );
     assert_eq!(
         input
-            .position(result.findings()[1].fragments[0].span.start)
+            .position(result.findings()[1].primary().span.start)
             .unwrap()
             .line,
         5
@@ -248,21 +239,22 @@ async fn yaml_blocks_and_aliases_keep_evidence_at_their_occurrence() {
     );
     assert_eq!(result.findings().len(), 4);
     assert_eq!(
-        input.source_text(result.findings()[0].fragments[0].span.clone()),
+        input.source_text(result.findings()[0].primary().span.clone()),
         Some("—")
     );
     assert!(
-        !result.findings()[0].fragments[0]
+        !result.findings()[0]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
             .coarse
     );
     for finding in &result.findings()[1..] {
-        assert!(finding.fragments[0].structured.as_ref().unwrap().coarse);
+        assert!(finding.primary().structured.as_ref().unwrap().coarse);
     }
     assert_eq!(
-        input.source_text(result.findings()[3].fragments[0].span.clone()),
+        input.source_text(result.findings()[3].primary().span.clone()),
         Some("*text")
     );
 }
@@ -296,7 +288,7 @@ async fn repeated_sentence_in_a_coarse_yaml_scalar_carries_no_fix() {
         .filter(|finding| finding.rule_id == "omnicaliber/repeated-sentence")
         .collect();
     assert_eq!(findings.len(), 1);
-    assert!(findings[0].fragments[0].structured.as_ref().unwrap().coarse);
+    assert!(findings[0].primary().structured.as_ref().unwrap().coarse);
     assert!(findings[0].fix.is_none());
 }
 
@@ -318,13 +310,10 @@ async fn schema_applies_to_selected_records_and_missing_properties_anchor_to_par
     assert!(result.execution_errors().is_empty());
     assert_eq!(result.findings().len(), 1);
     assert_eq!(
-        input.source_text(result.findings()[0].fragments[0].span.clone()),
+        input.source_text(result.findings()[0].primary().span.clone()),
         Some(r#"{"id":"one"}"#)
     );
-    let location = result.findings()[0].fragments[0]
-        .structured
-        .as_ref()
-        .unwrap();
+    let location = result.findings()[0].primary().structured.as_ref().unwrap();
     assert_eq!(location.record_id.as_deref(), Some("one"));
     assert_eq!(location.field_pointer, "");
 }
@@ -498,7 +487,8 @@ async fn overrides_replace_field_selection_and_stdin_uses_base_selection() {
         assert!(report.execution_errors().is_empty());
         assert_eq!(report.findings().len(), 1);
         assert_eq!(
-            report.findings()[0].fragments[0]
+            report.findings()[0]
+                .primary()
                 .structured
                 .as_ref()
                 .unwrap()
@@ -567,31 +557,34 @@ async fn csv_decodes_cells_preserves_strings_and_tracks_multiline_records() {
         (&report.findings()[1], 5, "002"),
     ] {
         assert_eq!(finding.rule_id, "omnicaliber/no-em-dash");
-        let location = finding.fragments[0].structured.as_ref().unwrap();
+        let location = finding.primary().structured.as_ref().unwrap();
         assert_eq!(location.record_line, Some(line));
         assert_eq!(location.record_id.as_deref(), Some(id));
         assert_eq!(location.field_pointer, "/é~1a~0b");
         assert!(location.coarse);
         let grounded = finding;
         assert_eq!(
-            grounded.fragments[0].evidence.precision(),
+            grounded.primary().evidence.precision(),
             omnicaliber_core::artifacts::evidence::Precision::Coarse
         );
         let mut output = Vec::new();
-        omnicaliber_core::reporting::write_diagnostic(&mut output, "table.csv", grounded).unwrap();
+        omnicaliber_core::reporting::write_diagnostic(
+            &mut output,
+            "table.csv",
+            grounded,
+            omnicaliber_core::reporting::Detail::Evidence,
+        )
+        .unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains(&format!("\"record_id\":\"{id}\"")));
         assert!(output.contains("\"field_pointer\":\"/é~1a~0b\""));
         assert_eq!(
-            input
-                .position(finding.fragments[0].span.start)
-                .unwrap()
-                .line,
+            input.position(finding.primary().span.start).unwrap().line,
             line
         );
         assert!(
             input
-                .source_text(finding.fragments[0].span.clone())
+                .source_text(finding.primary().span.clone())
                 .unwrap()
                 .starts_with(id)
         );
@@ -618,7 +611,8 @@ async fn csv_rejects_ambiguous_headers_and_recovers_after_ragged_rows() {
     assert_eq!(report.execution_errors().len(), 2);
     assert_eq!(report.findings().len(), 1);
     assert_eq!(
-        report.findings()[0].fragments[0]
+        report.findings()[0]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
@@ -650,10 +644,10 @@ async fn csv_schema_findings_have_row_evidence_and_no_implicit_type_conversion()
     assert_eq!(report.findings().len(), 2);
     for finding in report.findings() {
         assert_eq!(
-            input.source_text(finding.fragments[0].span.clone()),
+            input.source_text(finding.primary().span.clone()),
             Some("42\n")
         );
-        assert!(finding.fragments[0].structured.clone().unwrap().coarse);
+        assert!(finding.primary().structured.clone().unwrap().coarse);
     }
     assert!(
         check(&Input::parse_csv("header\n"), json!({}), &[])
@@ -693,7 +687,8 @@ async fn csv_uses_library_quote_and_blank_line_semantics() {
     assert!(report.execution_errors().is_empty());
     assert_eq!(report.findings().len(), 1);
     assert_eq!(
-        report.findings()[0].fragments[0]
+        report.findings()[0]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
@@ -719,7 +714,8 @@ async fn csv_selected_fields_follow_header_order() {
         .findings()
         .iter()
         .map(|finding| {
-            finding.fragments[0]
+            finding
+                .primary()
                 .structured
                 .as_ref()
                 .unwrap()
@@ -747,11 +743,8 @@ async fn csv_coarse_evidence_retains_whole_single_column_rows() {
         assert!(report.execution_errors().is_empty());
         assert_eq!(report.findings().len(), 1);
         let finding = &report.findings()[0];
-        assert_eq!(
-            input.source_text(finding.fragments[0].span.clone()),
-            Some(row)
-        );
-        assert!(finding.fragments[0].structured.as_ref().unwrap().coarse);
+        assert_eq!(input.source_text(finding.primary().span.clone()), Some(row));
+        assert!(finding.primary().structured.as_ref().unwrap().coarse);
     }
 }
 
@@ -806,7 +799,8 @@ async fn execution_retains_partial_failures_and_grounded_evidence() {
     );
     let grounded = report;
     assert_eq!(
-        grounded.findings()[0].fragments[0]
+        grounded.findings()[0]
+            .primary()
             .structured
             .as_ref()
             .unwrap()

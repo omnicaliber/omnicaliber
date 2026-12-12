@@ -4,7 +4,7 @@
     reason = "test failures should identify invalid fixtures"
 )]
 
-use omnicaliber_core::{Document, LinkKind, NodeKind, Position};
+use omnicaliber_core::artifacts::markdown::{Document, LinkKind, NodeKind, Position};
 
 fn validate_tree(document: &Document<'_>) {
     assert_eq!(document.nodes()[0].span(), 0..document.source().len());

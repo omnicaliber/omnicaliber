@@ -171,7 +171,7 @@ fn findings_deduplicate_and_relocate_with_source() {
     assert!(common::lint_prose(&document, &[common::html(title_limit(1))]).is_err());
     assert!(
         common::lint(
-            &omnicaliber_core::Document::parse("text"),
+            &omnicaliber_core::artifacts::markdown::Document::parse("text"),
             &[common::html(title_limit(1))]
         )
         .is_err()
@@ -209,7 +209,10 @@ fn configuration_rejects_invalid_options_and_inherits_length_overrides() {
     assert!(
         common::lint_html(
             &document,
-            &config.select(Some(&root.join("index.html")), &[]).unwrap()
+            &config
+                .select(Some(&root.join("index.html")), &[])
+                .unwrap()
+                .builtin
         )
         .unwrap()
         .is_empty()
@@ -220,6 +223,7 @@ fn configuration_rejects_invalid_options_and_inherits_length_overrides() {
             &config
                 .select(Some(&root.join("short/index.html")), &[])
                 .unwrap()
+                .builtin
         )
         .unwrap()
         .len(),

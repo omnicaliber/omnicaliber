@@ -4,9 +4,9 @@
 !.env.sample
 !.env.example
 
-# Local agent worktrees; create new worktrees in /.worktrees/ (see AGENTS.md).
+# In-repository worktree roots; external tool-managed worktrees need no ignore.
 /.claude/worktrees/
-/.codex/worktrees/
+/.gemini/worktrees/
 /.worktrees/
 
 # Rust build artifacts.

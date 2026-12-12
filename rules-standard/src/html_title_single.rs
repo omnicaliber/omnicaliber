@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "The HTML head contains more than one title element.",
                 rationale: "Multiple titles are ambiguous and are handled inconsistently by browsers and crawlers.",
                 fix: "Keep a single title element.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Html,
             requires_provider: false,

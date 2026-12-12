@@ -56,7 +56,9 @@ pub async fn lint_structured_with_collection(
         .collect();
     let mut artifact = super::capture::begin(input, &selected)
         .with_finding_policy(crate::execution::capture::rule_policy(rules))
-        .with_evaluation_semantics(crate::execution::evaluation_identity(rules));
+        .with_identities(super::identity::structured_identities(
+            rules, provider, selection,
+        ));
     let checks: Vec<_> = checks
         .iter()
         .copied()
@@ -85,7 +87,7 @@ pub async fn lint_structured_with_collection(
             .map(|message| local_error(message, AnalysisStage::Parsing)),
     );
     if let Err(error) =
-        Runner::asynchronous(InputKind::Structured).validate(rules, false, selection.has_fields())
+        Runner::asynchronous(InputKind::Structured).validate(rules, selection.has_fields())
     {
         super::capture::errors(
             &mut artifact,
@@ -124,7 +126,8 @@ pub async fn lint_structured_with_collection(
                 }
                 for field in record.fields {
                     // Fields have no document-level suppression directives.
-                    let suppressions = crate::suppressions::Suppressions::new(&field);
+                    let suppressions =
+                        crate::finding_management::suppressions::Suppressions::new(&field);
                     for rule in &prose_rules {
                         let mut sink = super::capture::CheckSink::new(&field, &mut artifact)
                             .for_field(&field.address, &snapshot, rule.id());
@@ -149,11 +152,8 @@ fn external_callback(id: &str, artifact: &mut super::run_results::ArtifactAccumu
         Ok(_) => true,
         Err(message) => {
             // Capture already records malformed IDs; reserved scope needs its own failure.
-            if crate::rule_id::RuleId::new(id).is_ok() {
-                artifact.fail(super::run_results::Failure {
-                    extension: id.to_owned(),
-                    message,
-                });
+            if let Ok(id) = crate::rule_id::RuleId::new(id) {
+                artifact.fail(super::run_results::Failure::rule(id, message));
             }
             false
         }

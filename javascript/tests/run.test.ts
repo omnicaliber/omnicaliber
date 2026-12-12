@@ -151,7 +151,14 @@ test('Rust evaluates built-in frequency handles', () => {
 
 test('semantic revisions and duplicates prevent acceptance transfer', () => {
   const document = new Document('An example—aside.');
-  const rules = { 'omnicaliber/no-em-dash': new NoEmDash() };
+  const rules = {
+    'omnicaliber/no-em-dash': new NoEmDash(),
+    'custom/dash': {
+      *check(source: Document) {
+        yield emDashFinding(source);
+      },
+    },
+  };
   const initial = run(document, rules, {
     path: 'input.md',
     semantics: 'v1',
@@ -163,13 +170,22 @@ test('semantic revisions and duplicates prevent acceptance transfer', () => {
     semantics: 'v2',
     baseline,
   });
-  assert.equal(changed.report.artifacts[0].findings[0].accepted, false);
+  // The caller's revision covers its own callbacks, not built-in rules.
+  assert.deepEqual(
+    Object.fromEntries(
+      changed.report.artifacts[0].findings.map((finding) => [
+        finding.rule_id,
+        finding.accepted,
+      ]),
+    ),
+    { 'omnicaliber/no-em-dash': true, 'custom/dash': false },
+  );
   const duplicate = run(
     new Document('An example—aside.\nAn example—aside.'),
     rules,
     { path: 'input.md', semantics: 'v1', baseline },
   );
-  assert.equal(duplicate.report.version, 2);
+  assert.equal(duplicate.report.version, 4);
   assert.ok(
     duplicate.report.artifacts[0].findings.every(
       (finding) => !finding.accepted,
@@ -256,8 +272,8 @@ test('configured built-in options change SDK baseline semantics', () => {
       { 'omnicaliber/em-dash-frequency': new EmDashFrequency(maximum) },
       { path: 'input.md' },
     );
-  assert.notEqual(
-    execute(1).report.artifacts[0].semantics,
-    execute(2).report.artifacts[0].semantics,
+  assert.notDeepEqual(
+    execute(1).report.artifacts[0].evaluation_identities,
+    execute(2).report.artifacts[0].evaluation_identities,
   );
 });

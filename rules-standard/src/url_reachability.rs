@@ -24,6 +24,7 @@ impl RuleDefinition for Definition {
                 summary: "A URL in a Markdown link, autolink, or image destination returns a failing HTTP status (by default 404 or 410) when fetched.",
                 rationale: "Dead links decay a document's credibility and strand readers; checking them before publication catches rot and typos a text rule cannot. Bot-wall statuses like 403 and 429 are tolerated by default because the built-in fetcher cannot distinguish a wall from a genuine block.",
                 fix: "Point the link at a live destination, or remove it. Widen failed_status_codes for stricter checking; suppress a link a backend cannot reach without authentication.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::MarkdownStructure,
             requires_provider: true,

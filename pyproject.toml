@@ -4,7 +4,8 @@ build-backend = "maturin"
 
 [project]
 name = "omnicaliber"
-version = "0.1.0"
+# The shared version comes from the workspace in Cargo.toml.
+dynamic = ["version"]
 requires-python = ">=3.15"
 license = "Apache-2.0"
 description = "Python rules over the OmniCaliber Rust Markdown parser"
@@ -47,7 +48,7 @@ target-version = "py315"
 # by the generator and guarded by the codegen drift check, not by ruff here.
 # The sandboxed Wasm guest (ADR 0010) targets the componentize-py toolchain and
 # its generated WIT bindings, a separate Python profile linted by that build.
-extend-exclude = ["vendor", "schemas/worker-protocol/python", "wasm-sandbox", "plugins/tree-sitter"]
+extend-exclude = ["vendor", "schemas/worker-protocol/python", "wasm-sandbox", "plugins/code-comments"]
 
 [tool.ruff.lint]
 # Correctness, security, modern syntax, imports, annotations, and maintainability.
@@ -61,6 +62,8 @@ allowed-confusables = ["’"]
 "python/tests/*.py" = ["ANN", "S603"]
 # Documentation examples print their results and stay short enough to read.
 "examples/docs/**/*.py" = ["ANN", "D", "S603", "S607", "T201"]
+# The calibration runner starts the CLI and prints a comparison.
+"examples/sync-consistency/evaluate.py" = ["S603", "S607", "T201"]
 
 [tool.ty.environment]
 root = ["./python"]
@@ -72,4 +75,4 @@ extra-paths = ["schemas/worker-protocol/python", "examples/plugins", "plugins/de
 # The worker-protocol binding is generated; see the ruff note above. The
 # sandboxed Wasm guest (ADR 0010) type-checks against componentize-py's
 # generated WIT bindings under its own toolchain, not this project environment.
-exclude = ["vendor", "schemas/worker-protocol/python", "wasm-sandbox", "plugins/tree-sitter"]
+exclude = ["vendor", "schemas/worker-protocol/python", "wasm-sandbox", "plugins/code-comments"]

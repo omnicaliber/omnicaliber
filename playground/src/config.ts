@@ -39,6 +39,8 @@ export const initialSettings: Settings = {
     'omnicaliber/unique-values',
     'omnicaliber/repeated-sentence',
     'omnicaliber/unused-suppression',
+    'omnicaliber/sync',
+    'omnicaliber/todo-date',
   ],
   options: { 'omnicaliber/acronym-expansion': defaultAcronymOptions },
   policies: {},

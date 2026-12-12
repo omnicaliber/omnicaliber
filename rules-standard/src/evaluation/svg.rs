@@ -2,7 +2,7 @@
 use omnicaliber_core::{
     artifacts::svg::{Document, NAMESPACE},
     execution::Finding,
-    suppressions::Suppressions,
+    finding_management::suppressions::Suppressions,
 };
 use std::collections::BTreeMap;
 fn check_markup(
@@ -16,7 +16,7 @@ fn check_markup(
         if !suppressions.suppressed(document, rule_id, span.start) {
             findings.push(Finding {
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static(rule_id),
-                check_id: None,
+                finding_code: None,
                 structured: None,
                 message: message.into(),
                 span,

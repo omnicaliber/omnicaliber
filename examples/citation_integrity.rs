@@ -1,9 +1,9 @@
 //! Check an explicit Markdown capture manifest; no filesystem or web discovery.
 use omnicaliber_core::{
-    Document,
     accounting::{Account, Assumptions},
+    artifacts::markdown::Document,
     decisions::{OpenRouter, OpenRouterConfig},
-    references::{Inventory, ReferenceIndex, Target},
+    references::{ArtifactRef, Inventory, ReferenceIndex},
     rules::citation_integrity::{self, CapturedSource, Policy, Status},
 };
 use serde::Deserialize;
@@ -12,7 +12,7 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 struct Input {
     markdown: String,
-    from: Target,
+    from: ArtifactRef,
     inventory: Inventory,
     sources: Vec<CapturedSource>,
     sharing_policy: String,
@@ -80,7 +80,7 @@ fn output(
     account: &Account,
 ) -> Result<serde_json::Value, String> {
     let findings: Vec<_> = report.lint.findings.iter().map(|finding| serde_json::json!({
-        "rule_id": finding.rule_id, "check_id": finding.check_id, "message": finding.message,
+        "rule_id": finding.rule_id, "finding_code": finding.finding_code, "message": finding.message,
         "span": finding.span, "related": finding.related, "confidence": finding.confidence,
     })).collect();
     let errors: Vec<_> = report.lint.errors.iter().map(ToString::to_string).collect();
@@ -127,7 +127,7 @@ mod tests {
             if suppressed {
                 assert_eq!(json["findings"], serde_json::json!([]));
             } else {
-                assert_eq!(json["findings"][0]["check_id"], "missing");
+                assert_eq!(json["findings"][0]["finding_code"], "missing");
                 assert_eq!(json["findings"][0]["related"].as_array().unwrap().len(), 1);
                 assert_eq!(
                     json["findings"][0]["span"],

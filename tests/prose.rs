@@ -4,7 +4,7 @@
     reason = "test failures identify invalid fixtures"
 )]
 
-use omnicaliber_core::{Document, FrequencyPolicy, TextIndex};
+use omnicaliber_core::artifacts::markdown::{Document, FrequencyPolicy, TextIndex};
 
 #[test]
 fn shared_word_counts() {
@@ -23,7 +23,7 @@ fn shared_word_counts() {
 
 #[test]
 fn custom_literal_and_regex_detectors_preserve_fragments() {
-    let source = "😀 ve**ry** &amp; very `very`\n\n<div>very</div>";
+    let source = "😀 ve**ry** &amp; very `very`\n\n<pre>very</pre>";
     let view = Document::parse(source).prose();
     let matches = view.find("very").unwrap();
     assert_eq!(matches.len(), 2);

@@ -15,9 +15,9 @@ binary, nightly-2026-01-22, and dependencies available in Cargo's local cache.
 The scanner runs Cargo with `--offline --locked --lib`.
 
 The dogfood script generates a fresh inventory so additions enter the next run.
-The checked-in Python and TypeScript policies are small runnable examples.
-A code inventory maps virtual paths to named `sources` in a policy. The host
-captures each source, stages those contents for the selected `code_extractor`,
+The checked-in Python and TypeScript configurations are small runnable examples.
+A code inventory maps virtual paths to named `sources` in the configuration. The host
+captures each source, stages those contents for the adapter that `adapters` selects,
 and validates returned identities, file accounting, nodes, and byte spans.
 The worker protocol carries facts and outcomes; workers apply ownership policy.
 

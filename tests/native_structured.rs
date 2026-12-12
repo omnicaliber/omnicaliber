@@ -40,7 +40,7 @@ fn fixture(source: &str) -> (tempfile::TempDir, Host) {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("offers.json"), source).unwrap();
     fs::write(dir.path().join("reference.json"), r#"{"minimum":10.00}"#).unwrap();
-    fs::write(dir.path().join("policy.json"), json!({"protocol":1,"plugins":[],"rules":{},"sources":{"reference":"reference.json"},"source_memory_mib":8}).to_string()).unwrap();
+    fs::write(dir.path().join("policy.json"), json!({"plugins":[],"rules":{},"sources":{"reference":"reference.json"},"source_memory_mib":8}).to_string()).unwrap();
     let host = Host::load(common::registry(), &dir.path().join("policy.json")).unwrap();
     (dir, host)
 }
@@ -80,7 +80,7 @@ async fn example_retains_findings_and_independent_record_and_input_failures() {
     let artifact = &report.artifacts()[0];
     assert_eq!(artifact.findings().len(), 2);
     assert!(artifact.failures().len() >= 2);
-    let fragments = &artifact.findings()[0].fragments;
+    let fragments = artifact.findings()[0].fragments();
     assert_eq!(fragments[0].source, "primary");
     assert_eq!(fragments[1].source, "reference");
     assert_eq!(fragments[0].evidence.representation().original(), &snapshot);
@@ -295,14 +295,14 @@ print(json.dumps({"protocol":1,"id":"example","version":"1.0.0","result":{
             }}
         }).to_string()).unwrap();
     fs::write(
-            dir.join("policy.json"),
-            json!({
-                "protocol":1,"plugins":[{"manifest":"worker.json","version":"1.0.0"}],"rules":{"example/prices":{}},
-                "sources":{"reference":"reference.json"},"source_memory_mib":8
-            })
-            .to_string(),
-        )
-        .unwrap();
+        dir.join("policy.json"),
+        json!({
+            "plugins":[{"manifest":"worker.json","version":"1.0.0"}],"rules":{"example/prices":{}},
+            "sources":{"reference":"reference.json"},"source_memory_mib":8
+        })
+        .to_string(),
+    )
+    .unwrap();
     Host::load(common::registry(), &dir.join("policy.json")).unwrap()
 }
 
@@ -376,6 +376,15 @@ async fn equivalent_worker_requests_keep_values_evidence_completeness_and_gates(
         assert_eq!(worker.gate(), gate, "{worker:#?}");
         assert_eq!(native.gate(), worker.gate());
         assert_eq!(native.completion(), worker.completion());
+        // A run leaves out the path of evidence in the checked file.
+        let mut native_findings = native.artifacts()[0].findings().to_vec();
+        for finding in &mut native_findings {
+            for fragment in finding.fragments_mut() {
+                if fragment.source == "primary" {
+                    fragment.path = None;
+                }
+            }
+        }
         let mut worker_findings = worker.artifacts()[0].findings().to_vec();
         for finding in &mut worker_findings {
             assert_eq!(
@@ -388,7 +397,7 @@ async fn equivalent_worker_requests_keep_values_evidence_completeness_and_gates(
             finding.producer = omnicaliber_core::execution::run_results::Producer::Native;
         }
         assert_eq!(
-            serde_json::to_value(native.artifacts()[0].findings()).unwrap(),
+            serde_json::to_value(native_findings).unwrap(),
             serde_json::to_value(worker_findings).unwrap()
         );
         assert_eq!(
@@ -414,7 +423,7 @@ async fn resource_limits_fail_without_truncation() {
     let (dir, _) = fixture(&json!({"text":"x".repeat(900_000)}).to_string());
     fs::write(
         dir.path().join("policy.json"),
-        json!({"protocol":1,"plugins":[],"rules":{},"source_memory_mib":64}).to_string(),
+        json!({"plugins":[],"rules":{},"source_memory_mib":64}).to_string(),
     )
     .unwrap();
     let host = Host::load(common::registry(), &dir.path().join("policy.json")).unwrap();

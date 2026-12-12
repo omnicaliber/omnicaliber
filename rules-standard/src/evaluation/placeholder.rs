@@ -1,7 +1,8 @@
 //! Literal placeholder detection over mapped prose.
 use omnicaliber_core::{
     artifacts::text::ProseArtifact, execution::rule_executor::PreparedProse,
-    rule_definition::ProseCheck, rules::CheckResult, suppressions::Suppressions,
+    finding_management::suppressions::Suppressions, rule_definition::ProseCheck,
+    rules::CheckResult,
 };
 use std::sync::Arc;
 struct Placeholder;
@@ -28,7 +29,7 @@ impl ProseCheck for Placeholder {
                         span.start,
                     ) {
                         result.findings.push(omnicaliber_core::execution::Finding {
-                            rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/prose-placeholder"), check_id: None, structured: None,
+                            rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/prose-placeholder"), finding_code: None, structured: None,
                             message: "Unresolved placeholder token in prose; a templating or personalization step was skipped.".into(),
                             span, related: Vec::new(), frequency: None, confidence: None, fix: None,
                         });

@@ -36,12 +36,15 @@ export type InputCheckRequest = Request & {
       | StructuredFields
       | StructuredRecords
       | CodeComments
+      | Declarations
       | RelationshipFacts
       | DependencyFacts
       | CodeDiagnostics
       | MappedProse;
   };
 };
+export type DeclarationKind = 'constant' | 'static' | 'variable' | 'key';
+export type DeclarationValue = StringValue | NumberValue | BooleanValue | NullValue | NotEvaluableValue;
 export type InputCheckResponse = Response & {
   result: InputsChecked;
 };
@@ -63,6 +66,14 @@ export type ExtractCommentsRequest = Request & {
 };
 export type ExtractCommentsResponse = Response & {
   result: ExtractedComments;
+};
+export type ExtractDeclarationsRequest = Request & {
+  operation: 'extract-declarations@1';
+  source: string;
+  snapshot: Snapshot;
+};
+export type ExtractDeclarationsResponse = Response & {
+  result: ExtractedDeclarations;
 };
 export type ExtractDependenciesRequest = Request & {
   operation: 'extract-dependencies@1';
@@ -268,6 +279,41 @@ export interface CommentFact {
   context_complete: boolean;
   documentation: boolean;
 }
+export interface Declarations {
+  source: SourceIdentity;
+  identity: string;
+  capability: 'omnicaliber/declarations@1';
+  snapshot: Snapshot;
+  complete: boolean;
+  errors: string[];
+  declarations: DeclarationFact[];
+}
+export interface DeclarationFact {
+  /**
+   * Evidence for the whole declaration.
+   */
+  id: string;
+  name: string;
+  kind: DeclarationKind;
+  value: DeclarationValue;
+  /**
+   * Evidence for the value expression, when one exists.
+   */
+  value_id?: string;
+  /**
+   * Leading comment text joined with newlines, with evidence, when present.
+   */
+  comment?: string;
+  comment_id?: string;
+}
+export interface NumberValue {
+  kind: 'number';
+  value: string;
+}
+export interface NotEvaluableValue {
+  kind: 'not-evaluable';
+  reason: string;
+}
 export interface RelationshipFacts {
   source: SourceIdentity;
   identity: string;
@@ -377,7 +423,8 @@ export interface InputIdentity {
     | 'omnicaliber/relationships@1'
     | 'omnicaliber/headings@1'
     | 'omnicaliber/structured-fields@1'
-    | 'omnicaliber/code-comments@1';
+    | 'omnicaliber/code-comments@1'
+    | 'omnicaliber/declarations@1';
   snapshot: Snapshot;
 }
 export interface InputReference {
@@ -477,6 +524,26 @@ export interface CodeComment {
 export interface ExtractedComments {
   snapshot: Snapshot;
   comments: CodeComment[];
+  errors: string[];
+}
+export interface SourceDeclaration {
+  /**
+   * Declared name; configuration keys use dotted key paths.
+   */
+  name: string;
+  kind: DeclarationKind;
+  span: Span;
+  name_span: Span;
+  value_span: Span | null;
+  value: DeclarationValue;
+  /**
+   * Literal body text of the comments directly above the declaration.
+   */
+  leading_comments: MappedText[];
+}
+export interface ExtractedDeclarations {
+  snapshot: Snapshot;
+  declarations: SourceDeclaration[];
   errors: string[];
 }
 export interface DependencySource {

@@ -3,8 +3,6 @@ use super::{Cancellation, CapturedSource, Host};
 use crate::artifacts::{evidence::Snapshot, text::TextSource};
 use crate::formats::Format;
 use serde_json::{Value, json};
-#[cfg(not(target_arch = "wasm32"))]
-use std::time::Duration;
 use std::{ops::Range, sync::Arc};
 
 pub(crate) struct MappedInput {
@@ -46,19 +44,28 @@ impl Host {
             .map_err(|e| e.to_string())?;
         let maximum = available.saturating_mul(1_048_576);
         let format = self.format(&source.path)?;
-        let key = Format::from_extension(&format)
-            .and_then(Format::extractor_key)
-            .unwrap_or(&format);
-        let command = self
-            .policy
-            .prose_extractors
-            .get(key)
-            .map(|s| self.root.join(&s.command));
+        let derivation = Format::from_extension(&format).and_then(Format::text_derivation);
+        let key = derivation.map_or(format.as_str(), |derivation| derivation.from.name());
+        let configured = derivation.and_then(|derivation| self.extractors.get(derivation.name));
+        let command = configured
+            .map(crate::extractors::Resolved::executable_file)
+            .transpose()?
+            .flatten();
         let before = command
             .as_deref()
             .map(|p| provider_digest(p, cancellation))
             .transpose()?;
-        let extraction = json!({"settings":self.policy.prose_extractors.get(key),"executable":before,"format":key});
+        let extraction = json!({
+            "derivation": derivation.map(|derivation| derivation.name),
+            "settings": configured.map(|extractor| json!({
+                "backend": extractor.backend,
+                "timeout_seconds": extractor.timeout.as_secs(),
+                "output_limit": extractor.output_limit,
+                "language": extractor.language,
+            })),
+            "executable": before,
+            "format": key,
+        });
         let mut extracted = if Format::from_extension(&format) == Some(Format::Text) {
             let original = source.text()?;
             if original.len() > maximum {
@@ -79,7 +86,8 @@ impl Host {
                 provider: "utf8-source".into(),
             }
         } else {
-            self.extract_mapped(source, key, maximum, cancellation)
+            let derivation = derivation.ok_or("unsupported mapped prose format")?;
+            self.extract_mapped(source, derivation.name, maximum, cancellation)
                 .await?
         };
         if cancellation.cancelled() {
@@ -90,7 +98,12 @@ impl Host {
         {
             return Err("prose extractor changed during evaluation".into());
         }
-        if extracted.segments.is_empty() {
+        // DOCX and audio gaps already report empty content.
+        if extracted.segments.is_empty()
+            && derivation.is_none_or(|derivation| {
+                !matches!(derivation.name, "docx-text" | "audio-transcript")
+            })
+        {
             extracted
                 .outcomes
                 .push(uncertain("content", "no mapped prose was extracted"));
@@ -123,6 +136,7 @@ impl Host {
     async fn extract_mapped(
         &self,
         source: &Arc<CapturedSource>,
+        // The text derivation's name, such as `pdf-text`.
         key: &str,
         maximum: usize,
         cancellation: &Cancellation,
@@ -134,35 +148,21 @@ impl Host {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let settings = self
-                .policy
-                .prose_extractors
-                .get(key)
-                .ok_or("missing prose extractor configuration")?;
-            let command = self.root.join(&settings.command);
-            let timeout = Duration::from_millis(self.policy.timeout_ms);
             // Original, provider output, and derived text share one admission budget.
             let output_limit = u64::try_from(maximum / 4).map_err(|e| e.to_string())?;
             Ok(match key {
-                "docx" => {
-                    let backend = crate::docx::Xberg::new(command)
-                        .with_timeout(timeout)
-                        .with_output_limit(output_limit);
+                "docx-text" => {
+                    let backend = self.extractors.docx_text(Some(output_limit))?;
                     let extraction = tokio::select! { result = backend.extract(&source.bytes) => result?, () = cancellation.wait() => return Err("cancelled".into()) };
                     from_docx(extraction, maximum)?
                 }
-                "pdf" => {
+                "pdf-text" => {
                     let captured = Arc::clone(source);
-                    let cancel = cancellation.clone();
-                    let extraction = tokio::task::spawn_blocking(move || {
-                        crate::pdf_text::Poppler::new(command)
-                            .with_timeout(timeout)
-                            .with_cancellation(cancel)
-                            .with_output_limit(output_limit)
-                            .extract(&captured.bytes)
-                    })
-                    .await
-                    .map_err(|e| e.to_string())??;
+                    let backend = self.extractors.pdf_text(cancellation, Some(output_limit))?;
+                    let extraction =
+                        tokio::task::spawn_blocking(move || backend.extract(&captured.bytes))
+                            .await
+                            .map_err(|e| e.to_string())??;
                     let segments = extraction
                         .document
                         .words()
@@ -184,19 +184,13 @@ impl Host {
                         provider: "poppler-bbox-layout".into(),
                     }
                 }
-                "audio" => {
+                "audio-transcript" => {
                     let captured = Arc::clone(source);
-                    let language = settings.language.clone();
+                    let (provider, language, limit) =
+                        self.extractors.transcripts(Some(output_limit))?;
                     let cancel = cancellation.clone();
                     tokio::task::spawn_blocking(move || {
-                        extract_audio(
-                            command,
-                            timeout,
-                            &captured,
-                            language.as_deref(),
-                            output_limit,
-                            &cancel,
-                        )
+                        extract_audio(&provider, &captured, language.as_deref(), limit, &cancel)
                     })
                     .await
                     .map_err(|e| e.to_string())??
@@ -210,24 +204,7 @@ impl Host {
 fn from_docx(extraction: crate::docx::Extraction, maximum: usize) -> Result<Extracted, String> {
     let mapped =
         extraction.mapped_text_bounded(maximum.saturating_sub(extraction.raw_json.len()))?;
-    let mut outcomes = vec![uncertain(
-        "coverage",
-        "DOCX original coverage is unverified",
-    )];
-    outcomes.extend(
-        mapped
-            .omissions()
-            .iter()
-            .enumerate()
-            .map(|(i, reason)| failed(&format!("omission-{i}"), reason)),
-    );
-    outcomes.extend(
-        extraction
-            .diagnostics
-            .iter()
-            .enumerate()
-            .map(|(i, reason)| failed(&format!("diagnostic-{i}"), reason)),
-    );
+    let outcomes = extraction.gaps(&mapped).iter().map(outcome).collect();
     let segments = mapped
         .segments()
         .iter()
@@ -246,36 +223,15 @@ fn from_docx(extraction: crate::docx::Extraction, maximum: usize) -> Result<Extr
 
 #[cfg(not(target_arch = "wasm32"))]
 fn extract_audio(
-    command: std::path::PathBuf,
-    timeout: Duration,
+    provider: &crate::audio::CommandTranscriptProvider,
     source: &CapturedSource,
     language: Option<&str>,
     output_limit: u64,
     cancellation: &Cancellation,
 ) -> Result<Extracted, String> {
-    let (document, output) = crate::audio::CommandTranscriptProvider::new(command)
-        .with_timeout(timeout)
-        .transcribe_captured(&source.bytes, language, output_limit, cancellation)?;
-    let mut outcomes = Vec::new();
-    if !document.coverage_complete() {
-        outcomes.push(uncertain(
-            "coverage",
-            "audio coverage is incomplete or unassessed",
-        ));
-    }
-    outcomes.extend(document.omissions().iter().enumerate().map(|(i, o)| {
-        uncertain(
-            &format!("omission-{i}"),
-            &format!("{}..{} seconds: {}", o.start, o.end, o.reason),
-        )
-    }));
-    outcomes.extend(
-        document
-            .warnings()
-            .iter()
-            .enumerate()
-            .map(|(i, reason)| failed(&format!("diagnostic-{i}"), reason)),
-    );
+    let (document, output) =
+        provider.transcribe_captured(&source.bytes, language, output_limit, cancellation)?;
+    let outcomes = document.gaps().iter().map(outcome).collect();
     let segments = document
         .cues()
         .iter()
@@ -309,6 +265,13 @@ impl TextSource for PlainText {
         span: Range<usize>,
     ) -> Result<crate::artifacts::evidence::Evidence, String> {
         crate::artifacts::text::SourceIndex::default().evidence(&self.0, span)
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn outcome(gap: &crate::extractors::Gap) -> Value {
+    match gap.status {
+        crate::extractors::GapStatus::Failed => failed(&gap.target, &gap.reason),
+        crate::extractors::GapStatus::Inconclusive => uncertain(&gap.target, &gap.reason),
     }
 }
 #[cfg(not(target_arch = "wasm32"))]

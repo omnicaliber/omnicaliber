@@ -12,8 +12,9 @@ The CLI can build inventories from local project roots. Rules can reuse the
 index or supply a custom resolver through `ReferenceResolver`.
 
 Markdown parsing only resolves reference labels to destinations. It does not
-check whether those destinations exist. Reference checking is a separate,
-opt-in analysis that can inspect targets outside the files selected for linting.
+check whether those destinations exist. `omnicaliber/references-exist` is an
+ordinary, opt-in rule that checks them against the inventory, including targets
+outside the files selected for linting.
 
 ## Inventory and resolution
 
@@ -88,13 +89,13 @@ labels may contain symbolic references independently of their destinations.
 
 `check_references` shall accept the calling rule's stable ID, extracted
 occurrences, and any `ReferenceResolver`. Findings and suppressions shall use
-that rule ID. The built-in index shall also expose `extract` and `check`.
-The index convenience check and CLI shall use `omnicaliber/references-exist`.
-Missing and ambiguous references shall produce findings,
-with check IDs `missing` and `ambiguous`. Ambiguous diagnostics shall list all
+that rule ID. `omnicaliber/references-exist`, defined in `rules-standard`, shall
+apply it to the [reference overlay](#reference-overlay) with the host's
+resolver. Missing and ambiguous references shall produce findings,
+with finding codes `missing` and `ambiguous`. Ambiguous diagnostics shall list all
 candidate paths and revisions. Passing references shall produce no finding.
 
-Unavailable resolution and invalid source spans shall produce execution errors.
+Unavailable resolution and invalid source spans shall produce execution failures.
 Other completed findings shall remain reportable. Inline suppressions shall
 apply to findings, but shall not turn unavailable resolution into a clean
 check. The CLI shall support baselines for these findings through its existing
@@ -102,10 +103,10 @@ finding-management pipeline.
 
 ## CLI project inputs
 
-`--references FILE.json` shall enable reference checking in addition to selected
-ordinary rules. `--rule` shall select ordinary rules only; `omnicaliber/references-exist`
-is activated by `--references`. The project input file shall reject unknown
-fields. Example:
+`--project FILE.json` shall load the project inputs that supply the inventory.
+It does not select a rule. The configuration enables
+`omnicaliber/references-exist` like any other rule, and `--rule` narrows the
+enabled rules. The project input file shall reject unknown fields. Example:
 
 ```json
 {
@@ -119,8 +120,12 @@ fields. Example:
 Roots shall resolve relative to the project input file. The caller supplies
 revision labels and is responsible for their accuracy. Each root shall be a
 directory. The loader shall inventory all regular files recursively, except
-entries named `.git`; Git ignore rules shall not filter targets. Unreadable
-roots or entries, symlinks, other nonregular files, and overlapping roots shall
+entries named `.git`. Git ignore rules shall not filter targets unless the
+project sets `"gitignore": true`. Then paths ignored by `.gitignore` files inside
+the root are left out of the inventory. Ignore files in parent directories, global
+excludes, and `.git/info/exclude` shall not apply, so every checkout of the same
+tree has the same inventory. Unreadable roots or entries, symlinks, other
+nonregular files, and overlapping roots that remain in the inventory shall
 fail the run with exit code 2. These failures shall not yield a partial inventory
 marked complete. The loader records observed filesystem membership; it does
 not provide an atomic filesystem snapshot or prevent concurrent file changes.
@@ -130,8 +135,9 @@ An omitted or empty array shall retain only file-reference checking. Each type s
 use the fields `name`, `references`, `definitions`, and optional `inline_code`,
 which defaults to true.
 
-Named input files shall belong to one declared project. Stdin and inputs
-outside the projects shall fail reference checking. Targets need not themselves
+Named input files shall belong to one declared project. `--project` shall
+reject stdin. A selected `omnicaliber/references-exist` shall report an
+execution failure for stdin or another input outside the projects. Targets need not themselves
 be selected for linting. The CLI shall build the index once, then merge
 reference findings with other findings in source-offset and rule-ID order.
 Exit codes shall remain 0 for clean checks, 1 for findings, and 2 for incomplete
@@ -170,25 +176,100 @@ when the inputs required by the selector's dependency scope have been accounted
 for. The graph-wide completeness flag does not establish membership or plan the
 selector's scope automatically.
 
-`uncovered_requirements` shall return a `CoverageReport` containing findings,
-query errors, and inconclusive targets. A missing target shall produce an error
-without an uncovered finding. A registered target without covering edges shall
-produce an uncovered finding in a complete scope and an inconclusive result in
-an incomplete scope. Observed covering edges shall remain usable in incomplete
-scopes. A failed target shall not suppress results for other targets.
+`RelationshipGraph::edges` shall list every edge of one kind in insertion
+order, with its source, target, and anchor. Parallel edges shall each appear.
+
+The overlay is data. It shall not build findings or name a rule. A rule built on
+it, such as `omnicaliber/stale-adr-reference` in `rules-standard`, owns its
+identity and findings.
 
 Declared `ChainHead` selectors shall use the same traversal semantics. The
-worked stale-ADR rule shall report each reference occurrence at its own anchor,
-including when parallel supersession edges lead to the current ADR.
+stale-ADR rule shall report each reference occurrence at its own anchor,
+including when parallel supersession edges lead to the current ADR. Its
+`stale_references` evaluator shall pair each finding with its referrer
+`NodeRef`, because a finding span is relative to the referrer's snapshot.
+Results shall be ordered by referrer, then by finding order.
 
 [Implementation](../../src/relationships.rs) and
 [behavior tests](../../tests/relationships.rs) cover repeated edges with identical
 and distinct anchors, neighbor multiplicity, multi-hop chains, forks, cycles,
-self-loops, and preserved reference occurrences. The
-[relationship-graph example](../../examples/relationship-graph.rs) runs both
-worked rules over synthetic documents. The overlay follows
+self-loops, and preserved reference occurrences.
+Unit tests in `rules-standard/src/evaluation/supersession.rs` cover the rule's
+findings. The
+[relationship-graph example](../../examples/relationship-graph.rs) runs the
+stale-reference evaluator and an absence check over synthetic documents. The
+absence check reports an uncovered requirement only in a complete scope and
+treats it as inconclusive otherwise. The overlay follows
 [ADR 0016](../decisions/0016-relationship-overlay.md) and
 [ADR 0022](../decisions/0022-relationship-check-contract.md).
+
+## Project relationships
+
+Project inputs may declare whole supersession among records of one conceptual
+type ([ADR 0050](../decisions/0050-host-assembled-project-relationships.md)):
+
+```json
+"supersession": {
+  "type": "genre/adr@1",
+  "field": "superseded_by",
+  "reference_type": "adr"
+}
+```
+
+The host shall assign the type to inventoried Markdown files (`.md` or
+`.markdown`) only with the configuration's deterministic facet signals:
+front-matter `type:`, then path globs relative to the configuration directory,
+then filenames. A model shall not decide membership. Loading shall fail with
+exit code 2 for a reserved or wildcard type, or when no configured signal in the
+type's namespace assigns the type.
+
+For each record, the host shall read the top-level front-matter field. A string
+is used as written. An unquoted number keeps its source spelling, so `0050`
+stays `0050`. The value shall resolve as an identifier of the named reference
+type to exactly one record of the declared type, which supersedes the record
+that declares it. Invalid front matter, another value kind, and a value that
+names no record, several records, or a file of another type shall record an
+error against the declaring record and add no edge. An absent field adds no
+edge. Partial supersession stays in prose.
+
+A configuration's top-level `project` key names a project inputs file relative
+to the configuration directory. The CLI loads it when `--project` is not given,
+and the MCP server loads it too.
+
+The host shall supply the inventory, each referring Markdown document's target
+inside a declared project, the resolver, and the supersession edges. Core shall
+extract the document's [reference overlay](#reference-overlay) and pass all of
+them to rules as a `ProjectRelationships` service
+([ADR 0055](../decisions/0055-core-owned-format-views.md)). Rules read it through the
+`ProjectRelationships` executor stage, which shares the document's suppressions.
+The service is an asynchronous host capability, so these rules declare
+`requires_provider`. Synchronous entry points reject them. The LSP server
+[leaves them out and says so](lsp.md#rules-that-need-a-service), with the
+other rules that need an asynchronous service. An asynchronous run without the service, or with a
+document outside the projects, shall report an execution failure for each
+selected rule.
+
+`omnicaliber/stale-adr-reference` shall build a relationship graph from the
+supersession edges and one reference edge per reference that resolves to a
+record, anchored at the reference. A file reference resolves without its
+fragment. A reference that resolves to the referring document itself, such as a
+same-page anchor, adds no edge. It shall then run `stale_references`. A
+reference shall be an execution failure instead of a finding when its chain head
+carries a record error, when its resolution is unavailable, or when it is
+ambiguous among candidates that include a record. A record error surfaces only
+through references that reach the record. Without a supersession declaration
+the rule shall report an execution failure. The stale check is a presence rule,
+so it does not consult graph completeness.
+
+`omnicaliber.json5` names `omnicaliber-project.json` as its project inputs, so
+self-lint and ad-hoc CLI runs both supply the service. It assigns `genre/adr@1` to numbered files in
+`docs/decisions/` and disables the rule for that directory. Landed records are
+append-only, a superseding record links what it replaces, and the index lists
+every record. Its front-matter schema requires `status: superseded` exactly when
+`superseded_by` is present.
+[CLI tests](../../omnicaliber-cli/tests/supersession.rs) cover chains, link
+forms, self-links, ambiguity, declared types, suppressions, record errors,
+cycles, missing context, configured inputs, and `gitignore`.
 
 ## Comparison sources and design choices
 
@@ -217,6 +298,29 @@ Pattern extraction and resolver selection belong to the calling rule. The
 engine supplies reusable matching, indexing, and diagnostic machinery.
 These are design references, not claims of API compatibility.
 
+## Reference overlay
+
+The reference overlay shall hold the reference occurrences that an artifact
+adapter extracted from one snapshot, each with its `ReferenceKind` and original
+span, together with that snapshot's identity. It shall be data only, under the
+same boundary as the claim, relationship, and facet overlays, and shall perform
+no resolution. Rules shall resolve its occurrences with the host's resolver.
+The `ProjectRelationships` stage shall report an execution failure instead of
+running a rule when the overlay's snapshot differs from the evaluated document.
+
+Two adapters shall produce overlays:
+
+- A Markdown view: links, images, and the configured symbolic reference types,
+  extracted with `ReferenceIndex::extract`.
+- Code comment bodies: `execution::comments::lint` with `CommentReferences`
+  extracts each comment body as Markdown, plus Rustdoc-style intra-doc links in
+  documentation comments. That run's selected rules come from its
+  configuration, so the caller enables `omnicaliber/references-exist` there.
+
+Other formats shall produce no overlay. `omnicaliber/references-exist` declares
+Markdown-structure analysis, so selecting it for another format shall fail
+validation, naming the rule.
+
 ## Acceptance cases and evidence
 
 With the example ADR type configured, `ADR-0001` resolves to `docs/decisions/0001-storage.md` even when that file is
@@ -226,7 +330,8 @@ fails the check. A Unicode prefix shall not corrupt the occurrence's byte span.
 Code-block examples shall not create references. Removing a target shall
 produce a missing finding on the next run with a rebuilt inventory.
 
-[Resolver](../../src/references.rs), [CLI inventory loader](../../omnicaliber-cli/src/reference_inputs.rs),
+[Resolver](../../src/references.rs), [overlay](../../src/references/overlay.rs),
+[rule](../../rules-standard/src/references_exist.rs), [CLI inventory loader](../../omnicaliber-cli/src/reference_inputs.rs),
 [CLI integration](../../omnicaliber-cli/src/main.rs), and [tests](../../omnicaliber-cli/tests/references.rs).
 
 ## Someday
@@ -241,10 +346,8 @@ these implementations.
 `extract_references` shall extract Markdown links and caller-supplied symbolic
 patterns without requiring an inventory index. Reference policy shall be
 available through `rules::references::check_references`.
-`ReferenceIndex::extract` shall apply the configured patterns, and
-`ReferenceIndex::check` shall apply that policy with the index as resolver
-and `omnicaliber/references-exist` as the rule ID. Extraction and policy shall preserve
-the resolution and suppression semantics above.
+`ReferenceIndex::extract` shall apply the configured patterns. Extraction and
+policy shall preserve the resolution and suppression semantics above.
 
 ## Explicit inventory coverage
 
@@ -308,7 +411,7 @@ Third-party execution protocols and generalized semantic contract validation are
 outside this increment.
 
 Each edge occurrence shall retain producer identity and input-qualified assertion
-evidence. Each endpoint shall bind its `Target` and optional snapshot-local node
+evidence. Each endpoint shall bind its `ArtifactRef` and optional snapshot-local node
 to a captured original and analysis representation. Caller revision labels alone
 shall not establish content equality. Invalid endpoint or assertion evidence
 shall remain an error; valid siblings shall survive.
@@ -357,7 +460,8 @@ paragraph spans identify shared candidate context, not a joint support verdict.
 The implementation shall not assign group support to individual citations.
 
 Image links, autolinks, and links outside paragraphs shall report `Unsupported`.
-Undefined references and unresolved bracket citations shall report `Unsupported`.
+Footnote references, undefined references, and unresolved bracket citations shall
+report `Unsupported`.
 This conservative check can also flag literal bracketed prose. Raw HTML tags
 containing `href` shall report `Unsupported`. Unbracketed bibliographic citations
 are outside extraction; callers shall
@@ -399,7 +503,7 @@ Findings shall anchor to the citation and relate to the original paragraph and
 captured source selection. Per-citation outcomes shall retain the source digest
 and coverage, including for supported and non-assertive uses. Findings shall use
 the existing suppression and ordering mechanisms. Unresolved, unsupported,
-unavailable, and failed checks shall record execution errors unaffected by
+unavailable, and failed checks shall record execution failures unaffected by
 suppression. Successful sibling findings shall remain reportable.
 
 The existing decision service shall own request caching, budgets, cancellation,

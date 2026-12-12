@@ -7,7 +7,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use omnicaliber_core::Document;
+use omnicaliber_core::artifacts::markdown::Document;
 use omnicaliber_core::cancellation::Cancellation;
 use omnicaliber_core::execution::lint_document;
 use omnicaliber_core::url_fetch::{self, FetchOutcome, UrlFetcher};
@@ -73,8 +73,9 @@ fn run_with(
             Services {
                 provider: None,
                 urls: Some(retrieval),
+                issues: None,
+                project: None,
             },
-            None,
             &Cancellation::default(),
         ));
     assert!(!outcome.planned());
@@ -86,6 +87,18 @@ fn messages(findings: &[omnicaliber_core::execution::run_results::Diagnostic]) -
         .iter()
         .map(|finding| finding.message.as_str())
         .collect()
+}
+
+#[test]
+fn a_footnote_that_is_only_a_url_is_checked() {
+    let source =
+        "Text[^1] and[^2].\n\n[^1]: https://example.com/404\n[^2]: See https://example.com/404\n";
+    let report = run(source, UrlReachabilityPolicy::default());
+    let [finding] = report.findings() else {
+        panic!("{:?}", report.findings());
+    };
+    let start = source.find("https").unwrap();
+    assert_eq!(finding.primary().span, start..start + 23);
 }
 
 #[test]
@@ -181,8 +194,8 @@ fn a_distinct_url_is_fetched_once_but_anchors_every_occurrence() {
     // Two occurrences of the same dead URL: one finding each, both anchored.
     assert_eq!(report.findings().len(), 2);
     assert_ne!(
-        report.findings()[0].fragments[0].span,
-        report.findings()[1].fragments[0].span
+        report.findings()[0].primary().span,
+        report.findings()[1].primary().span
     );
 }
 
@@ -435,11 +448,7 @@ async fn hosts_isolate_backends_and_cache_policies() {
     let directory = tempfile::tempdir().unwrap();
     let policy = directory.path().join("policy.json");
     let document = directory.path().join("links.md");
-    std::fs::write(
-        &policy,
-        r#"{"protocol":1,"rules":{"omnicaliber/url-reachability":{}}}"#,
-    )
-    .unwrap();
+    std::fs::write(&policy, r#"{"rules":{"omnicaliber/url-reachability":{}}}"#).unwrap();
     std::fs::write(&document, "[link](https://example.invalid/shared)").unwrap();
     let broken = Arc::new(CountingFetcher {
         status: 404,

@@ -1,6 +1,7 @@
 //! Native/worker equivalence and capability failures using real Python workers.
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test fixtures")]
 mod common;
+use omnicaliber_core::execution::run_results::OutcomeStatus;
 use omnicaliber_core::{
     artifacts::{
         headings::{HeadingArtifact, HeadingLocation},
@@ -44,7 +45,7 @@ impl Fixture {
             )
             .unwrap();
         }
-        fixture.write("policy.json", &json!({"protocol": 1, "plugins": [{"manifest":"facts.json","version":"1.0.0"}], "rules": {format!("facts/{rule}"): {}}}));
+        fixture.write("policy.json", &json!({"plugins": [{"manifest":"facts.json","version":"1.0.0"}], "rules": {format!("facts/{rule}"): {}}}));
         fixture
     }
     fn write(&self, file: &str, value: &Value) {
@@ -103,7 +104,7 @@ async fn heading_worker_matches_native_order_and_original_witnesses() {
         ("md", "#### First\n### Down\n### Same\n#### Up one\n"),
     ] {
         let facts = if extension == "md" || extension == "MARKDOWN" {
-            omnicaliber_core::Document::parse(source).heading_facts()
+            omnicaliber_core::artifacts::markdown::Document::parse(source).heading_facts()
         } else {
             omnicaliber_core::artifacts::html::Document::parse(source)
                 .unwrap()
@@ -117,7 +118,7 @@ async fn heading_worker_matches_native_order_and_original_witnesses() {
         assert_eq!(artifact.findings().len(), native.len());
         for (actual, expected) in artifact.findings().iter().zip(native) {
             for (fragment, heading) in actual
-                .fragments
+                .fragments()
                 .iter()
                 .zip([expected.current, expected.previous])
             {
@@ -127,7 +128,7 @@ async fn heading_worker_matches_native_order_and_original_witnesses() {
                 assert_eq!(&fragment.span, span);
                 assert_eq!(fragment.excerpt, source[span.clone()]);
             }
-            assert_eq!(actual.fragments.len(), 2);
+            assert_eq!(actual.fragments().len(), 2);
             assert_eq!(
                 actual.message,
                 format!(
@@ -144,7 +145,7 @@ async fn date_worker_matches_native_findings_and_errors() {
     let fixture = Fixture::new("date-interval");
     for allow_equal in [true, false] {
         fixture.edit("policy.json", |v| {
-            v["rules"]["facts/date-interval"] = json!({"allow_equal":allow_equal});
+            v["rules"]["facts/date-interval"] = json!({"options":{"allow_equal":allow_equal}});
         });
         let config: Config = serde_json::from_value(json!({"rules":{"omnicaliber/date-interval":{ "options": { "bounds":{"lower":"$.lower","upper":"$.upper","allow_equal":allow_equal} } }}})).unwrap();
         for (extension, source) in [
@@ -186,28 +187,30 @@ async fn date_worker_matches_native_findings_and_errors() {
             );
             for (actual, expected) in artifact.findings().iter().zip(native.findings()) {
                 assert_eq!(actual.message, expected.message);
-                assert_eq!(actual.fragments[0].span, expected.fragments[0].span);
-                assert_eq!(
-                    actual.fragments[0].structured,
-                    expected.fragments[0].structured
-                );
-                assert_eq!(actual.fragments.len(), 2);
+                assert_eq!(actual.primary().span, expected.primary().span);
+                assert_eq!(actual.primary().structured, expected.primary().structured);
+                assert_eq!(actual.fragments().len(), 2);
                 let execution::RelatedLocation::Structured { span, address } = &expected.related[0]
                 else {
                     panic!("expected structured related evidence");
                 };
-                assert_eq!(&actual.fragments[1].span, span);
-                assert_eq!(actual.fragments[1].structured.as_ref(), Some(address));
+                assert_eq!(&actual.fragments()[1].span, span);
+                assert_eq!(actual.fragments()[1].structured.as_ref(), Some(address));
                 let mut text = Vec::new();
                 omnicaliber_core::reporting::write_run(
                     &mut text,
                     &worker,
                     omnicaliber_core::reporting::FindingFilter::default(),
+                    omnicaliber_core::reporting::Detail::Readable,
                 )
                 .unwrap();
-                assert!(String::from_utf8(text).unwrap().contains("structured:"));
+                assert!(
+                    String::from_utf8(text)
+                        .unwrap()
+                        .contains("field \"/upper\"")
+                );
                 assert_eq!(
-                    actual.fragments[1]
+                    actual.fragments()[1]
                         .structured
                         .as_ref()
                         .unwrap()
@@ -219,8 +222,8 @@ async fn date_worker_matches_native_findings_and_errors() {
     }
 }
 
-#[test]
-fn unsupported_capabilities_and_invalid_selectors_fail_preflight() {
+#[tokio::test]
+async fn unsupported_capabilities_and_invalid_selectors_fail_preflight() {
     for requires in [
         json!(["headings@2"]),
         json!(["unknown@1"]),
@@ -247,9 +250,15 @@ fn unsupported_capabilities_and_invalid_selectors_fail_preflight() {
     assert!(
         fixture
             .host()
-            .inspect(&[fixture.0.join("unread.json")], &[])
+            .run(
+                &[fixture.0.join("unread.json")],
+                &[],
+                true,
+                &Cancellation::default()
+            )
+            .await
             .unwrap_err()
-            .contains("lacks required capability")
+            .contains("needs omnicaliber/headings@1")
     );
 }
 
@@ -293,7 +302,9 @@ async fn extraction_failure_does_not_invoke_worker_or_certify_clean() {
 async fn structural_worker_uses_existing_deadline_and_cancellation() {
     let fixture = Fixture::new("heading-increment");
     fixture.response("import time\ntime.sleep(10)");
-    fixture.edit("policy.json", |v| v["timeout_ms"] = json!(30));
+    fixture.edit("policy.json", |v| {
+        v["plugins"][0]["timeout_seconds"] = json!(1);
+    });
     let report = fixture.run("input.md", "# First\n").await;
     assert_eq!(report.gate(), Gate::Error);
     let cancel = Cancellation::default();
@@ -361,7 +372,7 @@ result['findings']=[{'facts':[ref('text'),ref('precise')],'message':'selected va
         report.artifacts()[0].failures()
     );
     assert_eq!(
-        report.artifacts()[0].findings()[0].fragments[0].excerpt,
+        report.artifacts()[0].findings()[0].primary().excerpt,
         r#""\u0063\u0061\u0066\u00e9""#
     );
 }
@@ -390,14 +401,16 @@ result['findings'] = [{'facts': [ref('upper')], 'message': 'alias evidence'}]",
         report.artifacts()[0].failures()
     );
     assert!(
-        report.artifacts()[0].findings()[0].fragments[0]
+        report.artifacts()[0].findings()[0]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
             .coarse
     );
     assert_eq!(
-        report.artifacts()[0].findings()[0].fragments[0]
+        report.artifacts()[0].findings()[0]
+            .primary()
             .evidence
             .precision(),
         omnicaliber_core::artifacts::evidence::Precision::Coarse
@@ -469,7 +482,7 @@ async fn named_projections_keep_colliding_ids_separate_and_preserve_failures() {
             "{:?}",
             report.artifacts()[0].failures()
         );
-        let fragments = &report.artifacts()[0].findings()[0].fragments;
+        let fragments = report.artifacts()[0].findings()[0].fragments();
         assert_eq!(fragments.len(), 2);
         assert_eq!(
             fragments[0].structured.as_ref().unwrap().field_pointer,
@@ -499,8 +512,8 @@ async fn named_projections_keep_colliding_ids_separate_and_preserve_failures() {
     assert_eq!(report.artifacts()[0].failures().len(), 1);
 }
 
-#[test]
-fn named_inputs_preflight_every_dependency_and_validate_disabled_exports() {
+#[tokio::test]
+async fn named_inputs_preflight_every_dependency_and_validate_disabled_exports() {
     let fixture = Fixture::new("sale-price");
     fixture.edit("facts.json", |v| {
         v["rules"]["sale-price"]["inputs"]["outline"] =
@@ -510,9 +523,15 @@ fn named_inputs_preflight_every_dependency_and_validate_disabled_exports() {
         assert!(
             fixture
                 .host()
-                .inspect(&[fixture.0.join(format!("unread.{extension}"))], &[])
+                .run(
+                    &[fixture.0.join(format!("unread.{extension}"))],
+                    &[],
+                    true,
+                    &Cancellation::default()
+                )
+                .await
                 .unwrap_err()
-                .contains("lacks required capability")
+                .contains("needs omnicaliber/")
         );
     }
     fixture.edit("policy.json", |v| v["rules"] = json!({}));
@@ -613,7 +632,8 @@ print(json.dumps({'protocol':1,'id':'facts','version':'1.0.0','result':result}))
     let report = fixture.run("input.md", "# Heading\n").await;
     assert_eq!(report.gate(), Gate::Findings);
     assert!(
-        report.artifacts()[0].findings()[0].fragments[0]
+        report.artifacts()[0].findings()[0]
+            .primary()
             .excerpt
             .contains("Heading")
     );
@@ -655,7 +675,7 @@ fn planning_fixture(export: &str) -> Fixture {
             .as_array_mut()
             .unwrap()
             .push(json!({"manifest":"planning.json", "version":"1.0.0"}));
-        policy["rules"] = json!({format!("planning/{export}"): options});
+        policy["rules"] = json!({format!("planning/{export}"): {"options": options}});
     });
     fixture
 }
@@ -697,7 +717,7 @@ async fn planned_domain_examples_report_grounded_findings_and_pass_corrected_rec
             artifact
                 .findings()
                 .iter()
-                .all(|finding| finding.fragments.len() >= 2)
+                .all(|finding| finding.fragments().len() >= 2)
         );
         let mut corrected: Value = serde_json::from_str(&source).unwrap();
         if export == "release-readiness" {
@@ -806,8 +826,8 @@ async fn planned_extraction_failures_and_missing_values_do_not_pass() {
 async fn configured_selectors_reuse_one_export_for_json_and_yaml() {
     let fixture = Fixture::new("date-interval");
     fixture.edit("policy.json", |policy| {
-        policy["projections"] = json!({"facts/date-interval":{"document":{"lower":"$.campaign.start","upper":"$.campaign.end"}}});
-        policy["overrides"] = json!([{"files":"**/*.yaml","rules":{},"projections":{"facts/date-interval":{"document":{"lower":"$.term.begin","upper":"$.term.finish"}}}}]);
+        policy["rules"]["facts/date-interval"]["projections"] = json!({"document":{"lower":"$.campaign.start","upper":"$.campaign.end"}});
+        policy["overrides"] = json!([{"files":["**/*.yaml"],"rules":{"facts/date-interval":{"projections":{"document":{"lower":"$.term.begin","upper":"$.term.finish"}}}}}]);
     });
     for (file, source) in [
         (
@@ -827,14 +847,14 @@ async fn configured_selectors_reuse_one_export_for_json_and_yaml() {
         );
         assert_eq!(report.artifacts()[0].findings().len(), 1);
         assert_eq!(
-            report.artifacts()[0].findings()[0].fragments[0].excerpt,
+            report.artifacts()[0].findings()[0].primary().excerpt,
             "\"2026-12-20\"".replace('"', if file.ends_with("yaml") { "'" } else { "\"" })
         );
     }
 }
 
 #[test]
-fn invalid_policy_projections_fail_loading_even_for_disabled_rules() {
+fn invalid_projections_fail_loading_even_for_disabled_rules() {
     for projections in [
         json!({"document":{"lower":"$[","upper":"$.upper"}}),
         json!({"document":{"lower":"$.lower"}}),
@@ -843,8 +863,8 @@ fn invalid_policy_projections_fail_loading_even_for_disabled_rules() {
     ] {
         let fixture = Fixture::new("date-interval");
         fixture.edit("policy.json", |policy| {
-            policy["rules"]["facts/date-interval"] = Value::Null;
-            policy["projections"] = json!({"facts/date-interval": projections});
+            policy["rules"]["facts/date-interval"] =
+                json!({"enabled": false, "projections": projections});
         });
         assert!(Host::load(common::registry(), &fixture.0.join("policy.json")).is_err());
     }
@@ -858,7 +878,9 @@ async fn planning_timeout_cancellation_and_duplicate_wire_keys_fail_closed() {
         "import time\ntime.sleep(10)\n",
     )
     .unwrap();
-    fixture.edit("policy.json", |policy| policy["timeout_ms"] = json!(50));
+    fixture.edit("policy.json", |policy| {
+        policy["plugins"][1]["timeout_seconds"] = json!(1);
+    });
     let report = fixture.run("input.json", "{}").await;
     assert_eq!(report.gate(), Gate::Error);
     assert!(
@@ -875,7 +897,9 @@ async fn planning_timeout_cancellation_and_duplicate_wire_keys_fail_closed() {
         .unwrap();
     assert_eq!(report.gate(), Gate::Error);
     fs::write(fixture.0.join("planning.py"), "print('{\"protocol\":1,\"id\":\"planning\",\"version\":\"1.0.0\",\"result\":{\"request_identity\":\"x\",\"request_identity\":\"y\",\"requests\":[]}}')").unwrap();
-    fixture.edit("policy.json", |policy| policy["timeout_ms"] = json!(30000));
+    fixture.edit("policy.json", |policy| {
+        policy["plugins"][1]["timeout_seconds"] = json!(30);
+    });
     let report = fixture.run("input.json", "{}").await;
     assert!(
         report.artifacts()[0].failures()[0]
@@ -885,12 +909,11 @@ async fn planning_timeout_cancellation_and_duplicate_wire_keys_fail_closed() {
 }
 
 #[tokio::test]
-async fn planning_is_not_run_during_inspection_and_cancels_in_flight() {
+async fn input_planning_is_not_run_under_plan_and_cancels_in_flight() {
     let fixture = planning_fixture("marketplace-margin");
     fs::write(fixture.0.join("planning.py"), "from pathlib import Path\nimport time\nPath(__file__).with_suffix('.started').touch()\ntime.sleep(10)\n").unwrap();
     let path = fixture.0.join("input.json");
     let host = fixture.host();
-    host.inspect(std::slice::from_ref(&path), &[]).unwrap();
     let report = host
         .run(
             std::slice::from_ref(&path),
@@ -932,10 +955,12 @@ async fn planning_bounds_source_output_and_preserves_valid_sibling_findings() {
         policy["source_memory_mib"] = json!(1);
     });
     let report = fixture.run("input.json", &" ".repeat(1_048_577)).await;
+    let failures = report.artifacts()[0].failures();
     assert!(
-        report.artifacts()[0].failures()[0]
-            .message
-            .contains("source_memory_mib")
+        failures
+            .iter()
+            .any(|failure| failure.message.contains("source_memory_mib")),
+        "{failures:?}"
     );
     fs::write(
         fixture.0.join("planning.py"),
@@ -962,7 +987,10 @@ async fn planning_bounds_source_output_and_preserves_valid_sibling_findings() {
 #[tokio::test]
 async fn changing_policy_selectors_invalidates_prior_projection_identity() {
     let fixture = Fixture::new("date-interval");
-    fixture.edit("policy.json", |policy| policy["projections"] = json!({"facts/date-interval":{"document":{"lower":"$.other.lower","upper":"$.other.upper"}}}));
+    fixture.edit("policy.json", |policy| {
+        policy["rules"]["facts/date-interval"]["projections"] =
+            json!({"document":{"lower":"$.other.lower","upper":"$.other.upper"}});
+    });
     fixture.response("result['inputs']['document']['identity'] = 'old-projection'");
     let report = fixture
         .run(
@@ -981,7 +1009,7 @@ async fn planning_discovery_distinguishes_vocabulary_from_custom_adapter_support
         manifest["adapters"] = json!({"custom":{"provides":["prose"],"options_schema":{"type":"object","additionalProperties":false}}});
     });
     fixture.edit("policy.json", |policy| {
-        policy["formats"] = json!({"json":{"id":"planning/custom","options":{}}});
+        policy["formats"] = json!({"record":{"id":"planning/custom","options":{}}});
     });
     fs::write(fixture.0.join("planning.py"), r"import json, sys
 request = json.load(sys.stdin)
@@ -993,7 +1021,7 @@ print(json.dumps({'protocol':1,'id':'planning','version':'1.0.0','result':{
     'requests':[{'name':'record','capability':'omnicaliber/structured-fields@1','fields':{'value':'$.value'}}]
 }}))
 ").unwrap();
-    let report = fixture.run("input.json", r#"{"value":10}"#).await;
+    let report = fixture.run("input.record", r#"{"value":10}"#).await;
     assert_eq!(report.gate(), Gate::Error);
     assert!(
         report.artifacts()[0].failures()[0]
@@ -1041,7 +1069,7 @@ async fn code_first_business_checks_keep_evidence_and_pass_corrected_records() {
             artifact
                 .findings()
                 .iter()
-                .all(|finding| !finding.fragments.is_empty())
+                .all(|finding| !finding.fragments().is_empty())
         );
         let mut corrected: Value = serde_json::from_str(&source).unwrap();
         match case {
@@ -1135,7 +1163,7 @@ async fn code_first_independent_markets_retain_mixed_results_in_reports() {
     let fixture = code_first_fixture("commerce");
     fixture.edit("policy.json", |policy| {
         for rule in ["margin-floor", "fee-ceiling"] {
-            policy["rules"][format!("code-first/{rule}")]["markets"] = json!({
+            policy["rules"][format!("code-first/{rule}")]["options"]["markets"] = json!({
                 "first": {"minimum_margin": "0.25", "maximum_fee": "0.18"},
                 "invalid": {"minimum_margin": "0.25", "maximum_fee": "0.18"},
                 "last": {"minimum_margin": "0.25", "maximum_fee": "0.18"}
@@ -1174,6 +1202,7 @@ async fn code_first_independent_markets_retain_mixed_results_in_reports() {
         &mut text,
         &report,
         omnicaliber_core::reporting::FindingFilter::default(),
+        omnicaliber_core::reporting::Detail::Readable,
     )
     .unwrap();
     let text = String::from_utf8(text).unwrap();
@@ -1221,18 +1250,15 @@ async fn multi_artifact_offers_report_each_original_file_and_clean_dependencies(
     assert_eq!(report.gate(), Gate::Findings);
     assert_eq!(report.artifacts()[0].findings().len(), 2);
     for finding in report.artifacts()[0].findings() {
-        assert!(finding.fragments.len() >= 2);
-        assert_eq!(finding.fragments[0].source, "primary");
-        assert!(
-            finding.fragments[0]
+        assert!(finding.fragments().len() >= 2);
+        assert_eq!(finding.primary().source, "primary");
+        assert!(finding.primary().path.is_none());
+        assert_ne!(finding.primary().source, finding.fragments()[1].source);
+        for fragment in finding.fragments() {
+            let source = fragment
                 .path
                 .as_ref()
-                .unwrap()
-                .ends_with("offer.json")
-        );
-        assert_ne!(finding.fragments[0].source, finding.fragments[1].source);
-        for fragment in &finding.fragments {
-            let source = fs::read_to_string(fragment.path.as_ref().unwrap()).unwrap();
+                .map_or_else(|| offer.clone(), |path| fs::read_to_string(path).unwrap());
             assert_eq!(fragment.excerpt, source[fragment.span.clone()]);
             assert_eq!(
                 serde_json::to_value(&fragment.evidence).unwrap()["representation"]["original"],
@@ -1248,6 +1274,7 @@ async fn multi_artifact_offers_report_each_original_file_and_clean_dependencies(
         &mut text,
         &report,
         omnicaliber_core::reporting::FindingFilter::default(),
+        omnicaliber_core::reporting::Detail::Readable,
     )
     .unwrap();
     let text = String::from_utf8(text).unwrap();
@@ -1336,7 +1363,7 @@ async fn multi_artifact_capture_precedes_planning_and_reloads_on_next_run() {
     let first = fixture.run("offer.json", &offer).await;
     assert_eq!(first.gate(), Gate::Findings);
     assert_eq!(
-        first.artifacts()[0].findings()[0].fragments[1].excerpt,
+        first.artifacts()[0].findings()[0].fragments()[1].excerpt,
         "100"
     );
     let next = fixture.run("offer.json", &offer).await;
@@ -1364,7 +1391,7 @@ async fn fixed_inputs_support_separate_sources_and_reject_unknown_roles() {
     assert_eq!(report.artifacts()[0].findings().len(), 1);
     assert!(
         report.artifacts()[0].findings()[0]
-            .fragments
+            .fragments()
             .iter()
             .any(|f| f.source == "catalog")
     );
@@ -1374,7 +1401,13 @@ async fn fixed_inputs_support_separate_sources_and_reject_unknown_roles() {
     assert!(
         fixture
             .host()
-            .inspect(&[fixture.0.join("offer.json")], &[])
+            .run(
+                &[fixture.0.join("offer.json")],
+                &[],
+                true,
+                &Cancellation::default()
+            )
+            .await
             .unwrap_err()
             .contains("unknown source")
     );
@@ -1386,7 +1419,6 @@ async fn large_projects_release_primary_buffers_between_evaluations() {
     fixture.edit("policy.json", |policy| {
         policy["source_memory_mib"] = json!(2);
     });
-    fixture.edit("policy.json", |policy| policy["jobs"] = json!(2));
     let source = format!(
         "{}{}",
         r#"{"pricing":{"regular":10,"sale":9}}"#,
@@ -1402,6 +1434,7 @@ async fn large_projects_release_primary_buffers_between_evaluations() {
     assert!(paths.len() * source.len() > 32 * 1_048_576);
     let report = fixture
         .host()
+        .with_jobs(2)
         .run(&paths, &[], false, &Cancellation::default())
         .await
         .unwrap();
@@ -1417,7 +1450,6 @@ async fn large_projects_release_primary_buffers_between_evaluations() {
 #[tokio::test]
 async fn artifact_jobs_overlap_with_a_bounded_worker_count_and_ordered_results() {
     let fixture = Fixture::new("sale-price");
-    fixture.edit("policy.json", |policy| policy["jobs"] = json!(2));
     fs::write(fixture.0.join("facts.py"), r"import fcntl, json, pathlib, sys, time
 r = json.load(sys.stdin)
 root = pathlib.Path(__file__).parent
@@ -1451,6 +1483,7 @@ print(json.dumps({'protocol':1,'id':'facts','version':'1.0.0','result':{'inputs'
         .collect();
     let report = fixture
         .host()
+        .with_jobs(2)
         .run(&paths, &[], false, &Cancellation::default())
         .await
         .unwrap();
@@ -1522,20 +1555,17 @@ async fn declared_source_extensions_select_parsers_even_when_symlinks_target_oth
     assert_eq!(report.gate(), Gate::Findings, "{report:?}");
     assert_eq!(report.artifacts()[0].findings().len(), 2);
     for finding in report.artifacts()[0].findings() {
-        assert!(
-            finding.fragments[0]
-                .path
-                .as_ref()
-                .unwrap()
-                .ends_with("offer-blob")
-        );
+        assert!(finding.primary().path.is_none());
     }
     assert!(
         report.artifacts()[0]
             .findings()
             .iter()
-            .flat_map(|f| &f.fragments)
-            .any(|f| f.path.as_ref().unwrap().ends_with("costs.md"))
+            .flat_map(omnicaliber_core::execution::run_results::Diagnostic::fragments)
+            .any(|f| f
+                .path
+                .as_ref()
+                .is_some_and(|path| path.ends_with("costs.md")))
     );
 }
 
@@ -1559,7 +1589,7 @@ async fn multi_megabyte_json_and_jsonld_can_supply_small_projections() {
 }
 
 #[tokio::test]
-async fn fix_rejects_oversized_source_before_reading_content() {
+async fn fix_reports_a_source_over_the_memory_limit() {
     let fixture = Fixture::new("heading-increment");
     fixture.edit("policy.json", |policy| {
         policy["source_memory_mib"] = json!(1);
@@ -1577,8 +1607,10 @@ async fn fix_rejects_oversized_source_before_reading_content() {
             execution::fix::Tier::Safe,
             &Cancellation::default(),
         )
-        .await;
-    assert!(result.err().unwrap().contains("source_memory_mib"));
+        .await
+        .unwrap();
+    let failure = &result.report.artifacts()[0].failures()[0];
+    assert!(failure.message.contains("source_memory_mib"), "{failure:?}");
 }
 
 #[tokio::test]
@@ -1602,7 +1634,8 @@ async fn relationship_inventory_preserves_coverage_and_host_failures() {
     assert_eq!(report.gate(), Gate::Findings);
     assert_eq!(report.artifacts()[0].findings().len(), 2);
     assert_eq!(
-        report.artifacts()[0].findings()[0].fragments[0]
+        report.artifacts()[0].findings()[0]
+            .primary()
             .structured
             .as_ref()
             .unwrap()
@@ -1621,13 +1654,13 @@ async fn relationship_inventory_preserves_coverage_and_host_failures() {
         report.artifacts()[0]
             .outcomes()
             .iter()
-            .any(|o| o.status == "failed")
+            .any(|o| o.status == OutcomeStatus::Failed)
     );
     assert!(
         report.artifacts()[0]
             .outcomes()
             .iter()
-            .any(|o| o.status == "inconclusive")
+            .any(|o| o.status == OutcomeStatus::Inconclusive)
     );
     assert_eq!(report.artifacts()[0].findings().len(), 1);
     // A worker cannot erase a host extraction failure with an empty result.
@@ -1645,7 +1678,10 @@ async fn target_outcome_validation_preserves_sibling_findings() {
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
     assert_eq!(report.artifacts()[0].outcomes().len(), 1);
-    assert_eq!(report.artifacts()[0].outcomes()[0].status, "inconclusive");
+    assert_eq!(
+        report.artifacts()[0].outcomes()[0].status,
+        OutcomeStatus::Inconclusive
+    );
     assert!(
         report.artifacts()[0]
             .failures()
@@ -1697,8 +1733,8 @@ async fn clean_checks_retain_requested_fields_and_change_with_worker_implementat
         second.artifacts()[0].snapshot()
     );
     assert_ne!(
-        first.artifacts()[0].semantics(),
-        second.artifacts()[0].semantics()
+        first.artifacts()[0].evaluation_identities(),
+        second.artifacts()[0].evaluation_identities()
     );
 }
 
@@ -1740,7 +1776,7 @@ async fn worker_mutation_during_evaluation_cannot_report_a_clean_gate() {
         report.artifacts()[0]
             .failures()
             .iter()
-            .any(|failure| failure.extension == "implementation")
+            .any(|failure| failure.subject.as_str() == "facts/date-interval")
     );
 }
 
@@ -1757,7 +1793,7 @@ async fn inventory_membership_reruns_include_clean_target_coverage() {
         fs::copy(examples.join(name), fixture.0.join(name)).unwrap();
     }
     fixture.edit("coverage-policy.json", |policy| {
-        policy["rules"]["coverage/reviewers"]["minimum_reviewers"] = json!(1);
+        policy["rules"]["coverage/reviewers"]["options"]["minimum_reviewers"] = json!(1);
     });
     fixture.edit("coverage-inventory.json", |inventory| {
         inventory["requirements"] = json!([{"id":"REQ-1"}]);
@@ -1818,7 +1854,8 @@ async fn inventory_membership_reruns_include_clean_target_coverage() {
         incomplete.artifacts()[0]
             .outcomes()
             .iter()
-            .any(|outcome| outcome.target == "REQ-2" && outcome.status == "inconclusive")
+            .any(|outcome| outcome.target == "REQ-2"
+                && outcome.status == OutcomeStatus::Inconclusive)
     );
 }
 
@@ -1871,7 +1908,16 @@ async fn unreadable_worker_identity_remains_an_explicit_failure() {
     use std::os::unix::fs::PermissionsExt as _;
     let fixture = Fixture::new("date-interval");
     let executable = fixture.0.join("shell");
-    fs::copy("/bin/sh", &executable).unwrap();
+    // Copy in a child process to avoid the `ETXTBSY` race described on
+    // `common::write_executable`.
+    assert!(
+        std::process::Command::new("cp")
+            .arg("/bin/sh")
+            .arg(&executable)
+            .status()
+            .unwrap()
+            .success()
+    );
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o111)).unwrap();
     // Privileged test runners can read execute-only files and cannot exercise this case.
     if fs::read(&executable).is_ok() {
@@ -1887,18 +1933,12 @@ async fn unreadable_worker_identity_remains_an_explicit_failure() {
         )
         .await;
     assert_eq!(report.gate(), Gate::Error);
-    // macOS may reject a copied system executable before the worker starts.
-    #[cfg(target_os = "linux")]
-    assert_eq!(
-        report.artifacts()[0].completed(),
-        ["facts/date-interval"],
-        "{report:?}"
-    );
+    assert!(report.artifacts()[0].completed().is_empty());
     assert!(
         report.artifacts()[0]
             .failures()
             .iter()
-            .any(|failure| failure.extension == "implementation"
+            .any(|failure| failure.subject.as_str() == "facts/date-interval"
                 && failure.message.contains("cannot identify"))
     );
 }
@@ -1908,7 +1948,8 @@ async fn planned_inputs_do_not_require_unused_source_extractors() {
     let fixture = planning_fixture("marketplace-margin");
     fixture.edit("policy.json", |policy| {
         policy["sources"] = json!({"unknown":"unused.unknown", "pdf":"unused.pdf"});
-        policy["prose_extractors"] = json!({"pdf":{"command":"missing-extractor"}});
+        policy["extractors"] =
+            json!({"pdf-text":{"backend":"poppler","command":"./missing-extractor"}});
     });
     fs::write(fixture.0.join("unused.unknown"), "unused").unwrap();
     fs::write(fixture.0.join("unused.pdf"), "unused").unwrap();
@@ -1947,7 +1988,7 @@ async fn changed_comment_extractor_requires_new_baseline_acceptance() {
     let baseline = Baseline::from_report(&first).unwrap();
     let mut same = fixture.run("input.rs", "// reason").await;
     baseline.apply(&mut same).unwrap();
-    assert!(same.artifacts()[0].findings()[0].accepted);
+    assert!(same.artifacts()[0].findings()[0].accepted());
     fs::write(
         fixture.0.join("extractor.py"),
         format!("{script}# revised implementation\n"),
@@ -1959,7 +2000,7 @@ async fn changed_comment_extractor_requires_new_baseline_acceptance() {
         changed.artifacts()[0].findings()[0].message,
         first.artifacts()[0].findings()[0].message
     );
-    assert!(!changed.artifacts()[0].findings()[0].accepted);
+    assert!(!changed.artifacts()[0].findings()[0].accepted());
     assert_eq!(changed.gate(), Gate::Findings);
 }
 
@@ -2030,4 +2071,167 @@ async fn record_projection_errors_survive_workers_that_omit_them() {
         .run("input.json", r#"{"rows":[{"value":25},{"value":[]}]}"#)
         .await;
     assert_eq!(report.gate(), Gate::Error, "{report:#?}");
+}
+
+fn declarations_fixture() -> Fixture {
+    let fixture = Fixture::new("date-interval");
+    fixture.edit("facts.json", |manifest| {
+        manifest["rules"]["date-interval"]["inputs"] =
+            json!({"document":{"capability":"omnicaliber/declarations@1"}});
+        manifest["rules"]["date-interval"]["configurable_inputs"] = json!([]);
+    });
+    fixture
+}
+
+#[tokio::test]
+async fn native_declarations_reach_workers_with_typed_values_and_comment_evidence() {
+    let fixture = declarations_fixture();
+    fixture.response(
+        r"items = {item['name']: item for item in f['declarations']}
+assert f['complete'] is True and f['errors'] == [], f
+item = items['upload.max_bytes' if 'upload.max_bytes' in items else 'MAX_UPLOAD_BYTES']
+assert item['value'] == {'kind': 'number', 'value': '10000000'}, item
+facts = [ref(item['value_id'])]
+if 'comment_id' in item:
+    assert item['comment'] == 'omnicaliber-sync: /other#MAX', item
+    facts.append(ref(item['comment_id']))
+result['findings'] = [{'facts': facts, 'message': 'declared'}]",
+    );
+    for (name, source, value) in [
+        (
+            "limits.rs",
+            "// omnicaliber-sync: /other#MAX\npub const MAX_UPLOAD_BYTES: u64 = 10_000_000;\n",
+            "10_000_000",
+        ),
+        (
+            "limits.ts",
+            "// omnicaliber-sync: /other#MAX\nexport const MAX_UPLOAD_BYTES = 1e7;\n",
+            "1e7",
+        ),
+        (
+            "limits.py",
+            "# omnicaliber-sync: /other#MAX\nMAX_UPLOAD_BYTES = 10_000_000.0\n",
+            "10_000_000.0",
+        ),
+        (
+            "limits.yaml",
+            "upload:\n  # omnicaliber-sync: /other#MAX\n  max_bytes: 10000000\n",
+            "10000000",
+        ),
+        (
+            "limits.toml",
+            "[upload]\n# omnicaliber-sync: /other#MAX\nmax_bytes = 10_000_000\n",
+            "10_000_000",
+        ),
+        (
+            "limits.json",
+            r#"{"upload": {"max_bytes": 10000000}}"#,
+            "10000000",
+        ),
+    ] {
+        let report = fixture.run(name, source).await;
+        let artifact = &report.artifacts()[0];
+        assert_eq!(
+            report.gate(),
+            Gate::Findings,
+            "{name}: {:?}",
+            artifact.failures()
+        );
+        let fragments = artifact.findings()[0].fragments();
+        assert_eq!(fragments[0].excerpt, value, "{name}");
+        if let Some(comment) = fragments.get(1) {
+            assert_eq!(comment.excerpt, "omnicaliber-sync: /other#MAX", "{name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn declarations_for_unsupported_extensions_fail_explicitly() {
+    let fixture = declarations_fixture();
+    fixture.response("raise RuntimeError('worker must not run')");
+    let path = fixture.0.join("limits.go");
+    fs::write(&path, "const Max = 1\n").unwrap();
+    let error = fixture
+        .host()
+        .run(&[path], &[], false, &Cancellation::default())
+        .await
+        .unwrap_err();
+    assert!(error.contains("unknown file extension `.go`"), "{error}");
+    // An adapter selected for prose alone does not provide declarations.
+    fixture.edit("facts.json", |manifest| {
+        manifest["adapters"] =
+            json!({"source":{"provides":["prose"],"options_schema":{"type":"object"}}});
+    });
+    fixture.edit("policy.json", |policy| {
+        policy["formats"] = json!({"go":{"id":"facts/source","options":{}}});
+    });
+    let error = fixture
+        .host()
+        .run(
+            &[fixture.0.join("limits.go")],
+            &[],
+            false,
+            &Cancellation::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        error.contains("needs omnicaliber/declarations@1"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn adapter_declarations_are_validated_before_rules_run() {
+    let fixture = declarations_fixture();
+    fixture.edit("facts.json", |manifest| {
+        manifest["adapters"] = json!({"source":{"provides":["prose","omnicaliber/declarations@1"],"options_schema":{"type":"object"}}});
+    });
+    fixture.edit("policy.json", |policy| {
+        policy["formats"] = json!({"go":{"id":"facts/source","options":{}}});
+    });
+    let source = "// limit\nconst Max = 1_000\n";
+    let worker = |number: &str| {
+        format!(
+            r"import json, sys
+r = json.load(sys.stdin)
+if r['operation'] == 'extract-declarations@1':
+    result = {{'snapshot': r['snapshot'], 'errors': [], 'declarations': [{{
+        'name': 'Max', 'kind': 'constant', 'span': {{'start': 9, 'end': 26}},
+        'name_span': {{'start': 15, 'end': 18}}, 'value_span': {{'start': 21, 'end': 26}},
+        'value': {{'kind': 'number', 'value': '{number}'}},
+        'leading_comments': [{{'text': 'limit', 'span': {{'start': 3, 'end': 8}}}}]}}]}}
+else:
+    f = r['inputs']['document']
+    item = f['declarations'][0]
+    assert item['comment'] == 'limit' and item['value']['value'] == '1000', item
+    result = {{'inputs': {{'document': {{k: f[k] for k in ('identity', 'capability', 'snapshot')}}}},
+        'findings': [{{'facts': [{{'input': 'document', 'identity': f['identity'], 'fact': item['value_id']}}], 'message': 'declared'}}]}}
+print(json.dumps({{'protocol': 1, 'id': 'facts', 'version': '1.0.0', 'result': result}}))
+"
+        )
+    };
+    fs::write(fixture.0.join("facts.py"), worker("1000")).unwrap();
+    let report = fixture.run("limits.go", source).await;
+    assert_eq!(
+        report.gate(),
+        Gate::Findings,
+        "{:?}",
+        report.artifacts()[0].failures()
+    );
+    assert_eq!(
+        report.artifacts()[0].findings()[0].primary().excerpt,
+        "1_000"
+    );
+    fs::write(fixture.0.join("facts.py"), worker("1_000")).unwrap();
+    let report = fixture.run("limits.go", source).await;
+    assert_eq!(report.gate(), Gate::Error);
+    assert!(
+        report.artifacts()[0]
+            .failures()
+            .iter()
+            .any(|failure| failure.message.contains("not canonical")),
+        "{:?}",
+        report.artifacts()[0].failures()
+    );
 }

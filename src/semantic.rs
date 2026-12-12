@@ -4,7 +4,10 @@ use crate::cancellation::Cancellation;
 use crate::execution::applicability::Runner;
 use crate::execution::rule_executor::Executor;
 use crate::formats::InputKind;
-use crate::{Document, decisions::OpenRouter, rules::Rule, suppressions::Suppressions};
+use crate::{
+    artifacts::markdown::Document, decisions::OpenRouter,
+    finding_management::suppressions::Suppressions, rules::Rule,
+};
 
 use crate::execution::capture::CheckSink;
 
@@ -22,7 +25,7 @@ pub(crate) async fn evaluate_markdown(
     cancel: &Cancellation,
     sink: &mut CheckSink<'_>,
 ) {
-    if let Err(error) = Runner::asynchronous(InputKind::Markdown).validate(rules, false, true) {
+    if let Err(error) = Runner::asynchronous(InputKind::Markdown).validate(rules, true) {
         sink.error(error.to_string().into());
         return;
     }
@@ -33,6 +36,7 @@ pub(crate) async fn evaluate_markdown(
         sink.error(error.clone().into());
     }
     let prose = document.prose();
+    sink.unread(&prose, rules);
     let prepared = crate::execution::synchronous::prepare_occurrences(document, rules, &prose);
     let mut complete =
         suppressions.errors().is_empty() && !provider.is_some_and(OpenRouter::planning);
@@ -55,13 +59,32 @@ pub(crate) async fn evaluate_markdown(
                         provider,
                         #[cfg(not(target_arch = "wasm32"))]
                         urls: services.urls,
+                        issues: services.issues,
+                        // Only the project stage may read other files (ADR 0059).
+                        project: None,
                     },
                     cancel,
                     &suppressions,
                 )
                 .await
             }
-            Executor::SuppressionFinalizer => continue,
+            Executor::ProjectRelationships(check) => match services.project {
+                Some(project) if !project.references.describes(document.source()) => {
+                    crate::rules::CheckResult {
+                        errors: vec!["the reference overlay describes a different snapshot".into()],
+                        ..crate::rules::CheckResult::default()
+                    }
+                }
+                Some(project) => check(document, project, &suppressions),
+                None => crate::rules::CheckResult {
+                    errors: vec![
+                        "project relationships are unavailable: the host supplied no project inputs, or none of their projects contains this document"
+                            .into(),
+                    ],
+                    ..crate::rules::CheckResult::default()
+                },
+            },
+            Executor::SuppressionFinalizer(_) => continue,
             _ => {
                 complete = false;
                 sink.error(format!("{}: missing Markdown execution stage", rule.id()).into());
@@ -83,11 +106,12 @@ pub(crate) async fn evaluate_markdown(
         return;
     }
     let mut unused = Vec::new();
-    crate::unused_suppression::append(
+    crate::finding_management::unused_suppression::append(
         &mut unused,
         document,
         &suppressions,
         &crate::rules::rule_ids(rules),
+        crate::execution::rule_executor::other_stage(rules),
     );
     sink.findings(unused);
 }
@@ -99,7 +123,7 @@ pub(crate) async fn evaluate_prose(
     provider: Option<&OpenRouter>,
     sink: &mut CheckSink<'_>,
 ) {
-    if let Err(error) = Runner::asynchronous(InputKind::Prose).validate(rules, false, true) {
+    if let Err(error) = Runner::asynchronous(InputKind::Prose).validate(rules, true) {
         sink.error(error.to_string().into());
         return;
     }
@@ -116,11 +140,12 @@ pub(crate) async fn evaluate_prose(
         return;
     }
     let mut unused = Vec::new();
-    crate::unused_suppression::append(
+    crate::finding_management::unused_suppression::append(
         &mut unused,
         document,
         &suppressions,
         &crate::rules::rule_ids(rules),
+        crate::execution::rule_executor::other_stage(rules),
     );
     sink.findings(unused);
 }
@@ -134,6 +159,7 @@ pub(crate) async fn lint_prose_async_with(
     sink: &mut CheckSink<'_>,
 ) -> bool {
     let prose = document.prose();
+    sink.unread(&prose, rules);
     let prepared = crate::execution::synchronous::prepare_occurrences(document, rules, &prose);
     for error in suppressions.errors() {
         sink.error(error.clone().into());
@@ -149,7 +175,7 @@ pub(crate) async fn lint_prose_async_with(
                 suppressions,
             ),
             Executor::AsyncProse(check) => check(document, provider, suppressions).await,
-            Executor::SuppressionFinalizer => continue,
+            Executor::SuppressionFinalizer(_) => continue,
             _ => {
                 complete = false;
                 sink.error(format!("{}: missing prose execution stage", rule.id()).into());
@@ -172,7 +198,7 @@ pub async fn lint_async(
     services: crate::execution::Services<'_>,
     cancel: &crate::cancellation::Cancellation,
 ) -> crate::execution::run_results::RunReport {
-    crate::execution::lint_document(document, rules, services, None, cancel).await
+    crate::execution::lint_document(document, rules, services, cancel).await
 }
 
 /// Evaluate prose and retain mapped evidence, failures, and planning state.
@@ -183,7 +209,7 @@ pub async fn lint_prose_async(
 ) -> crate::execution::run_results::RunReport {
     let mut artifact = crate::execution::capture::begin(document, &crate::rules::rule_ids(rules))
         .with_finding_policy(crate::execution::capture::rule_policy(rules))
-        .with_evaluation_semantics(crate::execution::evaluation_identity(rules));
+        .with_identities(crate::execution::identity::run_identities(rules, provider));
     evaluate_prose(
         document,
         rules,

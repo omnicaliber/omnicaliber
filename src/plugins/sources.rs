@@ -50,7 +50,7 @@ impl SourceCache {
         if let Some(key) = self.aliases.get(path) {
             return Ok(key.clone());
         }
-        let key = super::policy_path(path)?;
+        let key = super::resolved_path(path)?;
         self.aliases.insert(path.into(), key.clone());
         Ok(key)
     }
@@ -80,14 +80,10 @@ impl SourceCache {
         }
         self.captures.get(&key).ok_or("missing capture")?.clone()
     }
-    pub(crate) fn set_primary(&mut self, path: &Path, text: &str) -> Result<(), String> {
+    pub(crate) fn set_primary(&mut self, path: &Path, bytes: &[u8]) -> Result<(), String> {
         let key = self.key(path)?;
-        let previous_units = self
-            .captures
-            .get(&key)
-            .and_then(|capture| capture.as_ref().ok())
-            .map_or(Ok(0), |capture| units(capture.bytes.len() as u64))?;
-        let required = units(text.len() as u64)?;
+        let previous_units = self.captured_mib(&key)?;
+        let required = units(bytes.len() as u64)?;
         if required > self.remaining_mib() + previous_units {
             return Err(format!(
                 "replacement needs {required} MiB; increase policy source_memory_mib (currently {})",
@@ -98,9 +94,26 @@ impl SourceCache {
             self.bytes -= previous.bytes.len();
             self.reserved_mib -= units(previous.bytes.len() as u64)?;
         }
-        let captured = self.store(key.clone(), text.as_bytes().to_vec());
+        let captured = self.store(key.clone(), bytes.to_vec());
         self.captures.insert(key, captured.clone());
         captured.map(|_| ())
+    }
+    fn captured_mib(&self, key: &Path) -> Result<u32, String> {
+        self.captures
+            .get(key)
+            .and_then(|capture| capture.as_ref().ok())
+            .map_or(Ok(0), |capture| units(capture.bytes.len() as u64))
+    }
+    /// How much more memory `bytes` of `path` would need, beyond a copy that a
+    /// named source already holds.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn additional_mib(&mut self, path: &Path, bytes: u64) -> Result<u32, String> {
+        let key = self.key(path)?;
+        let required = units(bytes)?.saturating_sub(self.captured_mib(&key)?);
+        if required > self.remaining_mib() {
+            return Err(self.exhausted(required));
+        }
+        Ok(required)
     }
     fn store(&mut self, path: PathBuf, bytes: Vec<u8>) -> Result<Arc<CapturedSource>, String> {
         let required = units(bytes.len() as u64)?;
@@ -123,39 +136,7 @@ impl SourceCache {
             self.limit_mib
         )
     }
-    pub(crate) async fn reserve_primary<'a>(
-        &mut self,
-        path: &Path,
-        memory: &'a tokio::sync::Semaphore,
-        cancellation: &super::Cancellation,
-    ) -> Result<(tokio::sync::SemaphorePermit<'a>, usize), String> {
-        let key = self.key(path)?;
-        let required = if let Some(captured) = self.captures.get(&key) {
-            captured.as_ref().map_err(Clone::clone)?;
-            0
-        } else {
-            units(file_size(&key)?)?
-        };
-        // Waiting cannot help if shared references leave too little room even alone.
-        if required > self.remaining_mib() {
-            return Err(self.exhausted(required));
-        }
-        let reservation = tokio::select! {
-            permit = memory.acquire_many(required) => permit.map_err(|e| e.to_string())?,
-            () = cancellation.wait() => return Err("cancelled".into()),
-        };
-        let bytes = usize::try_from(u64::from(required) * MIB as u64).map_err(|e| e.to_string())?;
-        Ok((reservation, bytes))
-    }
     pub(crate) fn capture(&mut self, path: &Path) -> Result<Arc<CapturedSource>, String> {
-        self.capture_bounded(path, usize::MAX)
-    }
-    pub(crate) fn capture_bounded(
-        &mut self,
-        path: &Path,
-        reservation: usize,
-    ) -> Result<Arc<CapturedSource>, String> {
-        use std::io::Read;
         let key = self.key(path)?;
         if !self.captures.contains_key(&key) {
             let captured = (|| {
@@ -163,27 +144,7 @@ impl SourceCache {
                 if required > self.remaining_mib() {
                     return Err(self.exhausted(required));
                 }
-                let available = usize::try_from(u64::from(self.remaining_mib()) * MIB as u64)
-                    .map_err(|e| e.to_string())?;
-                let maximum = reservation.min(available);
-                let file = std::fs::File::open(&key).map_err(|e| e.to_string())?;
-                let before = file.metadata().map_err(|e| e.to_string())?;
-                let mut bytes = Vec::new();
-                (&file)
-                    .take(maximum as u64 + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|e| e.to_string())?;
-                if bytes.len() > maximum {
-                    return Err("source grew beyond its memory reservation during capture".into());
-                }
-                let after = file.metadata().map_err(|e| e.to_string())?;
-                let current = std::fs::metadata(&key)
-                    .map_err(|e| format!("source changed during capture: {e}"))?;
-                if !same_capture_metadata(&before, &after)
-                    || !same_capture_metadata(&after, &current)
-                {
-                    return Err("source changed during capture; refresh required".into());
-                }
+                let bytes = read_stable(&key, u64::from(self.remaining_mib()) * MIB as u64)?;
                 self.store(key.clone(), bytes)
             })()
             .map_err(|e: String| format!("{}: {e}", key.display()));
@@ -192,6 +153,36 @@ impl SourceCache {
         self.captures.get(&key).ok_or("missing capture")?.clone()
     }
 }
+
+/// Read a file of at most `maximum` bytes, and fail if it changes meanwhile.
+///
+/// # Errors
+/// Reports an unreadable file, a longer one, and a change that the file's
+/// metadata shows.
+pub fn read_stable(path: &Path, maximum: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let before = file.metadata().map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    (&file)
+        .take(maximum.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > maximum {
+        return Err("source grew beyond its memory reservation during capture".into());
+    }
+    // Metadata says nothing about what a pipe already delivered.
+    if before.is_file() {
+        let after = file.metadata().map_err(|e| e.to_string())?;
+        let current =
+            std::fs::metadata(path).map_err(|e| format!("source changed during capture: {e}"))?;
+        if !same_capture_metadata(&before, &after) || !same_capture_metadata(&after, &current) {
+            return Err("source changed during capture; refresh required".into());
+        }
+    }
+    Ok(bytes)
+}
+
 fn same_capture_metadata(before: &std::fs::Metadata, after: &std::fs::Metadata) -> bool {
     #[cfg(unix)]
     {
@@ -203,11 +194,11 @@ fn same_capture_metadata(before: &std::fs::Metadata, after: &std::fs::Metadata) 
     before.len() == after.len() && before.modified().ok() == after.modified().ok()
 }
 
-fn units(bytes: u64) -> Result<u32, String> {
+pub(super) fn units(bytes: u64) -> Result<u32, String> {
     u32::try_from(bytes.div_ceil(MIB as u64))
         .map_err(|_| "source size exceeds addressable memory budget".into())
 }
-fn file_size(path: &Path) -> Result<u64, String> {
+pub(super) fn file_size(path: &Path) -> Result<u64, String> {
     let metadata = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if !metadata.is_file() {
         return Err("source must be a regular file".into());
@@ -219,17 +210,28 @@ impl Host {
         if role == "primary" {
             return Ok(primary.to_path_buf());
         }
-        self.policy
+        self.settings()
             .sources
             .get(role)
             .map(|path| self.root.join(path))
             .ok_or_else(|| format!("unknown source role {role:?}"))
     }
     pub(crate) fn capture_references(&self) -> SourceCache {
-        let mut cache = SourceCache::new(self.policy.source_memory_mib);
+        self.capture_sources(&[])
+    }
+    /// Capture the named sources, reading those in `buffers` from memory.
+    pub(super) fn capture_sources(&self, buffers: &[(PathBuf, String)]) -> SourceCache {
+        let mut cache = SourceCache::new(self.settings().source_memory_mib);
         // Shared reference files stay fixed while primary files are scheduled lazily.
-        for path in self.policy.sources.values().map(|p| self.root.join(p)) {
-            let _ = cache.capture(&path);
+        for path in self.settings().sources.values().map(|p| self.root.join(p)) {
+            let resolved = super::resolved_path(&path);
+            let buffer = buffers
+                .iter()
+                .find(|(open, _)| resolved.is_ok() && super::resolved_path(open) == resolved);
+            let _ = match buffer {
+                Some((_, text)) => cache.remember(&path, text),
+                None => cache.capture(&path),
+            };
         }
         cache
     }
@@ -324,7 +326,7 @@ mod tests {
         std::fs::write(&path, "original").unwrap();
         let mut cache = SourceCache::default();
         let original = cache.capture(&path).unwrap();
-        cache.set_primary(&path, "edited").unwrap();
+        cache.set_primary(&path, b"edited").unwrap();
         let current = cache.capture(&path).unwrap();
         assert_eq!(current.text().unwrap(), "edited");
         assert_eq!(original.text().unwrap(), "original");
@@ -341,103 +343,13 @@ mod tests {
         cache.capture(&path).unwrap();
         assert!(
             cache
-                .set_primary(&path, &"x".repeat(MIB + 1))
+                .set_primary(&path, "x".repeat(MIB + 1).as_bytes())
                 .unwrap_err()
                 .contains("source_memory_mib")
         );
         assert_eq!(cache.capture(&path).unwrap().text().unwrap(), "original");
-        cache.set_primary(&path, "edited").unwrap();
+        cache.set_primary(&path, b"edited").unwrap();
         assert_eq!(cache.capture(&path).unwrap().text().unwrap(), "edited");
-    }
-
-    #[tokio::test]
-    async fn source_reservations_wait_for_memory_release_and_remain_cancellable() {
-        use futures_util::FutureExt as _;
-        let dir = tempfile::tempdir().unwrap();
-        let reference = dir.path().join("reference.json");
-        let primary = dir.path().join("primary.json");
-        std::fs::write(&reference, "reference").unwrap();
-        std::fs::write(&primary, "x".repeat(3_000_000)).unwrap();
-        let mut shared = SourceCache::new(4);
-        shared.capture(&reference).unwrap();
-        assert_eq!(shared.remaining_mib(), 3);
-        let memory = tokio::sync::Semaphore::new(shared.remaining_mib() as usize);
-        let cancellation = super::super::Cancellation::default();
-        let mut first = shared.clone();
-        let mut second = shared.clone();
-        let (permit, maximum) = first
-            .reserve_primary(&primary, &memory, &cancellation)
-            .await
-            .unwrap();
-        first.capture_bounded(&primary, maximum).unwrap();
-        assert!(
-            second
-                .reserve_primary(&primary, &memory, &cancellation)
-                .now_or_never()
-                .is_none()
-        );
-        let cancelled = super::super::Cancellation::default();
-        cancelled.cancel();
-        assert_eq!(
-            second
-                .reserve_primary(&primary, &memory, &cancelled)
-                .await
-                .err()
-                .unwrap(),
-            "cancelled"
-        );
-        drop(first);
-        drop(permit);
-        let (permit, maximum) = second
-            .reserve_primary(&primary, &memory, &cancellation)
-            .await
-            .unwrap();
-        assert_eq!(maximum, 3 * MIB);
-        assert_eq!(
-            second
-                .capture_bounded(&primary, maximum)
-                .unwrap()
-                .text()
-                .unwrap()
-                .len(),
-            3_000_000
-        );
-        drop(second);
-        drop(permit);
-        assert_eq!(memory.available_permits(), 3);
-    }
-
-    #[tokio::test]
-    async fn impossible_reservations_fail_without_waiting_and_growth_stays_bounded() {
-        use futures_util::FutureExt as _;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("source.json");
-        std::fs::write(&path, "x".repeat(3_000_000)).unwrap();
-        let mut cache = SourceCache::new(2);
-        let memory = tokio::sync::Semaphore::new(2);
-        let cancellation = super::super::Cancellation::default();
-        assert!(
-            cache
-                .reserve_primary(&path, &memory, &cancellation)
-                .now_or_never()
-                .unwrap()
-                .err()
-                .unwrap()
-                .contains("source_memory_mib")
-        );
-        std::fs::write(&path, "small").unwrap();
-        let (_permit, maximum) = cache
-            .reserve_primary(&path, &memory, &cancellation)
-            .await
-            .unwrap();
-        std::fs::write(&path, "x".repeat(MIB + 1)).unwrap();
-        assert!(
-            cache
-                .capture_bounded(&path, maximum)
-                .err()
-                .unwrap()
-                .contains("grew beyond")
-        );
     }
 
     #[cfg(unix)]

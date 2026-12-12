@@ -13,15 +13,20 @@ const { target_directory: target } = JSON.parse(
     { cwd: root },
   ),
 );
+// The linked grammars need the wasm32 C toolchain settings (ADR 0051).
 execFileSync(
-  'cargo',
+  'bash',
   [
-    'build',
-    '--locked',
-    '-p',
-    'omnicaliber-browser',
-    '--target',
-    'wasm32-unknown-unknown',
+    '-c',
+    'source scripts/wasm-c-toolchain.sh && exec cargo build --locked -p omnicaliber-browser --target wasm32-unknown-unknown',
+  ],
+  { cwd: root, stdio: 'inherit' },
+);
+execFileSync(
+  'node',
+  [
+    'scripts/check-wasm-imports.mjs',
+    path.join(target, 'wasm32-unknown-unknown/debug/omnicaliber_browser.wasm'),
   ],
   { cwd: root, stdio: 'inherit' },
 );

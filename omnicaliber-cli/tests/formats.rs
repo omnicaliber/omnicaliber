@@ -1,0 +1,401 @@
+//! Source code and adapter-read formats in the main command.
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test fixtures")]
+use serde_json::{Value, json};
+use std::{fs, io::Write as _, path::Path, process::Command, process::Stdio};
+
+/// Reads the text after `text: ` on each line, and records that it ran.
+const ADAPTER: &str = r#"
+import json, pathlib, sys
+pathlib.Path("ran").touch()
+request = json.load(sys.stdin)
+source = request["source"]
+if "fail" in source:
+    sys.exit("adapter failed")
+result = {"snapshot": request["snapshot"]}
+def spans():
+    offset = 0
+    for line in source.splitlines(keepends=True):
+        size = len(line.encode())
+        if line.startswith("text: "):
+            text = line[6:].rstrip("\n")
+            yield text, offset + 6, offset + 6 + len(text.encode()), offset
+        offset += size
+if request["operation"] == "adapt":
+    result["fragments"] = [
+        {"text": text, "span": {"start": start, "end": end}}
+        for text, start, end, _ in spans()
+    ]
+else:
+    result["errors"] = []
+    result["comments"] = [
+        {
+            "span": {"start": line, "end": end},
+            "fragments": [{"text": text, "span": {"start": start, "end": end}}],
+            "context": None,
+            "context_complete": False,
+            "documentation": False,
+        }
+        for text, start, end, line in spans()
+    ]
+print(json.dumps({"protocol": 1, "id": "notes", "version": "1.0.0", "result": result}))
+"#;
+
+struct Project(tempfile::TempDir);
+
+impl Project {
+    /// A project whose `notes` files use an adapter with these capabilities.
+    fn adapted(provides: &Value, rules: &Value) -> Self {
+        let project = Self::new(&json!({
+            "plugins": [{"manifest": "notes.json", "version": "1.0.0"}],
+            "formats": {"notes": {"id": "notes/text", "options": {}}},
+            "rules": rules,
+        }));
+        project.write(
+            "notes.json",
+            &json!({
+                "protocol": 1, "id": "notes", "version": "1.0.0",
+                "command": ["python3", "./adapter.py"],
+                "adapters": {"text": {"provides": provides, "options_schema": {"type": "object"}}}
+            })
+            .to_string(),
+        );
+        project.write("adapter.py", ADAPTER);
+        project
+    }
+
+    fn new(config: &Value) -> Self {
+        let project = Self(tempfile::tempdir().unwrap());
+        project.write("omnicaliber.json", &config.to_string());
+        project
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.path().join(name), text).unwrap();
+    }
+
+    fn ran(&self) -> bool {
+        fs::remove_file(self.path().join("ran")).is_ok()
+    }
+
+    /// Exit status, stdout, and stderr.
+    fn run(&self, arguments: &[&str], input: &str) -> (Option<i32>, String, String) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(self.path())
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // A run that fails before it reads stdin closes the pipe.
+        let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+        let output = child.wait_with_output().unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    }
+
+    fn report(&self, arguments: &[&str], input: &str) -> (Option<i32>, Value) {
+        let arguments = [arguments, &["--output-format", "json"]].concat();
+        let (status, output, error) = self.run(&arguments, input);
+        let report = serde_json::from_str(&output)
+            .unwrap_or_else(|parse| panic!("{parse}: {output}\n{error}"));
+        (status, report)
+    }
+}
+
+/// The path and cited text of each finding.
+fn cited(report: &Value) -> Vec<(String, String)> {
+    report["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|artifact| {
+            let path = artifact["path"].as_str().unwrap();
+            artifact["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(move |finding| {
+                    assert!(finding["derivations"].is_null(), "{finding}");
+                    assert!(finding["fix"].is_null(), "{finding}");
+                    let excerpt = finding["fragments"][0]["excerpt"].as_str().unwrap();
+                    (path.to_owned(), excerpt.to_owned())
+                })
+        })
+        .collect()
+}
+
+#[test]
+fn code_files_are_checked_through_their_comments() {
+    let project = Project::new(&json!({"rules": {
+        "omnicaliber/no-em-dash": {"severity": "error"},
+        "omnicaliber/heading-increment": {},
+    }}));
+    let source = "# café — comment\nvalue = \"string — literal\"\n";
+    project.write("a.py", source);
+    let expected = [("a.py".to_owned(), "\u{2014}".to_owned())];
+
+    let (status, report) = project.report(&["a.py"], "");
+    assert_eq!(status, Some(1), "{report}");
+    assert_eq!(cited(&report), expected);
+    let skipped = report["artifacts"][0]["skipped"].to_string();
+    assert!(skipped.contains("does not check code comments"), "{report}");
+
+    // Stdin has no extension, so it needs the name of the language.
+    let (_, report) = project.report(&["--format", "python", "-"], source);
+    assert_eq!(cited(&report).len(), 1, "{report}");
+
+    // Comments have no fixes, so fixing leaves the file alone.
+    let (status, _, error) = project.run(&["--fix", "a.py"], "");
+    assert_eq!(status, Some(1), "{error}");
+    assert_eq!(
+        fs::read_to_string(project.path().join("a.py")).unwrap(),
+        source
+    );
+
+    // Patterns and directories stand for documents, not for a whole codebase.
+    let (status, _, error) = project.run(&["*.py"], "");
+    assert_eq!(status, Some(2));
+    assert!(error.contains("no lintable files"), "{error}");
+}
+
+#[test]
+fn code_syntax_errors_keep_the_findings_around_them() {
+    let project =
+        Project::new(&json!({"rules": {"omnicaliber/no-em-dash": {"severity": "error"}}}));
+    project.write("a.rs", "// one — two\nfn broken( {\n");
+    let (status, report) = project.report(&["a.rs"], "");
+    assert_eq!(status, Some(2), "{report}");
+    assert_eq!(cited(&report).len(), 1, "{report}");
+}
+
+#[test]
+fn adapters_supply_prose_to_built_in_rules() {
+    let project = Project::adapted(
+        &json!(["prose"]),
+        &json!({"omnicaliber/no-em-dash": {"severity": "error"}, "omnicaliber/heading-increment": {}}),
+    );
+    let source = "meta — ignored\ntext: é — b\n";
+    project.write("a.notes", source);
+    project.write("b.md", "a — b\n");
+
+    // A directory includes the configured extension.
+    let (status, report) = project.report(&["."], "");
+    assert_eq!(status, Some(1), "{report}");
+    assert!(project.ran());
+    let paths: Vec<_> = cited(&report).into_iter().map(|(path, _)| path).collect();
+    assert_eq!(paths, ["a.notes", "b.md"]);
+    let finding = &report["artifacts"][0]["findings"][0];
+    let start = source.rfind('\u{2014}').unwrap();
+    assert_eq!(finding["fragments"][0]["span"]["start"], start, "{finding}");
+
+    let (_, report) = project.report(&["--format", "notes", "-"], source);
+    assert_eq!(cited(&report).len(), 1, "{report}");
+    let (status, _, error) = project.run(&["--format", "nots", "-"], source);
+    assert_eq!(status, Some(2));
+    assert!(error.contains("unknown format \"nots\""), "{error}");
+}
+
+#[test]
+fn comment_adapters_replace_the_bundled_reader() {
+    let project = Project::adapted(
+        &json!(["prose", "omnicaliber/code-comments@1"]),
+        &json!({"omnicaliber/no-em-dash": {"severity": "error"}}),
+    );
+    let config = project.path().join("omnicaliber.json");
+    let mut policy: Value = serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    policy["formats"] = json!({"py": policy["formats"]["notes"]});
+    fs::write(config, policy.to_string()).unwrap();
+    project.write("a.py", "# one — two\ntext: three — four\n");
+    let (_, report) = project.report(&["a.py"], "");
+    assert!(project.ran());
+    assert_eq!(cited(&report).len(), 1, "{report}");
+    assert!(
+        report["artifacts"][0]["findings"][0]["fragments"][0]["span"]["start"].as_u64() > Some(12)
+    );
+}
+
+#[test]
+fn adapter_failures_fail_the_rules_that_read_the_file() {
+    let project = Project::adapted(
+        &json!(["prose"]),
+        &json!({"omnicaliber/no-em-dash": {"severity": "error"}}),
+    );
+    project.write("a.notes", "text: fail — b\n");
+    project.write("b.md", "a — b\n");
+    let (status, report) = project.report(&["a.notes", "b.md"], "");
+    assert_eq!(status, Some(2), "{report}");
+    assert_eq!(cited(&report).len(), 1, "{report}");
+    let failure = report["artifacts"][0]["failures"].to_string();
+    assert!(
+        failure.contains("formats.notes: ") && failure.contains("omnicaliber/no-em-dash"),
+        "{report}"
+    );
+}
+
+#[test]
+fn adapters_start_only_for_a_rule_that_reads_them() {
+    let project = Project::adapted(
+        &json!(["prose"]),
+        &json!({"omnicaliber/unused-suppression": {}, "omnicaliber/heading-increment": {}}),
+    );
+    project.write("a.notes", "text: a\n");
+    let (status, report) = project.report(&["a.notes"], "");
+    assert_eq!(status, Some(0), "{report}");
+    assert!(!project.ran());
+}
+
+#[test]
+fn accepted_findings_need_review_after_the_adapter_changes() {
+    let project = Project::adapted(
+        &json!(["prose"]),
+        &json!({"omnicaliber/no-em-dash": {"severity": "error"}}),
+    );
+    project.write("a.notes", "text: a — b\n");
+    project.write("b.md", "a — b\n");
+    let inputs = ["a.notes", "b.md"];
+    let (status, _, error) = project.run(
+        &[&["--write-baseline", "base.json"], &inputs[..]].concat(),
+        "",
+    );
+    assert_eq!(status, Some(0), "{error}");
+    let matched = [&["--baseline", "base.json"], &inputs[..]].concat();
+    let (status, report) = project.report(&matched, "");
+    assert_eq!(status, Some(0), "{report}");
+
+    project.write("adapter.py", &format!("{ADAPTER}# changed\n"));
+    let (status, output, error) = project.run(&matched, "");
+    assert_eq!(status, Some(1), "{error}");
+    assert!(
+        output.contains("a.notes") && !output.contains("b.md"),
+        "{output}"
+    );
+}
+
+/// Each source has one em dash that a Markdown parser skips.
+const UNKNOWN: [(&str, &str); 3] = [
+    ("a.tex", "Intro.\n\n    indented \u{2014} line\n"),
+    (
+        "b.rst",
+        "Intro.\n\n.. versionadded:: 1.0\n\n    body \u{2014} text\n",
+    ),
+    (
+        "c.mdx",
+        "<Tabs>\n  <Tab>\n\n    tab \u{2014} text\n\n  </Tab>\n</Tabs>\n",
+    ),
+];
+
+fn em_dash_project() -> Project {
+    Project::new(&json!({"rules": {"omnicaliber/no-em-dash": {"severity": "error"}}}))
+}
+
+#[test]
+fn unknown_extensions_fail_and_other_files_still_report() {
+    let project = em_dash_project();
+    for (path, source) in UNKNOWN {
+        project.write(path, source);
+    }
+    project.write("README", "a\n");
+    project.write("d.md", "a \u{2014} b\n");
+    let (status, report) = project.report(&["a.tex", "b.rst", "c.mdx", "README", "d.md"], "");
+    assert_eq!(status, Some(2), "{report}");
+    assert_eq!(report["gate"], "error");
+    assert_eq!(report["completion"], "partial");
+    assert_eq!(cited(&report), [("d.md".to_owned(), "\u{2014}".to_owned())]);
+    let artifacts = report["artifacts"].as_array().unwrap();
+    for (path, message) in [
+        ("a.tex", "`.tex`"),
+        ("b.rst", "`.rst`"),
+        ("c.mdx", "`.mdx`"),
+        ("README", "no file extension"),
+    ] {
+        let artifact = artifacts
+            .iter()
+            .find(|artifact| artifact["path"] == path)
+            .unwrap();
+        let failure = artifact["failures"][0]["message"].as_str().unwrap();
+        assert!(failure.contains(message), "{failure}");
+    }
+
+    // Fixing reports the same failure and still fixes the other files.
+    let (status, _, error) = project.run(&["--fix", "a.tex", "d.md"], "");
+    assert_eq!(status, Some(2), "{error}");
+    assert!(error.contains("unknown file extension `.tex`"), "{error}");
+
+    // A rule that skips one file doesn't hide the other file's failure.
+    project.write("e.toml", "key = 1\n");
+    let rule = ["--rule", "omnicaliber/no-em-dash", "e.toml", "a.tex"];
+    let (status, _, error) = project.run(&rule, "");
+    assert_eq!(status, Some(2), "{error}");
+    assert!(error.contains("unknown file extension `.tex`"), "{error}");
+
+    // Describing the file takes the same option as checking it.
+    let (status, _, error) = project.run(&["describe", "a.tex"], "");
+    assert_eq!(status, Some(2), "{error}");
+    let (status, output, error) = project.run(&["describe", "--format", "markdown", "a.tex"], "");
+    assert_eq!(status, Some(0), "{error}");
+    assert!(output.contains("omnicaliber/no-em-dash"), "{output}");
+
+    // A misspelled name is a missing file, not a format problem.
+    let (status, _, error) = project.run(&["dcos"], "");
+    assert_eq!(status, Some(2));
+    assert!(
+        !error.contains("extension") && error.contains("dcos"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_named_format_reads_any_extension() {
+    let project = em_dash_project();
+    for (path, source) in UNKNOWN {
+        project.write(path, source);
+        for (format, count) in [("markdown", 0), ("text", 1)] {
+            let (status, report) = project.report(&["--format", format, path], "");
+            assert_eq!(status, Some(count), "{path} as {format}: {report}");
+            assert_eq!(report["completion"], "complete");
+        }
+    }
+}
+
+#[test]
+fn plain_text_has_no_markdown_syntax() {
+    let project = em_dash_project();
+    let source = "# one \u{2014} two\r\n\r\n    `three \u{2014} four`\r\n";
+    project.write("a.txt", source);
+    let (status, report) = project.report(&["a.txt"], "");
+    assert_eq!(status, Some(1), "{report}");
+    let starts: Vec<_> = report["artifacts"][0]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| finding["fragments"][0]["span"]["start"].clone())
+        .collect();
+    let expected: Vec<_> = source
+        .match_indices('\u{2014}')
+        .map(|(at, _)| json!(at))
+        .collect();
+    assert_eq!(starts, expected, "{report}");
+}
+
+#[test]
+fn toml_reports_the_rules_that_cannot_read_it() {
+    let project = em_dash_project();
+    project.write("a.toml", "# one \u{2014} two\nkey = 1\n");
+    let (status, report) = project.report(&["a.toml"], "");
+    assert_eq!(status, Some(0), "{report}");
+    let skipped = report["artifacts"][0]["skipped"].to_string();
+    assert!(skipped.contains("omnicaliber/no-em-dash"), "{report}");
+
+    // No view decodes TOML, so the file itself has to fail.
+    fs::write(project.path().join("a.toml"), [0xff]).unwrap();
+    let (status, report) = project.report(&["a.toml"], "");
+    assert_eq!(status, Some(2), "{report}");
+}

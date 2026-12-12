@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "The document Info metadata has no nonblank title.",
                 rationale: "The title labels the document for accessibility tools, window tabs, and search results; a missing one degrades all three.",
                 fix: "Set a nonblank title in the document Info metadata. An XMP-only title does not satisfy this rule.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Pdf,
             requires_provider: false,

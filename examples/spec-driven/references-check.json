@@ -1,0 +1,7 @@
+{
+  "rules": {
+    "omnicaliber/no-em-dash": {},
+    "omnicaliber/references-exist": {}
+  },
+  "project": "references.json"
+}

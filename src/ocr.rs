@@ -85,7 +85,7 @@ impl CommandBackend {
         self
     }
 
-    /// Observe `cancel` so a superseding edit kills a running `--ocr-command`
+    /// Observe `cancel` so a superseding edit kills a running OCR command
     /// subprocess, so a superseded cycle bills no paid extraction. See [ADR 0011].
     ///
     /// [ADR 0011]: ../docs/decisions/0011-resident-core-cancellation.md
@@ -125,7 +125,7 @@ impl OcrBackend for CommandBackend {
     }
 }
 
-fn validate_image(bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn validate_image(bytes: &[u8]) -> Result<(), String> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(&[0xff, 0xd8, 0xff]) {
         Ok(())
     } else {

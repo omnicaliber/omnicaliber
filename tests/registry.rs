@@ -2,19 +2,20 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test assertions")]
 mod common;
 use omnicaliber_core::{
-    Document, Severity,
+    Severity,
+    artifacts::markdown::Document,
     artifacts::{
         prose::{Occurrence, ProseView},
         text::ProseArtifact,
     },
     execution::{Finding, rule_executor::PreparedProse},
+    finding_management::suppressions::Suppressions,
     rule_definition::{Descriptor, Metadata, ProseCheck, Registry, RuleDefinition},
     rule_id::RuleId,
     rules::{
         CheckResult, Locality,
         catalog::{Analysis, RuleDoc},
     },
-    suppressions::Suppressions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -40,6 +41,7 @@ fn metadata(id: &'static str) -> Metadata {
             summary: "Reports test markers.",
             rationale: "Tests registry dispatch.",
             fix: "Remove the marker.",
+            limitations: &[],
         },
         analysis: Analysis::Prose,
         requires_provider: false,
@@ -91,7 +93,7 @@ impl ProseCheck for Prepared {
             let occurrence = prose.occurrence(0..1).unwrap();
             result.findings.push(Finding {
                 rule_id: RuleId::from_static("example/probe"),
-                check_id: None,
+                finding_code: None,
                 structured: None,
                 message: "marker".into(),
                 span: occurrence.spans[0].clone(),
@@ -305,7 +307,7 @@ fn shipped_suites_have_unique_complete_metadata_and_direct_terminology_options()
             .chain(rules_unslop::suite()),
     )
     .unwrap();
-    assert_eq!(registry.definitions().count(), 48);
+    assert_eq!(registry.definitions().count(), 55);
     for descriptor in registry.definitions() {
         assert!(descriptor.metadata().id().starts_with("omnicaliber/"));
         assert!(!descriptor.metadata().docs().summary.is_empty());
@@ -355,14 +357,16 @@ fn options_overrides_replace_whole_objects_and_null_inherits() {
     assert_eq!(
         scoped
             .select(Some(std::path::Path::new("/project/reset.md")), &[])
-            .unwrap()[0]
+            .unwrap()
+            .builtin[0]
             .options()["minimum"],
         2
     );
     assert_eq!(
         scoped
             .select(Some(std::path::Path::new("/project/inherit.md")), &[])
-            .unwrap()[0]
+            .unwrap()
+            .builtin[0]
             .options()["minimum"],
         5
     );
@@ -425,7 +429,7 @@ impl ProseCheck for OccurrenceCheck {
                 .iter()
                 .map(|occurrence| Finding {
                     rule_id: RuleId::from_static("example/occurrences"),
-                    check_id: None,
+                    finding_code: None,
                     structured: None,
                     message: "exclamation".into(),
                     span: occurrence.spans[0].clone(),
@@ -533,4 +537,106 @@ fn common_requirement_overrides_inherit_null_from_the_previous_effective_entry()
             .to_string(),
         "genre/spec@1"
     );
+}
+
+/// A probe that reads linked files but claims only the checked file matters.
+struct Narrow;
+impl RuleDefinition for Narrow {
+    type Options = Options;
+    type Prepared = omnicaliber_core::execution::rule_executor::PreparedLinkedSource;
+    fn metadata() -> Metadata {
+        let mut result = metadata("example/narrow");
+        result.analysis = Analysis::LinkedSource;
+        result
+    }
+    fn validate(_: &mut Options) -> Result<(), String> {
+        Ok(())
+    }
+    fn prepare(_: Options) -> Result<Self::Prepared, String> {
+        Ok(
+            omnicaliber_core::execution::rule_executor::PreparedLinkedSource(Arc::new(
+                |_, _, _| CheckResult::default(),
+            )),
+        )
+    }
+}
+
+/// A probe that declares `Project` until its options narrow it.
+struct Narrowing;
+impl RuleDefinition for Narrowing {
+    type Options = Options;
+    type Prepared = omnicaliber_core::execution::rule_executor::PreparedLinkedSource;
+    fn metadata() -> Metadata {
+        let mut result = metadata("example/narrowing");
+        result.analysis = Analysis::LinkedSource;
+        result.locality = Locality::Project;
+        result
+    }
+    fn metadata_for(options: &Options) -> Metadata {
+        let mut result = Self::metadata();
+        if options.minimum == 0 {
+            result.locality = Locality::Document;
+        }
+        result
+    }
+    fn validate(_: &mut Options) -> Result<(), String> {
+        Ok(())
+    }
+    fn prepare(options: Options) -> Result<Self::Prepared, String> {
+        Narrow::prepare(options)
+    }
+}
+
+#[test]
+fn a_rule_that_reads_other_files_must_declare_project_locality() {
+    let error = Registry::new([Descriptor::of::<Narrow>()]).unwrap_err();
+    assert!(
+        error.contains("example/narrow") && error.contains("`project`"),
+        "{error}"
+    );
+
+    let registry = Registry::new([Descriptor::of::<Narrowing>()]).unwrap();
+    assert!(registry.configure("example/narrowing", json!({})).is_ok());
+    let error = registry
+        .configure("example/narrowing", json!({"minimum": 0}))
+        .unwrap_err();
+    assert!(error.contains("`project`"), "{error}");
+}
+
+/// A stage that denies reading other files but builds an executor that does.
+struct Mislabeled(omnicaliber_core::execution::rule_executor::PreparedLinkedSource);
+impl omnicaliber_core::execution::rule_executor::PreparedExecutor for Mislabeled {
+    fn supports(analysis: Analysis) -> bool {
+        analysis == Analysis::LinkedSource
+    }
+    fn asynchronous() -> bool {
+        false
+    }
+    fn reads_other_files() -> bool {
+        false
+    }
+    fn into_executor(self) -> omnicaliber_core::execution::rule_executor::Executor {
+        self.0.into_executor()
+    }
+}
+struct MislabeledStage;
+impl RuleDefinition for MislabeledStage {
+    type Options = Options;
+    type Prepared = Mislabeled;
+    fn metadata() -> Metadata {
+        Narrow::metadata()
+    }
+    fn validate(_: &mut Options) -> Result<(), String> {
+        Ok(())
+    }
+    fn prepare(options: Options) -> Result<Self::Prepared, String> {
+        Narrow::prepare(options).map(Mislabeled)
+    }
+}
+
+#[test]
+fn configuring_checks_the_prepared_executor_against_the_declared_locality() {
+    let registry = Registry::new([Descriptor::of::<MislabeledStage>()]).unwrap();
+    let error = registry.configure("example/narrow", json!({})).unwrap_err();
+    assert!(error.contains("`project`"), "{error}");
 }

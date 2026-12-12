@@ -67,7 +67,7 @@ async fn javascript_suite_passes_every_case() {
 #[tokio::test]
 async fn wrong_substring_fails_its_case_and_leaves_negatives_passing() {
     let suite = Scratch::new(&json!({
-        "policy": examples().join("policy.json"),
+        "config": examples().join("policy.json"),
         "rule": "phrases/avoid",
         "cases": [
             { "name": "wrong substring", "fixture": examples().join("sample.md"),
@@ -88,7 +88,7 @@ async fn wrong_substring_fails_its_case_and_leaves_negatives_passing() {
 #[test]
 fn load_rejects_a_suite_with_no_negative_case() {
     let suite = Scratch::new(&json!({
-        "policy": examples().join("policy.json"),
+        "config": examples().join("policy.json"),
         "rule": "phrases/avoid",
         "cases": [
             { "name": "only positive", "fixture": examples().join("sample.md"),
@@ -102,7 +102,7 @@ fn load_rejects_a_suite_with_no_negative_case() {
 #[test]
 fn load_rejects_a_case_that_sets_both_fixture_and_text() {
     let suite = Scratch::new(&json!({
-        "policy": examples().join("policy.json"),
+        "config": examples().join("policy.json"),
         "rule": "phrases/avoid",
         "cases": [
             { "name": "ambiguous", "fixture": examples().join("sample.md"),
@@ -116,7 +116,7 @@ fn load_rejects_a_case_that_sets_both_fixture_and_text() {
 #[test]
 fn load_rejects_an_inline_format_that_is_not_a_bare_suffix() {
     let suite = Scratch::new(&json!({
-        "policy": examples().join("policy.json"),
+        "config": examples().join("policy.json"),
         "rule": "phrases/avoid",
         "cases": [
             { "name": "traversal", "text": "x", "format": "../escape", "expect": [] }

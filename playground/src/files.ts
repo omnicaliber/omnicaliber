@@ -1,11 +1,15 @@
 import type { SourceFile } from './types';
+
 export async function readFiles(incoming: FileList | File[]) {
   const files: Omit<SourceFile, 'id'>[] = [];
   const errors: string[] = [];
   for (const file of [...incoming].slice(0, 10)) {
     const extension = file.name.split('.').at(-1)?.toLowerCase() ?? '';
     const formats: [RegExp, SourceFile['kind']][] = [
-      [/^(txt|md|markdown)$/, 'text'],
+      [
+        /^(txt|md|markdown|rs|js|jsx|mjs|cjs|ts|mts|cts|tsx|py|pyi|toml)$/,
+        'text',
+      ],
       [/^(json|jsonl|yaml|yml|csv)$/, 'records'],
       [/^(pdf|docx)$/, 'documents'],
       [/^(png|jpg|jpeg)$/, 'images'],

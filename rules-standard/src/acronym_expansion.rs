@@ -12,11 +12,11 @@ use omnicaliber_core::artifacts::prose::{Occurrence, ProseView};
 use omnicaliber_core::artifacts::text::ProseArtifact;
 use omnicaliber_core::execution::rule_executor::PreparedProse;
 use omnicaliber_core::execution::{Finding, RelatedLocation};
+use omnicaliber_core::finding_management::suppressions::Suppressions;
 use omnicaliber_core::ordering::{Check, Observation, Proposition, Subject, Trace, Violation};
 use omnicaliber_core::rule_definition::{Metadata, ProseCheck, RuleDefinition};
 use omnicaliber_core::rule_id::RuleId;
 use omnicaliber_core::rules::CheckResult;
-use omnicaliber_core::suppressions::Suppressions;
 
 const RULE: &str = "omnicaliber/acronym-expansion";
 
@@ -201,7 +201,7 @@ fn push(
     document: &dyn ProseArtifact,
     prose: &ProseView,
     suppressions: &Suppressions,
-    (check_id, message): (&'static str, String),
+    (finding_code, message): (&'static str, String),
     spans: &[Range<usize>],
 ) {
     let mut sources = Vec::new();
@@ -226,7 +226,7 @@ fn push(
         .collect();
     result.findings.push(Finding {
         rule_id: RuleId::from_static(RULE),
-        check_id: Some(check_id),
+        finding_code: Some(finding_code),
         structured: None,
         message,
         span: first[0].clone(),
@@ -261,6 +261,7 @@ impl RuleDefinition for Definition {
                 summary: "An acronym is used before its expansion, is never expanded, or is expanded more than once.",
                 rationale: "A reader who meets an unexplained acronym must guess or search for its meaning. A second expansion suggests the first was missed or the passage was copied.",
                 fix: "Write the long form followed by the acronym in parentheses at its first use, and use the acronym alone afterward. List acronyms that need no expansion in the known option.",
+                limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
             requires_provider: false,

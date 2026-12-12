@@ -1,6 +1,7 @@
 //! Embedded-picture coverage, failures, and backend interchange.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 #![cfg(not(target_arch = "wasm32"))]
+mod common;
 use omnicaliber_core::{
     artifacts::evidence::Snapshot,
     cancellation::Cancellation,
@@ -125,10 +126,8 @@ fn valid_empty_docx_differs_from_invalid_or_missing_document() {
 
 #[cfg(unix)]
 fn executable(directory: &tempfile::TempDir, body: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = directory.path().join("adapter");
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    common::write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
     path
 }
 #[cfg(unix)]

@@ -20,6 +20,7 @@ impl RuleDefinition for Definition {
                 summary: "The title is longer than the configured max_chars.",
                 rationale: "An overlong title is truncated in tabs and search snippets, hiding its end.",
                 fix: "Shorten the title below the configured limit.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Html,
             requires_provider: false,

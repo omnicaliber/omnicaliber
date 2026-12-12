@@ -10,6 +10,7 @@ use omnicaliber_core::{
     document_review::{Policy, review},
     generation,
     retrieval::{Corpus, Source},
+    rule_id::RuleId,
 };
 use serde_json::{Value, json};
 use std::{
@@ -1123,12 +1124,37 @@ async fn selection_limits_and_suppressions_prevent_model_calls() {
     let (decisions, calls) = decisions(vec![selection_scores(0.1, 0.8)], &account);
     let report = review(&source("<!-- omnicaliber-disable omnicaliber/fact-check -->\n\nHidden assertion.\n\n<!-- omnicaliber-enable omnicaliber/fact-check -->\n\nA question?\n\nAnother assertion."),
         &Corpus::new(vec![source("Reference.")]).unwrap(),
-        &Policy {max_claims: 1, ..Policy::default()},
+        &Policy {max_claims: 1, suppression_rule: Some(RuleId::new("omnicaliber/fact-check").unwrap()), ..Policy::default()},
         &generator("http://127.0.0.1:1", &account), &decisions, &Cancellation::default()
     ).await.unwrap();
     assert_eq!(report.suppressed, 1);
     assert_eq!(report.omitted, 1);
     assert_eq!(report.evaluations[0].status, "unsuitable");
+    assert_eq!(calls.selection_calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn unnamed_suppression_rule_still_honours_blanket_comments() {
+    let account = account(1.0, false);
+    let (decisions, calls) = decisions(vec![selection_scores(0.1, 0.8)], &account);
+    let text = "<!-- omnicaliber-disable omnicaliber/fact-check -->\n\nNamed assertion.\n\n<!-- omnicaliber-enable omnicaliber/fact-check -->\n\n<!-- omnicaliber-disable -->\n\nBlanket assertion.\n\n<!-- omnicaliber-enable -->\n\nAnother assertion.";
+    let report = review(
+        &source(text),
+        &Corpus::new(vec![source("Reference.")]).unwrap(),
+        &Policy {
+            max_claims: 1,
+            ..Policy::default()
+        },
+        &generator("http://127.0.0.1:1", &account),
+        &decisions,
+        &Cancellation::default(),
+    )
+    .await
+    .unwrap();
+    // Only the blanket region is suppressed; the named region is evaluated.
+    assert_eq!(report.suppressed, 1);
+    assert_eq!(report.omitted, 1);
+    assert_eq!(report.evaluations[0].claim, "Named assertion.");
     assert_eq!(calls.selection_calls.lock().unwrap().len(), 1);
 }
 

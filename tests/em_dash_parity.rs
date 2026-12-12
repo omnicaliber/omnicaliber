@@ -3,8 +3,8 @@
 mod common;
 use common::Primary;
 
-use omnicaliber_core::Document;
-use omnicaliber_core::ProseView;
+use omnicaliber_core::artifacts::markdown::Document;
+use omnicaliber_core::artifacts::markdown::ProseView;
 use omnicaliber_core::artifacts::text::{ProseArtifact, SourceComment, TextSource};
 use serde_json::{Value, json};
 

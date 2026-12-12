@@ -1,7 +1,7 @@
 ---
 documentation-type: navigation
 title: OmniCaliber
-description: Check documents with local rules and model checks.
+description: Check documents with deterministic checks and model checks.
 ---
 
 OmniCaliber checks documents against rules. It gives findings with locations
@@ -18,9 +18,13 @@ browser. No installation or API key is necessary for this lesson.
 
 ## How-to guides
 
+- [Install the CLI](/omnicaliber/docs/how-to/install/)
 - [Check a local file](/omnicaliber/docs/how-to/check-local-files/)
 - [Select rules for a file](/omnicaliber/docs/how-to/configure-rules/)
+- [Keep a value the same in two files](/omnicaliber/docs/how-to/sync-values/)
+- [Find TODO comments that you can do now](/omnicaliber/docs/how-to/todo-conditions/)
 - [Use OmniCaliber in a Python or JavaScript project](/omnicaliber/docs/how-to/python-javascript-projects/)
+- [Check files before each commit](/omnicaliber/docs/how-to/pre-commit/)
 - [Write a rule in Python](/omnicaliber/docs/how-to/python-rule/)
 - [Write a rule in JavaScript](/omnicaliber/docs/how-to/javascript-rule/)
 - [Run OmniCaliber from Python or JavaScript](/omnicaliber/docs/how-to/run-from-code/)
@@ -39,3 +43,6 @@ explains architectural choices, alternatives, and lessons from other tools.
 
 [Check results and their limits](/omnicaliber/docs/explanation/check-results/)
 explains the difference between a finding, a failed check, and an incomplete check.
+
+[Terms in other tools](/omnicaliber/docs/explanation/terms-in-other-tools/)
+compares our terms with the terms of other linters.

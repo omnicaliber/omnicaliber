@@ -5,6 +5,7 @@ use crate::{
         text::ProseArtifact,
     },
     execution::rule_executor::{Executor, PreparedExecutor},
+    finding_management::suppressions::Suppressions,
     registry::OccurrencePolicy,
     rule_id::RuleId,
     rules::{
@@ -12,7 +13,6 @@ use crate::{
         catalog::{Analysis, RuleDoc},
     },
     severity::Severity,
-    suppressions::Suppressions,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -36,7 +36,7 @@ macro_rules! rule_definition {
 pub struct Metadata {
     /// Canonical public identity.
     pub id: RuleId,
-    /// Trigger, rationale, and remedy.
+    /// Trigger, rationale, remedy, and limitations.
     pub docs: RuleDoc,
     /// Required input analysis.
     pub analysis: Analysis,
@@ -50,7 +50,8 @@ pub struct Metadata {
     pub fix_safety: Option<crate::execution::fix::FixSafety>,
     /// Default reporting severity.
     pub severity: Severity,
-    /// Complete dependency scope of a judgment.
+    /// Which file contents can change a judgment. It must be
+    /// [`Locality::Project`] when the execution stage reads other files.
     pub locality: Locality,
     /// Default confidence filter, if meaningful for this rule.
     pub confidence_threshold: Option<f64>,
@@ -63,6 +64,23 @@ pub struct Metadata {
     /// Rule-owned evaluation compatibility contribution.
     pub semantics: String,
 }
+/// Escape rule documentation, which is plain text, so that Markdown syntax in it
+/// (such as a `*|merge|*` token) renders literally.
+#[must_use]
+pub fn markdown_text(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if matches!(character, '\\' | '`' | '*' | '[' | ']' | '<') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
+}
+
+/// The public page that `export-rules` generates, with one heading for each rule.
+const REFERENCE_PAGE: &str = "https://omnicaliber.github.io/omnicaliber/docs/reference/rules/";
+
 impl Metadata {
     /// Canonical identity.
     #[must_use]
@@ -84,7 +102,7 @@ impl Metadata {
     pub const fn needs_decision_model(&self) -> bool {
         self.needs_decision_model
     }
-    /// Dependency scope for reuse.
+    /// Which file contents can change a judgment.
     #[must_use]
     pub const fn locality(&self) -> Locality {
         self.locality
@@ -98,6 +116,15 @@ impl Metadata {
     #[must_use]
     pub const fn docs(&self) -> RuleDoc {
         self.docs
+    }
+    /// This rule's section of the published rule reference. `None` unless it's a
+    /// first-party rule, because the page lists no others.
+    #[must_use]
+    pub fn documentation_url(&self) -> Option<String> {
+        // The site derives an anchor from the heading, which is the ID. It drops the `/`.
+        self.id()
+            .strip_prefix("omnicaliber/")
+            .map(|name| format!("{REFERENCE_PAGE}#omnicaliber{name}"))
     }
     /// Default confidence filter.
     #[must_use]
@@ -221,6 +248,7 @@ pub struct Descriptor {
     asynchronous: bool,
     occurrence_policy: Option<&'static OccurrencePolicy>,
     consumes_occurrences: bool,
+    reads_other_files: bool,
 }
 impl std::fmt::Debug for Descriptor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -252,6 +280,7 @@ impl Descriptor {
             asynchronous: D::Prepared::asynchronous(),
             occurrence_policy: D::occurrence_policy(),
             consumes_occurrences: D::Prepared::consumes_occurrences(),
+            reads_other_files: D::Prepared::reads_other_files(),
         }
     }
     /// Describe a definition without constructing its evaluator.
@@ -306,7 +335,7 @@ impl Descriptor {
                 self.metadata.id
             ));
         }
-        Ok(())
+        check_locality(metadata, self.reads_other_files)
     }
     fn validator(&self) -> Result<&jsonschema::Validator, String> {
         self.schema_validator
@@ -319,6 +348,19 @@ impl Descriptor {
             .map(AsRef::as_ref)
             .map_err(Clone::clone)
     }
+}
+/// Reject a rule that can read other files but says only the checked one matters.
+/// A rule may always declare a wider locality than its stage needs.
+fn check_locality(metadata: &Metadata, reads_other_files: bool) -> Result<(), String> {
+    if reads_other_files && metadata.locality != Locality::Project {
+        return Err(format!(
+            "{}: declares `{}` locality, but its execution stage reads other files; declare `{}`",
+            metadata.id,
+            metadata.locality.id(),
+            Locality::Project.id()
+        ));
+    }
+    Ok(())
 }
 fn parse<D: RuleDefinition>(value: Value) -> Result<ParsedRule, String> {
     let mut options: D::Options =
@@ -347,6 +389,7 @@ pub struct ConfiguredRule {
     metadata: Metadata,
     options: Value,
     executor: Executor,
+    derivations: Option<Arc<[&'static str]>>,
 }
 impl std::fmt::Debug for ConfiguredRule {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -361,6 +404,11 @@ impl ConfiguredRule {
     #[must_use]
     pub fn id(&self) -> &str {
         self.metadata().id()
+    }
+    /// Canonical identity as the typed value run results record.
+    #[must_use]
+    pub fn rule_id(&self) -> &RuleId {
+        &self.metadata().id
     }
     /// Exact definition used for this preparation.
     #[must_use]
@@ -386,6 +434,30 @@ impl ConfiguredRule {
     #[must_use]
     pub fn locality(&self) -> Locality {
         self.metadata().locality
+    }
+    /// Derivations this rule runs over, when configuration restricts its
+    /// routes (ADR 0056); `None` runs it on its analysis's default route.
+    #[must_use]
+    pub fn derivations(&self) -> Option<&[&'static str]> {
+        self.derivations.as_deref()
+    }
+    /// Run this rule over every route that uses only `derivations`.
+    #[must_use]
+    pub fn with_derivations(mut self, derivations: Vec<&'static str>) -> Self {
+        self.derivations = Some(derivations.into());
+        self
+    }
+    /// Let the suppression finalizer count directives that another stage used.
+    /// Other rules are unchanged.
+    #[must_use]
+    pub(crate) fn with_other_stage(
+        mut self,
+        other: &Arc<crate::finding_management::unused_suppression::OtherStage>,
+    ) -> Self {
+        if matches!(self.executor, Executor::SuppressionFinalizer(_)) {
+            self.executor = Executor::SuppressionFinalizer(Some(Arc::clone(other)));
+        }
+        self
     }
 }
 
@@ -437,6 +509,7 @@ impl Registry {
                     metadata.id
                 ));
             }
+            check_locality(metadata, descriptor.reads_other_files)?;
             if metadata
                 .confidence_threshold
                 .is_some_and(|threshold| !(0.0..=1.0).contains(&threshold))
@@ -459,6 +532,7 @@ impl Registry {
                 &metadata.semantics,
             ]
             .iter()
+            .chain(metadata.docs.limitations)
             .any(|value| value.trim().is_empty())
             {
                 return Err(format!("{}: rule metadata must not be blank", metadata.id));
@@ -521,7 +595,9 @@ impl Registry {
                         "id": metadata.id(),
                         "analysis": metadata.analysis.id(),
                         "severity": metadata.severity.id(),
+                        "locality": metadata.locality.id(),
                         "supports_confidence_threshold": metadata.supports_confidence_threshold,
+                        "supports_comment_bodies": metadata.supports_comment_bodies,
                         "asynchronous": descriptor.asynchronous,
                         "requires_async_service": metadata.requires_provider,
                         "requires_decision_model": metadata.needs_decision_model,
@@ -529,6 +605,7 @@ impl Registry {
                         "summary": metadata.docs.summary,
                         "rationale": metadata.docs.rationale,
                         "fix": metadata.docs.fix,
+                        "limitations": metadata.docs.limitations,
                         "fix_safety": metadata.fix_safety,
                         "semantics": metadata.semantics,
                         "options_schema": descriptor.options_schema(),
@@ -602,6 +679,7 @@ impl Registry {
             metadata: validated.metadata,
             options: validated.options,
             executor: (validated.prepare)()?,
+            derivations: None,
         };
         if !rule.executor.supports(rule.metadata.analysis)
             || (rule.metadata.requires_provider && !rule.executor.asynchronous())
@@ -610,6 +688,7 @@ impl Registry {
                 "{id}: evaluator does not implement its declared analysis"
             ));
         }
+        check_locality(&rule.metadata, rule.executor.reads_other_files())?;
         validate_occurrence_policy(&rule)?;
         cache.insert(key, rule.clone());
         Ok(rule)
@@ -655,11 +734,13 @@ pub fn configure_typed<D: RuleDefinition>(
             metadata.id
         ));
     }
+    check_locality(&metadata, executor.reads_other_files())?;
     let rule = ConfiguredRule {
         descriptor,
         metadata,
         options: normalized,
         executor,
+        derivations: None,
     };
     validate_occurrence_policy(&rule)?;
     Ok(rule)

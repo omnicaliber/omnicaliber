@@ -3,6 +3,7 @@
 mod common;
 #[path = "../examples/native/compare.rs"]
 mod comparison;
+use omnicaliber_core::execution::run_results::OutcomeStatus;
 use omnicaliber_core::{
     artifacts::evidence::Snapshot,
     execution::{
@@ -24,7 +25,7 @@ fn fixture(reference: Option<&str>) -> (tempfile::TempDir, Host) {
     if let Some(reference) = reference {
         fs::write(dir.path().join("reference.txt"), reference).unwrap();
     }
-    fs::write(dir.path().join("policy.json"), json!({"protocol":1,"plugins":[],"rules":{},"sources":{"reference":"reference.txt"},"source_memory_mib":8}).to_string()).unwrap();
+    fs::write(dir.path().join("policy.json"), json!({"plugins":[],"rules":{},"sources":{"reference":"reference.txt"},"source_memory_mib":8}).to_string()).unwrap();
     let host = Host::load(common::registry(), &dir.path().join("policy.json")).unwrap();
     (dir, host)
 }
@@ -65,7 +66,7 @@ async fn captured_operands_keep_distinct_sources_and_survive_file_changes() {
         artifact.findings()[0].producer,
         omnicaliber_core::execution::run_results::Producer::Native
     );
-    let fragments = &artifact.findings()[0].fragments;
+    let fragments = artifact.findings()[0].fragments();
     assert_eq!(fragments[0].source, "primary");
     assert_eq!(fragments[1].source, "reference");
     assert!(fragments[0].excerpt.contains("30 days"));
@@ -157,15 +158,19 @@ async fn cancellation_and_rule_failure_cannot_certify_clean_results() {
 #[tokio::test]
 async fn docx_omissions_keep_original_mapping_and_valid_sibling_findings() {
     use omnicaliber_core::artifacts::evidence::Location;
-    use std::os::unix::fs::PermissionsExt as _;
     let (dir, _) = fixture(Some("reference"));
     let original = b"PK\x00\xffcaptured docx";
     fs::write(dir.path().join("statement.docx"), original).unwrap();
     let output = json!({"result":{"content":"Refunds last 30 days.","mime_type":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","document":{"nodes":[{"id":"n1","content_layer":"body","content":{"node_type":"paragraph","text":"Refunds last 30 days."}},{"id":"drawing","content_layer":"body","content":{"node_type":"drawing"}}]}}});
     let script = dir.path().join("extractor");
-    fs::write(&script, format!("#!/usr/bin/env python3\nimport sys\nif '--version' in sys.argv: print('xberg 1.5.5')\nelse:\n sys.stdin.buffer.read()\n print({:?})\n", output.to_string())).unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(dir.path().join("policy.json"), json!({"protocol":1,"plugins":[],"rules":{},"prose_extractors":{"docx":{"command":"extractor"}},"source_memory_mib":8}).to_string()).unwrap();
+    common::write_executable(
+        &script,
+        &format!(
+            "#!/usr/bin/env python3\nimport sys\nif '--version' in sys.argv: print('xberg 1.5.5')\nelse:\n sys.stdin.buffer.read()\n print({:?})\n",
+            output.to_string()
+        ),
+    );
+    fs::write(dir.path().join("policy.json"), json!({"plugins":[],"rules":{},"extractors":{"docx-text":{"backend":"xberg","command":"./extractor"}},"source_memory_mib":8}).to_string()).unwrap();
     let host = Host::load(common::registry(), &dir.path().join("policy.json")).unwrap();
     let mut check = host
         .prepare_prose_check(
@@ -186,7 +191,8 @@ async fn docx_omissions_keep_original_mapping_and_valid_sibling_findings() {
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
     assert!(matches!(
-        report.artifacts()[0].findings()[0].fragments[0]
+        report.artifacts()[0].findings()[0]
+            .primary()
             .evidence
             .locations()[0],
         Location::DerivedNode { .. }
@@ -278,10 +284,13 @@ async fn semantic_example_preserves_evidence_uncertainty_and_accounting() {
         let report = check.finish(result);
         assert_eq!(report.gate(), gate);
         if gate == Gate::Findings {
-            assert_eq!(report.artifacts()[0].findings()[0].fragments.len(), 2);
+            assert_eq!(report.artifacts()[0].findings()[0].fragments().len(), 2);
         }
         if gate == Gate::Error {
-            assert_eq!(report.artifacts()[0].outcomes()[0].status, "inconclusive");
+            assert_eq!(
+                report.artifacts()[0].outcomes()[0].status,
+                OutcomeStatus::Inconclusive
+            );
         }
         let ledger = account.report().unwrap();
         assert_eq!(ledger.entries.len(), 1);
@@ -325,7 +334,7 @@ async fn native_model_calls_share_budget_and_cancellation() {
 async fn native_capture_honors_policy_memory_limit() {
     let (dir, _) = fixture(Some("reference"));
     fs::write(dir.path().join("statement.txt"), "x".repeat(2 * 1_048_576)).unwrap();
-    fs::write(dir.path().join("policy.json"), json!({"protocol":1,"plugins":[],"rules":{},"sources":{"reference":"reference.txt"},"source_memory_mib":1}).to_string()).unwrap();
+    fs::write(dir.path().join("policy.json"), json!({"plugins":[],"rules":{},"sources":{"reference":"reference.txt"},"source_memory_mib":1}).to_string()).unwrap();
     let host = Host::load(common::registry(), &dir.path().join("policy.json")).unwrap();
     let check = prepare(&host, dir.path(), &Cancellation::default()).await;
     assert!(check.input("statement").is_err());
@@ -343,7 +352,7 @@ async fn native_capture_honors_policy_memory_limit() {
 async fn original_and_derived_buffers_share_one_policy_allowance() {
     let (dir, _) = fixture(Some(&"r".repeat(1_048_576)));
     fs::write(dir.path().join("statement.txt"), "s".repeat(1_048_576)).unwrap();
-    fs::write(dir.path().join("policy.json"), json!({"protocol":1,"plugins":[],"rules":{},"sources":{"reference":"reference.txt"},"source_memory_mib":3}).to_string()).unwrap();
+    fs::write(dir.path().join("policy.json"), json!({"plugins":[],"rules":{},"sources":{"reference":"reference.txt"},"source_memory_mib":3}).to_string()).unwrap();
     let host = Host::load(common::registry(), &dir.path().join("policy.json")).unwrap();
     let check = prepare(&host, dir.path(), &Cancellation::default()).await;
     assert!(check.input("reference").is_ok());
@@ -415,7 +424,7 @@ print(json.dumps({"protocol":1,"id":"example","version":"1.0.0","result":{
             }}}
         }).to_string()).unwrap();
         fs::write(dir.path().join("policy.json"), json!({
-            "protocol":1,"plugins":[{"manifest":"worker.json","version":"1.0.0"}],
+            "plugins":[{"manifest":"worker.json","version":"1.0.0"}],
             "rules":{"example/compare":{}},"sources":{"reference":"reference.txt"},"source_memory_mib":8
         }).to_string()).unwrap();
         let host = Host::load(common::registry(), &dir.path().join("policy.json")).unwrap();
@@ -455,6 +464,15 @@ print(json.dumps({"protocol":1,"id":"example","version":"1.0.0","result":{
         let native = native.finish(Ok(()));
         assert_eq!(native.gate(), worker.gate());
         assert_eq!(native.completion(), worker.completion());
+        // A run leaves out the path of evidence in the checked file.
+        let mut native_findings = native.artifacts()[0].findings().to_vec();
+        for finding in &mut native_findings {
+            for fragment in finding.fragments_mut() {
+                if fragment.source == "primary" {
+                    fragment.path = None;
+                }
+            }
+        }
         let mut worker_findings = worker.artifacts()[0].findings().to_vec();
         for finding in &mut worker_findings {
             assert_eq!(
@@ -466,10 +484,7 @@ print(json.dumps({"protocol":1,"id":"example","version":"1.0.0","result":{
             );
             finding.producer = omnicaliber_core::execution::run_results::Producer::Native;
         }
-        assert_eq!(
-            json!(native.artifacts()[0].findings()),
-            json!(worker_findings)
-        );
+        assert_eq!(json!(native_findings), json!(worker_findings));
         assert_eq!(
             json!(native.artifacts()[0].outcomes()),
             json!(worker.artifacts()[0].outcomes())

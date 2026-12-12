@@ -87,12 +87,49 @@ test('PDF and DOCX retain findings and disclose extraction scope', async ({page}
   await expect(page.locator('.finding')).toHaveCount(0);
 });
 
+test('a scanned page is rendered, read with OCR, and checked beside native text', async ({page}) => {
+  test.setTimeout(90000);
+  await page.goto('./');
+  await page.locator('#examples').selectOption('scanned');
+  await run(page);
+  const findings=page.locator('.finding');
+  await expect(findings).toHaveCount(3);
+  const chain='Extracted by pdf-rendered-pages → image-ocr';
+  await expect(findings.filter({hasText:'Extracted by pdf-text'})).toHaveCount(1);
+  await expect(findings.filter({hasText:chain})).toHaveCount(2);
+  await expect(page.locator('#errors')).toBeEmpty();
+  await findings.filter({hasText:chain}).filter({hasText:'utilize'}).click();
+  await expect(page.locator('.lab-evidence mark')).toHaveText('utilize');
+  await expect(page.locator('.segment-list')).toContainText('PDF page 2: OCR word: utilize');
+  await page.getByRole('tab',{name:'Original file',exact:true}).click();
+  await expect(page.locator('.pdf-pagination')).toContainText('Page 2 of 2');
+  // The box covers the word: 78 x 24 pixels near (384, 159) on the rendered page.
+  const box=page.locator('.page-evidence rect');
+  await expect(box).toHaveCount(1);
+  expect(Math.abs(Number(await box.getAttribute('x'))-384)).toBeLessThan(10);
+  expect(Math.abs(Number(await box.getAttribute('y'))-159)).toBeLessThan(10);
+  await page.getByRole('button',{name:'Previous PDF page',exact:true}).click();
+  await expect(box).toHaveCount(0);
+  await page.locator('.native-examples > summary').click();
+  await expect(page.locator('.example-command')).toContainText('examples/pdf/scanned.json');
+});
+
+test('a page that OCR cannot read leaves the run incomplete and keeps other findings', async ({page,context}) => {
+  await context.route('**/eng.traineddata.gz',route=>route.abort());
+  await page.goto('./');
+  await page.locator('#examples').selectOption('scanned');
+  await run(page);
+  await expect(page.locator('.finding')).toHaveCount(1);
+  await expect(page.locator('#status')).toHaveText('1 finding · 1 failed');
+  await expect(page.locator('#errors')).toContainText('Page 2 extraction failed');
+});
+
 test('cancellation and capability switches reject late model results', async ({page}) => {
   await page.route('https://huggingface.co/**', route => new Promise(resolve=>setTimeout(async()=>{await route.abort();resolve();},1000)));
   await open(page,'Across artifacts');
   await page.locator('#run-checks').click();
   await page.getByRole('button',{name:'Cancel',exact:true}).click();
-  await expect(page.locator('#errors')).toContainText('Cancelled');
+  await expect(page.locator('.results-panel').first()).toContainText('Cancelled before this file completed');
   await page.locator('#examples').selectOption('records');
   await run(page);
   await expect(page.locator('.finding')).toHaveCount(2);
@@ -122,7 +159,7 @@ for (const action of ['cancel', 'switch']) {
       expect(page.workers().filter(worker=>worker.url().endsWith('/runtime/tesseract-worker.js')).length).toBeGreaterThan(0);
       if (action === 'cancel') {
         await page.getByRole('button',{name:'Cancel',exact:true}).click();
-        await expect(page.locator('#errors')).toContainText('Cancelled');
+        await expect(page.locator('.results-panel').first()).toContainText('Cancelled before this file completed');
       } else {
         await page.getByRole('button',{name:'Cancel',exact:true}).click();
         await page.locator('#examples').selectOption('records');

@@ -4,7 +4,8 @@ mod common;
 use common::lint;
 
 use omnicaliber_core::{
-    Document, Severity,
+    Severity,
+    artifacts::markdown::Document,
     execution::{fix::FixSafety, run_results::Diagnostic as Finding},
     rules::Rule,
 };
@@ -228,7 +229,8 @@ fn only_real_comments_control_suppression() {
     );
     let source = "<!-- omnicaliber-disable-next-line -->\rcafé&mdash;tea\rvisible—here";
     let document = Document::parse(source);
-    let suppressions = omnicaliber_core::suppressions::Suppressions::new(&document);
+    let suppressions =
+        omnicaliber_core::finding_management::suppressions::Suppressions::new(&document);
     assert!(suppressions.suppressed(
         &document,
         "omnicaliber/no-em-dash",

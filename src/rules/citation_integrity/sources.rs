@@ -1,6 +1,6 @@
 use super::Status;
 use crate::{
-    artifacts::evidence::Target,
+    artifacts::evidence::ArtifactRef,
     references::{ReferenceKind, ReferenceResolver, Resolution},
 };
 use serde::{Deserialize, Serialize};
@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, ops::Range};
 #[serde(deny_unknown_fields)]
 pub struct CapturedSource {
     /// Exact target identity returned by the local resolver.
-    pub target: Target,
+    pub target: ArtifactRef,
     /// Markdown or plain text, supplied by the host under its sharing policy.
     pub text: String,
     /// Whether the capture covers the entire source, including qualifications.
@@ -29,7 +29,7 @@ pub struct CapturedSource {
 
 pub(super) fn resolve<'a>(
     destination: &str,
-    from: &Target,
+    from: &ArtifactRef,
     resolver: &dyn ReferenceResolver,
     sources: &'a [CapturedSource],
 ) -> Result<(&'a CapturedSource, Range<usize>), Status> {

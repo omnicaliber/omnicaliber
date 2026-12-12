@@ -367,7 +367,7 @@ fn selected_pdf_analyses_retain_independent_results() {
         assert_eq!(context.rule_ids, ["omnicaliber/pdf-covered-text"]);
         for finding in report.artifacts()[0].findings() {
             assert_eq!(finding.rule_id, "omnicaliber/pdf-title-required");
-            let primary = &finding.fragments[0];
+            let primary = &finding.primary();
             assert_eq!(
                 primary.evidence,
                 document.resolve_evidence(primary.span.clone()).unwrap()
@@ -519,12 +519,12 @@ fn annotation_failures_do_not_block_attachments_or_cover_facts() {
         report.artifacts()[0]
             .findings()
             .iter()
-            .map(|f| (&f.message, &f.fragments[0].span))
+            .map(|f| (&f.message, &f.primary().span))
             .collect::<Vec<_>>(),
         other_report.artifacts()[0]
             .findings()
             .iter()
-            .map(|f| (&f.message, &f.fragments[0].span))
+            .map(|f| (&f.message, &f.primary().span))
             .collect::<Vec<_>>()
     );
 }
@@ -563,4 +563,106 @@ fn inventory_work_limit_is_independent_of_metadata() {
             .execution_errors()
             .is_empty()
     );
+}
+
+/// A missing service fails only the routes that need it (ADR 0055): the
+/// structure view still completes, and the failure names the derivation chain.
+#[tokio::test]
+async fn a_missing_text_service_keeps_the_structure_route() -> Result<(), String> {
+    use omnicaliber_core::{
+        cancellation::Cancellation,
+        execution::views::{FileInput, FileRequest, HostServices, lint_file},
+        formats::Format,
+    };
+    let bytes = fixture("title");
+    let rules = [
+        common::rule("omnicaliber/pdf-title-required", serde_json::json!({})),
+        common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
+    ];
+    let selection = omnicaliber_core::artifacts::structured::Selection::default().compile()?;
+    let report = lint_file(
+        FileRequest {
+            format: Format::Pdf,
+            input: FileInput::Bytes(&bytes),
+            rules: &rules,
+            selection: &selection,
+            facets: None,
+            project: None,
+            workers: None,
+            left_out: &[],
+        },
+        HostServices::default(),
+        &Cancellation::default(),
+    )
+    .await?;
+    let [structure, text] = report.artifacts() else {
+        return Err(format!("expected one artifact per route: {report:?}"));
+    };
+    assert_eq!(
+        structure.completed(),
+        &[omnicaliber_core::rule_id::RuleId::from_static(
+            "omnicaliber/pdf-title-required"
+        )]
+    );
+    assert!(structure.failures().is_empty());
+    let messages: Vec<_> = text.failures().iter().map(|f| f.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        ["pdf -[pdf-text]-> text: mapped-prose unavailable: the host runs no extractors"]
+    );
+    Ok(())
+}
+
+/// Without OCR, an image's prose route fails by name while its pixel route
+/// still runs and reports its own outcome.
+#[tokio::test]
+async fn a_missing_ocr_service_keeps_the_pixel_route() -> Result<(), String> {
+    use omnicaliber_core::{
+        cancellation::Cancellation,
+        execution::views::{FileInput, FileRequest, HostServices, lint_file},
+        formats::Format,
+    };
+    let rules = [
+        common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
+        common::rule("omnicaliber/image-visual-jev", serde_json::json!({})),
+    ];
+    let selection = omnicaliber_core::artifacts::structured::Selection::default().compile()?;
+    let report = lint_file(
+        FileRequest {
+            format: Format::Image,
+            input: FileInput::Bytes(b"not a PNG"),
+            rules: &rules,
+            selection: &selection,
+            facets: None,
+            project: None,
+            workers: None,
+            left_out: &[],
+        },
+        HostServices::default(),
+        &Cancellation::default(),
+    )
+    .await?;
+    let [text, pixels] = report.artifacts() else {
+        return Err(format!("expected one artifact per route: {report:?}"));
+    };
+    assert!(
+        text.failures()
+            .iter()
+            .all(|f| f.message.starts_with("image -[image-ocr]-> text"))
+    );
+    assert!(!text.failures().is_empty());
+    assert_eq!(
+        pixels.selected(),
+        &[omnicaliber_core::rule_id::RuleId::from_static(
+            "omnicaliber/image-visual-jev"
+        )]
+    );
+    assert!(
+        pixels
+            .failures()
+            .iter()
+            .all(|f| !f.message.contains("image-ocr")),
+        "the pixel route reports its own outcome"
+    );
+    Ok(())
 }

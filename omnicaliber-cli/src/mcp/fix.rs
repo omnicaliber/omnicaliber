@@ -3,14 +3,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use omnicaliber_core::Severity;
+use omnicaliber_core::config::Selected;
 use omnicaliber_core::execution::fix::{Stop, Tier};
 use omnicaliber_core::execution::run_results::{Completion, Failure, RunReport};
+use omnicaliber_core::extractors::ConfiguredPrograms;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{BudgetStatus, LintFinding};
-use crate::inputs::FormatOptions;
-use crate::{FileContext, Format, LoadedInput, OpenRouter};
+use super::{BudgetStatus, LintFinding, SkippedRules, UnreadText};
+use crate::FileContext;
+use crate::applicability::Applicability;
+use crate::model_services::Providers;
+use crate::server_context::ToolCall;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(super) struct FixParams {
@@ -18,7 +22,6 @@ pub(super) struct FixParams {
     /// parent components, stdin, and binary formats are rejected. No glob expansion.
     pub paths: Vec<String>,
     /// Run only these rule IDs; omit or leave empty for all applicable rules.
-    /// Remote rules require a server launched with a budget.
     #[serde(default)]
     pub rules: Vec<String>,
     /// Include unsafe fixes. Defaults to false. Display-only fixes never apply.
@@ -34,6 +37,11 @@ pub(super) struct FixToolResult {
     findings: Vec<LintFinding>,
     /// Failures remain reportable alongside successful proposals and findings.
     errors: Vec<String>,
+    /// Selected rules that can't check some files, grouped by reason. They do
+    /// not make the result incomplete.
+    skipped: Vec<SkippedRules>,
+    /// Text that prose rules did not check because it may not be prose.
+    unread: Vec<UnreadText>,
     /// Whether any reported finding gates the run.
     blocking: bool,
     /// True on errors, budget skips, cycles, or the fix pass cap.
@@ -86,32 +94,56 @@ pub(super) async fn propose(
     paths: Vec<PathBuf>,
     selected: Vec<String>,
     unsafe_fixes: bool,
-    provider: Option<OpenRouter>,
-    urls: Arc<omnicaliber_core::url_fetch::UrlRetrieval>,
+    call: ToolCall<'_>,
 ) -> Result<FixToolResult, String> {
-    let (config, config_root) = crate::read_config_from(None, &root)?;
-    let context = Arc::new(crate::server_context::structured_context(
+    let crate::Loaded {
+        config,
+        root: config_root,
+        path: config_path,
+        ..
+    } = crate::read_config_from(None, &root)?;
+    let providers = Providers::of(&config);
+    let mut context = crate::server_context::structured_context(
         config.compile(&crate::composition::registry()?, &config_root)?,
-        provider,
-        Some(urls),
+        Some(call.network),
         Severity::Info,
-    ));
+        call.trusted.programs(&root, config_path.as_deref()),
+        &call.cancel,
+    )?;
+    context.checkout = crate::linked_files::Checkout::new(root.clone());
     let tier = if unsafe_fixes {
         Tier::Unsafe
     } else {
         Tier::Safe
     };
+    let mut applicability = Applicability::default();
+    let selections: Vec<_> = paths
+        .into_iter()
+        .map(|path| {
+            let rules = select(&context, &root, &path, &selected, &mut applicability);
+            (path, rules)
+        })
+        .collect();
+    applicability.require(&selected)?;
+    let rules = selections
+        .iter()
+        .filter_map(|(_, rules)| rules.as_ref().ok());
+    let models = call
+        .models
+        .connect(&providers, context.host()?, rules)
+        .await?;
+    context.use_models(models);
+    let context = Arc::new(context);
     let mut files = Vec::new();
     let mut report = RunReport::new(Vec::new(), false);
     let mut incomplete = false;
-    for path in paths {
+    for (path, rules) in selections {
         let worker = Arc::clone(&context);
         let root = root.clone();
-        let selected = selected.clone();
         let display = path.display().to_string();
         let result = tokio::task::spawn_blocking(move || {
             tokio::runtime::Handle::current()
-                .block_on(propose_file(&worker, &root, &path, &selected, tier))
+                .block_on(propose_file(&worker, &root, &path, rules?, tier))
         })
         .await;
         let proposal = match result {
@@ -144,22 +176,7 @@ pub(super) async fn propose(
             proposal,
         });
     }
-    let filter = omnicaliber_core::reporting::FindingFilter {
-        show_accepted: false,
-        show_low_confidence: false,
-        ..Default::default()
-    };
-    let findings: Vec<_> = report
-        .artifacts()
-        .iter()
-        .flat_map(|artifact| {
-            artifact
-                .findings()
-                .iter()
-                .filter(|finding| filter.includes(finding))
-                .map(|finding| LintFinding::capture(artifact.path(), finding))
-        })
-        .collect();
+    let findings = LintFinding::shown(&report, Severity::Info);
     let errors = crate::report_errors(&report);
     Ok(FixToolResult {
         blocking: findings.iter().any(|finding| finding.blocking),
@@ -167,37 +184,57 @@ pub(super) async fn propose(
         files,
         findings,
         errors,
+        skipped: SkippedRules::capture(&applicability, &report),
+        unread: UnreadText::capture(&report),
         budget: None,
     })
+}
+
+/// Select the rules that can check one text file.
+fn select(
+    context: &FileContext,
+    root: &Path,
+    path: &Path,
+    selected: &[String],
+    applicability: &mut Applicability,
+) -> Result<Selected, String> {
+    let absolute = root.join(path);
+    let host = context.host()?;
+    let config = host.configuration();
+    let rules = config.select(Some(&absolute), selected)?;
+    let format = context
+        .file_format(&absolute)
+        .inspect_err(|_| drop(applicability.unreadable()))?;
+    if !format.is_text() {
+        return Err("image, PDF, and DOCX inputs have no editable text source".into());
+    }
+    applicability.narrow(host, path, Some(&absolute), format, rules)
 }
 
 async fn propose_file(
     context: &FileContext,
     root: &Path,
     path: &Path,
-    selected: &[String],
+    rules: Selected,
     tier: Tier,
 ) -> Result<(Option<crate::FixedFile>, RunReport), String> {
+    if context.cancel.cancelled() {
+        return Err("cancelled".into());
+    }
     let absolute = root.join(path);
-    let config = context.config.as_ref().ok_or("missing configuration")?;
-    let mut rules = config.select(Some(&absolute), selected)?;
-    if context.provider.is_none() {
-        rules.retain(|rule| !rule.metadata().requires_provider());
+    let format = context.format(path)?;
+    let mut deterministic = context.deterministic(&rules)?;
+    // Rules that can't run here don't keep the others from proposing fixes. The
+    // check of the proposed text reports them.
+    if matches!(
+        context.host()?.programs(),
+        ConfiguredPrograms::Blocked { .. }
+    ) {
+        let blocked = deterministic.workers.drain(..);
+        deterministic
+            .left_out
+            .extend(blocked.map(|rule| rule.id().clone()));
     }
-    let format = Format::select(None, path);
-    if matches!(format, Format::Image | Format::Pdf | Format::Docx) {
-        return Err("image, PDF, and DOCX inputs have no editable text source".into());
-    }
-    format.validate(
-        &rules,
-        false,
-        config.structured(Some(&absolute))?.has_fields(),
-    )?;
-    let deterministic = rules
-        .iter()
-        .filter(|rule| !rule.metadata().requires_provider())
-        .cloned()
-        .collect::<Vec<_>>();
     let display = path.display().to_string();
     let fixed = match context
         .fix_file(&absolute, &deterministic, tier, format, Some(&absolute))
@@ -207,25 +244,20 @@ async fn propose_file(
         Err(error) => {
             // Keep valid original findings when a failed rule prevents proposing edits.
             let mut checked = context.check(&absolute, &display, &rules).await;
-            checked.report.fail(Failure {
-                extension: "fix".into(),
-                message: error,
-            });
+            checked.report.fail(Failure::stage(
+                omnicaliber_core::execution::run_results::FailureSubject::Fix,
+                error,
+            ));
             return Ok((None, checked.report));
         }
     };
-    let scoped = context
-        .provider
-        .as_ref()
-        .map(|client| client.clone().with_artifact(display.clone()));
-    let loaded = LoadedInput::Text(fixed.fixed.clone());
     let checked = match context
-        .report_loaded(
-            path,
+        .report_fixed(
+            &absolute,
             &display,
-            &loaded,
+            format,
+            &fixed.fixed,
             &rules,
-            scoped.as_ref(),
             Some(&absolute),
         )
         .await

@@ -4,7 +4,7 @@ use super::text::CharacterLimit;
 use omnicaliber_core::{
     artifacts::html::{Document, structure::Element},
     execution::Finding,
-    suppressions::Suppressions,
+    finding_management::suppressions::Suppressions,
 };
 
 /// HTML-specific policy selection. Extraction belongs to the HTML adapter.
@@ -79,7 +79,7 @@ impl HtmlRule {
             if !suppressions.suppressed(document, self.id(), span.start) {
                 findings.push(Finding {
                     rule_id: omnicaliber_core::rule_id::RuleId::from_static(self.id()),
-                    check_id: None,
+                    finding_code: None,
                     structured: None,
                     message,
                     span,

@@ -4,9 +4,9 @@ mod common;
 use common::Primary;
 
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     execution::{
-        run_results::{Completion, Gate},
+        run_results::{ArtifactAccumulator, Completion, Gate, RunReport},
         sdk,
     },
     finding_management::baseline::Baseline,
@@ -38,7 +38,6 @@ fn fixture() -> tempfile::TempDir {
         fs::copy(examples.join(file), directory.path().join(file)).unwrap();
     }
     fs::write(directory.path().join("policy.json"), json!({
-        "protocol": 1,
         "plugins": [{"manifest": "multi-artifact.json", "version": "1.0.0"}],
         "sources": {"catalog": "approved-catalog.json", "costs": "approved-costs.json"},
         "rules": {"omnicaliber/json-schema": { "options": { "schema": {"type": "object", "required": ["absent"]} } }, "multi-artifact/price-floor": {}}
@@ -116,14 +115,15 @@ async fn mixed_results_retain_dependencies_and_baselines_ignore_unrelated_refere
         relevant.artifacts()[0]
             .findings()
             .iter()
-            .any(|finding| finding.rule_id == "multi-artifact/price-floor" && !finding.accepted)
+            .any(|finding| finding.rule_id == "multi-artifact/price-floor" && !finding.accepted())
     );
     let original = &report.artifacts()[0];
-    let mut capture = omnicaliber_core::execution::run_results::ArtifactAccumulator::new(
+    let mut capture = ArtifactAccumulator::new(
         original.path().clone(),
-        original.semantics().clone(),
+        "unevaluated",
         original.selected().to_vec(),
-    );
+    )
+    .with_identities(original.evaluation_identities().clone());
     capture.capture_snapshot(original.snapshot().clone().unwrap());
     for id in original.selected() {
         let findings = original
@@ -132,15 +132,14 @@ async fn mixed_results_retain_dependencies_and_baselines_ignore_unrelated_refere
             .filter(|finding| &finding.rule_id == id)
             .cloned()
             .map(|mut finding| {
-                for fragment in &mut finding.fragments {
+                for fragment in finding.fragments_mut() {
                     fragment.source = "different-role".into();
                 }
                 Ok(finding)
             });
         capture.record(id, findings);
     }
-    let mut role_collision =
-        omnicaliber_core::execution::run_results::RunReport::new(vec![capture.finish()], false);
+    let mut role_collision = RunReport::new(vec![capture.finish()], false);
     baseline.apply(&mut role_collision).unwrap();
     assert_eq!(role_collision.gate(), Gate::Findings);
     fs::remove_file(catalog_path).unwrap();
@@ -302,18 +301,30 @@ fn malformed_sdk_findings_preserve_valid_siblings() {
     assert!(result["baseline"].is_null());
 }
 
-#[test]
-fn mixed_preflight_rejects_unknown_selection_and_reserves_builtin_namespace() {
+#[tokio::test]
+async fn mixed_preflight_rejects_unknown_selection_and_reserves_builtin_namespace() {
     let directory = fixture();
     let policy = directory.path().join("policy.json");
     let host = Host::load(common::registry(), &policy).unwrap();
     assert!(
-        host.inspect(&[], &["omnicaliber/unknown-rule".into()])
-            .is_err()
+        host.run(
+            &[directory.path().join("missing.json")],
+            &["omnicaliber/unknown-rule".into()],
+            true,
+            &Cancellation::default()
+        )
+        .await
+        .is_err()
     );
     assert!(
-        host.inspect(&[directory.path().join("missing.md")], &[])
-            .is_err()
+        host.run(
+            &[directory.path().join("missing.md")],
+            &[],
+            true,
+            &Cancellation::default()
+        )
+        .await
+        .is_err()
     );
     let manifest = directory.path().join("multi-artifact.json");
     let mut value: Value = serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
@@ -356,7 +367,7 @@ fn sdk_and_native_frequency_reports_preserve_the_same_measurements() {
     assert_eq!(frequency.occurrences.as_ref().unwrap()[0].spans, vec![1..4]);
     assert_eq!(
         result["report"]["artifacts"][0]["findings"][0]["fragments"],
-        serde_json::to_value(&native.fragments).unwrap()
+        serde_json::to_value(native.fragments()).unwrap()
     );
     assert_eq!(
         omnicaliber_core::finding_management::baseline::diagnostic_digest(&native).unwrap(),
@@ -411,7 +422,7 @@ fn successful_rule_completion_resolves_prior_subchecks_only_with_compatible_sema
         })
     };
     let old: Value = serde_json::from_str(&sdk::finish_json(
-        &request("v1", json!([{"message":"finding", "check_id":"subcheck", "spans":[{"start":0,"end":4}]}]), json!([])).to_string(),
+        &request("v1", json!([{"message":"finding", "finding_code":"subcheck", "spans":[{"start":0,"end":4}]}]), json!([])).to_string(),
         None, true).unwrap()).unwrap();
     for (semantics, failures, selected, resolved) in [
         ("v1", json!([]), true, true),
@@ -451,7 +462,7 @@ fn baseline_acceptance_is_per_artifact_before_or_after_combining_reports() {
             serde_json::json!({}),
         )],
     );
-    first.identify("a.md", "local-v1");
+    first.identify("a.md");
     let mut second = lint_document_sync(
         &document,
         &[common::rule(
@@ -459,12 +470,12 @@ fn baseline_acceptance_is_per_artifact_before_or_after_combining_reports() {
             serde_json::json!({}),
         )],
     );
-    second.identify("b.md", "local-v1");
+    second.identify("b.md");
     let baseline = Baseline::from_report(&first.clone().merge(second.clone())).unwrap();
-    second.fail(Failure {
-        extension: "another-check".into(),
-        message: "failed after capture".into(),
-    });
+    second.fail(Failure::rule(
+        omnicaliber_core::rule_id::RuleId::new("test/another-check").unwrap(),
+        "failed after capture",
+    ));
     let mut combined = first.clone().merge(second.clone());
     sdk::apply_baseline(&mut combined, &baseline).unwrap();
     sdk::apply_baseline(&mut first, &baseline).unwrap();
@@ -473,10 +484,97 @@ fn baseline_acceptance_is_per_artifact_before_or_after_combining_reports() {
     for report in [combined, streamed] {
         assert_eq!(report.completion(), Completion::Partial);
         assert_eq!(report.gate(), Gate::Error);
-        assert!(report.artifacts()[0].findings()[0].accepted);
-        assert!(!report.artifacts()[1].findings()[0].accepted);
+        assert!(report.artifacts()[0].findings()[0].accepted());
+        assert!(!report.artifacts()[1].findings()[0].accepted());
         assert!(Baseline::from_report(&report).is_err());
         let value = serde_json::to_value(report).unwrap();
         assert!(!value["artifacts"][1]["comparison"].is_null());
     }
+}
+
+#[test]
+fn check_file_fails_worker_rules_by_name_and_runs_the_others() {
+    let directory = fixture();
+    let config = fs::read_to_string(directory.path().join("policy.json")).unwrap();
+    let data = fs::read(directory.path().join("offer.json")).unwrap();
+    let result: Value = serde_json::from_str(
+        &sdk::check_file_json(
+            common::registry(),
+            &sdk::FileCheck {
+                data: &data,
+                format: None,
+                config: &config,
+                config_dir: directory.path(),
+                path: "offer.json",
+                programs: omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
+            },
+            None,
+            false,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let report = &result["report"];
+    assert_eq!(report["gate"], "error", "{report}");
+    let artifacts = report["artifacts"].to_string();
+    assert!(
+        artifacts.contains("worker rules run only in the CLI"),
+        "{artifacts}"
+    );
+    assert!(
+        report["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|artifact| {
+                artifact["findings"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|finding| finding["rule_id"] == "omnicaliber/json-schema")
+            }),
+        "{artifacts}"
+    );
+}
+
+#[test]
+fn check_file_runs_no_adapters_even_where_the_caller_allows_programs() {
+    use omnicaliber_core::extractors::ConfiguredPrograms;
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins");
+    let config = serde_json::json!({
+        "plugins": [{"manifest": "notes.json", "version": "1.0.0"}],
+        "formats": {"notes": {"id": "notes/text", "options": {}}},
+        "rules": {"omnicaliber/no-em-dash": {}}
+    })
+    .to_string();
+    let check = |path, source: &str| -> Value {
+        let result = sdk::check_file_json(
+            common::registry(),
+            &sdk::FileCheck {
+                data: source.as_bytes(),
+                format: None,
+                config: &config,
+                config_dir: &directory,
+                path,
+                programs: ConfiguredPrograms::Allowed,
+            },
+            None,
+            false,
+        )
+        .unwrap();
+        serde_json::from_str(&result).unwrap()
+    };
+    let result = check("a.notes", "text: a — b\n");
+    assert_eq!(result["report"]["gate"], "error", "{result}");
+    let failures = result["report"]["artifacts"][0]["failures"].to_string();
+    assert!(
+        failures.contains("omnicaliber/no-em-dash") && failures.contains("runs no plugins"),
+        "{result}"
+    );
+    // Bundled grammars need no plugin.
+    let result = check("a.py", "# a — b\nx = '—'\n");
+    let findings = result["report"]["artifacts"][0]["findings"]
+        .as_array()
+        .unwrap();
+    assert_eq!(findings.len(), 1, "{result}");
 }

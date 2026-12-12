@@ -2,7 +2,10 @@
 use std::{collections::HashSet, error::Error, path::PathBuf, process::ExitCode};
 
 use clap::Parser;
-use omnicaliber_core::{Document, FrontMatterValue, rules::Finding};
+use omnicaliber_core::{
+    artifacts::markdown::{Document, FrontMatterValue},
+    rules::Finding,
+};
 use regex::Regex;
 
 // Snapshot of AI_VOCAB in the personal unslop skill's scripts/unslop_scan.py.
@@ -60,7 +63,7 @@ fn check(document: &Document<'_>, project_allow: &HashSet<String>) -> Result<Vec
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static(
                     "example/unslop-vocabulary",
                 ),
-                check_id: None,
+                finding_code: None,
                 structured: None,
                 message: format!(
                     "Consider a plainer word than {:?}, or allow this domain term.",

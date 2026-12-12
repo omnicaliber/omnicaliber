@@ -31,14 +31,27 @@ export default defineConfig({
         {
           label: 'How-to guides',
           items: [
+            { label: 'Install the CLI', slug: 'how-to/install' },
             { label: 'Check a local file', slug: 'how-to/check-local-files' },
             {
               label: 'Select rules for a file',
               slug: 'how-to/configure-rules',
             },
             {
+              label: 'Keep a value the same in two files',
+              slug: 'how-to/sync-values',
+            },
+            {
+              label: 'Find TODO comments that you can do now',
+              slug: 'how-to/todo-conditions',
+            },
+            {
               label: 'Use OmniCaliber in a Python or JavaScript project',
               slug: 'how-to/python-javascript-projects',
+            },
+            {
+              label: 'Check files before each commit',
+              slug: 'how-to/pre-commit',
             },
             { label: 'Write a rule in Python', slug: 'how-to/python-rule' },
             {
@@ -71,6 +84,10 @@ export default defineConfig({
             {
               label: 'Check results and their limits',
               slug: 'explanation/check-results',
+            },
+            {
+              label: 'Terms in other tools',
+              slug: 'explanation/terms-in-other-tools',
             },
           ],
         },

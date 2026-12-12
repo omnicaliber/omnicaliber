@@ -1,7 +1,7 @@
 //! Borrowed CommonMark snapshots, parsing, prose, and source mappings. No I/O.
 mod comments;
 pub(crate) mod front_matter;
-mod parser;
+pub(crate) mod parser;
 mod prose;
 mod source;
 
@@ -18,7 +18,7 @@ pub use source::Position;
 /// A node's index in one document's preorder node array, valid only in that snapshot.
 pub type NodeId = usize;
 
-/// CommonMark structure. Text values are decoded; spans preserve original spelling.
+/// CommonMark and footnote structure. Text values are decoded; spans preserve original spelling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeKind<'a> {
     /// The entire input, including otherwise unrepresented whitespace.
@@ -37,6 +37,8 @@ pub enum NodeKind<'a> {
     CodeBlock(Option<Cow<'a, str>>),
     /// An HTML block container.
     HtmlBlock,
+    /// A GFM footnote definition and its label; children hold its blocks.
+    FootnoteDefinition(Cow<'a, str>),
     /// Emphasized content.
     Emphasis,
     /// Strongly emphasized content.
@@ -53,6 +55,8 @@ pub enum NodeKind<'a> {
     Html(Cow<'a, str>),
     /// Inline raw HTML.
     InlineHtml(Cow<'a, str>),
+    /// A reference to a defined footnote, by label.
+    FootnoteReference(Cow<'a, str>),
     /// A soft line break.
     SoftBreak,
     /// A hard line break.
@@ -150,7 +154,7 @@ pub struct Document<'a> {
 }
 
 impl<'a> Document<'a> {
-    /// Parse CommonMark with all optional extensions disabled.
+    /// Parse CommonMark and GFM footnotes. Other extensions stay disabled.
     #[must_use]
     pub fn parse(source: &'a str) -> Self {
         parser::parse(source)
@@ -159,14 +163,14 @@ impl<'a> Document<'a> {
     /// Parse an optional opening YAML front-matter block and a CommonMark body.
     ///
     /// ```
-    /// use omnicaliber_core::Document;
+    /// use omnicaliber_core::artifacts::markdown::Document;
     /// let document = Document::parse_with_front_matter(
     ///     "---\nTitle: 'Café'\n---\nBody text.\n",
     /// )?;
     /// let title = document.front_matter().unwrap().get("Title").unwrap();
     /// assert_eq!(title.as_str().unwrap().chars().count(), 4);
     /// assert_eq!(document.source_text(title.span.clone()), Some("'Café'"));
-    /// # Ok::<(), omnicaliber_core::FrontMatterError>(())
+    /// # Ok::<(), omnicaliber_core::artifacts::markdown::FrontMatterError>(())
     /// ```
     ///
     /// # Errors
@@ -243,7 +247,7 @@ impl<'a> Document<'a> {
     }
 }
 
-impl TextSource for crate::Document<'_> {
+impl TextSource for crate::artifacts::markdown::Document<'_> {
     fn resolve_evidence(
         &self,
         span: std::ops::Range<usize>,
@@ -258,7 +262,17 @@ impl TextSource for crate::Document<'_> {
         self.position(offset)
     }
 }
-impl ProseArtifact for crate::Document<'_> {
+/// Every node that a wording replacement must leave unchanged. An HTML block's
+/// text is compared through the prose view, as the HTML adapter does.
+fn syntax<'d, 'a>(document: &'d Document<'a>) -> impl Iterator<Item = &'d NodeKind<'a>> {
+    document
+        .nodes()
+        .iter()
+        .map(Node::kind)
+        .filter(|kind| !matches!(kind, NodeKind::Text(_) | NodeKind::Html(_)))
+}
+
+impl ProseArtifact for crate::artifacts::markdown::Document<'_> {
     fn prose_regions(&self) -> Result<Vec<super::scopes::ProseRegion>, super::prose::ProseError> {
         use super::{
             headings::HeadingArtifact,
@@ -290,20 +304,12 @@ impl ProseArtifact for crate::Document<'_> {
             &self.prose(),
             replacements,
             |source, expected| {
-                let Ok(updated) = crate::Document::parse_with_front_matter(source) else {
+                let Ok(updated) =
+                    crate::artifacts::markdown::Document::parse_with_front_matter(source)
+                else {
                     return false;
                 };
-                updated.prose().text() == expected
-                    && self
-                        .nodes()
-                        .iter()
-                        .map(Node::kind)
-                        .filter(|kind| !matches!(kind, NodeKind::Text(_)))
-                        .eq(updated
-                            .nodes()
-                            .iter()
-                            .map(Node::kind)
-                            .filter(|kind| !matches!(kind, NodeKind::Text(_))))
+                updated.prose().text() == expected && syntax(self).eq(syntax(&updated))
             },
         )
     }

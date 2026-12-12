@@ -1,5 +1,9 @@
 //! Compiled built-in identities and requirements, owned by rule authors.
 
+/// What every rule on decoded prose leaves out of a Markdown file. A prose rule
+/// lists this in its [`RuleDoc::limitations`].
+pub const MARKDOWN_PROSE_LIMITATION: &str = "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.";
+
 /// Analysis needed to evaluate a rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Analysis {
@@ -27,6 +31,9 @@ pub enum Analysis {
     ImagePixels,
     /// Image occurrences paired with alternatives and page context.
     ImageAlt,
+    /// A source file's own comments and declarations, and the files its
+    /// comments link (ADR 0052).
+    LinkedSource,
 }
 
 impl Analysis {
@@ -48,6 +55,7 @@ impl Analysis {
             Self::SvgPixels => "svg-pixels",
             Self::ImagePixels => "image-pixels",
             Self::ImageAlt => "image-alt",
+            Self::LinkedSource => "linked-source",
         }
     }
 }
@@ -55,8 +63,8 @@ impl Analysis {
 /// Human- and agent-readable documentation a rule owns, rendered by `--explain`
 /// and the MCP `list_rules` tool.
 ///
-/// The three fields are the `Rule` vocabulary's promise made legible: what
-/// triggers a finding, why it matters, and how to address it (see the
+/// The three required fields are the `Rule` vocabulary's promise made legible:
+/// what triggers a finding, why it matters, and how to address it (see the
 /// [ubiquitous language](../../UBIQUITOUS_LANGUAGE.md) and the
 /// per-rule docs research). They
 /// are declared with the rule so every surface generates from one source and
@@ -70,4 +78,7 @@ pub struct RuleDoc {
     pub rationale: &'static str,
     /// How to address a finding.
     pub fix: &'static str,
+    /// Deliberate omissions and input assumptions, one sentence or two each, so
+    /// a clean result is not read as broader coverage than the rule provides.
+    pub limitations: &'static [&'static str],
 }

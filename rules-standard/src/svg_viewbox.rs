@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "The SVG has no root viewBox, or a viewBox is not four finite numbers with positive width and height.",
                 rationale: "Without a valid viewBox an SVG does not scale predictably across sizes and viewers.",
                 fix: "Add a valid root viewBox with positive width and height.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Svg,
             requires_provider: false,

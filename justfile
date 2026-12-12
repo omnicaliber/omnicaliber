@@ -3,7 +3,7 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-rust_packages := "--package omnicaliber-core --package omnicaliber-cli --package rules-unslop --package rules-standard --package rule-codegen --package omnicaliber-python --package omnicaliber-javascript --package omnicaliber-browser"
+rust_packages := "--package omnicaliber-core --package omnicaliber-syntax --package omnicaliber-cli --package rules-unslop --package rules-standard --package rule-codegen --package omnicaliber-python --package omnicaliber-javascript --package omnicaliber-browser"
 
 # List available recipes.
 default:
@@ -97,7 +97,7 @@ test-website: javascript-build
 browser-check: docs-site-check javascript-deps playground-deps obsidian-deps
     cargo fmt --package omnicaliber-browser --check
     cargo clippy --locked --package omnicaliber-browser --all-targets --no-deps -- -D warnings
-    cargo clippy --locked --package omnicaliber-core --package omnicaliber-browser --target wasm32-unknown-unknown --no-deps -- -D warnings
+    bash -c 'source scripts/wasm-c-toolchain.sh && cargo clippy --locked --package omnicaliber-core --package omnicaliber-syntax --package omnicaliber-browser --target wasm32-unknown-unknown --no-deps -- -D warnings'
     bash playground/build.sh
     npm --prefix playground run check
     npm --prefix obsidian run build
@@ -125,24 +125,28 @@ docs-site-check: docs-site-deps
     npm --prefix docs-site run check
     npm --prefix docs-site run build
 
-# Type-check and test the Tree-sitter comment extractor in its own environment.
-tree-sitter-check:
-    uv sync --project plugins/tree-sitter --locked
-    PYTHONPATH="{{justfile_directory()}}/python" uv run --locked --only-group dev ty check plugins/tree-sitter --extra-search-path plugins/tree-sitter --project plugins/tree-sitter --python plugins/tree-sitter/.venv/bin/python
-    PYTHONPATH="{{justfile_directory()}}/python" uv run --project plugins/tree-sitter --locked python -m unittest discover -s plugins/tree-sitter -v
+# Type-check and test the semantic comment rules and Rustdoc inventory in their own environment.
+comment-plugin-check:
+    uv sync --project plugins/code-comments --locked
+    PYTHONPATH="{{justfile_directory()}}/python" uv run --locked --only-group dev ty check plugins/code-comments --extra-search-path plugins/code-comments --project plugins/code-comments --python plugins/code-comments/.venv/bin/python
+    PYTHONPATH="{{justfile_directory()}}/python" uv run --project plugins/code-comments --locked python -m unittest discover -s plugins/code-comments -v
 
 # Opt-in semantic comment checks on a sample or explicit files; $0.10 cap.
 code-comments-semantic *files:
     mkdir -p target
     PYTHONPATH="{{justfile_directory()}}/python" cargo run --locked --quiet --package omnicaliber-cli --bin omnicaliber -- \
-      plugins --config plugins/tree-sitter/semantic-policy.json \
-      --budget plugins/tree-sitter/budget.json \
+      --config plugins/code-comments/semantic-policy.json \
+      --budget plugins/code-comments/budget.json \
       --accounting-report target/comment-semantic-accounting.json \
       --output-format json -- {{ if files == "" { "src/plugins/facts.rs src/execution/plugins.rs" } else { files } }}
 
 # Live labeled calibration with a shared spending cap.
 code-comments-calibrate:
-    uv run --project plugins/tree-sitter --locked python plugins/tree-sitter/evaluate.py
+    uv run --project plugins/code-comments --locked python plugins/code-comments/evaluate.py
+
+# Live labeled calibration of omnicaliber/sync-consistency.
+sync-consistency-calibrate:
+    python3 examples/sync-consistency/evaluate.py
 
 # Check approved-record examples through the real host without paid model calls.
 document-consistency:

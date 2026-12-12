@@ -26,7 +26,7 @@ impl Fixture {
         manifest["command"] = json!(["python3", repo.join("plugins/dependencies/boundary.py")]);
         fixture.json("boundary.json", &manifest);
         fixture.json("extractor.json", &json!({"protocol":1,"id":"fixture","version":"1.0.0","command":["python3","./extract.py"],"adapters":{"imports":{"provides":["omnicaliber/code-dependencies@1"],"options_schema":{"type":"object"}}}}));
-        fixture.json("policy.json", &json!({"protocol":1,"plugins":[{"manifest":"boundary.json","version":"1.0.0"},{"manifest":"extractor.json","version":"1.0.0"}],"code_extractor":{"id":"fixture/imports","options":{"mode":mode}},"sources":{"code":"source.py","other":"other.py"},"rules":{"dependency-boundary/standalone":{"roots":["pkg"],"forbidden":["native"]}}}));
+        fixture.json("policy.json", &json!({"plugins":[{"manifest":"boundary.json","version":"1.0.0"},{"manifest":"extractor.json","version":"1.0.0"}],"adapters":{"omnicaliber/code-dependencies@1":{"id":"fixture/imports","options":{"mode":mode}}},"sources":{"code":"source.py","other":"other.py"},"rules":{"dependency-boundary/standalone":{"options":{"roots":["pkg"],"forbidden":["native"]}}}}));
         fixture.json("inventory.json", &json!({"files":{"pkg/__init__.py":"code","pkg/other.py":"other"},"terminals":["native"]}));
         fixture.write("source.py", "# café\nimport native\n");
         fixture.write("other.py", "# independent\n");
@@ -80,7 +80,7 @@ async fn dependency_evidence_uses_original_files_and_preserves_partial_findings(
     let artifact = &report.artifacts()[0];
     assert_eq!(artifact.findings().len(), 1);
     assert!(!artifact.failures().is_empty());
-    let fragment = &artifact.findings()[0].fragments[0];
+    let fragment = &artifact.findings()[0].primary();
     assert_eq!(fragment.excerpt, "import native");
     assert_eq!(fragment.span, 8..21);
     assert_eq!(
@@ -171,6 +171,8 @@ async fn scanner_diagnostics_preserve_evidence_and_failures() {
     let mut policy: Value =
         serde_json::from_str(&fs::read_to_string(fixture.path("policy.json")).unwrap()).unwrap();
     policy["rules"] = json!({"code-diagnostics/ownership":{}});
+    policy["adapters"] =
+        json!({"omnicaliber/code-diagnostics@1":{"id":"fixture/imports","options":{}}});
     fixture.json("policy.json", &policy);
     fixture.write("extract.py", r"import json,sys
 r=json.loads(sys.stdin.readline())
@@ -181,7 +183,7 @@ print(json.dumps({'protocol':1,'id':'fixture','version':'1.0.0','result':result}
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
     assert_eq!(
-        report.artifacts()[0].findings()[0].fragments[0].excerpt,
+        report.artifacts()[0].findings()[0].primary().excerpt,
         "import native"
     );
     assert!(

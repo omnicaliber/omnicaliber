@@ -1,0 +1,187 @@
+name: CLI archives
+
+# Optimized CLI archives for every supported platform, plus one SHA256SUMS file.
+# The snapshot and release workflows call this, so a release ships the same
+# build that each main commit exercises.
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: Snapshot ID or release version used in archive names
+        required: true
+        type: string
+      release-version:
+        description: Fail unless the CLI reports this version; empty for snapshots
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Explicit, so Windows uses Git Bash and every platform sets pipefail.
+    shell: bash
+
+jobs:
+  notices:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - run: rustup show
+      - name: Collect the license texts of everything the CLI links
+        run: |
+          mkdir notices
+          python3 scripts/collect_third_party_licenses.py --output notices/THIRD-PARTY-LICENSES.txt
+          # The toolchain ships the notices for the Rust standard library.
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" \
+            notices/RUST-LIBRARY-LICENSES.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notices
+          path: notices/
+          if-no-files-found: error
+
+  build:
+    needs: notices
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # A binary needs at least the glibc it was linked against. Building on
+          # the runner itself would exclude Debian 12 and Ubuntu 22.04.
+          # manylinux_2_28 tag 2026.12.04-1.
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            container: quay.io/pypa/manylinux_2_28_x86_64@sha256:2279b8293803a95253be0d063af591efc593e54fbf3f925afa74ce44361525cd
+            rustup-sha256: b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            container: quay.io/pypa/manylinux_2_28_aarch64@sha256:d2e43b82ee3779a47db865c05ac239870f58f7426be9ac1ef83058917cffa518
+            rustup-sha256: 9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 60
+    env:
+      # Link the C runtime into the .exe. Otherwise it needs VCRUNTIME140.dll,
+      # which the runner has but a new Windows installation does not.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - name: Keep LF line endings
+        # The binary embeds repository text, which must not vary by platform.
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install rustup in the build container
+        if: matrix.container
+        env:
+          RUSTUP_SHA256: ${{ matrix.rustup-sha256 }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          installer="$(mktemp -d)/rustup-init"
+          curl --proto '=https' --tlsv1.2 -sSf -o "$installer" \
+            "https://static.rust-lang.org/rustup/archive/1.29.3/$TARGET/rustup-init"
+          echo "$RUSTUP_SHA256  $installer" | sha256sum --check
+          chmod +x "$installer"
+          "$installer" -y --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: rustup show
+      # Releases build without the cache, which any run on main can write.
+      - if: inputs.release-version == ''
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: mirror-cli-${{ matrix.target }}
+          # Release-profile targets would crowd the CI caches out of the
+          # repository's cache quota; keep only downloaded dependencies.
+          cache-targets: false
+      - run: cargo build --locked --release -p omnicaliber-cli --bin omnicaliber
+      - name: Check that the Windows CLI needs no separate C runtime
+        if: runner.os == 'Windows'
+        run: |
+          if grep -aqi 'vcruntime140[_0-9]*\.dll' target/release/omnicaliber.exe; then
+            echo "::error::omnicaliber.exe needs the Visual C++ runtime."
+            exit 1
+          fi
+      - name: Smoke-test the CLI
+        env:
+          RELEASE_VERSION: ${{ inputs.release-version }}
+        run: |
+          cli="$PWD/target/release/omnicaliber"
+          # Outside the checkout, so the repository's omnicaliber.json5 does not apply.
+          smoke="$(mktemp -d)"
+          cd "$smoke"
+          echo '{"rules": {"omnicaliber/no-em-dash": {"severity": "error"}}}' > omnicaliber.json
+          printf '# Snapshot\n\nPlain text.\n' > clean.md
+          printf '# Snapshot\n\nA dash \342\200\224 here.\n' > dash.md
+          reported="$("$cli" --version)"
+          echo "$reported"
+          if [ -n "$RELEASE_VERSION" ] && [ "$reported" != "omnicaliber $RELEASE_VERSION" ]; then
+            echo "::error::The tag names $RELEASE_VERSION, but the CLI reports '$reported'."
+            exit 1
+          fi
+          "$cli" clean.md
+          # Exit status 1 reports findings; anything else is a failure.
+          status=0
+          "$cli" dash.md > dash.txt || status=$?
+          test "$status" -eq 1
+          grep -F omnicaliber/no-em-dash dash.txt
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notices
+          path: notices
+      - name: Package the CLI
+        env:
+          ARCHIVE: omnicaliber-${{ inputs.name }}-${{ matrix.target }}
+          NAME: ${{ inputs.name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          suffix=""
+          if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
+          mkdir -p "dist/$ARCHIVE"
+          cp "target/release/omnicaliber$suffix" LICENSE \
+            notices/THIRD-PARTY-LICENSES.txt notices/RUST-LIBRARY-LICENSES.html \
+            "dist/$ARCHIVE/"
+          printf '{"name":"%s","commit":"%s","target":"%s"}\n' \
+            "$NAME" "$GITHUB_SHA" "$TARGET" > "dist/$ARCHIVE/BUILD.json"
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "$ARCHIVE.zip" "$ARCHIVE"
+          else
+            tar -czf "$ARCHIVE.tar.gz" "$ARCHIVE"
+          fi
+          rm -r "$ARCHIVE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
+  checksums:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-*
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum -- * | tee "$RUNNER_TEMP/SHA256SUMS" && mv "$RUNNER_TEMP/SHA256SUMS" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omnicaliber-${{ inputs.name }}
+          path: dist/
+          if-no-files-found: error

@@ -24,6 +24,7 @@ export async function runInput(
   key: string,
   shouldUseChrome: boolean,
   baseline: string | undefined,
+  others: SourceFile[],
   client: WorkerClient,
   signal: AbortSignal,
   progress: (value: string) => void,
@@ -34,7 +35,7 @@ export async function runInput(
   if (selected.length === 0) {
     return {
       id: 0,
-      error:
+      notRun:
         'No enabled checks apply to this file. Enable a check in the Checks panel.',
     };
   }
@@ -51,6 +52,11 @@ export async function runInput(
     extracted_text: ['images', 'audio', 'documents'].includes(input.kind),
     baseline: baseline || undefined,
     generate_baseline: !baseline,
+    // Sync directives resolve among the other loaded text files. A name
+    // loaded twice is ambiguous, so neither copy is passed.
+    files: native.some((rule) => rule.analysis === 'linked-source')
+      ? linkedFiles(input, others)
+      : undefined,
   };
   const errors: string[] = [];
   let source = input.source;
@@ -139,6 +145,7 @@ export async function runInput(
           );
         }
         source = extraction.text;
+        errors.push(...(extraction.failures ?? []));
         media = {
           ...media,
           text: source,
@@ -149,8 +156,10 @@ export async function runInput(
           return {
             id: 0,
             media,
-            error:
+            error: [
+              ...errors,
               'No text was extracted. Prose checks could not be completed.',
+            ].join('\n'),
           };
         }
       }
@@ -207,4 +216,21 @@ export async function runInput(
     };
   }
   throw new Error('The engine returned an unexpected response.');
+}
+
+function linkedFiles(
+  input: SourceFile,
+  others: SourceFile[],
+): Record<string, string> {
+  const texts = others.filter((other) =>
+    ['text', 'records'].includes(other.kind),
+  );
+  const count = (name: string) =>
+    texts.filter((other) => other.name === name).length +
+    (input.name === name ? 1 : 0);
+  return Object.fromEntries(
+    texts
+      .filter((other) => count(other.name) === 1)
+      .map((other) => [other.name, other.source]),
+  );
 }

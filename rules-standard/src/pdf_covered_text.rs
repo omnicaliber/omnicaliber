@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "An opaque rectangle fully covers earlier text glyphs, the shape of a visual-only redaction.",
                 rationale: "A box drawn over text hides it on screen but leaves the original characters in the file, leaking the data the redaction was meant to remove.",
                 fix: "Apply a true content redaction that deletes the underlying glyphs instead of overlaying a shape.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Pdf,
             requires_provider: false,

@@ -19,7 +19,7 @@ class ExampleTests(unittest.TestCase):
 
     def run_plugin(self, path: Path) -> tuple[int, dict]:
         result = subprocess.run(
-            [BINARY, "plugins", "--config", str(EXAMPLE / "policy.json"), str(path)],
+            [BINARY, "--config", str(EXAMPLE / "policy.json"), str(path)],
             capture_output=True,
             text=True,
             check=False,
@@ -151,10 +151,8 @@ class ExampleTests(unittest.TestCase):
             result = subprocess.run(
                 [
                     BINARY,
-                    "--rule",
-                    "omnicaliber/no-em-dash",
-                    "--references",
-                    str(EXAMPLE / "references.json"),
+                    "--config",
+                    str(EXAMPLE / "references-check.json"),
                     str(EXAMPLE / filename),
                 ],
                 capture_output=True,

@@ -1109,10 +1109,22 @@
       "title": "Options",
       "type": "object"
     },
+    "omnicaliber/references-exist": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
     "omnicaliber/repeated-sentence": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "EmptyOptions",
+      "type": "object"
+    },
+    "omnicaliber/stale-adr-reference": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
       "type": "object"
     },
     "omnicaliber/svg-aspect-ratio": {
@@ -1136,6 +1148,98 @@
     "omnicaliber/svg-visual-jev": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "omnicaliber/sync": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "omnicaliber/sync-consistency": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "omnicaliber/todo-date": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "today": {
+          "description": "Evaluate as if today were this `YYYY-MM-DD` date, so replays and tests\nare reproducible. Default: the current UTC date when each file is checked.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "omnicaliber/todo-issue": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "omnicaliber/todo-world-claim": {
+      "$defs": {
+        "TodoWorldClaimPolicy": {
+          "additionalProperties": false,
+          "description": "Thresholds for the gate and the verdict, and how long a verdict is reused.",
+          "properties": {
+            "recheck_days": {
+              "default": 7,
+              "description": "Days a verdict is reused before the condition is checked again, in\n`1..=90`. Default `7`.",
+              "format": "uint32",
+              "maximum": 90,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "salience_floor": {
+              "default": 0.0,
+              "description": "Minimum salience a cleared condition must score to reach the verifier,\nin `0.0..=1.0`. Default `0.0`, which filters nothing.",
+              "format": "double",
+              "type": "number"
+            },
+            "suitability_threshold": {
+              "default": 0.5,
+              "description": "Inclusive probability at or above which a condition is open-world\nsuitable. Default `0.5`.",
+              "format": "double",
+              "type": "number"
+            },
+            "today": {
+              "description": "Evaluate as if today were this `YYYY-MM-DD` date, so replays and tests\nare reproducible. Default: the current UTC date.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "verdict_threshold": {
+              "default": 0.5,
+              "description": "Inclusive probability at or above which a `holds` or `not_yet` judgment\ncounts toward the verdict. Default `0.5`.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "todo_world_claim": {
+          "$ref": "#/properties/omnicaliber~1todo-world-claim/$defs/TodoWorldClaimPolicy",
+          "default": {
+            "recheck_days": 7,
+            "salience_floor": 0.0,
+            "suitability_threshold": 0.5,
+            "verdict_threshold": 0.5
+          }
+        }
+      },
       "title": "Options",
       "type": "object"
     },
@@ -1288,7 +1392,7 @@
             },
             "strict": {
               "default": false,
-              "description": "Report transport failures as execution errors. Default false.",
+              "description": "Report transport failures as execution failures. Default false.",
               "type": "boolean"
             },
             "timeout_seconds": {

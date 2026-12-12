@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "code-first.json",
@@ -8,16 +7,20 @@
   ],
   "rules": {
     "code-first/tested-build": {
-      "environments": [
-        "production_us",
-        "production_eu"
-      ]
+      "options": {
+        "environments": [
+          "production_us",
+          "production_eu"
+        ]
+      }
     },
     "code-first/deployment-approval": {
-      "environments": [
-        "production_us",
-        "production_eu"
-      ]
+      "options": {
+        "environments": [
+          "production_us",
+          "production_eu"
+        ]
+      }
     }
   }
 }

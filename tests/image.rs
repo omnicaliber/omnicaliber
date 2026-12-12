@@ -112,3 +112,65 @@ fn wcag_color_pair_ratios() {
             < f64::EPSILON
     );
 }
+
+/// A prose rule whose OCR extractor is absent or disabled fails with its route
+/// named.
+#[tokio::test]
+async fn a_missing_ocr_extractor_fails_its_route_by_name() {
+    use omnicaliber_core::{
+        artifacts::structured::Selection,
+        cancellation::Cancellation,
+        execution::views::{FileInput, FileRequest, HostServices, lint_file},
+        extractors::ExtractorConfig,
+        formats::Format,
+    };
+    let disabled: ExtractorConfig =
+        serde_json::from_value(serde_json::json!({"image-ocr": null})).unwrap();
+    let disabled = disabled
+        .resolve(
+            std::path::Path::new("/"),
+            omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
+        )
+        .unwrap();
+    let rules = [common::rule(
+        "omnicaliber/no-em-dash",
+        serde_json::json!({}),
+    )];
+    let selection = Selection::default().compile().unwrap();
+    for (extractors, reason) in [
+        (None, "the host runs no extractors"),
+        (Some(&disabled), "no extractor is configured for image-ocr"),
+    ] {
+        let report = lint_file(
+            FileRequest {
+                format: Format::Image,
+                input: FileInput::Bytes(b"not an image"),
+                rules: &rules,
+                selection: &selection,
+                facets: None,
+                project: None,
+                workers: None,
+                left_out: &[],
+            },
+            HostServices {
+                extractors,
+                ..HostServices::default()
+            },
+            &Cancellation::default(),
+        )
+        .await
+        .unwrap();
+        let failures: Vec<_> = report
+            .artifacts()
+            .iter()
+            .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::failures)
+            .map(|failure| failure.message.clone())
+            .collect();
+        assert_eq!(
+            failures,
+            [format!(
+                "image -[image-ocr]-> text: mapped-prose unavailable: {reason}"
+            )]
+        );
+    }
+}

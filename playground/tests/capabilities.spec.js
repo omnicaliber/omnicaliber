@@ -39,3 +39,21 @@ test('mobile workflow fits and remains keyboard accessible', async ({page}) => {
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   }
 });
+
+test('source code checks comment bodies with original evidence', async ({page}) => {
+  await page.goto('./');
+  await page.locator('#examples').selectOption('code');
+  await expect(page.locator('#editor')).toHaveValue(/MAX_UPLOAD_BYTES/);
+  await page.locator('.check-picker > summary').click();
+  await expect(page.locator('input[value="omnicaliber/no-em-dash"]')).toBeChecked();
+  await page.locator('#run-checks').click();
+  // Two comments contain em dashes; the string literal is not prose.
+  await expect(page.locator('.finding')).toHaveCount(2);
+  await page.locator('.finding').first().click();
+  expect(await page.locator('#editor').evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd))).toBe('—');
+  await page.locator('#files').setInputFiles([
+    {name:'limits.ts',mimeType:'text/plain',buffer:Buffer.from('// Shared cap—see the server.\nexport const label = "a—b";\n')},
+  ]);
+  await page.locator('#run-checks').click();
+  await expect(page.locator('.finding')).toHaveCount(1);
+});

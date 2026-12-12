@@ -2,7 +2,7 @@
 use std::{future::Future, pin::Pin, sync::Arc};
 
 use crate::{
-    Document,
+    artifacts::markdown::Document,
     artifacts::{
         email,
         headings::HeadingArtifact,
@@ -14,9 +14,9 @@ use crate::{
     },
     cancellation::Cancellation,
     decisions::{DecisionOutcome, OpenRouter},
+    finding_management::{suppressions::Suppressions, unused_suppression::OtherStage},
     rule_definition::ProseCheck,
     rules::{CheckResult, catalog::Analysis},
-    suppressions::Suppressions,
     visual::{Image, VisualFinding},
 };
 
@@ -28,6 +28,48 @@ pub type HeadingsCheck =
     dyn Fn(&dyn HeadingArtifact, &dyn TextSource, &Suppressions) -> CheckResult + Send + Sync;
 /// A synchronous Markdown check with shared suppression bookkeeping.
 pub type MarkdownCheck = dyn for<'a> Fn(&Document<'a>, &Suppressions) -> CheckResult + Send + Sync;
+/// A check over one source file's facts and the files its comments link
+/// (ADR 0052).
+pub type LinkedSourceCheck = dyn for<'a> Fn(
+        &crate::execution::linked_source::SourceFile<'a>,
+        &'a dyn crate::execution::linked_source::LinkedFiles,
+        &Suppressions,
+    ) -> CheckResult
+    + Send
+    + Sync;
+/// A check over one source file's facts and the files its comments link
+/// that awaits host services, such as model judgments or issue lookups.
+pub type AsyncLinkedSourceCheck = dyn for<'a> Fn(
+        &'a crate::execution::linked_source::SourceFile<'a>,
+        &'a dyn crate::execution::linked_source::LinkedFiles,
+        super::Services<'a>,
+        &'a Cancellation,
+        &'a Suppressions,
+    ) -> RuleFuture<'a, CheckResult>
+    + Send
+    + Sync;
+/// A check over one source file's own facts. It can't reach another file.
+pub type SourceFileCheck = dyn for<'a> Fn(&crate::execution::linked_source::SourceFile<'a>, &Suppressions) -> CheckResult
+    + Send
+    + Sync;
+/// A check over one source file's own facts that awaits host services. The
+/// services never include project relationships.
+pub type AsyncSourceFileCheck = dyn for<'a> Fn(
+        &'a crate::execution::linked_source::SourceFile<'a>,
+        super::Services<'a>,
+        &'a Cancellation,
+        &'a Suppressions,
+    ) -> RuleFuture<'a, CheckResult>
+    + Send
+    + Sync;
+/// A Markdown check over the project relationships the host assembled for it.
+pub type ProjectRelationshipsCheck = dyn for<'a> Fn(
+        &Document<'a>,
+        crate::execution::ProjectRelationships<'a>,
+        &Suppressions,
+    ) -> CheckResult
+    + Send
+    + Sync;
 /// An asynchronous prose check over the original mapped artifact.
 pub type AsyncProseCheck = dyn for<'a> Fn(
         &'a dyn ProseArtifact,
@@ -36,7 +78,8 @@ pub type AsyncProseCheck = dyn for<'a> Fn(
     ) -> RuleFuture<'a, CheckResult>
     + Send
     + Sync;
-/// An asynchronous Markdown check with explicit cancellation and services.
+/// An asynchronous Markdown check with explicit cancellation and services. The
+/// services never include project relationships, which have their own stage.
 pub type AsyncMarkdownCheck = dyn for<'a> Fn(
         &'a Document<'a>,
         super::Services<'a>,
@@ -117,8 +160,19 @@ pub enum Executor {
     Record(Arc<RecordCheckCallback>),
     /// Selected record population.
     Collection(Arc<CollectionCheckCallback>),
-    /// Engine-owned suppression consumption finalization.
-    SuppressionFinalizer,
+    /// Engine-owned suppression consumption finalization, with what another
+    /// stage did with the same file's directives.
+    SuppressionFinalizer(Option<Arc<OtherStage>>),
+    /// Markdown against project relationships the host assembled (ADR 0050).
+    ProjectRelationships(Arc<ProjectRelationshipsCheck>),
+    /// A source file's facts and the files its comments link (ADR 0052).
+    LinkedSource(Arc<LinkedSourceCheck>),
+    /// Model judgments over a source file and the files its comments link.
+    AsyncLinkedSource(Arc<AsyncLinkedSourceCheck>),
+    /// A source file's own facts.
+    SourceFile(Arc<SourceFileCheck>),
+    /// A source file's own facts with asynchronous host services.
+    AsyncSourceFile(Arc<AsyncSourceFileCheck>),
 }
 
 /// A prepared type fixes its input stage before the factory is executed.
@@ -140,12 +194,16 @@ pub trait PreparedExecutor: Send + Sync + 'static {
     fn consumes_occurrences() -> bool {
         false
     }
+    /// Whether the host gives this stage the contents of files other than the
+    /// checked one, or results that depend on them. Its rules must declare
+    /// [`Locality::Project`](crate::rules::Locality::Project).
+    fn reads_other_files() -> bool;
     /// Erase the prepared type only after its stage has been validated.
     fn into_executor(self) -> Executor;
 }
 
 macro_rules! prepared_stage {
-    ($name:ident, $variant:ident, $check:ty, $asynchronous:literal, $occurrences:literal, $($analysis:pat_param)|+) => {
+    ($name:ident, $variant:ident, $check:ty, $asynchronous:literal, $occurrences:literal, $other_files:literal, $($analysis:pat_param)|+) => {
         #[doc = concat!("Prepared ", stringify!($variant), " input stage.")]
         #[derive(Clone)]
         pub struct $name(#[doc = "Prepared evaluator for this input shape."] pub Arc<$check>);
@@ -153,6 +211,7 @@ macro_rules! prepared_stage {
             fn supports(analysis: Analysis) -> bool { matches!(analysis, $($analysis)|+) }
             fn asynchronous() -> bool { $asynchronous }
             fn consumes_occurrences() -> bool { $occurrences }
+            fn reads_other_files() -> bool { $other_files }
             fn into_executor(self) -> Executor { Executor::$variant(self.0) }
         }
     };
@@ -163,12 +222,14 @@ prepared_stage!(
     dyn ProseCheck,
     false,
     true,
+    false,
     Analysis::Prose
 );
 prepared_stage!(
     PreparedHeadings,
     Headings,
     HeadingsCheck,
+    false,
     false,
     false,
     Analysis::Headings
@@ -179,6 +240,7 @@ prepared_stage!(
     MarkdownCheck,
     false,
     false,
+    false,
     Analysis::MarkdownStructure | Analysis::MarkdownMetadata
 );
 prepared_stage!(
@@ -186,6 +248,7 @@ prepared_stage!(
     AsyncProse,
     AsyncProseCheck,
     true,
+    false,
     false,
     Analysis::Prose
 );
@@ -195,23 +258,51 @@ prepared_stage!(
     AsyncMarkdownCheck,
     true,
     false,
+    false,
     Analysis::MarkdownStructure | Analysis::MarkdownMetadata
 );
-prepared_stage!(PreparedHtml, Html, HtmlCheck, false, false, Analysis::Html);
+prepared_stage!(
+    PreparedProjectRelationships,
+    ProjectRelationships,
+    ProjectRelationshipsCheck,
+    true,
+    false,
+    true,
+    Analysis::MarkdownStructure
+);
+prepared_stage!(
+    PreparedHtml,
+    Html,
+    HtmlCheck,
+    false,
+    false,
+    false,
+    Analysis::Html
+);
 prepared_stage!(
     PreparedEmail,
     Email,
     EmailCheck,
     false,
     false,
+    false,
     Analysis::Email
 );
-prepared_stage!(PreparedSvg, Svg, SvgCheck, false, false, Analysis::Svg);
+prepared_stage!(
+    PreparedSvg,
+    Svg,
+    SvgCheck,
+    false,
+    false,
+    false,
+    Analysis::Svg
+);
 prepared_stage!(
     PreparedAsyncSvg,
     AsyncSvg,
     AsyncSvgCheck,
     true,
+    false,
     false,
     Analysis::SvgPixels
 );
@@ -221,7 +312,44 @@ prepared_stage!(
     ImagePixelCheck,
     true,
     false,
+    false,
     Analysis::ImagePixels
+);
+prepared_stage!(
+    PreparedLinkedSource,
+    LinkedSource,
+    LinkedSourceCheck,
+    false,
+    false,
+    true,
+    Analysis::LinkedSource
+);
+prepared_stage!(
+    PreparedAsyncLinkedSource,
+    AsyncLinkedSource,
+    AsyncLinkedSourceCheck,
+    true,
+    false,
+    true,
+    Analysis::LinkedSource
+);
+prepared_stage!(
+    PreparedSourceFile,
+    SourceFile,
+    SourceFileCheck,
+    false,
+    false,
+    false,
+    Analysis::LinkedSource
+);
+prepared_stage!(
+    PreparedAsyncSourceFile,
+    AsyncSourceFile,
+    AsyncSourceFileCheck,
+    true,
+    false,
+    false,
+    Analysis::LinkedSource
 );
 prepared_stage!(
     PreparedWebsite,
@@ -229,6 +357,7 @@ prepared_stage!(
     WebsiteCheck,
     true,
     false,
+    true,
     Analysis::ImageAlt
 );
 prepared_stage!(
@@ -237,12 +366,14 @@ prepared_stage!(
     RecordCheckCallback,
     false,
     false,
+    false,
     Analysis::Structured
 );
 prepared_stage!(
     PreparedCollection,
     Collection,
     CollectionCheckCallback,
+    false,
     false,
     false,
     Analysis::Structured
@@ -263,6 +394,9 @@ impl PreparedExecutor for PreparedPdf {
     fn asynchronous() -> bool {
         false
     }
+    fn reads_other_files() -> bool {
+        false
+    }
     fn into_executor(self) -> Executor {
         Executor::Pdf {
             capability: self.capability,
@@ -278,8 +412,13 @@ impl PreparedExecutor for crate::rule_definition::PreparedSuppressionFinalizer {
     fn asynchronous() -> bool {
         false
     }
+    // Whether a directive was used depends on the other rules' findings, and
+    // those rules can read other files.
+    fn reads_other_files() -> bool {
+        true
+    }
     fn into_executor(self) -> Executor {
-        Executor::SuppressionFinalizer
+        Executor::SuppressionFinalizer(None)
     }
 }
 
@@ -290,13 +429,14 @@ impl Executor {
         matches!(
             (self, analysis),
             (
-                Self::Prose(_) | Self::AsyncProse(_) | Self::SuppressionFinalizer,
+                Self::Prose(_) | Self::AsyncProse(_) | Self::SuppressionFinalizer(_),
                 Analysis::Prose
             ) | (Self::Headings(_), Analysis::Headings)
                 | (
                     Self::Markdown(_) | Self::AsyncMarkdown(_),
                     Analysis::MarkdownStructure | Analysis::MarkdownMetadata
                 )
+                | (Self::ProjectRelationships(_), Analysis::MarkdownStructure)
                 | (Self::Html(_), Analysis::Html)
                 | (Self::Email(_), Analysis::Email)
                 | (Self::Pdf { .. }, Analysis::Pdf)
@@ -305,6 +445,13 @@ impl Executor {
                 | (Self::ImagePixels(_), Analysis::ImagePixels)
                 | (Self::Website(_), Analysis::ImageAlt)
                 | (Self::Record(_) | Self::Collection(_), Analysis::Structured)
+                | (
+                    Self::LinkedSource(_)
+                        | Self::AsyncLinkedSource(_)
+                        | Self::SourceFile(_)
+                        | Self::AsyncSourceFile(_),
+                    Analysis::LinkedSource
+                )
         )
     }
 
@@ -318,6 +465,24 @@ impl Executor {
                 | Self::AsyncSvg(_)
                 | Self::ImagePixels(_)
                 | Self::Website(_)
+                | Self::ProjectRelationships(_)
+                | Self::AsyncLinkedSource(_)
+                | Self::AsyncSourceFile(_)
+        )
+    }
+
+    /// Whether this stage receives other files' contents, or results that
+    /// depend on them.
+    #[must_use]
+    pub const fn reads_other_files(&self) -> bool {
+        matches!(
+            self,
+            Self::ProjectRelationships(_)
+                | Self::LinkedSource(_)
+                | Self::AsyncLinkedSource(_)
+                // A capture's manifest and images sit beside the checked file.
+                | Self::Website(_)
+                | Self::SuppressionFinalizer(_)
         )
     }
 }
@@ -365,27 +530,6 @@ pub(crate) fn attribute(
     result
 }
 
-/// Stable compatibility identity derived from rule-owned semantics and normalized options.
-#[must_use]
-pub fn evaluation_identity(rules: &[crate::rules::Rule]) -> String {
-    let mut entries: Vec<_> = rules
-        .iter()
-        .map(|rule| {
-            serde_json::json!({
-                "id": rule.id(), "semantics": rule.metadata().semantics, "options": rule.options(),
-            })
-        })
-        .collect();
-    entries.sort_by_cached_key(serde_json::Value::to_string);
-    entries.dedup();
-    let contract =
-        serde_json::json!({"contract": "rule-definitions-v1", "rules": entries}).to_string();
-    format!(
-        "rule-definitions-v1:{}",
-        crate::artifacts::evidence::Snapshot::new(contract.as_bytes()).digest()
-    )
-}
-
 pub(crate) fn bind_identity(mut result: CheckResult, id: &str) -> CheckResult {
     let mut findings = Vec::with_capacity(result.findings.len());
     for finding in result.findings {
@@ -405,6 +549,14 @@ pub(crate) fn bind_identity(mut result: CheckResult, id: &str) -> CheckResult {
     result
 }
 
+/// What another stage did with the directives that these rules finalize.
+pub(crate) fn other_stage(rules: &[crate::rules::Rule]) -> Option<&OtherStage> {
+    rules.iter().find_map(|rule| match rule.executor() {
+        Executor::SuppressionFinalizer(other) => other.as_deref(),
+        _ => None,
+    })
+}
+
 pub(crate) fn incomplete_finalizer(
     document: &(impl TextSource + ?Sized),
     rules: &[crate::rules::Rule],
@@ -412,7 +564,7 @@ pub(crate) fn incomplete_finalizer(
     let mut result = CheckResult::default();
     for rule in rules
         .iter()
-        .filter(|rule| matches!(rule.executor(), Executor::SuppressionFinalizer))
+        .filter(|rule| matches!(rule.executor(), Executor::SuppressionFinalizer(_)))
     {
         result.merge(attribute(CheckResult {
             errors: vec!["suppression finalization requires complete evaluation of selected checks; directives remain unjudged".into()],

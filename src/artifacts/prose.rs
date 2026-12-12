@@ -50,6 +50,16 @@ pub struct Occurrence {
     pub spans: Vec<Range<usize>>,
 }
 
+/// Source that may hold prose but that the adapter couldn't identify as prose.
+/// Expected exclusions, such as ordinary code blocks, are not listed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadRegion {
+    /// Original UTF-8 source range.
+    pub span: Range<usize>,
+    /// Why the adapter left the text out.
+    pub reason: String,
+}
+
 /// Owned document-wide eligible prose and its source map.
 ///
 /// Adapters choose eligible text and block boundaries. Rules use decoded UTF-8
@@ -60,6 +70,7 @@ pub struct ProseView {
     segments: Vec<Segment>,
     /// Ascending text offsets where a new block starts, excluding offset zero.
     breaks: Vec<usize>,
+    unread: Vec<UnreadRegion>,
     words: usize,
     scalar_offsets: OnceLock<Vec<usize>>,
     utf16_offsets: OnceLock<Vec<usize>>,
@@ -81,6 +92,7 @@ impl<'a> ProseBuilder<'a> {
                 text: String::new(),
                 segments: Vec::new(),
                 breaks: Vec::new(),
+                unread: Vec::new(),
                 words: 0,
                 scalar_offsets: OnceLock::new(),
                 utf16_offsets: OnceLock::new(),
@@ -120,6 +132,16 @@ impl<'a> ProseBuilder<'a> {
         Ok(())
     }
 
+    /// Whether more whitespace here would separate nothing.
+    pub(crate) fn at_separator(&self) -> bool {
+        self.view.text.is_empty() || self.view.text.ends_with(' ')
+    }
+
+    /// Record source that may hold prose but was left out.
+    pub(crate) fn unread(&mut self, span: Range<usize>, reason: String) {
+        self.view.unread.push(UnreadRegion { span, reason });
+    }
+
     /// Finish adapter construction and count eligible words once.
     #[must_use]
     pub fn finish(mut self) -> ProseView {
@@ -130,7 +152,7 @@ impl<'a> ProseBuilder<'a> {
     /// Separate excluded or inline-broken content without introducing source
     /// evidence. Text on either side may still belong to one sentence.
     pub fn separator(&mut self) {
-        if !self.view.text.is_empty() && !self.view.text.ends_with(' ') {
+        if !self.at_separator() {
             self.view.text.push(' ');
         }
     }
@@ -175,6 +197,13 @@ impl ProseView {
             .zip(self.breaks.iter().copied().chain([self.text.len()]))
             .map(|(start, end)| start..end)
             .filter(|range| !range.is_empty())
+    }
+
+    /// Source regions that may hold prose but are missing from this view, in
+    /// source order.
+    #[must_use]
+    pub fn unread(&self) -> &[UnreadRegion] {
+        &self.unread
     }
 
     /// Cached count of letter/number runs, including combining marks and internal

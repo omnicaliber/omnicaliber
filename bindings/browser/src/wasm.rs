@@ -1,5 +1,5 @@
 //! JavaScript bridge. The callback owns credentials, fetch, and `AbortController`.
-use super::{lint_config, lint_remote_prepared, prepare};
+use super::{lint_config, lint_local_json, lint_remote_prepared, prepare};
 use core::cell::RefCell;
 use omnicaliber_core::config::Config;
 use omnicaliber_core::{
@@ -8,6 +8,9 @@ use omnicaliber_core::{
     decisions::{
         OpenRouter,
         transport::{DecisionResponse, DecisionTransport, TransportFuture},
+    },
+    issue_state::{
+        IssueCacheStorage, IssueResponse, IssueStates, IssueTransport, IssueTransportFuture,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -22,6 +25,13 @@ use wasm_bindgen::prelude::*;
 
 thread_local! {
     static CALLBACKS: RefCell<BTreeMap<u32, js_sys::Function>> = const { RefCell::new(BTreeMap::new()) };
+    static ISSUE_CALLBACK: RefCell<Option<js_sys::Function>> = const { RefCell::new(None) };
+    /// Issue states for the page session: observations are reused until the
+    /// page reloads, and the rate limit is shared by every run.
+    static ISSUES: Arc<IssueStates> = Arc::new(IssueStates::new(
+        Arc::new(PageIssueTransport),
+        IssueCacheStorage::Memory,
+    ));
 }
 static NEXT: AtomicU32 = AtomicU32::new(1);
 #[derive(Deserialize)]
@@ -93,6 +103,108 @@ impl DecisionTransport for BrowserTransport {
             })
         })
     }
+}
+
+/// The page's GitHub transport. It sends no credentials, so
+/// [`IssueTransport::authenticated`] keeps its default.
+struct PageIssueTransport;
+
+/// What the page's issue callback resolves to: the response's status, the
+/// headers the issue-state service reads, and the body text.
+#[derive(Deserialize)]
+struct PageIssueResponse {
+    status: u16,
+    etag: Option<String>,
+    retry_after: Option<String>,
+    rate_limit_remaining: Option<String>,
+    rate_limit_reset: Option<String>,
+    location: Option<String>,
+    body: String,
+}
+
+impl IssueTransport for PageIssueTransport {
+    fn get<'a>(&'a self, url: &'a str, etag: Option<&'a str>) -> IssueTransportFuture<'a> {
+        Box::pin(async move {
+            // The native transport enforces the same boundary; the page's
+            // callback only ever sees GitHub API URLs.
+            if !url.starts_with(&format!("{}/", omnicaliber_core::issue_state::GITHUB_API)) {
+                return Err(format!("refusing a non-GitHub issue URL: {url}"));
+            }
+            let callback = ISSUE_CALLBACK
+                .with(|callback| callback.borrow().clone())
+                .ok_or("the page supplied no issue transport")?;
+            let promise = callback
+                .call2(
+                    &JsValue::NULL,
+                    &JsValue::from_str(url),
+                    &etag.map_or(JsValue::NULL, JsValue::from_str),
+                )
+                .map_err(|_| "issue request failed")?
+                .dyn_into::<js_sys::Promise>()
+                .map_err(|_| "issue transport must return a promise")?;
+            let response = wasm_bindgen_futures::JsFuture::from(promise)
+                .await
+                .map_err(|_| "issue request failed")?;
+            let response: PageIssueResponse =
+                serde_wasm_bindgen::from_value(response).map_err(|_| "invalid issue response")?;
+            if response.body.len() > 1 << 20 {
+                return Err("the GitHub response exceeded 1 MiB".to_owned());
+            }
+            Ok(IssueResponse {
+                status: response.status,
+                etag: response.etag,
+                retry_after: response.retry_after,
+                rate_limit_remaining: response.rate_limit_remaining,
+                rate_limit_reset: response.rate_limit_reset,
+                location: response.location,
+                body: response.body.into_bytes(),
+            })
+        })
+    }
+}
+
+/// Supply the page's GitHub transport for issue lookups. The callback receives
+/// an `https://api.github.com` URL and an optional `ETag`, sends one `GET`
+/// without following redirects, and resolves to `{status, etag, retry_after,
+/// rate_limit_remaining, rate_limit_reset, location, body}`; it rejects when no
+/// status was received.
+#[wasm_bindgen(js_name = setIssueTransport)]
+pub fn set_issue_transport(callback: js_sys::Function) {
+    ISSUE_CALLBACK.with(|current| *current.borrow_mut() = Some(callback));
+}
+
+/// The session issue service, once the page supplied a transport.
+fn session_issues() -> Option<Arc<IssueStates>> {
+    ISSUE_CALLBACK
+        .with(|callback| callback.borrow().is_some())
+        .then(|| ISSUES.with(Arc::clone))
+}
+
+/// Run deterministic checks and await linked-source rules that look up
+/// issues through the page's transport.
+/// # Errors
+/// Returns configuration and input errors.
+#[wasm_bindgen(js_name = lintAsync)]
+pub async fn lint_async(
+    source: String,
+    config: JsValue,
+    options: JsValue,
+) -> Result<JsValue, JsValue> {
+    let run = async {
+        let config: Config =
+            serde_wasm_bindgen::from_value(config).map_err(|_| "invalid configuration")?;
+        let issues = session_issues();
+        let result = lint_local_json(
+            &source,
+            config,
+            &run_options(options)?,
+            issues.as_deref(),
+            &Cancellation::default(),
+        )
+        .await?;
+        to_js(&result)
+    };
+    run.await.map_err(|error: String| JsValue::from_str(&error))
 }
 
 /// Run only deterministic checks. This entry point cannot call JavaScript fetch.
@@ -175,15 +287,21 @@ impl BrowserRun {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         CALLBACKS.with(|callbacks| callbacks.borrow_mut().insert(id, callback));
         let transport = Arc::new(BrowserTransport(id));
-        let provider =
-            OpenRouter::with_transport(parsed.decisions.settings, transport, "browser-session")?
-                .with_account(account.clone())?
-                .with_cancellation(self.0.clone());
+        let provider = OpenRouter::with_transport(
+            parsed.decisions.settings.clone(),
+            transport,
+            "browser-session",
+        )?
+        .with_account(account.clone())?
+        .with_cancellation(self.0.clone());
+        let issues = session_issues();
         let mut result = lint_remote_prepared(
             &source,
+            &parsed,
             &rules,
             &policy,
             &provider,
+            issues.as_deref(),
             &self.0,
             &run_options(options)?,
         )

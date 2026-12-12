@@ -7,7 +7,7 @@ use rules_standard::evaluation::headings::evaluate;
 use std::{fmt::Write, num::NonZeroU32};
 
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     artifacts::{
         evidence::Snapshot,
         headings::{Heading, HeadingArtifact, HeadingError, HeadingFacts, HeadingLocation},

@@ -1,7 +1,7 @@
 //! Missing retrieval services leave URL checks incomplete.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
-use omnicaliber_core::Document;
+use omnicaliber_core::artifacts::markdown::Document;
 use omnicaliber_core::cancellation::Cancellation;
 use omnicaliber_core::execution::Services;
 use omnicaliber_core::execution::lint_document;
@@ -21,7 +21,6 @@ fn missing_service_is_incomplete_not_clean() {
                 serde_json::json!({"url_reachability": UrlReachabilityPolicy::default()}),
             )],
             Services::new(None),
-            None,
             &Cancellation::default(),
         ));
     let report = outcome;
@@ -52,7 +51,6 @@ async fn ignored_urls_need_no_fetcher() {
             }}),
         )],
         Services::new(None),
-        None,
         &Cancellation::default(),
     )
     .await;

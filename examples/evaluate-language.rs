@@ -4,7 +4,7 @@ use omnicaliber_core::execution::Services;
 use std::{error::Error, path::PathBuf, process::ExitCode};
 
 use clap::Parser;
-use omnicaliber_core::{Document, config::Config, semantic::lint_async};
+use omnicaliber_core::{artifacts::markdown::Document, config::Config, semantic::lint_async};
 use serde::Deserialize;
 
 #[derive(Parser)]

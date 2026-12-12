@@ -92,7 +92,6 @@ fn command_backend_is_selectable_from_cli() {
     use omnicaliber_core::ocr::CommandBackend;
     use std::{
         io::Write,
-        os::unix::fs::PermissionsExt,
         process::{Command, Stdio},
     };
     let root = std::env::temp_dir().join(format!("lint-ocr-command-{}", std::process::id()));
@@ -102,8 +101,7 @@ fn command_backend_is_selectable_from_cli() {
         "#!/bin/sh\n[ \"$1\" = '--language' ] && [ \"$2\" = 'fra' ] || exit 9\n/bin/cat >/dev/null\n/bin/cat <<'JSON'\n{}\nJSON\n",
         serde_json::to_string(&recognition()).unwrap()
     );
-    std::fs::write(&executable, script).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    common::write_executable(&executable, &script);
     let bytes = b"\x89PNG\r\n\x1a\n";
     let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .current_dir(
@@ -111,15 +109,18 @@ fn command_backend_is_selectable_from_cli() {
                 .parent()
                 .unwrap(),
         )
-        .args([
-            "--format",
-            "image",
-            "--ocr-language",
-            "fra",
-            "--ocr-command",
-        ])
-        .arg(&executable)
-        .arg("-")
+        .arg("--config")
+        .arg(common::config_file(
+            &root,
+            None,
+            &serde_json::json!({
+                "rules": {"omnicaliber/no-em-dash": {"severity": "error"}},
+                "extractors": {"image-ocr": {
+                    "backend": "command", "command": &executable, "language": "fra",
+                }},
+            }),
+        ))
+        .args(["--format", "image", "-"])
         .env("PATH", root.join("no-tesseract"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -139,11 +140,10 @@ fn command_backend_is_selectable_from_cli() {
             .unwrap_err()
             .contains("OCR command failed")
     );
-    std::fs::write(
+    common::write_executable(
         &executable,
         "#!/bin/sh\n/bin/cat >/dev/null\necho not-json\n",
-    )
-    .unwrap();
+    );
     assert!(
         backend
             .recognize(bytes, "fra")

@@ -1,4 +1,5 @@
 //! HTML parsing and prose extraction using SWC, with original UTF-8 evidence.
+pub(super) mod fragment;
 pub mod structure;
 
 use std::ops::Range;
@@ -50,6 +51,7 @@ impl<'a> Document<'a> {
         let mut characters = Vec::new();
         let lexer = Lexer::new(StringInput::new(source, BytePos(0), BytePos(end)));
         let input = Capture {
+            source,
             lexer,
             characters: &mut characters,
         };
@@ -151,6 +153,7 @@ struct Character {
 // Capture the lexer's exact character spans while the tree builder controls
 // raw-text states. Re-tokenizing arbitrary text slices would lose that context.
 struct Capture<'a, 'b> {
+    source: &'a str,
     lexer: Lexer<'a, StringInput<'a>>,
     characters: &'b mut Vec<Character>,
 }
@@ -171,6 +174,14 @@ impl Iterator for Capture<'_, '_> {
             {
                 span = previous.span.clone();
             }
+            // After an invalid reference such as `&#w`, only the `&` has a span.
+            if span.is_empty()
+                && let Some(previous) = self.characters.last()
+                && self.source[previous.span.end..].starts_with(*value)
+            {
+                span = previous.span.end..previous.span.end + value.len_utf8();
+            }
+            span = literal_or_entity(self.source, *value, span);
             self.characters.push(Character {
                 value: *value,
                 span,
@@ -179,6 +190,56 @@ impl Iterator for Capture<'_, '_> {
         Some(token)
     }
 }
+/// Correct SWC's spans after a stray `&` or `<`, or an empty `</>`. A span there
+/// can start or end too far out, name the next character, or lose an entity's `&`.
+fn literal_or_entity(source: &str, value: char, mut span: Range<usize>) -> Range<usize> {
+    let Some(text) = source.get(span.clone()) else {
+        return span;
+    };
+    let mut before = &source[..span.start];
+    let mut text = text;
+    while let Some(rest) = text
+        .strip_prefix("</>")
+        .or_else(|| text.strip_prefix("/>").filter(|_| before.ends_with('<')))
+        .filter(|rest| !rest.is_empty())
+    {
+        span.start = span.end - rest.len();
+        (before, text) = (&source[..span.start], rest);
+    }
+    if text.len() > 1 && before.ends_with('&') && entity_name(text) {
+        return span.start - 1..span.end;
+    }
+    // The shortest spellings of `&` itself are `&amp` and `&#38`.
+    if let Some(start) = text.rfind('&')
+        && entity_name(&text[start + 1..])
+        && (value != '&' || text.len() - start >= "&amp".len())
+    {
+        return span.start + start..span.end;
+    }
+    if text.starts_with(value) {
+        span.start..span.start + value.len_utf8()
+    } else if value != '\n' && text.ends_with(value) {
+        span.end - value.len_utf8()..span.end
+    } else if matches!(value, '&' | '<') && before.ends_with(value) {
+        span.start - 1..span.start
+    } else {
+        span
+    }
+}
+
+/// Whether `text` could follow the `&` of an entity.
+fn entity_name(text: &str) -> bool {
+    let name = text.strip_suffix(';').unwrap_or(text);
+    let digits = |text: &str, radix| !text.is_empty() && text.chars().all(|c| c.is_digit(radix));
+    match name.strip_prefix('#') {
+        Some(number) => match number.strip_prefix(['x', 'X']) {
+            Some(number) => digits(number, 16),
+            None => digits(number, 10),
+        },
+        None => name.len() > 1 && name.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+    }
+}
+
 impl ParserInput for Capture<'_, '_> {
     fn start_pos(&mut self) -> BytePos {
         self.lexer.start_pos()
@@ -262,8 +323,16 @@ fn extract(
 }
 
 fn excluded(element: &Element) -> bool {
+    excluded_tag(&element.tag_name)
+        || element
+            .attributes
+            .iter()
+            .any(|attribute| attribute.name == "hidden")
+}
+
+fn excluded_tag(name: &str) -> bool {
     matches!(
-        element.tag_name.as_ref(),
+        name,
         "head"
             | "script"
             | "style"
@@ -280,10 +349,7 @@ fn excluded(element: &Element) -> bool {
             | "noembed"
             | "noframes"
             | "plaintext"
-    ) || element
-        .attributes
-        .iter()
-        .any(|attribute| attribute.name == "hidden")
+    )
 }
 
 fn block(name: &str) -> bool {

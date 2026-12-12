@@ -55,7 +55,7 @@ fn transcript_rule(document: &Document) -> Result<Vec<String>, String> {
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static(
                     "language/inclusive-address",
                 ),
-                check_id: None,
+                finding_code: None,
                 structured: None,
                 message: "consider everyone instead of you guys".into(),
                 span: occurrence.spans[0].clone(),

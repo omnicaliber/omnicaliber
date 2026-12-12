@@ -86,6 +86,16 @@ pub struct RecordLocation {
 }
 
 impl CompiledSelection {
+    /// The selectors in normalized form, for evaluation identity.
+    pub(crate) fn identity(&self) -> Value {
+        serde_json::json!({
+            "records": self.records,
+            "fields": self.fields,
+            "record_id": self.record_id,
+            "require_match": self.require_match,
+        })
+    }
+
     /// Whether explicit selectors are available for prose checks.
     #[must_use]
     pub fn has_fields(&self) -> bool {

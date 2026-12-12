@@ -100,7 +100,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for finding in report.findings() {
         println!(
             "{}: {} at {:?}",
-            finding.rule_id, finding.message, finding.fragments[0].structured
+            finding.rule_id,
+            finding.message,
+            finding.primary().structured
         );
     }
     for error in report.execution_errors() {

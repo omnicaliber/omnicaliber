@@ -9,9 +9,9 @@ use crate::{
         email, html,
         text::{ProseArtifact, TextSource},
     },
+    finding_management::suppressions::Suppressions,
     formats::InputKind,
     rules::{CheckResult, Rule},
-    suppressions::Suppressions,
 };
 
 /// Run HTML structural rules and shared synchronous prose rules together.
@@ -71,7 +71,7 @@ fn evaluate(
     for rule in distinct(&supported) {
         let result = match rule.executor() {
             // Shared prose stages ran above; the finalizer runs last.
-            Executor::Prose(_) | Executor::SuppressionFinalizer => continue,
+            Executor::Prose(_) | Executor::SuppressionFinalizer(_) => continue,
             executor => {
                 stage(executor).unwrap_or_else(|| super::synchronous::unsupported(document, rule))
             }
@@ -85,7 +85,7 @@ fn evaluate(
 fn capture(document: &impl TextSource, rules: &[Rule], result: CheckResult) -> RunReport {
     let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
         .with_finding_policy(super::capture::rule_policy(rules))
-        .with_evaluation_semantics(super::evaluation_identity(rules));
+        .with_identities(super::evaluation_identities(rules));
     super::capture::CheckSink::new(document, &mut artifact).append(result);
     super::capture::finish(artifact, false)
 }

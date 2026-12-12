@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "facts.json",
@@ -7,25 +6,27 @@
     }
   ],
   "rules": {
-    "facts/date-interval": {}
-  },
-  "projections": {
     "facts/date-interval": {
-      "document": {
-        "lower": "$.campaign.starts_on",
-        "upper": "$.campaign.ends_on"
+      "projections": {
+        "document": {
+          "lower": "$.campaign.starts_on",
+          "upper": "$.campaign.ends_on"
+        }
       }
     }
   },
   "overrides": [
     {
-      "files": "**/subscription.yaml",
-      "rules": {},
-      "projections": {
+      "files": [
+        "**/subscription.yaml"
+      ],
+      "rules": {
         "facts/date-interval": {
-          "document": {
-            "lower": "$.term.effective",
-            "upper": "$.term.expires"
+          "projections": {
+            "document": {
+              "lower": "$.term.effective",
+              "upper": "$.term.expires"
+            }
           }
         }
       }

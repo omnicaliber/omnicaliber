@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 def main() -> int:
-    """Report false positives, missed detector labels, and execution errors."""
+    """Report false positives, missed detector labels, and execution failures."""
     root = Path(__file__).resolve().parent.parent
     binary = root / "target/debug/examples/logical-fallacies"
     cases = root / "examples/logical-fallacies-cases.jsonl"

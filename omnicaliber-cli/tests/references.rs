@@ -1,15 +1,15 @@
 //! Reference resolution contracts and CLI behavior.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     references::{
-        Inventory, ReferenceIndex, ReferenceKind, ReferenceResolver, ReferenceType, Resolution,
-        Scope, Target,
+        ArtifactRef, Inventory, ReferenceIndex, ReferenceKind, ReferenceResolver, ReferenceType,
+        Resolution, Scope,
     },
 };
 
-fn target(project: &str, path: &str) -> Target {
-    Target {
+fn target(project: &str, path: &str) -> ArtifactRef {
+    ArtifactRef {
         project: project.into(),
         path: path.into(),
         revision: "revision-a".into(),
@@ -43,6 +43,22 @@ fn inventory() -> Inventory {
         ],
         reference_types: vec![adr_type()],
     }
+}
+/// Apply the existence policy to the index's own extraction, as
+/// `omnicaliber/references-exist` does.
+fn check(
+    index: &ReferenceIndex,
+    document: &Document<'_>,
+    from: &ArtifactRef,
+) -> omnicaliber_core::rules::CheckResult {
+    omnicaliber_core::rules::references::check_references(
+        "omnicaliber/references-exist",
+        document,
+        from,
+        &index.extract(document),
+        index,
+        &omnicaliber_core::finding_management::suppressions::Suppressions::new(document),
+    )
 }
 fn symbol(id: &str, project: Option<&str>) -> ReferenceKind {
     ReferenceKind::Symbol {
@@ -157,7 +173,7 @@ fn local_links_resolve_relative_root_and_percent_encoded_paths() {
     let document = Document::parse(
         "[web](https://example.com) ![image](../images/%63%61%66%C3%A9%20logo.png) [local][x]\n\n[x]: ../README.md",
     );
-    let report = index.check(&document, &from);
+    let report = check(&index, &document, &from);
     assert!(report.findings.is_empty());
     assert!(report.errors.is_empty());
     assert_eq!(index.extract(&document).len(), 2);
@@ -174,7 +190,8 @@ fn custom_reference_types_work_without_adr_assumptions() {
     }];
     data.targets.push(target("local", "requirements/auth.md"));
     let index = ReferenceIndex::new(data).unwrap();
-    let report = index.check(
+    let report = check(
+        &index,
         &Document::parse("REQ-auth REQ-absent"),
         &target("local", "README.md"),
     );
@@ -189,7 +206,7 @@ fn suppressions_do_not_hide_execution_failures() {
     let document = Document::parse(
         "<!-- omnicaliber-disable omnicaliber/references-exist -->\nADR-9999 unknown:ADR-0001\n<!-- omnicaliber-enable omnicaliber/references-exist -->\nADR-9998",
     );
-    let report = index.check(&document, &target("local", "README.md"));
+    let report = check(&index, &document, &target("local", "README.md"));
     assert_eq!(report.findings.len(), 1);
     assert_eq!(
         document.source_text(report.findings[0].span.clone()),
@@ -226,8 +243,9 @@ fn invalid_inventories_fail_before_checks() {
 
 struct Fixture(std::path::PathBuf);
 impl Fixture {
-    fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("lint-references-{}", std::process::id()));
+    fn new(name: &str) -> Self {
+        let root =
+            std::env::temp_dir().join(format!("lint-references-{name}-{}", std::process::id()));
         std::fs::create_dir_all(root.join("local/docs/decisions")).unwrap();
         std::fs::create_dir_all(root.join("platform/docs/decisions")).unwrap();
         std::fs::write(
@@ -237,14 +255,18 @@ impl Fixture {
         .unwrap();
         std::fs::write(root.join("platform/docs/decisions/0002-api.md"), "decision").unwrap();
         std::fs::write(root.join("references.json"), r#"{"projects":[{"name":"local","root":"local","revision":"worktree"},{"name":"platform","root":"platform","revision":"commit-a"}],"reference_types":[{"name":"adr","references":"\\b(?:(?P<project>[A-Za-z0-9_-]+):)?ADR-(?P<id>[0-9]{4})\\b","definitions":"^docs/decisions/(?P<id>[0-9]{4})-[^/]+\\.md$"}]}"#).unwrap();
-        std::fs::write(root.join("rules.json"), r#"{"rules":{}}"#).unwrap();
+        std::fs::write(
+            root.join("rules.json"),
+            r#"{"rules":{"omnicaliber/references-exist":{}}}"#,
+        )
+        .unwrap();
         Self(root)
     }
     fn run(&self, text: &str, extra: &[&str]) -> std::process::Output {
         std::fs::write(self.0.join("local/README.md"), text).unwrap();
         std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .current_dir(&self.0)
-            .args(["--references", "references.json", "--config", "rules.json"])
+            .args(["--project", "references.json", "--config", "rules.json"])
             .args(extra)
             .arg("local/README.md")
             .output()
@@ -259,7 +281,7 @@ impl Drop for Fixture {
 
 #[test]
 fn cli_indexes_unlinted_targets_and_preserves_gate_semantics() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new("gate");
     let references = "ADR-0001 platform:ADR-0002 [file](docs/decisions/0001-storage.md)";
     assert_eq!(fixture.run(references, &[]).status.code(), Some(0));
     let output = fixture.run("Café ADR-9999", &[]);
@@ -312,7 +334,7 @@ fn cli_indexes_unlinted_targets_and_preserves_gate_semantics() {
     std::fs::write(fixture.0.join("overlap.json"), r#"{"projects":[{"name":"local","root":"local","revision":"a"},{"name":"nested","root":"local/empty","revision":"a"}]}"#).unwrap();
     let overlap = std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .current_dir(&fixture.0)
-        .args(["--references", "overlap.json", "local/README.md"])
+        .args(["--project", "overlap.json", "local/README.md"])
         .output()
         .unwrap();
     assert_eq!(overlap.status.code(), Some(2));
@@ -329,12 +351,74 @@ fn cli_indexes_unlinted_targets_and_preserves_gate_semantics() {
 }
 
 #[test]
+fn suppressed_reference_findings_use_their_directives() {
+    let fixture = Fixture::new("suppressed");
+    std::fs::write(
+        fixture.0.join("rules.json"),
+        r#"{"rules":{"omnicaliber/references-exist":{},"omnicaliber/unused-suppression":{}}}"#,
+    )
+    .unwrap();
+    let output = fixture.run(
+        "<!-- omnicaliber-disable-next-line omnicaliber/references-exist -->\n[x](missing.md)\n",
+        &[],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn cli_reports_the_rule_incomplete_without_an_inventory_entry() {
+    let fixture = Fixture::new("incomplete");
+    std::fs::write(fixture.0.join("outside.md"), "[file](absent.md)").unwrap();
+    let outside = std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(&fixture.0)
+        .args(["--project", "references.json", "--config", "rules.json"])
+        .arg("outside.md")
+        .output()
+        .unwrap();
+    assert_eq!(outside.status.code(), Some(2));
+    assert!(
+        String::from_utf8(outside.stderr)
+            .unwrap()
+            .contains("none of their projects contains this document")
+    );
+    let unloaded = std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(&fixture.0)
+        .args(["--config", "rules.json", "outside.md"])
+        .output()
+        .unwrap();
+    assert_eq!(unloaded.status.code(), Some(2));
+    assert!(
+        String::from_utf8(unloaded.stderr)
+            .unwrap()
+            .contains("the host supplied no project inputs")
+    );
+    std::fs::write(fixture.0.join("page.html"), "<a href=\"absent.html\">x</a>").unwrap();
+    let html = std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(&fixture.0)
+        .args(["--project", "references.json", "--config", "rules.json"])
+        .arg("page.html")
+        .output()
+        .unwrap();
+    assert_eq!(html.status.code(), Some(0));
+    assert!(
+        String::from_utf8(html.stderr)
+            .unwrap()
+            .contains("skipped omnicaliber/references-exist: does not support HTML")
+    );
+}
+
+#[test]
 fn rule_accepts_custom_resolvers_and_rejects_invalid_source_spans() {
     use omnicaliber_core::references::Reference;
     use omnicaliber_core::rules::references::check_references;
     struct Resolver;
     impl ReferenceResolver for Resolver {
-        fn resolve(&self, _: &ReferenceKind, _: &Target) -> Resolution {
+        fn resolve(&self, _: &ReferenceKind, _: &ArtifactRef) -> Resolution {
             Resolution::Missing("custom target".into())
         }
     }
@@ -355,9 +439,10 @@ fn rule_accepts_custom_resolvers_and_rejects_invalid_source_spans() {
         &target("local", "README.md"),
         &references,
         &Resolver,
+        &omnicaliber_core::finding_management::suppressions::Suppressions::new(&document),
     );
     assert_eq!(report.findings.len(), 1);
-    assert_eq!(report.findings[0].check_id, Some("missing"));
+    assert_eq!(report.findings[0].finding_code, Some("missing"));
     assert_eq!(report.errors.len(), 1);
 }
 
@@ -367,7 +452,7 @@ fn rule_defines_its_pattern_and_resolver_without_a_file_index() {
     use omnicaliber_core::rules::references::check_references;
     struct Tickets;
     impl ReferenceResolver for Tickets {
-        fn resolve(&self, reference: &ReferenceKind, _: &Target) -> Resolution {
+        fn resolve(&self, reference: &ReferenceKind, _: &ArtifactRef) -> Resolution {
             match reference {
                 ReferenceKind::Symbol {
                     reference_type, id, ..
@@ -390,6 +475,7 @@ fn rule_defines_its_pattern_and_resolver_without_a_file_index() {
         &target("local", "README.md"),
         &references,
         &Tickets,
+        &omnicaliber_core::finding_management::suppressions::Suppressions::new(&document),
     );
     assert!(report.errors.is_empty());
     assert_eq!(report.findings.len(), 1);
@@ -406,7 +492,7 @@ fn no_symbolic_types_are_implicitly_registered() {
     data.reference_types.clear();
     let index = ReferenceIndex::new(data).unwrap();
     let document = Document::parse("ADR-9999 REQ-missing [missing](absent.md)");
-    let report = index.check(&document, &target("local", "README.md"));
+    let report = check(&index, &document, &target("local", "README.md"));
     assert_eq!(index.extract(&document).len(), 1);
     assert_eq!(report.findings.len(), 1);
     assert!(report.findings[0].message.contains("absent.md"));

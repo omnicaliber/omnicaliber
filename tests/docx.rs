@@ -1,14 +1,14 @@
 //! DOCX subprocess adapter failures and retained diagnostics.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
+mod common;
 use omnicaliber_core::docx::Xberg;
-use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+use std::time::Duration;
 
 fn executable(body: &str) -> (tempfile::TempDir, Xberg) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("xberg");
-    fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    common::write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
     let backend = Xberg::new(path);
     (dir, backend)
 }
@@ -105,4 +105,163 @@ echo '{"result":{"content":"flattened text deliberately differs", "mime_type":"a
     assert_eq!(all[2].location.cell, Some([0, 1]));
     assert_eq!(mapped.omissions().len(), 1);
     assert!(mapped.omissions()[0].contains("drawing"));
+}
+
+/// `lint_file` runs DOCX prose rules over Xberg's mapped text through the
+/// configured `docx-text` extractor, and keeps every extraction gap beside the
+/// findings (ADR 0055).
+#[tokio::test]
+async fn lint_file_checks_docx_text_and_retains_its_gaps() {
+    use omnicaliber_core::{
+        artifacts::{evidence::Location, structured::Selection},
+        cancellation::Cancellation,
+        execution::{
+            run_results::{Gate, OutcomeStatus},
+            views::{FileInput, FileRequest, HostServices, lint_file},
+        },
+        extractors::ExtractorConfig,
+        formats::Format,
+    };
+    let (dir, _) = executable(
+        r#"
+if [ "$1" = --version ]; then echo 'xberg 1.5.5'; exit; fi
+cat >/dev/null
+echo 'optional part unreadable' >&2
+echo '{"result":{"content":"ignored", "mime_type":"application/vnd.openxmlformats-officedocument.wordprocessingml.document", "processing_warnings":[{"message":"missing footer"}], "document":{"nodes":[
+{"id":"one","content_layer":"body","content":{"node_type":"paragraph","text":"Review this—before publication."}},
+{"id":"figure","content_layer":"body","content":{"node_type":"drawing"}}
+]}}}'
+"#,
+    );
+    let config: ExtractorConfig = serde_json::from_value(serde_json::json!({
+        "docx-text": {"backend": "xberg", "command": dir.path().join("xberg")}
+    }))
+    .unwrap();
+    let extractors = config
+        .resolve(
+            dir.path(),
+            omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
+        )
+        .unwrap();
+    let rules = [common::rule(
+        "omnicaliber/no-em-dash",
+        serde_json::json!({}),
+    )];
+    let selection = Selection::default().compile().unwrap();
+    let report = lint_file(
+        FileRequest {
+            format: Format::Docx,
+            input: FileInput::Bytes(b"PK package"),
+            rules: &rules,
+            selection: &selection,
+            facets: None,
+            project: None,
+            workers: None,
+            left_out: &[],
+        },
+        HostServices {
+            extractors: Some(&extractors),
+            ..HostServices::default()
+        },
+        &Cancellation::default(),
+    )
+    .await
+    .unwrap();
+    let [artifact] = report.artifacts() else {
+        panic!("expected one artifact: {report:?}");
+    };
+    assert!(artifact.failures().is_empty(), "{:?}", artifact.failures());
+    let [finding] = artifact.findings() else {
+        panic!("expected one finding: {:?}", artifact.findings());
+    };
+    assert_eq!(finding.derivations, ["docx-text"]);
+    assert!(matches!(
+        finding.primary().evidence.locations(),
+        [Location::DerivedNode { node, .. }] if node.node_id == "one"
+    ));
+    let outcomes: Vec<_> = artifact
+        .outcomes()
+        .iter()
+        .map(|outcome| (outcome.target.as_str(), outcome.status))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("coverage", OutcomeStatus::Inconclusive),
+            ("omission-0", OutcomeStatus::Failed),
+            ("diagnostic-0", OutcomeStatus::Failed),
+            ("warning-0", OutcomeStatus::Failed),
+        ]
+    );
+    assert!(artifact.outcomes().iter().all(|o| o.input == "docx-text"));
+    assert!(artifact.completed().is_empty(), "coverage is inconclusive");
+    assert_eq!(report.gate(), Gate::Error);
+}
+
+/// Run a DOCX prose rule through `lint_file` and return its failure messages.
+async fn docx_text_failures(
+    extractors: Option<&omnicaliber_core::extractors::Extractors>,
+    cancel: &omnicaliber_core::cancellation::Cancellation,
+) -> Vec<String> {
+    use omnicaliber_core::{
+        artifacts::structured::Selection,
+        execution::views::{FileInput, FileRequest, HostServices, lint_file},
+        formats::Format,
+    };
+    let rules = [common::rule(
+        "omnicaliber/no-em-dash",
+        serde_json::json!({}),
+    )];
+    let selection = Selection::default().compile().unwrap();
+    let report = lint_file(
+        FileRequest {
+            format: Format::Docx,
+            input: FileInput::Bytes(b"PK package"),
+            rules: &rules,
+            selection: &selection,
+            facets: None,
+            project: None,
+            workers: None,
+            left_out: &[],
+        },
+        HostServices {
+            extractors,
+            ..HostServices::default()
+        },
+        cancel,
+    )
+    .await
+    .unwrap();
+    report
+        .artifacts()
+        .iter()
+        .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::failures)
+        .map(|failure| failure.message.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn docx_text_without_an_extractor_or_after_cancellation_fails_by_route() {
+    use omnicaliber_core::{cancellation::Cancellation, extractors::ExtractorConfig};
+    assert_eq!(
+        docx_text_failures(None, &Cancellation::default()).await,
+        ["docx -[docx-text]-> text: mapped-prose unavailable: the host runs no extractors"]
+    );
+    let (dir, _) = executable("exec sleep 5");
+    let config: ExtractorConfig = serde_json::from_value(serde_json::json!({
+        "docx-text": {"backend": "xberg", "command": dir.path().join("xberg")}
+    }))
+    .unwrap();
+    let extractors = config
+        .resolve(
+            dir.path(),
+            omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
+        )
+        .unwrap();
+    let cancel = Cancellation::default();
+    cancel.cancel();
+    assert_eq!(
+        docx_text_failures(Some(&extractors), &cancel).await,
+        ["docx -[docx-text]-> text: mapped-prose: cancelled"]
+    );
 }

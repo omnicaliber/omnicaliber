@@ -4,13 +4,17 @@ import type {
   RenderTask,
 } from 'pdfjs-dist';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { openPdf } from '../live/pdf';
+import type { Segment } from '../live/types';
 
 export function PdfPreview({
   file,
   initialPage,
+  segments,
 }: {
   file: File;
   initialPage: number;
+  segments: Segment[];
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [document, setDocument] = useState<PDFDocumentProxy>();
@@ -21,16 +25,12 @@ export function PdfPreview({
     let isCurrent = true;
     let task: PDFDocumentLoadingTask | undefined;
     void (async () => {
-      const [pdfjs, worker, data] = await Promise.all([
-        import('pdfjs-dist'),
-        import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
-        file.arrayBuffer(),
-      ]);
+      const opened = await openPdf(await file.arrayBuffer());
       if (!isCurrent) {
+        void opened.destroy();
         return;
       }
-      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-      task = pdfjs.getDocument({ data, useSystemFonts: true });
+      task = opened;
       const pdf = await task.promise;
       if (!isCurrent) {
         return;
@@ -91,6 +91,10 @@ export function PdfPreview({
       task?.cancel();
     };
   }, [document, pageNumber]);
+  const boxes = segments.filter(
+    (segment) => segment.page === pageNumber && segment.box && segment.frame,
+  );
+  const frame = boxes[0]?.frame;
   return (
     <div class="pdf-preview">
       {document && (
@@ -122,12 +126,25 @@ export function PdfPreview({
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      <canvas
-        ref={canvas}
-        role="img"
-        aria-label={`Original PDF page ${pageNumber}`}
-        hidden={loading || Boolean(error)}
-      />
+      <div class="page-evidence">
+        <canvas
+          ref={canvas}
+          role="img"
+          aria-label={`Original PDF page ${pageNumber}`}
+          hidden={loading || Boolean(error)}
+        />
+        {frame && !loading && !error && (
+          <svg
+            viewBox={`0 0 ${frame.width} ${frame.height}`}
+            role="img"
+            aria-label="Page boxes supporting the selected item"
+          >
+            {boxes.map((segment) => (
+              <rect key={segment.start} {...segment.box} />
+            ))}
+          </svg>
+        )}
+      </div>
     </div>
   );
 }

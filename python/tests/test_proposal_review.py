@@ -19,10 +19,10 @@ SPEC.loader.exec_module(MODULE)
 
 def request():
     policy = json.loads((EXAMPLES / "review-policy.json").read_text())
-    options = policy["rules"]["proposal/review"]
+    options = policy["rules"]["proposal/review"]["options"]
     options["targets"] = (
         options["targets"][:-1]
-        + policy["rules"]["proposal/review-local"]["targets"]
+        + policy["rules"]["proposal/review-local"]["options"]["targets"]
         + options["targets"][-1:]
     )
     sources = {

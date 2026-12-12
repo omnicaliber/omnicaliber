@@ -1,0 +1,153 @@
+//! `omnicaliber/sync` resolves targets among the other files the host loaded.
+use omnicaliber_browser::{RunOptions, lint_json, lint_records_json};
+
+const SYNC: &str = r#"{"rules":{"omnicaliber/sync":{}}}"#;
+
+fn options(path: &str, files: &[(&str, &str)]) -> RunOptions {
+    RunOptions {
+        path: Some(path.into()),
+        files: files
+            .iter()
+            .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
+            .collect(),
+        ..RunOptions::default()
+    }
+}
+
+fn checks(result: &serde_json::Value) -> Vec<&str> {
+    result["findings"]
+        .as_array()
+        .map_or_else(Vec::new, |findings| {
+            findings
+                .iter()
+                .filter_map(|finding| finding["finding_code"].as_str())
+                .collect()
+        })
+}
+
+#[test]
+fn code_links_resolve_among_loaded_files() -> Result<(), String> {
+    let result = lint_json(
+        "// omnicaliber-sync: /web/src/limits.ts#MAX_UPLOAD_BYTES\npub const MAX_UPLOAD_BYTES: u64 = 10_000_000;\n",
+        SYNC,
+        &options(
+            "server/src/limits.rs",
+            &[(
+                "web/src/limits.ts",
+                "export const MAX_UPLOAD_BYTES = 20_000_000;\n",
+            )],
+        ),
+    )?;
+    assert_eq!(checks(&result), ["value-mismatch"], "{result}");
+    assert_eq!(result["coverage"][0]["status"], "completed", "{result}");
+    let target = &result["findings"][0]["related_locations"][1]["CrossArtifact"]["artifact"];
+    assert_eq!(target["path"], "web/src/limits.ts", "{result}");
+    let result = lint_json(
+        "// omnicaliber-sync: /web/src/limits.ts\npub const MAX_UPLOAD_BYTES: u64 = 20000000;\n",
+        SYNC,
+        &options(
+            "server/src/limits.rs",
+            &[(
+                "web/src/limits.ts",
+                "export const MAX_UPLOAD_BYTES = 20_000_000;\n",
+            )],
+        ),
+    )?;
+    assert!(checks(&result).is_empty(), "{result}");
+    let result = lint_json(
+        "// omnicaliber-sync: /web/src/limits.ts\npub const MAX_UPLOAD_BYTES: u64 = 1;\n",
+        SYNC,
+        &options("server/src/limits.rs", &[]),
+    )?;
+    // An unloaded target isn't evidence that the file is missing.
+    assert!(checks(&result).is_empty(), "{result}");
+    assert_ne!(result["coverage"][0]["status"], "completed", "{result}");
+    assert!(
+        result.to_string().contains("not loaded in the playground"),
+        "{result}"
+    );
+    let large = format!(
+        "export const MAX_UPLOAD_BYTES = 1;\n{}",
+        "// x\n".repeat(70_000)
+    );
+    let result = lint_json(
+        "// omnicaliber-sync: /web/src/limits.ts\npub const MAX_UPLOAD_BYTES: u64 = 1;\n",
+        SYNC,
+        &options("server/src/limits.rs", &[("web/src/limits.ts", &large)]),
+    )?;
+    assert!(checks(&result).is_empty(), "{result}");
+    assert!(result.to_string().contains("256 KiB"), "{result}");
+    Ok(())
+}
+
+#[test]
+fn toml_files_run_the_source_stage() -> Result<(), String> {
+    let result = lint_json(
+        "# omnicaliber-sync: /limits.json#max\nmax = 10\n",
+        SYNC,
+        &options("limits.toml", &[("limits.json", r#"{"max": 20}"#)]),
+    )?;
+    assert_eq!(checks(&result), ["value-mismatch"], "{result}");
+    Ok(())
+}
+
+#[test]
+fn other_rules_share_the_artifact() -> Result<(), String> {
+    let result = lint_json(
+        "# Upload cap—shared.\n# omnicaliber-sync: b.py\nA = 1\n",
+        r#"{"rules":{"omnicaliber/sync":{},"omnicaliber/no-em-dash":{}}}"#,
+        &options("a.py", &[("b.py", "A = 2\n")]),
+    )?;
+    assert_eq!(checks(&result), ["value-mismatch"], "{result}");
+    assert_eq!(result["findings"][0]["rule_id"], "omnicaliber/no-em-dash");
+    let statuses: Vec<_> = result["coverage"]
+        .as_array()
+        .ok_or("missing coverage")?
+        .iter()
+        .map(|entry| entry["status"].as_str())
+        .collect();
+    assert_eq!(statuses, [Some("completed"), Some("completed")], "{result}");
+    Ok(())
+}
+
+#[test]
+fn markdown_blocks_check_their_targets() -> Result<(), String> {
+    let source = "<!-- omnicaliber-sync-begin: events.md#events -->\n- created\n<!-- omnicaliber-sync-end -->\n";
+    let result = lint_json(
+        source,
+        SYNC,
+        &options("notes.md", &[("events.md", "- created\n")]),
+    )?;
+    assert_eq!(checks(&result), ["missing-name"], "{result}");
+    let labeled = "<!-- omnicaliber-label: events -->\n- created\n<!-- omnicaliber-label-end -->\n";
+    let result = lint_json(
+        source,
+        SYNC,
+        &options("notes.md", &[("events.md", labeled)]),
+    )?;
+    assert!(checks(&result).is_empty(), "{result}");
+    assert_eq!(result["coverage"][0]["status"], "completed", "{result}");
+    let result = lint_json("Text.\n", SYNC, &options("notes.txt", &[]))?;
+    assert_eq!(result["coverage"], serde_json::json!([]), "{result}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn record_files_run_the_source_stage() -> Result<(), String> {
+    let result = lint_records_json(
+        "upload:\n  # omnicaliber-sync: /limits.json#upload.max_bytes\n  max_bytes: 10000000\n  # omnicaliber-sync: /limits.json#upload.max_files\n  max_files: 10\n",
+        "yaml",
+        SYNC,
+        &options(
+            "limits.yaml",
+            &[("limits.json", r#"{"upload": {"max_bytes": 20000000}}"#)],
+        ),
+    )
+    .await?;
+    assert_eq!(
+        checks(&result),
+        ["value-mismatch", "missing-name"],
+        "{result}"
+    );
+    Ok(())
+}

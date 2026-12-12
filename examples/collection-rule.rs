@@ -80,7 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await?;
     for finding in report.findings() {
         println!("{}: {}", finding.rule_id, finding.message);
-        println!("  primary: {:?}", finding.fragments[0].structured);
+        println!("  primary: {:?}", finding.primary().structured);
         println!("  related: {:?}", finding.related);
     }
     if let Some(error) = report.execution_errors().first() {

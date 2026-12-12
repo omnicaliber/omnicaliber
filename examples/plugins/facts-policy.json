@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "facts.json",
@@ -9,25 +8,33 @@
   "rules": {},
   "overrides": [
     {
-      "files": "*.md",
+      "files": [
+        "**/*.md"
+      ],
       "rules": {
         "facts/heading-increment": {}
       }
     },
     {
-      "files": "*.html",
+      "files": [
+        "**/*.html"
+      ],
       "rules": {
         "facts/heading-increment": {}
       }
     },
     {
-      "files": "*.json",
+      "files": [
+        "**/*.json"
+      ],
       "rules": {
         "facts/date-interval": {}
       }
     },
     {
-      "files": "*.yaml",
+      "files": [
+        "**/*.yaml"
+      ],
       "rules": {
         "facts/date-interval": {}
       }

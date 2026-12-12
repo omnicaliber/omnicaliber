@@ -48,34 +48,23 @@ mod tests {
 
     #[test]
     #[allow(clippy::expect_used, reason = "test assertions")]
-    fn both_commands_validate_visibility_flags_identically() {
-        for prefix in [
-            vec!["omnicaliber", "input.md"],
-            vec![
-                "omnicaliber",
-                "plugins",
-                "--config",
-                "policy.json",
-                "input.md",
-            ],
+    fn visibility_flags_are_validated() {
+        for flags in [
+            vec!["--min-severity", "invalid"],
+            vec!["--quiet", "--min-severity", "info"],
+            vec!["--quiet", "--min-severity", "warning"],
+            vec!["--quiet", "--min-severity", "error"],
         ] {
-            for flags in [
-                vec!["--min-severity", "invalid"],
-                vec!["--quiet", "--min-severity", "info"],
-                vec!["--quiet", "--min-severity", "warning"],
-                vec!["--quiet", "--min-severity", "error"],
-            ] {
-                let args = prefix.iter().chain(&flags);
-                let error = crate::Arguments::try_parse_from(args)
-                    .err()
-                    .expect("invalid visibility flags");
-                let expected = if flags[0] == "--quiet" {
-                    clap::error::ErrorKind::ArgumentConflict
-                } else {
-                    clap::error::ErrorKind::InvalidValue
-                };
-                assert_eq!(error.kind(), expected, "{flags:?}");
-            }
+            let args = ["omnicaliber", "input.md"].iter().chain(&flags);
+            let error = crate::Arguments::try_parse_from(args)
+                .err()
+                .expect("invalid visibility flags");
+            let expected = if flags[0] == "--quiet" {
+                clap::error::ErrorKind::ArgumentConflict
+            } else {
+                clap::error::ErrorKind::InvalidValue
+            };
+            assert_eq!(error.kind(), expected, "{flags:?}");
         }
     }
 }

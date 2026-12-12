@@ -8,13 +8,26 @@ import type {
   CatalogRule,
   Concept,
   FileResult,
-  Finding,
   Settings,
   SourceFile,
+  SourceLocation,
   SourceRange,
 } from './types';
 import { useLocalAI } from './use-local-ai';
 import { WorkerClient } from './worker-client';
+
+const cancelled = 'Cancelled before this file completed.';
+
+function decisionChecks(catalog: CatalogRule[]) {
+  return catalog
+    .filter((rule) => rule.requires_decision_model)
+    .map((rule) => rule.id);
+}
+
+async function catalogRules(request: ReturnType<WorkerClient['request']>) {
+  const response = await request;
+  return 'catalog' in response ? response.catalog : [];
+}
 
 export function usePlayground() {
   const localAI = useLocalAI();
@@ -35,7 +48,7 @@ export function usePlayground() {
   const [results, setResults] = useState<Record<number, FileResult>>({});
   const [baselines, setBaselines] = useState<Record<number, string>>({});
   const [sourceNavigation, setSourceNavigation] = useState(0);
-  const [finding, setFinding] = useState<Finding>();
+  const [finding, setFinding] = useState<SourceLocation>();
   const [concept, setConcept] = useState<Concept>();
   const [sourceSelection, setSourceSelection] = useState<SourceRange>();
   const [key, setKey] = useState('');
@@ -56,13 +69,16 @@ export function usePlayground() {
   const generation = useRef(0);
   const fileRead = useRef(0);
   const nextFile = useRef(1);
+  const catalogRequest = useRef<Promise<CatalogRule[]>>(Promise.resolve([]));
   const controller = useRef<AbortController | undefined>(undefined);
   const file = files[selected];
   const requiresProvider = (id: string) =>
     catalog.some((rule) => rule.id === id && rule.requires_decision_model);
   useEffect(() => {
     let isCurrent = true;
-    void client.request({ type: 'catalog' }).then((response) => {
+    const request = client.request({ type: 'catalog' });
+    catalogRequest.current = catalogRules(request);
+    void request.then((response) => {
       if (!isCurrent) {
         return;
       }
@@ -70,14 +86,7 @@ export function usePlayground() {
         setCatalog([...response.catalog, ...browserChecks]);
         setSettings((previous) => ({
           ...previous,
-          enabled: [
-            ...new Set([
-              ...previous.enabled,
-              ...response.catalog
-                .filter((rule) => rule.requires_decision_model)
-                .map((rule) => rule.id),
-            ]),
-          ],
+          enabled: [...previous.enabled, ...decisionChecks(response.catalog)],
         }));
       } else if ('error' in response) {
         setCatalogError(response.error);
@@ -183,24 +192,21 @@ export function usePlayground() {
     setBusy(true);
     setNotices('');
     try {
-      const loaded = await loadExample(id);
+      // An example picked before the catalog arrives waits for it, so the
+      // catalog's defaults can't replace the checks the example chose.
+      const rules = await catalogRequest.current;
+      const loaded = await loadExample(id, decisionChecks(rules));
       if (ticket !== fileRead.current) {
         return;
       }
-      setFiles([{ ...loaded.file, id: nextFile.current++ }]);
+      setFiles(
+        loaded.files.map((input) => ({ ...input, id: nextFile.current++ })),
+      );
       setSelected(0);
       setExample(id);
       setBaselines({});
       setSettings((previous) => ({
         ...loaded.settings,
-        enabled: [
-          ...new Set([
-            ...loaded.settings.enabled,
-            ...catalog
-              .filter((rule) => rule.requires_decision_model)
-              .map((rule) => rule.id),
-          ]),
-        ],
         model: previous.model,
         budget: previous.budget,
         price: previous.price,
@@ -288,6 +294,7 @@ export function usePlayground() {
             resolvedProvider === 'openrouter' ? key : '',
             usesChrome,
             baselines[input.id],
+            files.filter((other) => other.id !== input.id),
             client,
             abort.signal,
             (value) => {
@@ -301,6 +308,9 @@ export function usePlayground() {
             id: 0,
             error: error instanceof Error ? error.message : String(error),
           };
+        }
+        if (abort.signal.aborted && !result.result) {
+          result = { id: 0, media: result.media, notRun: cancelled };
         }
         result.skipped = skipped;
         if (epoch === generation.current) {
@@ -318,7 +328,7 @@ export function usePlayground() {
                 input.id,
                 previous[input.id] ?? {
                   id: 0,
-                  error: 'Cancelled before this file completed.',
+                  notRun: cancelled,
                 },
               ]),
             ),
@@ -368,7 +378,7 @@ export function usePlayground() {
     config,
     finding,
     sourceNavigation,
-    selectFinding: (value: Finding) => {
+    selectFinding: (value: SourceLocation) => {
       setSourceNavigation((value) => value + 1);
       setFinding(value);
       setConcept(undefined);

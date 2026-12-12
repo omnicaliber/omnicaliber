@@ -22,6 +22,7 @@ impl RuleDefinition for Definition {
                 summary: "A Markdown document's YAML frontmatter does not satisfy the configured JSON Schema.",
                 rationale: "Frontmatter drives downstream tooling; schema drift produces silent breakage far from the file.",
                 fix: "Correct the frontmatter to satisfy the schema, or update the schema.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::MarkdownMetadata,
             requires_provider: false,

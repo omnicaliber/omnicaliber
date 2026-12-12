@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "planning.json",
@@ -8,10 +7,12 @@
   ],
   "rules": {
     "planning/release-readiness": {
-      "environments": [
-        "production_us",
-        "production_eu"
-      ]
+      "options": {
+        "environments": [
+          "production_us",
+          "production_eu"
+        ]
+      }
     }
   }
 }

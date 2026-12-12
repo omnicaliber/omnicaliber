@@ -154,6 +154,7 @@ function exportFindings(result?: LintResult) {
     engine_version: result.engine_version,
     findings: result.findings,
     errors: result.errors,
+    unresolved: result.unresolved,
     coverage: result.coverage,
     rules: result.rules,
     accounting: result.accounting,

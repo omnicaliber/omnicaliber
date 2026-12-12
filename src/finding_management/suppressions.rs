@@ -146,6 +146,18 @@ impl Suppressions {
         self.scan(document, rule, offset, false)
     }
 
+    /// Whether a rule-less directive suppresses `offset`. A caller that names
+    /// no rule still honours blanket `disable` regions and line directives.
+    #[must_use]
+    pub fn suppressed_by_blanket(
+        &self,
+        document: &(impl TextSource + ?Sized),
+        offset: usize,
+    ) -> bool {
+        // Rule IDs are never empty, so no named directive matches.
+        self.scan(document, "", offset, true)
+    }
+
     /// Resolve suppression at `offset`, recording the deciding directives as used.
     /// Mirrors `ESLint` marking only the directive that actually suppressed the
     /// problem (`disableDirectivesForProblem.at(-1)`): the region's currently

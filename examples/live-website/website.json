@@ -1,4 +1,10 @@
 {
+  "plugins": [
+    {
+      "manifest": "../../javascript/plugins/axe-core/plugin.json",
+      "version": "0.1.0"
+    }
+  ],
   "rules": {
     "omnicaliber/no-em-dash": {
       "enabled": true,
@@ -16,12 +22,5 @@
     "axe-core/color-contrast": {},
     "axe-core/region": {},
     "axe-core/image-alt": {}
-  },
-  "protocol": 1,
-  "plugins": [
-    {
-      "manifest": "../../javascript/plugins/axe-core/omnicaliber.json",
-      "version": "0.1.0"
-    }
-  ]
+  }
 }

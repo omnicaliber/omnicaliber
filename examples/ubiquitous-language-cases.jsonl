@@ -8,7 +8,7 @@
 {"name": "third-party-style", "text": "Vale calls a collection of rules a style.", "violation": false}
 {"name": "ordinary-check", "text": "Check the weather before leaving.", "violation": false}
 {"name": "explanation", "text": "We call the reusable definition a rule, not a check.", "violation": false}
-{"name": "official-api", "text": "The existing Finding::check_id field identifies a detector, not a check execution.", "violation": false}
+{"name": "official-api", "text": "The Finding::finding_code field identifies the kind of finding, not a check execution.", "violation": false}
 {"name": "markdown-document", "text": "The Markdown Document owns nodes and source spans for one snapshot.", "violation": false}
 {"name": "baseline-debt", "text": "A baseline records accepted existing findings while the quality gate blocks new findings.", "violation": false}
 {"name": "quoted-terminology", "text": "The Vale documentation calls its rule collection a \"style\"; our equivalent is a ruleset.", "violation": false}

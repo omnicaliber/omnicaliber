@@ -3,7 +3,7 @@
 mod common;
 
 use common::lint;
-use omnicaliber_core::{Document, config::Config};
+use omnicaliber_core::{artifacts::markdown::Document, config::Config};
 use std::path::Path;
 
 fn findings(config: &str, path: Option<&str>) -> Vec<String> {
@@ -11,11 +11,11 @@ fn findings(config: &str, path: Option<&str>) -> Vec<String> {
     let scoped = config
         .compile(common::registry(), Path::new("/project"))
         .unwrap();
-    let rules = scoped.select(path.map(Path::new), &[]).unwrap();
+    let rules = scoped.select(path.map(Path::new), &[]).unwrap().builtin;
     lint(&Document::parse("one—two"), &rules)
         .unwrap()
         .into_iter()
-        .map(|finding| finding.rule_id.clone())
+        .map(|finding| finding.rule_id.to_string())
         .collect()
 }
 
@@ -24,7 +24,7 @@ const CONFIG: &str = r"{
     overrides: [
         {files: ['docs/**/*.md'], rules: {'omnicaliber/no-em-dash': {enabled: false},
             'omnicaliber/em-dash-frequency': { options: { max_per_1000_words: 1000 } }}},
-        {files: ['docs/strict/*.md'], excluded_files: ['**/quoted.md'],
+        {files: ['docs/strict/*.md'], exclude: ['**/quoted.md'],
             rules: {'omnicaliber/no-em-dash': {enabled: true}}},
     ],
 }";
@@ -44,6 +44,21 @@ fn matching_order_exclusions_and_lexical_paths() {
 }
 
 #[test]
+fn override_exclusions_match_directories_like_discovery() {
+    for exclude in ["docs/old", "docs/old/", "docs/old/**"] {
+        let source = format!(
+            "{{rules: {{}}, overrides: [{{files: ['docs/**/*.md'], exclude: ['{exclude}'],
+              rules: {{'omnicaliber/no-em-dash': {{}}}}}}]}}"
+        );
+        assert_eq!(findings(&source, Some("/project/docs/a.md")).len(), 1);
+        assert!(
+            findings(&source, Some("/project/docs/old/deep/a.md")).is_empty(),
+            "{exclude}"
+        );
+    }
+}
+
+#[test]
 fn omitted_fields_inherit_and_new_rules_can_be_added() {
     let source = r"{rules: {'omnicaliber/em-dash-frequency': { enabled: false, options: { max_per_1000_words: 0 } }},
       overrides: [{files: ['*.md'], rules: {'omnicaliber/em-dash-frequency': {enabled: true}, 'omnicaliber/no-em-dash': {}}}] }";
@@ -57,6 +72,7 @@ fn all_overrides_are_validated_even_when_unmatched() {
         r"{files: [], rules: {}}",
         r"{files: ['['], rules: {}}",
         r"{files: ['../*.md'], rules: {}}",
+        r"{files: ['*.md'], exclude: ['!a.md'], rules: {}}",
         r"{files: ['/docs/*.md'], rules: {}}",
         r"{files: ['docs/*.md'], rules: {typo: {}}}",
         r"{files: ['docs/*.md'], rules: {'omnicaliber/em-dash-frequency': {enabled: false}}}",
@@ -107,6 +123,7 @@ fn selection_is_checked_against_each_effective_rule_set() {
                 ]
             )
             .unwrap()
+            .builtin
             .len(),
         1
     );
@@ -133,7 +150,7 @@ fn schema_overrides_replace_the_schema_without_affecting_other_inputs() {
         "/project/other.md",
         "/project/docs/b.md",
     ] {
-        let rules = scoped.select(Some(Path::new(path)), &[]).unwrap();
+        let rules = scoped.select(Some(Path::new(path)), &[]).unwrap().builtin;
         let findings = lint(&document, &rules).unwrap();
         assert_eq!(findings.len(), usize::from(path == "/project/other.md"));
     }
@@ -175,12 +192,12 @@ fn language_policy_validation_and_override_replacement() {
         .select(Some(&root.join("docs/test.md")), &[])
         .unwrap();
     let policy: rules_standard::evaluation::language::LanguagePolicy =
-        serde_json::from_value(selected[0].options()["language"].clone()).unwrap();
+        serde_json::from_value(selected.builtin[0].options()["language"].clone()).unwrap();
     assert_eq!(policy.glossary, "Check means execution.");
     assert!((policy.threshold - 0.8).abs() < f64::EPSILON);
     let selected = compiled.select(None, &[]).unwrap();
     let policy: rules_standard::evaluation::language::LanguagePolicy =
-        serde_json::from_value(selected[0].options()["language"].clone()).unwrap();
+        serde_json::from_value(selected.builtin[0].options()["language"].clone()).unwrap();
     assert_eq!(policy.glossary, "Rule means definition.");
 }
 
@@ -216,4 +233,34 @@ fn toggle_selection_preserves_identity_and_rejects_frequency_options() {
             assert!(error.contains("max_per_1000_words"), "{error}");
         }
     }
+}
+
+#[test]
+fn repeated_keys_fail_in_json_and_json5() {
+    for config in [
+        r#"{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/no-em-dash":{"enabled":false}}}"#,
+        r#"{"rules":{},"overrides":[{"files":["a"],"rules":{"a/b":{},"a/b":{}}}]}"#,
+        r#"{"rules":{},"sources":{"a":"one","a":"two"}}"#,
+    ] {
+        let json = serde_json::from_str::<Config>(config).unwrap_err();
+        assert!(json.to_string().contains("duplicate key"), "{json}");
+        let json5 = json5::from_str::<Config>(config).unwrap_err();
+        assert!(json5.to_string().contains("duplicate key"), "{json5}");
+    }
+}
+
+#[test]
+fn hosts_without_manifests_reject_only_enabled_worker_rules() {
+    let config = |enabled| -> Config {
+        serde_json::from_value(serde_json::json!({
+            "rules": {"omnicaliber/no-em-dash": {}, "phrases/avoid": {"enabled": enabled}}
+        }))
+        .unwrap()
+    };
+    let error = config(true).select(common::registry(), &[]).unwrap_err();
+    assert!(error.starts_with("phrases/avoid: "), "{error}");
+    assert_eq!(
+        config(false).select(common::registry(), &[]).unwrap().len(),
+        1
+    );
 }

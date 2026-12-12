@@ -95,12 +95,13 @@ relative to that record, and missing fields shall anchor to their located
 parent. No selection settings means the existing whole-document schema behavior
 for JSON/YAML and one schema application per valid JSONL line.
 
-Prose rules shall require explicit field selectors. Each selected string shall
+Prose rules shall require explicit field selectors. A host
+[skips them](rules.md#rules-that-cant-check-a-file) for a file that has none. Each selected string shall
 have an independent prose view and measurement denominator. The supported rules
 are `omnicaliber/no-em-dash`, `omnicaliber/em-dash-frequency`, `omnicaliber/repeated-sentence`, `omnicaliber/preferred-terms`,
 `omnicaliber/unslop-jev`, and `omnicaliber/ubiquitous-language-jev`. Preferred-term findings on structured
-fields do not offer edits. The record checks below are also supported. Other
-rules and reference checks shall fail explicitly.
+fields do not offer edits. The record checks below are also supported. Runners
+shall reject other rules and reference checks.
 The strings are decoded plain text; embedded Markdown/HTML is not parsed.
 Strings and YAML comments shall not supply suppression directives.
 
@@ -147,7 +148,7 @@ locale, accept a timestamp, or mutate the artifact. Booleans, nulls, empty
 strings, invalid syntax, range violations, and impossible dates shall fail.
 
 `RecordCheck` shall allow trusted Rust code to evaluate a record and return
-a `CheckResult` containing findings and evaluation errors together.
+a `CheckResult` containing findings and execution failures together.
 `execution::lint_structured_with` shall accept these checks
 alongside built-in rules. It shall parse/select once, finish shared selection
 validation first, attribute failures to the affected rule, and preserve findings
@@ -168,7 +169,7 @@ attribution to each error, plus record identity for record checks.
 Authors shall choose independent boundaries with ordinary Rust loops and control
 flow. `?` shall stop the callback on a failed prerequisite. The helper shall not
 retry, infer dependencies, or schedule later work. Authors shall report required
-work left unvisited by an early return as an evaluation error; an empty successful
+work left unvisited by an early return as an execution failure; an empty successful
 report shall mean the required work completed without a finding. Deliberate
 exclusions shall follow the rule's documented skip policy.
 
@@ -199,7 +200,7 @@ string conversion.
 Skip excludes the record only after both selections and all present non-null
 operands validate; it shall not hide an invalid other operand. An evaluated
 reversed or excluded equal interval shall produce one finding identifying both
-operands. Selection/conversion failures shall produce evaluation errors, never
+operands. Selection/conversion failures shall produce execution failures, never
 ordinary findings. CLI exits shall be 0 for clean evaluation, 1 for blocking
 findings, and 2 for incomplete evaluation or invalid configuration.
 
@@ -227,7 +228,7 @@ retained records. A shared selection failure shall prevent all checks.
 `omnicaliber/unique-values` shall require a `unique` object with a `key` JSONPath. Each
 record shall contribute at most one distinct scalar selected by `FieldSelector`.
 Multiple matches, arrays, objects, and unsupported numeric spellings shall cause
-evaluation errors. Other valid records shall still contribute proven duplicates.
+execution failures. Other valid records shall still contribute proven duplicates.
 `missing` and `null` shall independently accept `error` (default) or `skip`.
 Skip excludes that record. Empty strings shall be ordinary keys, including CSV
 empty cells. No implicit trimming, case folding, Unicode normalization, or
@@ -288,16 +289,18 @@ Schema checks on `Document` directly shall also expose their field pointer.
 Their spans remain schema value envelopes; `coarse` distinguishes transformed
 prose evidence and is false for JSON/YAML schema diagnostics.
 
-The CLI shall retain its text diagnostic and evidence lines, adding a
-`structured:` line containing JSON metadata. Record IDs and field pointers
+By default, text output shall name the record ID and field pointer and mark a
+coarse location as approximate. `--verbose` shall print the full address on a
+`structured:` line instead. See the
+[text layout](cli.md#original-evidence-reporting). Record IDs and field pointers
 survive changes in record order. Physical lines and array indices describe the
 current snapshot, and nested arrays remain positional. Version-2 baselines
 continue matching source evidence; record metadata does not make them stable
 across reformatting or other evidence changes.
 
 Related structured operands shall each carry their own `RecordLocation` and
-source envelope through grounding and reporting. The CLI shall emit
-`related structured:` metadata for these operands. CSV operands may share one
+source envelope through grounding and reporting. Text output shall
+give each operand its own line, as `related structured:` metadata under `--verbose`. CSV operands may share one
 row span while retaining distinct column pointers. Grounding shall use each
 operand's own precision, independently of the primary operand.
 
@@ -332,7 +335,7 @@ behavior are specified in [structural worker capabilities](rules.md#structural-w
 The [omnicaliber/date-interval worker](../../examples/plugins/facts.py) compares supplied
 values without parsing the artifact.
 
-Fixed exports may allow [policy projections](rules.md#policy-projections) to
+Fixed exports may allow [selector projections](rules.md#selector-projections) to
 replace their selectors while preserving required aliases. Exports with variable
 dependencies may opt into [bounded planning](rules.md#bounded-worker-planning).
 The host validates and extracts the resolved selections in both cases. Predicate
@@ -406,7 +409,7 @@ inputs. Extraction errors shall remain in the final report even when rule code
 ignores them. `NativeCheck::finish` shall preserve findings alongside failures,
 apply cancellation, and compute the shared completion and gate. Positive findings
 may use valid evidence from partial inputs. Absence shall require a registered
-target and complete declared dependencies without extraction or evaluation errors.
+target and complete declared dependencies without extraction or execution failures.
 
 Evidence handles shall belong to one invocation. Foreign or stale handles shall
 become report failures without discarding valid findings. Grounding shall retain

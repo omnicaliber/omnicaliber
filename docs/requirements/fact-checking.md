@@ -114,11 +114,15 @@ When a claim clears the gate and the salience floor, and its
 is configured. The finding's confidence shall be the prior probability. Its
 message shall say the conclusion comes from the gate model's background
 knowledge and has no retrieved evidence. Its verification status shall be
-`prior_contradicted`. The distinct `check_id` and status keep it apart from a
+`prior_contradicted`. The distinct `finding_code` and status keep it apart from a
 verifier's `contradicted` verdict in every output. A `null` threshold sends every cleared, salient claim to the verifier.
 A strong prior that a claim is true shall not skip verification; only the
 verifier reports `supported`. The threshold is model-specific and needs
 calibration.
+
+[`omnicaliber/todo-world-claim`](todo-conditions.md#world-claim-rule) reuses
+the gate's suitability and salience questions without the prior, because the
+conditions it checks are expected to change after the gate model's training.
 
 ## Verification and verdicts
 
@@ -139,11 +143,11 @@ failure, the verifier call failing or a grounded verifier returning no evidence,
 shall remain distinct from every verdict.
 
 A verdict shall be an ordinary finding anchored at the claim span, with a
-`check_id` of the verdict name and the model probability behind its direction as
+`finding_code` of the verdict name and the model probability behind its direction as
 confidence; insufficient and ambiguous carry no single probability. A grounded
 verdict shall attach its citations as external-citation provenance (see
 [evidence](evidence.md)). Withheld, skipped, and retrieval-failure shall be
-`Info` findings with their own `check_id`s and no confidence, never dressed as a
+`Info` findings with their own `finding_code`s and no confidence, never dressed as a
 veracity conclusion. Every outcome shall retain the remaining claim fragments as
 same-artifact related locations. Grounding shall preserve their original evidence
 alongside any external citations.

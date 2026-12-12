@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "A preserveAspectRatio value is invalid, or a same-element viewBox it requires is missing.",
                 rationale: "A malformed aspect-ratio setting distorts or mis-fits the drawing in its viewport.",
                 fix: "Use a valid preserveAspectRatio value and supply the viewBox it requires.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Svg,
             requires_provider: false,

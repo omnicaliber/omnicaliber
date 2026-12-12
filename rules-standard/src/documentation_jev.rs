@@ -21,6 +21,7 @@ impl RuleDefinition for Definition {
                 summary: "Opt-in judgments of page purpose, required content, instruction voice, vocabulary usage, and uncertainty language.",
                 rationale: "Missing dictionaries, uncertain judgments, and provider failures remain incomplete checks.",
                 fix: "Review retained source evidence and uncalibrated scores. Supply missing context or correct the prose.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::MarkdownStructure,
             requires_provider: true,

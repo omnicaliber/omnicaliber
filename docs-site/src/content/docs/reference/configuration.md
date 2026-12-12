@@ -8,22 +8,72 @@ The command-line interface, or CLI, accepts JSON and JSON5 configuration files.
 
 ## File selection
 
-| Input                                        | Behavior                                             |
-| -------------------------------------------- | ---------------------------------------------------- |
-| `--config PATH`                              | The CLI uses the specified file.                     |
-| `omnicaliber.json` in the current directory  | The CLI uses this file if no explicit path is given. |
-| `omnicaliber.json5` in the current directory | The CLI uses this file if no explicit path is given. |
-| The two default filenames                    | The CLI fails unless `--config` selects a file.      |
-| No default configuration file                | The CLI uses its default rules.                      |
-| Missing or invalid explicit file             | The CLI gives an error.                              |
+| Input                                      | Behavior                                                    |
+| ------------------------------------------ | ----------------------------------------------------------- |
+| `--config PATH`                            | The CLI uses the specified file.                            |
+| `omnicaliber.json` or `omnicaliber.json5`  | The CLI uses the nearest file if no explicit path is given. |
+| The two default filenames in one directory | The CLI fails unless `--config` selects a file.             |
+| No default configuration file              | The CLI uses its default rules and writes a message.        |
+| Missing or invalid explicit file           | The CLI gives an error.                                     |
+
+The CLI looks for a default filename in the current directory. Then it looks in
+each parent directory, up to the root of the Git work tree. Outside a Git work
+tree, the CLI looks only in the current directory. Paths and patterns in the
+file are relative to the directory that contains the file.
+
+On macOS and Linux, the CLI uses a file from a parent directory only if one user
+owns the file and all the directories. If the owners are different, the CLI gives
+an error. Use `--config` to select the file.
+
+The `.env` file and the cache directory are relative to the current directory.
 
 Files with the `.json5` extension accept comments, trailing commas, and unquoted
 keys. Other configuration files must use JSON syntax.
 
+## Editor support
+
+The `$schema` field tells an editor which schema describes the file. An editor
+that supports JSON Schema can then complete rule names and show errors. The CLI
+does not read the value.
+
+```json
+{
+  "$schema": "https://omnicaliber.github.io/omnicaliber/schemas/omnicaliber.schema.json",
+  "rules": {
+    "omnicaliber/no-em-dash": { "enabled": true }
+  }
+}
+```
+
+This address gives the newest schema. Thus the schema can contain rules that
+your version of the CLI does not have. The CLI gives an error for other fields
+that it does not know.
+
+## Excluded files
+
+The `exclude` array contains patterns for files and directories. The CLI does not
+check these files when the input is a directory or a pattern.
+
+| Pattern or input               | Behavior                                             |
+| ------------------------------ | ---------------------------------------------------- |
+| `vendor`                       | The CLI does not check the directory or its content. |
+| `**/*.generated.md`            | The CLI does not check files that match.             |
+| A pattern that starts with `!` | The CLI gives an error.                              |
+| The path of one file           | The CLI checks the file.                             |
+
+Patterns are relative to the directory of the configuration file.
+
+With the `--force-exclude` option, the CLI also ignores excluded files that you
+give by name.
+
 ## Rule selection
 
-The `rules` object replaces the default rule set. Rules that are not in this
+The `rules` object replaces the default ruleset. Rules that are not in this
 object are disabled.
+
+Some rules cannot check some types of file. The CLI skips such a rule for
+such a file, and it reports the skip. If `--rule` selects a rule that cannot check
+any of the files, the CLI gives an error.
 
 ## Em dash rules
 

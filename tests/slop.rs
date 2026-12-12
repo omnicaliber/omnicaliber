@@ -4,7 +4,7 @@ mod common;
 use common::Primary;
 
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     artifacts::{html, text::ProseArtifact},
     config::Config,
     execution::RelatedLocation,

@@ -210,14 +210,5 @@ fn collect(
 }
 
 fn rule_name(check: &str) -> String {
-    // Native check identities carry a byte-length-prefixed qualified rule.
-    if let Some((length, rest)) = check.split_once(':')
-        && let Ok(length) = length.parse::<usize>()
-        && let Some(rule) = rest.get(..length)
-        && let Some(suffix) = rest.get(length..)
-        && (suffix == "-" || suffix.starts_with('+'))
-    {
-        return rule.into();
-    }
-    check.into()
+    crate::rule_id::check_rule(check).into()
 }

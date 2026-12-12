@@ -4,7 +4,8 @@ title: Check a local file
 description: Build the CLI and check a file on your computer.
 ---
 
-Git and Rust with rustup are necessary.
+Git and Rust with rustup are necessary. To use a release without a build, refer to
+[Install the CLI](/omnicaliber/docs/how-to/install/).
 
 ## Build the CLI
 
@@ -29,7 +30,7 @@ Git and Rust with rustup are necessary.
 4. Build the command-line interface, or CLI:
 
    ```sh
-   cargo build --release --bin omnicaliber
+   cargo build --release -p omnicaliber-cli
    ```
 
 ## Check the file
@@ -44,7 +45,30 @@ Git and Rust with rustup are necessary.
 
 3. If a check fails, correct the cause before you use its result.
 
-The CLI uses the configuration in the current directory. The repository has its
+## Check a file with an unusual extension
+
+The CLI uses the extension to select a format. If it does not know the extension,
+or if the file has no extension, the check of that file fails.
+
+To select the format, use `--format`. It applies to all the files in the command.
+
+- For a file that contains Markdown:
+
+  ```sh
+  ./target/release/omnicaliber --format markdown page.mdx
+  ```
+
+- For all other text:
+
+  ```sh
+  ./target/release/omnicaliber --format text paper.tex
+  ```
+
+  The CLI then checks all the text in the file, which includes markup and code.
+
+## Use a different configuration
+
+The CLI uses the nearest configuration in the current directory or its parents. The repository has its
 own configuration.
 
 To use a different configuration, refer to

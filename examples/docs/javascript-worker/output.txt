@@ -1,1 +1,2 @@
-notes.md:3:8: project/no-todo: Resolve the TODO.
+notes.md:3:8: error: project/no-todo: Resolve the TODO.
+  "TODO"

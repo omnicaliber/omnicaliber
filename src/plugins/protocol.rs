@@ -935,6 +935,287 @@ impl ::std::convert::From<&DecisionResult> for DecisionResult {
         value.clone()
     }
 }
+#[doc = "Host-validated declaration evidence for rules."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Host-validated declaration evidence for rules.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"id\","]
+#[doc = "    \"kind\","]
+#[doc = "    \"name\","]
+#[doc = "    \"value\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"comment\": {"]
+#[doc = "      \"description\": \"Leading comment text joined with newlines, with evidence, when present.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"comment_id\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"id\": {"]
+#[doc = "      \"description\": \"Evidence for the whole declaration.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"kind\": {"]
+#[doc = "      \"$ref\": \"#/$defs/DeclarationKind\""]
+#[doc = "    },"]
+#[doc = "    \"name\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"value\": {"]
+#[doc = "      \"$ref\": \"#/$defs/DeclarationValue\""]
+#[doc = "    },"]
+#[doc = "    \"value_id\": {"]
+#[doc = "      \"description\": \"Evidence for the value expression, when one exists.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct DeclarationFact {
+    #[doc = "Leading comment text joined with newlines, with evidence, when present."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub comment: ::std::option::Option<::std::string::String>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub comment_id: ::std::option::Option<::std::string::String>,
+    #[doc = "Evidence for the whole declaration."]
+    pub id: ::std::string::String,
+    pub kind: DeclarationKind,
+    pub name: ::std::string::String,
+    pub value: DeclarationValue,
+    #[doc = "Evidence for the value expression, when one exists."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub value_id: ::std::option::Option<::std::string::String>,
+}
+impl ::std::convert::From<&DeclarationFact> for DeclarationFact {
+    fn from(value: &DeclarationFact) -> Self {
+        value.clone()
+    }
+}
+#[doc = "Declaration forms: Rust/JS `const`, Rust `static`, other bindings, and configuration keys."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Declaration forms: Rust/JS `const`, Rust `static`, other bindings, and configuration keys.\","]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"constant\","]
+#[doc = "    \"static\","]
+#[doc = "    \"variable\","]
+#[doc = "    \"key\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum DeclarationKind {
+    #[serde(rename = "constant")]
+    Constant,
+    #[serde(rename = "static")]
+    Static,
+    #[serde(rename = "variable")]
+    Variable,
+    #[serde(rename = "key")]
+    Key,
+}
+impl ::std::convert::From<&Self> for DeclarationKind {
+    fn from(value: &DeclarationKind) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for DeclarationKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Constant => f.write_str("constant"),
+            Self::Static => f.write_str("static"),
+            Self::Variable => f.write_str("variable"),
+            Self::Key => f.write_str("key"),
+        }
+    }
+}
+impl ::std::str::FromStr for DeclarationKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "constant" => Ok(Self::Constant),
+            "static" => Ok(Self::Static),
+            "variable" => Ok(Self::Variable),
+            "key" => Ok(Self::Key),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for DeclarationKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for DeclarationKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for DeclarationKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "`DeclarationValue`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"anyOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/StringValue\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/NumberValue\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/BooleanValue\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/NullValue\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/NotEvaluableValue\""]
+#[doc = "    }"]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum DeclarationValue {
+    StringValue(StringValue),
+    NumberValue(NumberValue),
+    BooleanValue(BooleanValue),
+    NullValue(NullValue),
+    NotEvaluableValue(NotEvaluableValue),
+}
+impl ::std::convert::From<&Self> for DeclarationValue {
+    fn from(value: &DeclarationValue) -> Self {
+        value.clone()
+    }
+}
+impl ::std::convert::From<StringValue> for DeclarationValue {
+    fn from(value: StringValue) -> Self {
+        Self::StringValue(value)
+    }
+}
+impl ::std::convert::From<NumberValue> for DeclarationValue {
+    fn from(value: NumberValue) -> Self {
+        Self::NumberValue(value)
+    }
+}
+impl ::std::convert::From<BooleanValue> for DeclarationValue {
+    fn from(value: BooleanValue) -> Self {
+        Self::BooleanValue(value)
+    }
+}
+impl ::std::convert::From<NullValue> for DeclarationValue {
+    fn from(value: NullValue) -> Self {
+        Self::NullValue(value)
+    }
+}
+impl ::std::convert::From<NotEvaluableValue> for DeclarationValue {
+    fn from(value: NotEvaluableValue) -> Self {
+        Self::NotEvaluableValue(value)
+    }
+}
+#[doc = "`Declarations`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"capability\","]
+#[doc = "    \"complete\","]
+#[doc = "    \"declarations\","]
+#[doc = "    \"errors\","]
+#[doc = "    \"identity\","]
+#[doc = "    \"snapshot\","]
+#[doc = "    \"source\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"capability\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"omnicaliber/declarations@1\""]
+#[doc = "    },"]
+#[doc = "    \"complete\": {"]
+#[doc = "      \"type\": \"boolean\""]
+#[doc = "    },"]
+#[doc = "    \"declarations\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/DeclarationFact\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"errors\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"type\": \"string\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"identity\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"snapshot\": {"]
+#[doc = "      \"$ref\": \"#/$defs/Snapshot\""]
+#[doc = "    },"]
+#[doc = "    \"source\": {"]
+#[doc = "      \"$ref\": \"#/$defs/SourceIdentity\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct Declarations {
+    pub capability: ::std::string::String,
+    pub complete: bool,
+    pub declarations: ::std::vec::Vec<DeclarationFact>,
+    pub errors: ::std::vec::Vec<::std::string::String>,
+    pub identity: ::std::string::String,
+    pub snapshot: Snapshot,
+    pub source: SourceIdentity,
+}
+impl ::std::convert::From<&Declarations> for Declarations {
+    fn from(value: &Declarations) -> Self {
+        value.clone()
+    }
+}
 #[doc = "`DependencyFacts`"]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
@@ -1763,6 +2044,163 @@ impl ::std::convert::From<&ExtractCommentsResponse> for ExtractCommentsResponse 
         value.clone()
     }
 }
+#[doc = "Declaration extraction uses original UTF-8 spans; the host supplies all source text."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Declaration extraction uses original UTF-8 spans; the host supplies all source text.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"allOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/Request\""]
+#[doc = "    }"]
+#[doc = "  ],"]
+#[doc = "  \"required\": ["]
+#[doc = "    \"operation\","]
+#[doc = "    \"snapshot\","]
+#[doc = "    \"source\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"operation\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"extract-declarations@1\""]
+#[doc = "    },"]
+#[doc = "    \"snapshot\": {"]
+#[doc = "      \"$ref\": \"#/$defs/Snapshot\""]
+#[doc = "    },"]
+#[doc = "    \"source\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct ExtractDeclarationsRequest {
+    #[doc = "Exported adapter, rule, or reporter name within the worker."]
+    pub export: ::std::string::String,
+    pub operation: ExtractDeclarationsRequestOperation,
+    #[doc = "Caller-supplied options, validated against the export's own schema."]
+    pub options: RecordUnknown,
+    #[doc = "Protocol version; always 1 for this schema."]
+    pub protocol: i64,
+    pub snapshot: Snapshot,
+    pub source: ::std::string::String,
+}
+impl ::std::convert::From<&ExtractDeclarationsRequest> for ExtractDeclarationsRequest {
+    fn from(value: &ExtractDeclarationsRequest) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`ExtractDeclarationsRequestOperation`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"extract-declarations@1\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ExtractDeclarationsRequestOperation {
+    #[serde(rename = "extract-declarations@1")]
+    ExtractDeclarations1,
+}
+impl ::std::convert::From<&Self> for ExtractDeclarationsRequestOperation {
+    fn from(value: &ExtractDeclarationsRequestOperation) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for ExtractDeclarationsRequestOperation {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::ExtractDeclarations1 => f.write_str("extract-declarations@1"),
+        }
+    }
+}
+impl ::std::str::FromStr for ExtractDeclarationsRequestOperation {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "extract-declarations@1" => Ok(Self::ExtractDeclarations1),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ExtractDeclarationsRequestOperation {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for ExtractDeclarationsRequestOperation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ExtractDeclarationsRequestOperation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "`ExtractDeclarationsResponse`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"allOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/Response\""]
+#[doc = "    }"]
+#[doc = "  ],"]
+#[doc = "  \"required\": ["]
+#[doc = "    \"result\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"result\": {"]
+#[doc = "      \"$ref\": \"#/$defs/ExtractedDeclarations\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct ExtractDeclarationsResponse {
+    pub id: ::std::string::String,
+    pub protocol: i64,
+    pub result: ExtractedDeclarations,
+    pub version: ::std::string::String,
+}
+impl ::std::convert::From<&ExtractDeclarationsResponse> for ExtractDeclarationsResponse {
+    fn from(value: &ExtractDeclarationsResponse) -> Self {
+        value.clone()
+    }
+}
 #[doc = "`ExtractDependenciesRequest`"]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
@@ -2028,6 +2466,49 @@ pub struct ExtractedComments {
 }
 impl ::std::convert::From<&ExtractedComments> for ExtractedComments {
     fn from(value: &ExtractedComments) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`ExtractedDeclarations`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"declarations\","]
+#[doc = "    \"errors\","]
+#[doc = "    \"snapshot\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"declarations\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/SourceDeclaration\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"errors\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"type\": \"string\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"snapshot\": {"]
+#[doc = "      \"$ref\": \"#/$defs/Snapshot\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct ExtractedDeclarations {
+    pub declarations: ::std::vec::Vec<SourceDeclaration>,
+    pub errors: ::std::vec::Vec<::std::string::String>,
+    pub snapshot: Snapshot,
+}
+impl ::std::convert::From<&ExtractedDeclarations> for ExtractedDeclarations {
+    fn from(value: &ExtractedDeclarations) -> Self {
         value.clone()
     }
 }
@@ -2640,6 +3121,9 @@ impl ::std::convert::From<&HeadingFacts> for HeadingFacts {
 #[doc = "            \"$ref\": \"#/$defs/CodeComments\""]
 #[doc = "          },"]
 #[doc = "          {"]
+#[doc = "            \"$ref\": \"#/$defs/Declarations\""]
+#[doc = "          },"]
+#[doc = "          {"]
 #[doc = "            \"$ref\": \"#/$defs/RelationshipFacts\""]
 #[doc = "          },"]
 #[doc = "          {"]
@@ -2703,6 +3187,9 @@ impl ::std::convert::From<&InputCheckRequest> for InputCheckRequest {
 #[doc = "      \"$ref\": \"#/$defs/CodeComments\""]
 #[doc = "    },"]
 #[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/Declarations\""]
+#[doc = "    },"]
+#[doc = "    {"]
 #[doc = "      \"$ref\": \"#/$defs/RelationshipFacts\""]
 #[doc = "    },"]
 #[doc = "    {"]
@@ -2725,6 +3212,7 @@ pub enum InputCheckRequestInputsValue {
     StructuredFields(StructuredFields),
     StructuredRecords(StructuredRecords),
     CodeComments(CodeComments),
+    Declarations(Declarations),
     RelationshipFacts(RelationshipFacts),
     DependencyFacts(DependencyFacts),
     CodeDiagnostics(CodeDiagnostics),
@@ -2753,6 +3241,11 @@ impl ::std::convert::From<StructuredRecords> for InputCheckRequestInputsValue {
 impl ::std::convert::From<CodeComments> for InputCheckRequestInputsValue {
     fn from(value: CodeComments) -> Self {
         Self::CodeComments(value)
+    }
+}
+impl ::std::convert::From<Declarations> for InputCheckRequestInputsValue {
+    fn from(value: Declarations) -> Self {
+        Self::Declarations(value)
     }
 }
 impl ::std::convert::From<RelationshipFacts> for InputCheckRequestInputsValue {
@@ -2967,6 +3460,10 @@ impl ::std::convert::From<&InputFinding> for InputFinding {
 #[doc = "        {"]
 #[doc = "          \"type\": \"string\","]
 #[doc = "          \"const\": \"omnicaliber/code-comments@1\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"omnicaliber/declarations@1\""]
 #[doc = "        }"]
 #[doc = "      ]"]
 #[doc = "    },"]
@@ -3031,6 +3528,10 @@ impl ::std::convert::From<&InputIdentity> for InputIdentity {
 #[doc = "    {"]
 #[doc = "      \"type\": \"string\","]
 #[doc = "      \"const\": \"omnicaliber/code-comments@1\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"omnicaliber/declarations@1\""]
 #[doc = "    }"]
 #[doc = "  ]"]
 #[doc = "}"]
@@ -3065,6 +3566,8 @@ pub enum InputIdentityCapability {
     OmnicaliberStructuredFields1,
     #[serde(rename = "omnicaliber/code-comments@1")]
     OmnicaliberCodeComments1,
+    #[serde(rename = "omnicaliber/declarations@1")]
+    OmnicaliberDeclarations1,
 }
 impl ::std::convert::From<&Self> for InputIdentityCapability {
     fn from(value: &InputIdentityCapability) -> Self {
@@ -3082,6 +3585,7 @@ impl ::std::fmt::Display for InputIdentityCapability {
             Self::OmnicaliberHeadings1 => f.write_str("omnicaliber/headings@1"),
             Self::OmnicaliberStructuredFields1 => f.write_str("omnicaliber/structured-fields@1"),
             Self::OmnicaliberCodeComments1 => f.write_str("omnicaliber/code-comments@1"),
+            Self::OmnicaliberDeclarations1 => f.write_str("omnicaliber/declarations@1"),
         }
     }
 }
@@ -3097,6 +3601,7 @@ impl ::std::str::FromStr for InputIdentityCapability {
             "omnicaliber/headings@1" => Ok(Self::OmnicaliberHeadings1),
             "omnicaliber/structured-fields@1" => Ok(Self::OmnicaliberStructuredFields1),
             "omnicaliber/code-comments@1" => Ok(Self::OmnicaliberCodeComments1),
+            "omnicaliber/declarations@1" => Ok(Self::OmnicaliberDeclarations1),
             _ => Err("invalid value".into()),
         }
     }
@@ -3589,6 +4094,40 @@ impl ::std::convert::From<&MissingValue> for MissingValue {
         value.clone()
     }
 }
+#[doc = "A value that is not a literal, such as an expression, reference, or collection."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"A value that is not a literal, such as an expression, reference, or collection.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"kind\","]
+#[doc = "    \"reason\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"kind\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"not-evaluable\""]
+#[doc = "    },"]
+#[doc = "    \"reason\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct NotEvaluableValue {
+    pub kind: ::std::string::String,
+    pub reason: ::std::string::String,
+}
+impl ::std::convert::From<&NotEvaluableValue> for NotEvaluableValue {
+    fn from(value: &NotEvaluableValue) -> Self {
+        value.clone()
+    }
+}
 #[doc = "`NullValue`"]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
@@ -3616,6 +4155,40 @@ pub struct NullValue {
 }
 impl ::std::convert::From<&NullValue> for NullValue {
     fn from(value: &NullValue) -> Self {
+        value.clone()
+    }
+}
+#[doc = "A declared value compared by meaning. Numbers are exact decimals in canonical\nform: an optional `-`, no leading zeros, no exponent, and no trailing\nfractional zeros, so `10_000_000`, `1e7`, and `10000000.0` are all `10000000`."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"A declared value compared by meaning. Numbers are exact decimals in canonical\\nform: an optional `-`, no leading zeros, no exponent, and no trailing\\nfractional zeros, so `10_000_000`, `1e7`, and `10000000.0` are all `10000000`.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"kind\","]
+#[doc = "    \"value\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"kind\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"number\""]
+#[doc = "    },"]
+#[doc = "    \"value\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct NumberValue {
+    pub kind: ::std::string::String,
+    pub value: ::std::string::String,
+}
+impl ::std::convert::From<&NumberValue> for NumberValue {
+    fn from(value: &NumberValue) -> Self {
         value.clone()
     }
 }
@@ -4820,6 +5393,79 @@ pub struct Snapshot {
 }
 impl ::std::convert::From<&Snapshot> for Snapshot {
     fn from(value: &Snapshot) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`SourceDeclaration`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"kind\","]
+#[doc = "    \"leading_comments\","]
+#[doc = "    \"name\","]
+#[doc = "    \"name_span\","]
+#[doc = "    \"span\","]
+#[doc = "    \"value\","]
+#[doc = "    \"value_span\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"kind\": {"]
+#[doc = "      \"$ref\": \"#/$defs/DeclarationKind\""]
+#[doc = "    },"]
+#[doc = "    \"leading_comments\": {"]
+#[doc = "      \"description\": \"Literal body text of the comments directly above the declaration.\","]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/MappedText\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"name\": {"]
+#[doc = "      \"description\": \"Declared name; configuration keys use dotted key paths.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"name_span\": {"]
+#[doc = "      \"$ref\": \"#/$defs/Span\""]
+#[doc = "    },"]
+#[doc = "    \"span\": {"]
+#[doc = "      \"description\": \"The whole declaration statement.\","]
+#[doc = "      \"$ref\": \"#/$defs/Span\""]
+#[doc = "    },"]
+#[doc = "    \"value\": {"]
+#[doc = "      \"$ref\": \"#/$defs/DeclarationValue\""]
+#[doc = "    },"]
+#[doc = "    \"value_span\": {"]
+#[doc = "      \"anyOf\": ["]
+#[doc = "        {"]
+#[doc = "          \"$ref\": \"#/$defs/Span\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"null\""]
+#[doc = "        }"]
+#[doc = "      ]"]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct SourceDeclaration {
+    pub kind: DeclarationKind,
+    #[doc = "Literal body text of the comments directly above the declaration."]
+    pub leading_comments: ::std::vec::Vec<MappedText>,
+    #[doc = "Declared name; configuration keys use dotted key paths."]
+    pub name: ::std::string::String,
+    pub name_span: Span,
+    #[doc = "The whole declaration statement."]
+    pub span: Span,
+    pub value: DeclarationValue,
+    pub value_span: ::std::option::Option<Span>,
+}
+impl ::std::convert::From<&SourceDeclaration> for SourceDeclaration {
+    fn from(value: &SourceDeclaration) -> Self {
         value.clone()
     }
 }

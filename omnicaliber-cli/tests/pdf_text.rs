@@ -131,12 +131,20 @@ fn example(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
+/// The publication example with `pdf-text` running `backend`.
+#[cfg(unix)]
+fn pdf_text_config(directory: &Path, backend: &Path) -> std::path::PathBuf {
+    common::config_file(
+        directory,
+        Some(&example("publication.json")),
+        &serde_json::json!({"extractors": {"pdf-text": {"backend": "poppler", "command": backend}}}),
+    )
+}
+
 #[cfg(unix)]
 fn command(directory: &Path, body: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
     let path = directory.join("pdftotext");
-    std::fs::write(&path, format!("#!/bin/sh\ncat >/dev/null\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    common::write_executable(&path, &format!("#!/bin/sh\ncat >/dev/null\n{body}\n"));
     path
 }
 
@@ -146,18 +154,17 @@ fn cli_composes_prose_and_native_redaction_findings_with_pdf_locations() {
     let directory = TestDir::new();
     let xml = bbox(&[WORDS]);
     let backend = command(directory.path(), &format!("cat <<'OUTPUT'\n{xml}\nOUTPUT"));
+    let config = pdf_text_config(directory.path(), &backend);
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .arg("--config")
-        .arg(example("publication.json"))
+        .arg(config)
         .args([
             "--no-env-file",
             "--rule",
             "omnicaliber/pdf-covered-text,omnicaliber/prose-placeholder",
             "--output-format",
             "json",
-            "--pdftotext-command",
         ])
-        .arg(backend)
         .arg(example("unsafe-redaction.pdf"))
         .output()
         .unwrap();
@@ -179,6 +186,12 @@ fn cli_composes_prose_and_native_redaction_findings_with_pdf_locations() {
         "omnicaliber/prose-placeholder",
     ] {
         let finding = findings.iter().find(|f| f["rule_id"] == rule).unwrap();
+        let derivations = if rule == "omnicaliber/prose-placeholder" {
+            serde_json::json!(["pdf-text"])
+        } else {
+            serde_json::Value::Null
+        };
+        assert_eq!(finding["derivations"], derivations, "{rule}");
         assert!(finding.get("span").is_none());
         assert!(finding.get("line").is_none());
         assert!(finding.get("fingerprint").is_none());
@@ -188,6 +201,30 @@ fn cli_composes_prose_and_native_redaction_findings_with_pdf_locations() {
                 .is_some_and(|a| !a.is_empty())
         );
     }
+    let verbose = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("--config")
+        .arg(pdf_text_config(directory.path(), &backend))
+        .args([
+            "--no-env-file",
+            "--verbose",
+            "--rule",
+            "omnicaliber/prose-placeholder",
+        ])
+        .arg(example("unsafe-redaction.pdf"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&verbose.stdout);
+    assert!(text.contains("producer: builtin; via pdf-text"), "{text}");
+    let readable = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("--config")
+        .arg(pdf_text_config(directory.path(), &backend))
+        .args(["--no-env-file", "--rule", "omnicaliber/prose-placeholder"])
+        .arg(example("unsafe-redaction.pdf"))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&readable.stdout);
+    assert!(text.contains(": page 1, within ["), "{text}");
+    assert!(!text.contains("UTF-8 bytes"), "{text}");
 }
 
 #[cfg(unix)]
@@ -205,14 +242,12 @@ fn cli_reports_extraction_warnings_and_keeps_independent_findings() {
         let backend = command(directory.path(), &body);
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .arg("--config")
-            .arg(example("publication.json"))
+            .arg(pdf_text_config(directory.path(), &backend))
             .args([
                 "--no-env-file",
                 "--rule",
                 "omnicaliber/pdf-covered-text,omnicaliber/prose-placeholder",
-                "--pdftotext-command",
             ])
-            .arg(backend)
             .arg(example("unsafe-redaction.pdf"))
             .output()
             .unwrap();
@@ -228,14 +263,11 @@ fn native_checks_do_not_invoke_the_text_backend() {
     let directory = TestDir::new();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .arg("--config")
-        .arg(example("publication.json"))
-        .args([
-            "--no-env-file",
-            "--rule",
-            "omnicaliber/pdf-covered-text",
-            "--pdftotext-command",
-        ])
-        .arg(directory.path().join("missing"))
+        .arg(pdf_text_config(
+            directory.path(),
+            &directory.path().join("missing"),
+        ))
+        .args(["--no-env-file", "--rule", "omnicaliber/pdf-covered-text"])
         .arg(example("unsafe-redaction.pdf"))
         .output()
         .unwrap();
@@ -307,7 +339,6 @@ fn real_poppler_examples_recover_hidden_text_and_preserve_rendered_page_identity
 #[test]
 fn page_render_failure_preserves_other_pages_without_reusing_stale_pixels() {
     use omnicaliber_core::image_extraction::{Format, ImageExtractor as _, Location, PdfPages};
-    use std::os::unix::fs::PermissionsExt as _;
     let directory = TestDir::new();
     let png = resvg::tiny_skia::Pixmap::new(2, 2)
         .unwrap()
@@ -316,8 +347,13 @@ fn page_render_failure_preserves_other_pages_without_reusing_stale_pixels() {
     let image = directory.path().join("fixture.png");
     std::fs::write(&image, png).unwrap();
     let renderer = directory.path().join("render");
-    std::fs::write(&renderer, format!("#!/bin/sh\nif [ \"$2\" = 2 ]; then echo 'page two failed' >&2; exit 1; fi\nfor last; do :; done\ncp '{}' \"$last.png\"\n", image.display())).unwrap();
-    std::fs::set_permissions(&renderer, std::fs::Permissions::from_mode(0o700)).unwrap();
+    common::write_executable(
+        &renderer,
+        &format!(
+            "#!/bin/sh\nif [ \"$2\" = 2 ]; then echo 'page two failed' >&2; exit 1; fi\nfor last; do :; done\ncp '{}' \"$last.png\"\n",
+            image.display()
+        ),
+    );
     let bytes = std::fs::read(example("mixed-pages.pdf")).unwrap();
     let extracted = PdfPages::new(&renderer)
         .extract(&bytes, Format::Pdf)
@@ -332,7 +368,6 @@ fn page_render_failure_preserves_other_pages_without_reusing_stale_pixels() {
 #[cfg(unix)]
 #[test]
 fn whole_page_visual_planning_uses_rendered_pages_without_native_text_extraction() {
-    use std::os::unix::fs::PermissionsExt as _;
     let directory = TestDir::new();
     let image = directory.path().join("page.png");
     std::fs::write(
@@ -344,30 +379,28 @@ fn whole_page_visual_planning_uses_rendered_pages_without_native_text_extraction
     )
     .unwrap();
     let renderer = directory.path().join("render");
-    std::fs::write(
+    common::write_executable(
         &renderer,
-        format!(
+        &format!(
             "#!/bin/sh\nfor last; do :; done\ncp '{}' \"$last.png\"\n",
             image.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&renderer, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .args(["--no-env-file", "--no-cache", "--plan", "--budget"])
         .arg(example("../budget.json5"))
         .arg("--config")
-        .arg(example("visual.json"))
-        .args([
-            "--rule",
-            "omnicaliber/image-visual-jev",
-            "--pdf-image-mode",
-            "pages",
-            "--pdftoppm-command",
-        ])
-        .arg(renderer)
-        .arg("--pdftotext-command")
-        .arg(directory.path().join("missing"))
+        .arg(common::config_file(
+            directory.path(),
+            Some(&example("visual.json")),
+            &serde_json::json!({
+                "extractors": {
+                    "pdf-rendered-pages": {"backend": "poppler", "command": renderer},
+                    "pdf-text": {"backend": "poppler", "command": directory.path().join("missing")},
+                },
+            }),
+        ))
+        .args(["--rule", "omnicaliber/image-visual-jev"])
         .arg(example("mixed-pages.pdf"))
         .output()
         .unwrap();

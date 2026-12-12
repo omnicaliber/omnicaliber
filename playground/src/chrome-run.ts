@@ -1,6 +1,6 @@
 import { chromeModel, chromeTransport } from './chrome-decisions';
 import init, { BrowserRun } from './engine';
-import type { Config, FileResult, RunOptions } from './types';
+import type { Config, FileResult, RunOptions, Unresolved } from './types';
 
 export async function runChrome(
   source: string,
@@ -38,10 +38,22 @@ export async function runChrome(
       }),
       { ...options, signal },
     );
+    const causes = [...new Set(errors)];
     return {
       id: 0,
-      result,
-      error: [...new Set(errors)].join('\n') || undefined,
+      result: {
+        ...result,
+        // The engine names the wire format's provider and not the cause. Keep
+        // the rest, which says what wasn't checked. With several causes, the
+        // page can't tell which applies, so it lists them separately.
+        unresolved: result.unresolved.map((item: Unresolved) => ({
+          ...item,
+          message: item.message.replace('OpenRouter transport failure', () =>
+            causes.length === 1 ? causes[0] : "Chrome's model request failed",
+          ),
+        })),
+      },
+      error: causes.join('\n') || undefined,
     };
   } finally {
     run.free();

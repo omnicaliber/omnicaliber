@@ -265,6 +265,10 @@ impl PreparedFacts {
                 input!(CodeComments, "omnicaliber/code-comments@1",
                 comments: self.wire_field("comments")?, errors: errors()?)
             }
+            Capability::OmnicaliberDeclarations1 => {
+                input!(Declarations, "omnicaliber/declarations@1",
+                declarations: self.wire_field("declarations")?, errors: errors()?)
+            }
             Capability::OmnicaliberRelationships1 => {
                 input!(RelationshipFacts, "omnicaliber/relationships@1",
                 declarations: self.wire_field("declarations")?, edges: self.wire_field("edges")?,

@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "An HTML anchor's href trims to empty or to exactly '#'.",
                 rationale: "A placeholder link does nothing when clicked, a sign of unfinished markup.",
                 fix: "Point the anchor at a real destination, or remove it.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Html,
             requires_provider: false,

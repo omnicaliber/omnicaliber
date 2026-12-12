@@ -171,7 +171,7 @@ async fn proposal_outcomes_preserve_evidence_and_uncertainty() {
         .unwrap();
     assert_eq!(report.completion(), Completion::Partial);
     assert_eq!(report.artifacts()[0].findings().len(), 1, "{report:#?}");
-    assert_eq!(report.artifacts()[0].findings()[0].fragments.len(), 2);
+    assert_eq!(report.artifacts()[0].findings()[0].fragments().len(), 2);
     assert!(report.artifacts()[1].failures().is_empty());
     assert!(report.artifacts()[1].findings().is_empty());
     assert!(!report.artifacts()[2].failures().is_empty());
@@ -191,8 +191,6 @@ async fn planning_and_deterministic_selection_do_not_need_models() {
     let host = Host::load(common::registry(), &dir.path().join("proposal-policy.json")).unwrap();
     let paths = paths(dir.path(), &["proposal-supported.json"]);
     let selected = vec!["omnicaliber/json-schema".into()];
-    assert!(!host.needs_models(&paths, &selected).unwrap());
-    assert!(host.needs_models(&paths, &[]).unwrap());
     let plan = host
         .run(&paths, &[], true, &Cancellation::default())
         .await
@@ -270,7 +268,7 @@ async fn worker_deadline_includes_callback_wait() {
     let policy_path = dir.path().join("proposal-policy.json");
     let mut policy: Value =
         serde_json::from_str(&fs::read_to_string(&policy_path).unwrap()).unwrap();
-    policy["timeout_ms"] = json!(300);
+    policy["plugins"][0]["timeout_seconds"] = json!(1);
     fs::write(&policy_path, policy.to_string()).unwrap();
     let (provider, account, _) = provider("stall", 1.0);
     let report = tokio::time::timeout(
@@ -295,7 +293,7 @@ async fn builtins_and_workers_share_admission_and_source_attribution() {
     let policy_path = dir.path().join("proposal-policy.json");
     let mut policy: Value =
         serde_json::from_str(&fs::read_to_string(&policy_path).unwrap()).unwrap();
-    policy["overrides"] = json!([{"files":"*.md", "rules":{"omnicaliber/json-schema":null,"proposal/capabilities":null,"omnicaliber/unslop-jev":{}}}]);
+    policy["overrides"] = json!([{"files":["*.md"], "rules":{"omnicaliber/json-schema":{"enabled":false},"proposal/capabilities":{"enabled":false},"omnicaliber/unslop-jev":{}}}]);
     fs::write(&policy_path, policy.to_string()).unwrap();
     fs::write(dir.path().join("note.md"), "A plain sentence.").unwrap();
     let (provider, account, fake) = provider("stall", 1.0);
@@ -417,8 +415,7 @@ async fn mismatched_or_missing_product_evidence_makes_no_paid_call() {
 #[tokio::test]
 async fn cancelled_builtin_model_preserves_completed_local_findings() {
     let dir = fixture();
-    let policy =
-        json!({"protocol":1, "rules":{"omnicaliber/no-em-dash":{}, "omnicaliber/unslop-jev":{}}});
+    let policy = json!({"rules":{"omnicaliber/no-em-dash":{}, "omnicaliber/unslop-jev":{}}});
     fs::write(dir.path().join("proposal-policy.json"), policy.to_string()).unwrap();
     let path = dir.path().join("note.md");
     fs::write(&path, "A sentence — with a dash.").unwrap();
@@ -436,7 +433,8 @@ async fn cancelled_builtin_model_preserves_completed_local_findings() {
     assert!(
         report.artifacts()[0]
             .completed()
-            .contains(&"omnicaliber/no-em-dash".to_owned())
+            .iter()
+            .any(|id| *id == "omnicaliber/no-em-dash")
     );
     assert_eq!(account.report().unwrap().entries.len(), 1);
 }
@@ -472,7 +470,6 @@ async fn document_consistency_examples_preserve_findings_and_failures() {
         &dir.path().join("review-local-policy.json"),
     )
     .unwrap();
-    assert!(!local.needs_models(&paths, &[]).unwrap());
     let report = local
         .run(&paths, &[], false, &Cancellation::default())
         .await
@@ -496,8 +493,8 @@ async fn document_consistency_examples_preserve_findings_and_failures() {
             "{report:#?}"
         );
         for finding in report.artifacts()[0].findings() {
-            assert_eq!(finding.fragments.len(), 2);
-            assert_ne!(finding.fragments[0].source, finding.fragments[1].source);
+            assert_eq!(finding.fragments().len(), 2);
+            assert_ne!(finding.primary().source, finding.fragments()[1].source);
         }
         assert_eq!(
             account.report().unwrap().entries.len(),
@@ -590,10 +587,10 @@ async fn document_consistency_entity_join_retains_failures_and_tracks_catalog_ed
         assert_eq!(findings.len(), usize::from(step != 2), "{report:#?}");
         if step != 2 {
             assert!(findings[0].message.contains("alpha"));
-            assert_eq!(findings[0].fragments.len(), 2);
+            assert_eq!(findings[0].fragments().len(), 2);
             assert_ne!(
-                findings[0].fragments[0].source,
-                findings[0].fragments[1].source
+                findings[0].primary().source,
+                findings[0].fragments()[1].source
             );
         }
         let errors = format!("{:?}", report.artifacts()[0].failures());
@@ -635,7 +632,7 @@ async fn document_consistency_entity_join_uses_context_and_rejects_unknown_keys(
     rows[0]["customer_id"] = rows[0]["entity"].take();
     data["claims"] = json!(rows);
     fs::write(&primary, data.to_string()).unwrap();
-    let target = &mut policy["rules"]["proposal/review-local"]["targets"][0];
+    let target = &mut policy["rules"]["proposal/review-local"]["options"]["targets"][0];
     target["fields"] = json!({"entity":"$.customer_id","product":"$.product","plan":"$.plan","context":"$.context","unit":"$.unit","qualification":"$.qualification","complete":"$.complete","value":"$.value"});
     fs::write(&policy_path, policy.to_string()).unwrap();
     let mut approved: Value = serde_json::from_str(&fs::read_to_string(&catalog).unwrap()).unwrap();
@@ -682,7 +679,7 @@ async fn document_consistency_entity_join_supports_compound_keys_in_one_document
     let primary = dir.path().join("review-entities.json");
     let mut policy: Value =
         serde_json::from_str(&fs::read_to_string(&policy_path).unwrap()).unwrap();
-    policy["rules"]["proposal/review-local"]["targets"][0]["references"] =
+    policy["rules"]["proposal/review-local"]["options"]["targets"][0]["references"] =
         json!([{"source":"primary","records":"$.catalog[*]"}]);
     fs::write(&policy_path, policy.to_string()).unwrap();
     let data: Value = serde_json::from_str(&fs::read_to_string(&primary).unwrap()).unwrap();
@@ -706,7 +703,7 @@ async fn document_consistency_entity_join_supports_compound_keys_in_one_document
         .unwrap();
     assert_eq!(report.completion(), Completion::Partial, "{report:#?}");
     assert_eq!(report.artifacts()[0].findings().len(), 1, "{report:#?}");
-    let fragments = &report.artifacts()[0].findings()[0].fragments;
+    let fragments = report.artifacts()[0].findings()[0].fragments();
     assert_eq!(
         fragments[0].structured.as_ref().unwrap().record_pointer,
         "/claims/0"

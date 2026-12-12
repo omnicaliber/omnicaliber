@@ -54,6 +54,27 @@ the report; a blanket `disable` shall not hide the dead directive it would repor
 Derived or per-field prose (image OCR transcripts, structured-record fields) hold
 no document directives, so they shall not emit `omnicaliber/unused-suppression`.
 
+### Directives and worker rules
+
+Inline directives shall apply to worker findings whose primary evidence is in the
+checked file, in Markdown, HTML, and code comments. In a code comment, a directive
+covers only that comment. A finding on the whole comment counts as one on its
+first line that has text. The host shall apply directives after the worker responds and
+before it evaluates `omnicaliber/unused-suppression`. A suppressed worker finding
+shall count as a use of its directive. When a worker rule fails, directives that
+name it shall stay unjudged, and so shall bare directives in that file. The same
+shall apply to a rule that the host leaves out, such as a rule that calls a model
+in the language server or in a `--fix` pass. If the
+host can't read a file's directives, it shall keep the findings and record a
+failure.
+
+Workers shall not receive directives or suppression state.
+
+This follows [ESLint](https://eslint.org/docs/latest/use/configure/rules), whose
+disable comments "also work for plugin rules". We don't follow
+[Biome](https://biomejs.dev/linter/plugins/), which puts plugins under a separate
+`lint/plugin` prefix, because worker rules already have their own scoped IDs.
+
 ## Baseline storage and matching
 
 `--write-baseline PATH` shall record all current unsuppressed findings.
@@ -70,10 +91,10 @@ evaluation scopes, all occurrences, and failures. Unknown fields and unsupported
 versions shall fail. There is no migration from older formats.
 
 Default source hosts shall identify documents by path and use qualified rule ID,
-stable check ID, normalized source-line context, relative UTF-8 ranges, and all
+finding code, normalized source-line context, relative UTF-8 ranges, and all
 supporting evidence. CRLF and CR normalize to LF. Absolute line numbers, message
-wording, and measured rates shall not participate. Effective native rule settings
-and caller-supplied SDK semantics shall guard acceptance compatibility.
+wording, and measured rates shall not participate. Each rule's
+[evaluation identity](#evaluation-identity) shall guard acceptance compatibility.
 
 Baseline comparison shall consider the complete current finding set together.
 Across changed snapshots, every required operand must be exact and unique in
@@ -108,7 +129,8 @@ remain in predecessor evidence without being accepted.
 
 Generation shall exit 0 and replace the output only after all inputs and rules
 succeed. Errors shall preserve an existing baseline. The CLI shall reject a
-baseline output with the same normalized path as an input file.
+baseline output with the same normalized path as an input file that the user
+named. [Discovery](cli.md#inputs-and-output) leaves out the run's baseline files.
 
 ## Reviewing stored baselines
 
@@ -130,6 +152,9 @@ The report shall group accepted additions and removals by rule and recording
 path, with stored occurrences, evidence, and correspondence assessments. Native
 check identities shall display their qualified rule ID; explicit revisions shall
 use their caller-owned check identity when no native encoding is present.
+Captured revision findings shall carry the same qualified rule ID. A check
+identity that names no valid rule ID shall record a revision failure instead of
+a finding.
 Unchanged occurrences shall contribute counts without their evidence payloads.
 Exact matches recorded under a new path shall count under that new path.
 
@@ -165,10 +190,9 @@ comparison research,
 ## Autofix interaction
 
 The deterministic autofix engine
-([ADR 0019](../decisions/0019-fix-application-and-validation.md)) applies on both
-the worker `plugins` surface and this baseline-bearing `check` command. On the
-`check` surface, which carries suppressions and baselines, `--fix`,
-`--unsafe-fixes`, and `--fix-dry-run` shall observe two rules. A suppressed
+([ADR 0019](../decisions/0019-fix-application-and-validation.md)) applies to
+built-in and worker rules. `--fix`, `--unsafe-fixes`, and `--fix-dry-run` shall
+observe two rules. A suppressed
 finding shall not be auto-fixed: suppression filtering runs before fix selection,
 so applying a fix can never silently overturn a recorded exception. And applying
 a fix changes a finding's evidence, so by the "changing its evidence shall make it
@@ -243,6 +267,11 @@ resolved decision, including hidden and accepted findings. Only unaccepted
 error findings at or above their confidence threshold shall block evaluation.
 Missing confidence shall pass the threshold.
 
+Producers shall construct each `Diagnostic` with at least one fragment, the
+first being primary. A new diagnostic is unaccepted and not low-confidence.
+Only run-report and accumulator policy operations shall set acceptance,
+confidence status, and configured severity.
+
 `RunReport` shall own completion, blocking policy, and exit-code derivation.
 Run artifacts shall retain their effective confidence policy alongside resolved
 diagnostic severities. Baseline matching, path normalization, and report
@@ -310,7 +339,7 @@ failure when a finding's rule identity differs from its check. Recording a
 streamed finding shall not mark its check as returned.
 
 Finalized artifact and run fields shall be private. Readers shall use immutable
-accessors; serialization shall retain the version-2 report shape. Run construction
+accessors; serialization shall retain the version-4 report shape. Run construction
 shall derive completion from finalized artifacts and the gate from shared finding
 policy. Planning shall remain `planned` and `not_evaluated`, including empty
 plans. Preparation failures shall still produce a partial error result.
@@ -338,8 +367,8 @@ the artifact report. Each application shall start from the supplied predecessor.
 Native findings shall qualify their IDs with `omnicaliber/`; workers retain
 `plugin-id/export-name`.
 
-Shared run reports shall use version 2. Artifacts shall expose `semantics`, an
-optional explicit `revision`, and an optional `comparison`. Explicit revision
+Shared run reports shall use version 4. Artifacts shall expose
+`evaluation_identities`, an optional explicit `revision`, and an optional `comparison`. Explicit revision
 occurrences shall correspond in order and count to captured diagnostics.
 Python and TypeScript `run` entry points shall pass `semantics` and optional
 `revision` through the Rust boundary. Custom callers must change `semantics` when
@@ -350,6 +379,61 @@ use version-1 protocol spans. The tool does not select historical baselines or
 manage vintages. See [ADR 0040](../decisions/0040-revision-correspondence-and-acceptance.md),
 [matcher](../../src/finding_management/revisions.rs), and
 [revision tests](../../tests/revisions.rs).
+
+### Evaluation identity
+
+A report shall record an evaluation identity for each selected rule in
+`evaluation_identities`, keyed by rule ID. Baseline matching shall compare the
+identity of the finding's own rule. Enabling, disabling, or reconfiguring another
+rule shall not change it.
+
+A built-in rule's identity shall cover its ID, semantics, options, derivations,
+and any structured selection that applies to the file. It shall cover the model
+settings when the rule calls models, and the extractor's settings when the rule
+reads extracted content. A worker rule's identity shall cover:
+
+- its plugin's ID and version, its manifest entry, and its options and
+  projections;
+- its command, with the digest of each program or script file that the command
+  names by path;
+- the named sources it declares, with their paths, or every configured source
+  when the rule plans its inputs;
+- the adapter that supplies its view or inputs, with that adapter's options and
+  digests;
+- the relationship declarations, when the rule reads relationships;
+- the extractors that supply its inputs, under the same digest rule;
+- the model settings, when the rule calls models.
+
+A built-in rule that reads an adapter's view shall also include that adapter.
+The same digest rule shall apply to an extractor that sets `command`.
+
+A program found on `PATH`, such as `python3` or `pdftotext`, shall count by name
+only. Its build differs between machines, and a digest would return findings that
+were accepted elsewhere. An upgrade of such a program therefore keeps accepted
+findings whose evidence still matches.
+
+Model settings shall cover the model, the request dialect, the endpoint, and any
+web-grounded verifier that the rule uses. Credentials, concurrency, retries, and
+timeouts shall not count, because they differ between contributors and don't
+change a judgment that completes. Extractor timeouts shall not count either.
+
+Within one run, the host shall still compare the digests of every worker program,
+including those from `PATH`. If one changes, only the rules that depend on it
+shall fail.
+
+SDK `run` shall apply the caller's `semantics` value to each callback rule in the
+call. Callers pass one value, so changing it affects all of their callback rules,
+but not built-in rules in the same run.
+
+The per-rule scope follows ESLint's
+[bulk suppressions](https://eslint.org/docs/latest/use/suppressions), which are
+recorded for each file and rule. We don't follow their use of violation counts,
+because the same count can hide a new problem that replaced an old one.
+Baselines here keep matching source evidence.
+
+See the [built-in identities](../../src/execution/identity.rs),
+[worker identities](../../src/plugins/dependencies.rs), and
+[identity tests](../../tests/rule_identity_baseline.rs).
 
 ### Implementation precedents
 
@@ -396,7 +480,7 @@ against different source bytes shall fail.
 
 Validation shall recheck the complete candidate document within the host's
 declared scope. Any finding inside the replacement shall reject the candidate.
-Findings outside it shall match original rule/check IDs and byte spans after
+Findings outside it shall match original rule IDs, finding codes, and byte spans after
 adjusting for the replacement's length; changed messages and new findings shall
 reject the candidate. Relational, structured, and aggregate evidence is unsupported:
 its presence before generation shall fail admission, and its appearance afterward
@@ -471,7 +555,7 @@ Evidence: [proposal service](../../src/proposals.rs),
 ## Browser accessibility reports
 
 The browser host shall emit accessibility findings through the shared RunReport
-version 2 shape with qualified `axe-core/<rule-id>` identities. Violations,
+version 4 shape with qualified `axe-core/<rule-id>` identities. Violations,
 execution failures, and inconclusive target outcomes shall remain distinct.
 Baseline matching, suppressions, revision acceptance, and fixes are unsupported
 for these reports; selectors shall not act as cross-revision identity.

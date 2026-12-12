@@ -8,7 +8,12 @@ The native Rust `docx::Xberg` adapter shall invoke the Xberg 1.5.5 CLI on captur
 DOCX bytes. It shall check the reported version and reject other releases. It
 shall send bytes through stdin with a DOCX MIME hint, request JSON output, and
 disable project/user configuration discovery. It shall not add a Rust parser
-dependency or alter the main CLI's embedded-image DOCX behavior.
+dependency. DOCX has two [derivations](cli.md#format-views),
+`docx-embedded-images` and `docx-text`. `check`, MCP lint, and the plugin host
+read the `docx-text` extractor from the same configuration. `--fix` and the LSP
+server accept text inputs only.
+`docx-text` has no default backend, so a DOCX prose rule fails as unavailable
+until a configuration names the Xberg executable.
 
 ## Evidence and scope
 
@@ -45,10 +50,29 @@ The example prose configuration shall apply `omnicaliber/no-em-dash` and
 Diagnostic coordinates shall refer to the generated JSON file. Exact original DOCX ranges, fixes, complete heading extraction, and conversion
 to PDF remain outside this adapter's contract.
 
+## DOCX text in `check`
+
+`execution::views::lint_file` shall run prose rules on a DOCX file over
+`Extraction::mapped_text`, so findings carry `DerivedNode` evidence and
+`derivations: ["docx-text"]`. Cancellation shall stop the extraction and fail
+the route's rules; once mapping starts, prose rules run to completion, as for
+PDF text. Mapping failures shall fail the route's rules by name.
+
+`Extraction::gaps` shall list what every host reports beside those findings,
+and the plugin host and `lint_file` shall both use it. Each rule shall carry an
+inconclusive `coverage` outcome, and an inconclusive `content` outcome when no
+node yields text. Each omitted node, stderr diagnostic, and provider processing
+warning shall be a failed outcome, with targets `omission-N`, `diagnostic-N`,
+and `warning-N`. An outcome leaves its rule incomplete and the run partial, so
+a DOCX prose check never gates clean. Valid findings remain. A selection with
+no prose rule, such as `omnicaliber/unused-suppression` alone, runs no
+extraction and completes.
+
 ## Implementation and tests
 
 - [Adapter](../../src/docx.rs)
-- [Process integration tests](../../tests/docx.rs)
+- [Process integration tests](../../tests/docx.rs), including `lint_file` over
+  DOCX text
 - [Runnable example and fixture](../../examples/docx/README.md)
 - [Evidence contract](evidence.md)
 

@@ -20,6 +20,7 @@ impl RuleDefinition for Definition {
                 summary: "The page has more than one meta description element.",
                 rationale: "Multiple descriptions are ambiguous about which one applies.",
                 fix: "Keep a single description meta element.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Html,
             requires_provider: false,

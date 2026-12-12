@@ -118,19 +118,18 @@ pub fn diagnostic_for(
             _ => {}
         }
     }
-    Ok(Diagnostic {
-        producer: super::run_results::Producer::Builtin,
-        rule_id: finding.rule_id.to_string(),
-        check_id: finding.check_id.map(str::to_owned),
-        message: finding.message.clone(),
-        severity,
-        confidence: finding.confidence,
-        accepted: false,
-        low_confidence: false,
-        origin: None,
+    let mut diagnostic = Diagnostic::new(
+        super::run_results::Producer::Builtin,
+        finding.rule_id.clone(),
+        finding.message.clone(),
         fragments,
-        related: finding.related.clone(),
-        frequency: finding
+    )?
+    .with_severity(severity);
+    diagnostic.finding_code = finding.finding_code.map(str::to_owned);
+    diagnostic.confidence = finding.confidence;
+    diagnostic.related.clone_from(&finding.related);
+    diagnostic.frequency =
+        finding
             .frequency
             .as_ref()
             .map(|frequency| super::run_results::Frequency {
@@ -141,9 +140,9 @@ pub fn diagnostic_for(
                 per: frequency.policy.per(),
                 maximum: frequency.policy.maximum(),
                 exceeded: frequency.exceeded,
-            }),
-        fix: finding.fix.clone(),
-    })
+            });
+    diagnostic.fix.clone_from(&finding.fix);
+    Ok(diagnostic)
 }
 
 /// Finalize a built-in check batch through the shared run contract.
@@ -164,33 +163,43 @@ pub(crate) fn begin(
     document: &(impl TextSource + ?Sized),
     selected: &[&str],
 ) -> super::run_results::ArtifactAccumulator {
-    use super::run_results::{ArtifactAccumulator, Failure};
-    let mut artifact = ArtifactAccumulator::new(
-        "<input>".into(),
-        format!("builtin-checks-v1:{selected:?}"),
-        selected
-            .iter()
-            .map(|id| str::to_owned(id))
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect(),
-    );
-    for id in selected {
-        if let Err(message) = crate::rule_id::RuleId::new(id) {
-            artifact.fail(Failure {
-                extension: (*id).into(),
-                message,
-            });
-        }
-    }
+    use super::run_results::{Failure, FailureSubject};
+    let mut artifact = select(selected);
     match document.original_snapshot() {
         Ok(snapshot) => artifact.capture_snapshot(snapshot),
-        Err(message) => artifact.fail(Failure {
-            extension: "input".into(),
-            message,
-        }),
+        Err(message) => artifact.fail(Failure::stage(FailureSubject::Input, message)),
     }
     artifact
+}
+
+/// Record text that the prose view left out, when a selected rule reads prose.
+pub(super) fn unread(
+    artifact: &mut super::run_results::ArtifactAccumulator,
+    source: &str,
+    prose: &crate::artifacts::prose::ProseView,
+) {
+    let index = crate::artifacts::text::SourceIndex::default();
+    artifact.extend_unread(prose.unread().iter().filter_map(|region| {
+        let position = index.position(source, region.span.start)?;
+        Some(super::run_results::UnreadText {
+            location: super::run_results::FailureLocation {
+                span: region.span.clone(),
+                line: position.line,
+                column: position.column,
+            },
+            reason: region.reason.clone(),
+        })
+    }));
+}
+
+/// Start a built-in capture, recording malformed identities as selection failures
+/// rather than selecting them.
+fn select(selected: &[&str]) -> super::run_results::ArtifactAccumulator {
+    super::run_results::ArtifactAccumulator::select(
+        "<input>".into(),
+        "builtin-checks-v1",
+        selected.iter().collect::<std::collections::BTreeSet<_>>(),
+    )
 }
 
 pub(crate) fn finish(
@@ -206,26 +215,46 @@ pub(crate) fn finish(
     super::run_results::RunReport::new(vec![artifact.finish()], planned)
 }
 
+/// Record host or extraction errors, which carry no position in a document.
 pub(super) fn errors(
     artifact: &mut super::run_results::ArtifactAccumulator,
     errors: impl IntoIterator<Item = super::ExecutionError>,
 ) {
+    errors_in(artifact, "", errors);
+}
+
+/// Record errors whose spans, when present, are positions in `source`.
+fn errors_in(
+    artifact: &mut super::run_results::ArtifactAccumulator,
+    source: &str,
+    errors: impl IntoIterator<Item = super::ExecutionError>,
+) {
     for error in errors {
         let affected: Vec<_> = if let Some(local) = &error.local {
-            local.rule_ids.iter().map(|id| str::to_owned(id)).collect()
+            local.rule_ids.clone()
         } else if let Some(context) = &error.context {
             vec![str::to_owned(&context.rule_id)]
         } else {
-            artifact.selected().to_vec()
+            artifact
+                .selected()
+                .iter()
+                .map(ToString::to_string)
+                .collect()
         };
-        for id in affected
-            .iter()
-            .map(String::as_str)
-            .chain(affected.is_empty().then_some("input"))
-        {
-            artifact.fail(super::run_results::Failure {
-                extension: id.into(),
-                message: error.to_string(),
+        if affected.is_empty() {
+            artifact.fail(super::run_results::Failure::stage(
+                super::run_results::FailureSubject::Input,
+                error.to_string(),
+            ));
+        }
+        for id in affected {
+            artifact.fail(match crate::rule_id::RuleId::new(&id) {
+                Ok(id) => super::run_results::Failure::rule(id, error.to_string())
+                    .stopped_by(&error, source),
+                Err(invalid) => super::run_results::Failure::stage(
+                    super::run_results::FailureSubject::Selection,
+                    format!("{invalid}: {error}"),
+                ),
             });
         }
         artifact.extend_execution_errors([error]);
@@ -238,7 +267,7 @@ pub(super) fn append(
     report: crate::rules::CheckResult,
 ) {
     artifact.extend_claim_analyses(report.claim_analyses);
-    errors(artifact, report.errors);
+    errors_in(artifact, document.source(), report.errors);
     capture_findings(artifact, document, report.findings);
 }
 
@@ -249,13 +278,12 @@ fn capture_findings(
 ) {
     for finding in findings {
         let severity = artifact.finding_policy().severity(&finding.rule_id);
-        let id = finding.rule_id.to_string();
         match diagnostic_for(document, &finding, severity) {
-            Ok(finding) => artifact.push_finding(&id, finding),
-            Err(message) => artifact.fail(super::run_results::Failure {
-                extension: id,
+            Ok(diagnostic) => artifact.push_finding(&finding.rule_id, diagnostic),
+            Err(message) => artifact.fail(super::run_results::Failure::rule(
+                finding.rule_id.clone(),
                 message,
-            }),
+            )),
         }
     }
 }
@@ -281,45 +309,22 @@ pub(super) fn visual(finding: &crate::visual::VisualFinding) -> Result<Diagnosti
             confidence: None,
         }],
     )?;
-    Ok(Diagnostic {
-        producer: super::run_results::Producer::Builtin,
-        rule_id: finding.rule_id.to_string(),
-        check_id: Some(finding.check_id.into()),
-        severity: Severity::Error,
-        confidence: Some(finding.probability),
-        accepted: false,
-        low_confidence: false,
-        origin: None,
-        related: Vec::new(),
-        frequency: None,
+    let mut diagnostic = Diagnostic::new(
+        super::run_results::Producer::Builtin,
+        finding.rule_id.clone(),
         message,
-        fragments: vec![item],
-        fix: None,
-    })
+        vec![item],
+    )?;
+    diagnostic.finding_code = Some(finding.finding_code.into());
+    diagnostic.confidence = Some(finding.probability);
+    Ok(diagnostic)
 }
 
 pub(super) fn begin_snapshot(
     selected: &[&str],
     snapshot: evidence::Snapshot,
 ) -> super::run_results::ArtifactAccumulator {
-    let mut artifact = super::run_results::ArtifactAccumulator::new(
-        "<input>".into(),
-        format!("builtin-checks-v1:{selected:?}"),
-        selected
-            .iter()
-            .map(|id| str::to_owned(id))
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect(),
-    );
-    for id in selected {
-        if let Err(message) = crate::rule_id::RuleId::new(id) {
-            artifact.fail(super::run_results::Failure {
-                extension: (*id).into(),
-                message,
-            });
-        }
-    }
+    let mut artifact = select(selected);
     artifact.capture_snapshot(snapshot);
     artifact
 }
@@ -362,6 +367,24 @@ impl<'a> CheckSink<'a> {
             error_scope: None,
         }
     }
+    /// Report the text that `prose` left out, unless no rule here reads prose.
+    pub(crate) fn unread(
+        &mut self,
+        prose: &crate::artifacts::prose::ProseView,
+        rules: &[crate::rules::Rule],
+    ) {
+        // Suppression checks declare prose but judge directives, not text.
+        let reads_prose = rules.iter().any(|rule| {
+            rule.metadata().analysis == crate::rules::catalog::Analysis::Prose
+                && !matches!(
+                    rule.executor(),
+                    super::rule_executor::Executor::SuppressionFinalizer(_)
+                )
+        });
+        if reads_prose {
+            unread(self.artifact, self.document.source(), prose);
+        }
+    }
     pub(crate) fn for_field(
         mut self,
         address: &'a crate::artifacts::structured::RecordLocation,
@@ -391,7 +414,7 @@ impl<'a> CheckSink<'a> {
         {
             error.local = Some(scope.clone());
         }
-        errors(self.artifact, [error]);
+        errors_in(self.artifact, self.document.source(), [error]);
     }
     /// Capture a batch before deciding whether dependent finalization is sound.
     pub(crate) fn append_complete(&mut self, result: crate::rules::CheckResult) -> bool {

@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "A decision model judges each sentence against the unslop checks, flagging AI-writing patterns such as stacked nouns and hollow phrasing.",
                 rationale: "These patterns leave prose vague and padded; catching them tightens writing in ways a deterministic rule cannot judge.",
                 fix: "Rewrite the flagged sentence. Each sub-check has its own stable ID to target.",
+                limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
             requires_provider: true,
@@ -66,11 +67,11 @@ pub fn build() -> Result<omnicaliber_core::rules::Rule, String> {
 
 use futures_util::{StreamExt, stream};
 use omnicaliber_core::{
-    FrequencyPolicy,
+    artifacts::markdown::FrequencyPolicy,
     artifacts::text::ProseArtifact,
     decisions::{DecisionOutcome, NoulQuestion, OpenRouter},
     execution::Finding,
-    suppressions::Suppressions,
+    finding_management::suppressions::Suppressions,
 };
 struct Detector {
     id: &'static str,
@@ -226,10 +227,10 @@ pub(crate) async fn unslop(
 }
 
 impl Detector {
-    fn finding(&self, result: omnicaliber_core::FrequencyResult) -> Finding {
+    fn finding(&self, result: omnicaliber_core::artifacts::markdown::FrequencyResult) -> Finding {
         Finding {
             rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/unslop-jev"),
-            check_id: Some(self.id),
+            finding_code: Some(self.id),
             structured: None,
             message: format!(
                 "{}: {} sentences above probability {}, {:.2} per 1000 words exceeds {}.",

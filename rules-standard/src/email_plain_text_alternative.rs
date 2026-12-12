@@ -20,6 +20,7 @@ impl RuleDefinition for Definition {
                 summary: "An HTML body has no plain-text alternative within the same multipart/alternative part.",
                 rationale: "Clients that will not render HTML fall back to plain text; without it they show the recipient nothing.",
                 fix: "Add a nonempty text/plain alternative alongside the HTML body in a shared multipart/alternative part.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Email,
             requires_provider: false,

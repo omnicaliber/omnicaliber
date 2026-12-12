@@ -4,8 +4,16 @@
   "description": "Rule configuration for omnicaliber.json and omnicaliber.json5. Override patches inherit omitted settings. The config compiler validates merged rules, glob syntax, and inline schemas.",
   "type": "object",
   "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "URL or path of this schema, for completion and validation in an editor. The config loader ignores the value."
+    },
     "rules": {
       "$ref": "#/$defs/rules"
+    },
+    "exclude": {
+      "$ref": "#/$defs/exclude",
+      "description": "Files and directories that directory and glob discovery skips. A file named directly is still checked."
     },
     "overrides": {
       "type": "array",
@@ -24,8 +32,92 @@
       },
       "description": "Conceptual-type facet namespaces the classifier can fill, keyed by namespace (ADR 0026). The candidate option set is derived from the rules that target each type, not configured here."
     },
+    "project": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Project inputs file, relative to this configuration, that supplies project relationships such as the reference inventory and supersession (ADR 0050). The CLI option --project replaces it."
+    },
+    "extractors": {
+      "$ref": "#/$defs/extractors"
+    },
     "decisions": {
       "$ref": "#/$defs/decisions"
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/plugin"
+      },
+      "default": [],
+      "description": "Plugin manifests with exact version pins. Loading a manifest runs no plugin code and enables no rule (ADR 0058)."
+    },
+    "formats": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9_.-]+$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/exportSelection"
+      },
+      "default": {},
+      "description": "Adapter exports that read other file types, keyed by lowercase extension without a dot."
+    },
+    "adapters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "omnicaliber/code-dependencies@1": {
+          "$ref": "#/$defs/exportSelection"
+        },
+        "omnicaliber/code-diagnostics@1": {
+          "$ref": "#/$defs/exportSelection"
+        }
+      },
+      "default": {},
+      "description": "Adapter exports that supply code facts, keyed by capability."
+    },
+    "sources": {
+      "type": "object",
+      "maxProperties": 512,
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_.-]+$",
+        "maxLength": 64,
+        "not": {
+          "const": "primary"
+        }
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "default": {},
+      "description": "Named files that worker rules read beside the checked file, relative to this configuration."
+    },
+    "relationship_declarations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/relationshipDeclaration"
+      },
+      "default": [],
+      "description": "Relationship kinds that worker rules can request."
+    },
+    "reporter": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/exportSelection"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Reporter export that renders a run."
+    },
+    "source_memory_mib": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295,
+      "default": 256,
+      "description": "Limit on the bytes retained for worker inputs."
     }
   },
   "additionalProperties": false,
@@ -39,10 +131,162 @@
       "pattern": "^(?!/)(?!.*\\\\)(?!.*(?:^|/)\\.{1,2}(?:/|$)).+$",
       "description": "Relative glob. The config compiler also checks glob syntax."
     },
+    "exclude": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/glob",
+        "not": {
+          "pattern": "^!"
+        }
+      },
+      "default": [],
+      "description": "Globs relative to this configuration. A pattern that matches a directory covers everything below it. Negated patterns are not supported."
+    },
     "conceptualType": {
       "type": "string",
       "pattern": "^[a-z0-9-]+/(\\*|[a-z0-9-]+)@[1-9][0-9]*$",
       "description": "Namespaced, versioned conceptual type, e.g. genre/email@1 or chart/*@1 (ADR 0026)."
+    },
+    "derivationName": {
+      "enum": [
+        "pdf-text",
+        "pdf-embedded-images",
+        "pdf-rendered-pages",
+        "docx-embedded-images",
+        "docx-text",
+        "image-ocr",
+        "audio-transcript"
+      ],
+      "description": "A built-in derivation: an extractor edge from one format to another (ADR 0055)."
+    },
+    "derivations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/derivationName"
+      },
+      "uniqueItems": true,
+      "description": "Derivations the rule runs over (ADR 0056). The rule runs on every route that uses only these derivations, including a native view; omitted, it runs on its analysis's default route."
+    },
+    "extractor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend"
+      ],
+      "properties": {
+        "backend": {
+          "enum": [
+            "poppler",
+            "tesseract",
+            "xberg",
+            "builtin",
+            "command"
+          ],
+          "description": "Backend family. Each derivation accepts some: pdf-text poppler; pdf-embedded-images poppler or command; pdf-rendered-pages poppler; docx-embedded-images builtin or command; docx-text xberg; image-ocr tesseract or command; audio-transcript command."
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Executable. A bare name is looked up on PATH; a path resolves against this configuration's directory. Omitted for poppler, tesseract, and xberg, it names the usual tool on PATH; required for command."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "description": "Deadline per extraction subprocess, including pipe transfer. Defaults to 60, or 600 for audio-transcript."
+        },
+        "output_limit_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096,
+          "description": "Bound on retained extractor output, for pdf-text, docx-text, and audio-transcript."
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Recognition language, for image-ocr (default eng) and audio-transcript."
+        }
+      }
+    },
+    "extractors": {
+      "type": "object",
+      "additionalProperties": false,
+      "propertyNames": {
+        "$ref": "#/$defs/derivationName"
+      },
+      "properties": {
+        "pdf-text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pdf-embedded-images": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pdf-rendered-pages": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "docx-embedded-images": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "docx-text": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "image-ocr": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "audio-transcript": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extractor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "Backends for each derivation, keyed by derivation name (ADR 0056). An entry replaces the default, and null disables the derivation. Defaults: Poppler for pdf-text, pdf-embedded-images, and pdf-rendered-pages; Tesseract (eng) for image-ocr; built-in DOCX media for docx-embedded-images. docx-text and audio-transcript have no default."
     },
     "facetConfig": {
       "type": "object",
@@ -152,12 +396,9 @@
             "$ref": "#/$defs/glob"
           }
         },
-        "excluded_files": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/glob"
-          },
-          "default": []
+        "exclude": {
+          "$ref": "#/$defs/exclude",
+          "description": "Files and directories that this override does not apply to."
         },
         "rules": {
           "$ref": "#/$defs/rulePatches"
@@ -260,6 +501,182 @@
         "required": [
           "endpoint"
         ]
+      }
+    },
+    "plugin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifest",
+        "version"
+      ],
+      "properties": {
+        "manifest": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Manifest path, relative to this configuration."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+          "description": "Exact version that the manifest must declare."
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400,
+          "default": 30,
+          "description": "Deadline for each call to the plugin, including pipe transfer."
+        }
+      }
+    },
+    "exportSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "options"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+          "description": "Export name, as plugin-id/export-name."
+        },
+        "options": {
+          "description": "Options that the manifest's schema validates."
+        }
+      }
+    },
+    "relationshipDeclaration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "owner",
+        "revision",
+        "source_role",
+        "target_role",
+        "attributes_schema",
+        "assertion_shape",
+        "coverage_contract"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target_role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attributes_schema": {
+          "type": "object"
+        },
+        "assertion_shape": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coverage_contract": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "projections": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "description": "Selectors for a worker rule's configurable inputs. Each named input takes a complete selector map."
+    },
+    "workerRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "severity": {
+          "$ref": "#/$defs/severityPatch"
+        },
+        "requires": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/conceptualType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "options": {
+          "description": "Options that the manifest's schema validates."
+        },
+        "projections": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/projections"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "workerRulePatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "severity": {
+          "$ref": "#/$defs/severityPatch"
+        },
+        "requires": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/conceptualType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "options": {
+          "description": "Options that the manifest's schema validates. Omitted or null inherits the earlier options."
+        },
+        "projections": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/projections"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       }
     }
   },

@@ -3,7 +3,9 @@
 mod common;
 
 use common::{Primary, lint};
-use omnicaliber_core::{Document, execution::incremental::IncrementalLint, rules::Locality};
+use omnicaliber_core::{
+    artifacts::markdown::Document, execution::incremental::IncrementalLint, rules::Locality,
+};
 
 fn check(old: &str, new: &str, diff: Option<&str>) -> IncrementalLint {
     let rules = vec![
@@ -38,7 +40,6 @@ fn locality_is_a_dependency_contract() {
         common::rule("omnicaliber/unslop-jev", serde_json::json!({})).locality(),
         Locality::Document
     );
-    assert_eq!(Locality::default(), Locality::Document);
     assert!(
         IncrementalLint::new(vec![common::rule(
             "omnicaliber/unslop-jev",
@@ -46,6 +47,58 @@ fn locality_is_a_dependency_contract() {
         )])
         .is_err()
     );
+}
+
+/// Every rule whose result another file can change. A rule whose stage receives
+/// other files can't register without `Project`; see `tests/registry.rs`.
+#[test]
+fn rules_that_depend_on_other_files_declare_project() {
+    let project: Vec<_> = common::registry()
+        .definitions()
+        .map(omnicaliber_core::rule_definition::Descriptor::metadata)
+        .filter(|metadata| metadata.locality() == Locality::Project)
+        .map(|metadata| metadata.id().to_owned())
+        .collect();
+    assert_eq!(
+        project,
+        [
+            "omnicaliber/image-alt-jev",
+            "omnicaliber/references-exist",
+            "omnicaliber/stale-adr-reference",
+            "omnicaliber/sync",
+            "omnicaliber/sync-consistency",
+            "omnicaliber/unused-suppression",
+        ]
+    );
+}
+
+#[test]
+fn rules_that_need_other_files_never_enter_the_incremental_runner() {
+    for id in [
+        "omnicaliber/image-alt-jev",
+        "omnicaliber/references-exist",
+        "omnicaliber/stale-adr-reference",
+        "omnicaliber/sync",
+        "omnicaliber/sync-consistency",
+    ] {
+        let rule = common::rule(id, serde_json::json!({}));
+        assert!(IncrementalLint::new(vec![rule]).is_err(), "{id}");
+    }
+}
+
+#[test]
+fn project_rules_rerun_in_full_on_an_unchanged_snapshot() {
+    let source = "<!-- omnicaliber-disable-next-line omnicaliber/no-em-dash -->\nclean\n";
+    let rules = vec![
+        common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
+        common::rule("omnicaliber/unused-suppression", serde_json::json!({})),
+    ];
+    let mut runner = IncrementalLint::new(rules).unwrap();
+    for diff in [None, Some("")] {
+        let findings = common::findings(runner.lint(&Document::parse(source), diff)).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(runner.counts().documents, 1);
+    }
 }
 
 #[test]
@@ -235,7 +288,7 @@ fn failed_runs_preserve_the_last_successful_snapshot() {
         artifact
             .failures()
             .iter()
-            .any(|failure| failure.extension == "omnicaliber/front-matter-schema")
+            .any(|failure| failure.subject.as_str() == "omnicaliber/front-matter-schema")
     );
     assert_eq!(runner.counts(), counts);
     let findings = common::findings(runner.lint(

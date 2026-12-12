@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use omnicaliber_core::cancellation::Cancellation;
 use omnicaliber_core::rules::Rule;
 use omnicaliber_core::rules::catalog::Analysis;
-use omnicaliber_core::{Document, semantic::lint_async};
+use omnicaliber_core::{artifacts::markdown::Document, semantic::lint_async};
 
 #[test]
 fn every_provider_gated_prose_rule_fails_loud_without_its_capability() {
@@ -94,15 +94,26 @@ fn every_provider_gated_prose_rule_fails_loud_without_its_capability() {
 }
 
 #[test]
-fn url_reachability_is_the_only_remote_but_not_model_rule() {
+fn remote_but_not_model_rules_are_pinned() {
     // The CLI's `--plan` drop and the `needs_decision_model` gate both target the
-    // "remote but not a model" set (ADR 0028). If it ever grows beyond
-    // omnicaliber/url-reachability, both sites must be revisited, so pin the set here.
+    // "remote but not a model" set (ADR 0028). Pin the set so a new member forces a
+    // review of both sites. omnicaliber/references-exist and
+    // omnicaliber/stale-adr-reference need the host's project relationships, not a
+    // model: `--plan` may drop them and they need no model key.
+    // omnicaliber/todo-issue needs the issue-state service, likewise.
     let remote_not_model: Vec<&str> = common::registry()
         .definitions()
         .map(omnicaliber_core::rule_definition::Descriptor::metadata)
         .filter(|rule| rule.requires_provider() && !rule.needs_decision_model())
         .map(omnicaliber_core::rule_definition::Metadata::id)
         .collect();
-    assert_eq!(remote_not_model, ["omnicaliber/url-reachability"]);
+    assert_eq!(
+        remote_not_model,
+        [
+            "omnicaliber/references-exist",
+            "omnicaliber/stale-adr-reference",
+            "omnicaliber/todo-issue",
+            "omnicaliber/url-reachability"
+        ]
+    );
 }

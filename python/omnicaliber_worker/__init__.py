@@ -132,6 +132,42 @@ class CommentsView:
 
 
 @dataclass(frozen=True)
+class DeclaredValue:
+    """A typed value; `kind` is string, number, boolean, null, or not-evaluable.
+
+    Numbers are canonical exact decimals, so equal values compare equal as text.
+    """
+
+    kind: str
+    value: str | bool | None
+    reason: str | None
+
+
+@dataclass(frozen=True)
+class LeadingComment:
+    text: str
+    evidence: Field | Evidence
+
+
+@dataclass(frozen=True)
+class Declaration:
+    id: str
+    name: str
+    kind: str
+    value: DeclaredValue
+    value_evidence: Field | Evidence | None
+    comment: LeadingComment | None
+    evidence: Field | Evidence
+
+
+@dataclass(frozen=True)
+class DeclarationsView:
+    complete: bool
+    declarations: tuple[Declaration, ...]
+    errors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class RelationshipNode:
     id: str
     role: str
@@ -195,6 +231,18 @@ class Invocation:
                     fact
                     for item in projection["comments"]
                     for fact in (item["id"], item.get("context_id"))
+                    if fact
+                ]
+                targets = ids
+            elif capability == "omnicaliber/declarations@1":
+                ids = [
+                    fact
+                    for item in projection["declarations"]
+                    for fact in (
+                        item["id"],
+                        item.get("value_id"),
+                        item.get("comment_id"),
+                    )
                     if fact
                 ]
                 targets = ids
@@ -286,6 +334,36 @@ class Invocation:
                 for item in projection["segments"]
             ),
             tuple(ExtractionOutcome(**item) for item in projection.get("outcomes", [])),
+        )
+
+    def declarations(self, name: str) -> DeclarationsView:
+        projection = self._projection(name, "omnicaliber/declarations@1")
+        return DeclarationsView(
+            projection["complete"],
+            tuple(
+                Declaration(
+                    item["id"],
+                    item["name"],
+                    item["kind"],
+                    DeclaredValue(
+                        item["value"]["kind"],
+                        item["value"].get("value"),
+                        item["value"].get("reason"),
+                    ),
+                    self.evidence(name, item["value_id"])
+                    if item.get("value_id") is not None
+                    else None,
+                    LeadingComment(
+                        item["comment"], self.evidence(name, item["comment_id"])
+                    )
+                    if item.get("comment_id") is not None
+                    and item.get("comment") is not None
+                    else None,
+                    self.evidence(name, item["id"]),
+                )
+                for item in projection["declarations"]
+            ),
+            tuple(projection["errors"]),
         )
 
     def comments(self, name: str) -> CommentsView:
@@ -386,7 +464,11 @@ class Invocation:
             errors.extend(f"{name}: {error}" for error in projection.get("errors", []))
             if (
                 projection["capability"]
-                in {"omnicaliber/code-comments@1", "omnicaliber/mapped-prose@1"}
+                in {
+                    "omnicaliber/code-comments@1",
+                    "omnicaliber/declarations@1",
+                    "omnicaliber/mapped-prose@1",
+                }
                 and projection["complete"] is not True
             ):
                 errors.append(f"{name}: incomplete projection")

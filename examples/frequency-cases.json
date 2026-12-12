@@ -31,7 +31,7 @@
   },
   {
     "name": "excluded",
-    "source": "one`lots of code—here`two—three\n\n```\nmore code—here\n```\n\n<div>html—here</div>\n\n[ref]: /long—url\n",
+    "source": "one`lots of code—here`two—three\n\n```\nmore code—here\n```\n\n<pre>html—here</pre>\n\n[ref]: /long—url\n",
     "words": 3,
     "count": 1
   },
@@ -64,5 +64,7 @@
     "source": "one<span>two</span>—three",
     "words": 3,
     "count": 1
-  }
+  },
+  {"name": "html block", "source": "<details>\n<summary>one</summary>\ntwo&mdash;three\n</details>\n", "words": 3, "count": 1},
+  {"name": "footnote", "source": "one[^1]\n\n[^1]: two—three\n", "words": 3, "count": 1}
 ]

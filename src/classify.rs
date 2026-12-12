@@ -174,7 +174,8 @@ async fn classify_namespace(
 
 /// The deterministic cascade in ADR precedence: front-matter `type:`, then a
 /// path glob, then a filename. The first match wins and overrides the model.
-fn deterministic(plan: &NamespacePlan, signals: &ArtifactSignals<'_>) -> Option<Facet> {
+#[must_use]
+pub fn deterministic(plan: &NamespacePlan, signals: &ArtifactSignals<'_>) -> Option<Facet> {
     if let Some(declared) = signals.front_matter_type.map(str::trim) {
         for signal in &plan.signals {
             if signal

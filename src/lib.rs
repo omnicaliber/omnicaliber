@@ -4,7 +4,7 @@
 //! (entities, escapes, code normalization); never derive edit offsets from it.
 //!
 //! ```
-//! use omnicaliber_core::{Document, NodeKind};
+//! use omnicaliber_core::artifacts::markdown::{Document, NodeKind};
 //! let document = Document::parse("# Hello *world*\n");
 //! let heading = document.children(document.root()).next().unwrap();
 //! assert!(matches!(heading.kind(), NodeKind::Heading(1)));
@@ -13,7 +13,7 @@
 
 #[cfg_attr(target_arch = "wasm32", path = "browser_process.rs")]
 mod adapter_process;
-mod runtime_time;
+pub mod runtime_time;
 
 pub mod accounting;
 pub mod artifacts;
@@ -33,16 +33,25 @@ pub mod document_review;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod docx;
 pub mod execution;
+pub mod extractors;
 pub mod facet;
 pub mod finding_management;
 pub mod formats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod generation;
 pub mod image_extraction;
+pub mod issue_state;
 pub mod ocr;
 pub mod ordering;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pdf_text;
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(
+        dead_code,
+        reason = "the browser build reads plugin data but runs no plugin"
+    )
+)]
 pub mod plugins;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod proposals;
@@ -58,11 +67,6 @@ pub mod semantic;
 pub mod severity;
 
 pub use severity::Severity;
-
-// Preserve the original Markdown and suppression import paths.
-pub use artifacts::markdown::*;
-pub use finding_management::suppressions;
-pub use finding_management::unused_suppression;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod url_fetch;

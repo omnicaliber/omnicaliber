@@ -103,7 +103,7 @@ class BusinessWorkerTests(unittest.TestCase):
                 policy = json.loads(
                     (EXAMPLES / f"code-first-{case}-policy.json").read_text()
                 )
-                options = policy["rules"][f"code-first/{rule}"]
+                options = policy["rules"][f"code-first/{rule}"]["options"]
                 targets = ["first", "invalid", "last"]
                 original = source[group][failing]
                 source[group] = {target: copy.deepcopy(original) for target in targets}
@@ -130,7 +130,7 @@ class BusinessWorkerTests(unittest.TestCase):
                 policy = json.loads(
                     (EXAMPLES / f"code-first-{case}-policy.json").read_text()
                 )
-                options = policy["rules"][f"code-first/{rule}"]
+                options = policy["rules"][f"code-first/{rule}"]["options"]
                 if case == "supplier":
                     source["order"]["delivery_on"] = None
                 else:

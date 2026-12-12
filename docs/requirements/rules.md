@@ -35,7 +35,7 @@ See [ADR 0047](../decisions/0047-self-contained-rule-definitions.md).
 ### Native structured rule results
 
 Native record and collection checks shall return the same `CheckResult` contract.
-Findings and evaluation errors may coexist in one invocation. The
+Findings and execution failures may coexist in one invocation. The
 [structured check contract](structured.md#independent-work-and-failed-prerequisites)
 defines explicit independent boundaries, target attribution, and handling of
 failed prerequisites. The runnable record and collection examples demonstrate
@@ -62,7 +62,8 @@ options and their prepared evaluators. Execution shall check the declared
 requirements against the runner's available services and input before dispatch.
 
 Full runners shall reject an unsupported selection before extracting prose,
-running OCR, or requesting remote judgments. HTML and email shall accept their
+running OCR, or requesting remote judgments. Hosts that check files
+[leave those rules out](#rules-that-cant-check-a-file) first. HTML and email shall accept their
 own structural rules and synchronous prose rules only. Markdown, SVG, images,
 and selected structured fields shall also support remote prose rules. Custom
 `ProseArtifact` adapters shall use the shared synchronous or async prose runner;
@@ -89,6 +90,71 @@ checks and shall not import `execution::rule_executor`; the `pup.ron` rule
 [runner contract](../../src/execution/applicability.rs), and
 [agreement tests](../../omnicaliber-cli/tests/applicability.rs) define and verify these boundaries.
 
+### Rules that can't check a file
+
+One configuration covers files of many formats, so a host shall narrow each
+file's rules before it calls a runner. `check`, MCP, and the editor server shall
+skip a selected rule for a file when:
+
+- the rule doesn't support the file's format; or
+- it is a prose rule, the file holds structured data, and its effective
+  configuration selects no fields.
+
+[Comment rules](#synced-values), such as `omnicaliber/sync` and
+`omnicaliber/todo-date`, read Markdown and source files whose syntax has
+comments. They shall be skipped for other files and for stdin. JSON has no
+comments, so they shall be skipped for `.json` files, although a directive in
+another file can link to a JSON value.
+
+The file's other rules, and other files, shall still run. A file shall still be
+parsed when no rule is left for it, so malformed input is reported. An image's
+signature shall be checked without decoding its pixels. Source code shall not be
+parsed, and a custom format's adapter shall not start. DOCX and audio have no parser in core, only extractors, and TOML is parsed only for comment rules, so those files shall be read but
+not checked. Every input shall keep its artifact in the report. Files named
+directly and files found by discovery behave the same way. A skip shall not fail
+the run or make it incomplete, and each host shall report it:
+
+- The CLI shall print one line to standard error for each group of files that
+  skipped the same rules for the same reason. `--watch` shall print the lines
+  again only when they change.
+- JSON and SARIF output shall carry each skip, as
+  [machine-readable output](cli.md#machine-readable-output) specifies.
+- MCP shall return the skips in `skipped`, [grouped](mcp.md#skipped-rules) in the
+  same way.
+- `describe` shall list only the rules that would run.
+- The editor server shall not report skips, because it would repeat them after
+  every edit.
+
+A rule that can check the file but needs a service that the host doesn't offer is
+different, because the check was due. The
+[editor server](lsp.md#rules-that-need-a-service) sends one warning.
+
+These cases shall still fail:
+
+- A rule that the caller names, with `--rule` or an MCP `rules` list, can check
+  none of the inputs.
+- A rule's `derivations` list names a route from the file's format, and that
+  route can't run.
+- A service, credential, or extractor that an applicable rule needs is missing.
+
+[ADR 0057](../decisions/0057-hosts-skip-inapplicable-rules.md) records the
+decision. These comparisons were reviewed on 2026-12-11:
+
+| Tool                                                                                        | What it does                                                                                                                                                                        | What we follow                                                                   | What we don't follow, and why                                                                                                                                             |
+| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Semgrep](https://docs.semgrep.dev/writing-rules/rule-syntax)                               | A rule's `languages` key decides which files it reads. The [scan summary](https://github.com/semgrep/semgrep/blob/develop/cli/src/semgrep/output.py) gives the number of rules run. | Each rule declares what it supports, and other files pass it by without an error | The summary doesn't say which rules missed which files. We name them, so a skipped rule isn't mistaken for a passing one.                                                 |
+| [Vale](https://docs.vale.sh/topics/scopes.md)                                               | A rule's `scope` selects parts of a file, and can name a format. A rule with no matching part reports nothing.                                                                      | One configuration works across formats                                           | Vale gives no notice. We print one.                                                                                                                                       |
+| [pre-commit](https://github.com/pre-commit/pre-commit/blob/main/pre_commit/commands/run.py) | A hook with no matching files prints `(no files to check)` and `Skipped`, and succeeds.                                                                                             | A visible skip that doesn't fail the run                                         | It reports each hook. We group files, because a project can have hundreds of JSON files.                                                                                  |
+| [ESLint](https://github.com/eslint/eslint/blob/main/lib/config/config.js)                   | A rule that doesn't support a file's language is a configuration error. The message says to limit the rule with `files`.                                                            | Failing when the caller asked for the rule specifically                          | ESLint's languages come from plugins that each project sets up. We support many formats by default, so the default rules would fail on any project with a `package.json`. |
+
+These tools, checked on 2026-12-12, agree that comments depend on the file type:
+
+| Tool                                                                                         | What it does                                                                                               | What we follow                                | What we don't follow, and why                                                                                                                     |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Linguist](https://github.com/github-linguist/linguist/blob/main/lib/linguist/languages.yml) | `.json` is JSON. `.jsonc`, `tsconfig.json`, and similar names are a separate language, JSON with Comments. | `.json` has no comments.                      | Its list of names. Our JSON parser is strict, so a `tsconfig.json` that has comments already fails as malformed, and a skip can't hide its TODOs. |
+| [ESLint JSON plugin](https://github.com/eslint/json)                                         | It has separate languages for JSON, JSONC, and JSON5. Each project maps files to them.                     | The file type decides whether comments exist. | A mapping per project.                                                                                                                            |
+| [Leasot](https://github.com/pgilad/leasot/blob/master/media/supported-languages.md)          | Its table of languages with TODO comments leaves out JSON.                                                 | A TODO check doesn't apply to JSON.           | Nothing                                                                                                                                           |
+
 ## Rule documentation
 
 Every built-in rule shall declare its documentation alongside its identity in its
@@ -100,7 +166,12 @@ found tools converge on. A repository self-check shall require all three present
 and nonblank for every rule, so a rule can never ship undocumented, and the
 rationale shall say more than restate the trigger, which is the field that study
 found most often missing. Documentation shall stay concise and low-jargon:
-readability, not volume, is what the evidence shows helps.
+readability, not volume, is what the evidence shows helps. A rule may also
+declare **limitations**: deliberate omissions and input assumptions, each a
+nonblank sentence or two, so a clean result is not read as broader coverage
+than the rule provides. Every surface that renders the three fields shall
+render the limitations after them and omit the heading when a rule declares
+none.
 
 The documentation shall be generated from those definitions so every
 surface renders the same text and cannot drift. The CLI `--explain <RULE>` command
@@ -112,16 +183,50 @@ describe the judgment the provider makes rather than a deterministic trigger.
 Both [SARIF reporters](cli.md#machine-readable-output) shall also render catalog
 help in each built-in rule's `reportingDescriptor`: the trigger in
 `shortDescription.text`, and all three fields in `help.text`. Unknown or custom
-rules shall keep their original IDs without catalog help. `helpUri` is omitted
-until a published rule-specific page has a canonical URL.
+rules shall keep their original IDs without catalog help.
 
-Carrying documentation into findings, a per-rule fix-unsafety reason, generated
-per-rule pages, and a rule-identity/deprecation redirect policy are follow-ups.
+Carrying documentation into findings, a per-rule fix-unsafety reason, and a
+rule-identity/deprecation redirect policy are follow-ups.
 The fix engine now exists
 ([ADR 0019](../decisions/0019-fix-application-and-validation.md)) and
 `omnicaliber/repeated-sentence` is the first built-in rule to declare a fix (an `unsafe`
 deletion of a contiguous duplicate; see [Repeated sentences](#repeated-sentences)).
 The research note records the full contract and tracks the remaining open items.
+
+### Links to rule documentation
+
+SARIF `helpUri` and the language server's `codeDescription.href` shall link each
+first-party rule to its section of the
+[published rule reference](https://omnicaliber.github.io/omnicaliber/docs/reference/rules/),
+for example
+`https://omnicaliber.github.io/omnicaliber/docs/reference/rules/#omnicaliberno-em-dash`.
+Rules from other owners shall have no link. `Metadata::documentation_url` shall be
+the only source of these URLs, and a browser test shall check that the built page
+has every anchor.
+
+GitHub code scanning [doesn't list `helpUri`](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/sarif-support-for-code-scanning#reportingdescriptor-object)
+among the properties that it uses, and it shows `help.markdown` instead of
+`help.text`. The SARIF reporter shall therefore put the link in `help.markdown` too.
+
+A section is enough; a page for each rule isn't required. SARIF
+[defines `helpUri`](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html#_Toc141791098)
+as the absolute URI of the rule's primary documentation, where "absolute" rules
+out a relative reference, not a fragment. LSP
+[defines `href`](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#codeDescription)
+as a URI with more information about the diagnostic. Each section is short and
+holds everything that `--explain` prints. Generate a page for each rule if
+sections grow to need examples or their own headings.
+
+The links have no version, so an old build can link to newer text. A rule's link
+opens the top of the page until a site deployment includes the rule. We reviewed
+how other tools link their rules on 2026-12-11:
+
+| Tool                                                                                              | Where its links go                                               | What we follow                                          | What we don't follow, and why                                                                                                            |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| [Ruff](https://github.com/astral-sh/ruff/blob/main/crates/ruff_db/src/diagnostic/render/sarif.rs) | SARIF `helpUri` to a page for each rule, for the newest version  | Setting `helpUri`, with one address for the newest text | A page for each rule, for the reason above                                                                                               |
+| [markdownlint](https://github.com/DavidAnson/markdownlint/blob/v0.42.2/lib/rules.mjs)             | A page for each rule, at the release's Git tag                   | Nothing                                                 | The tag. We have no tagged releases yet. Reconsider it when they exist.                                                                  |
+| [ESLint](https://eslint.org/docs/latest/extend/custom-rules)                                      | `meta.docs.url`, which each rule's author sets                   | Keeping the link in rule metadata                       | A URL written by hand for each rule, because it can drift from the page. Plugin authors can't set one yet, so custom rules have no link. |
+| [ShellCheck](https://github.com/koalaman/shellcheck/blob/master/shellcheck.1.md)                  | By default, up to three wiki links at the end of terminal output | Nothing                                                 | Links in text output. The default layout stays short, and `--explain` prints the same text offline.                                      |
 
 [Generated rule documentation](../../docs-site/src/content/docs/reference/rules.md) and the
 [documentation self-check](../../omnicaliber-cli/tests/applicability.rs) define and verify this
@@ -170,16 +275,47 @@ Reporters consume the captured result without accessing the original adapters.
 
 ## Rule locality and incremental execution
 
-`Rule::metadata().locality` declares the smallest independent judgment supported by the
-runner. Locality describes dependencies, not the highlighted diagnostic span.
-The conservative default is `Document`.
+`Rule::metadata().locality` declares which file contents can change a rule's
+result ([ADR 0059](../decisions/0059-project-rule-locality.md)). Locality
+describes dependencies, not the highlighted diagnostic span. Every definition
+shall declare one of three values:
 
-| Rule                              | Locality     | Inputs that can change the result                                                               |
-| --------------------------------- | ------------ | ----------------------------------------------------------------------------------------------- |
-| `omnicaliber/no-em-dash`          | `Occurrence` | Decoded dash eligibility, source spelling, adjacent numeric-range context, current suppressions |
-| `omnicaliber/em-dash-frequency`   | `Document`   | Eligible occurrences, suppressions, word count, frequency policy                                |
-| `omnicaliber/front-matter-schema` | `Document`   | Parsed metadata and compiled schema                                                             |
-| `omnicaliber/unslop-jev`          | `Document`   | Sentence judgments, segmentation, suppressions, word count, provider settings                   |
+- `Occurrence`: one match and its declared source context.
+- `Document`: the checked file. No other file can change the result.
+- `Project`: another file can change the result while the checked file stays the
+  same. It doesn't say which files, and it doesn't make a run read the whole
+  project.
+
+Each execution stage shall state whether it gives rules the contents of other
+files, or results that depend on them. Building a registry or configuring a rule
+shall fail when the rule's stage does and its locality isn't `Project`. A rule
+may declare a wider locality than its stage requires. A stage that states it
+doesn't read other files shall not receive a linked-file reader or project
+relationships.
+
+Locality covers files only. Models, URLs, issue trackers, the clock, options,
+the base revision, and extractor programs can also change a result. A host shall
+not reuse a result on the strength of locality alone, and it shall not reuse a
+`Project` result without checking the other files it depended on.
+
+[Worker rules](#worker-plugins) shall report `Project`, because a worker can open
+any file and the host can't see which.
+
+The registry catalog, `describe` JSON, the MCP `list_rules` and `describe`
+tools, and the generated rule reference shall give each rule's locality as
+`occurrence`, `document`, or `project`. `--explain` and `describe` text shall say
+only when a rule can depend on other files.
+
+| Rule                                                              | Locality     | Inputs that can change the result                                                               |
+| ----------------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------- |
+| `omnicaliber/no-em-dash`                                          | `Occurrence` | Decoded dash eligibility, source spelling, adjacent numeric-range context, current suppressions |
+| `omnicaliber/em-dash-frequency`                                   | `Document`   | Eligible occurrences, suppressions, word count, frequency policy                                |
+| `omnicaliber/front-matter-schema`                                 | `Document`   | Parsed metadata and compiled schema                                                             |
+| `omnicaliber/unslop-jev`                                          | `Document`   | Sentence judgments, segmentation, suppressions, word count, provider settings                   |
+| `omnicaliber/sync`, `omnicaliber/sync-consistency`                | `Project`    | The file's directives, declarations, and blocks, and the files they link                        |
+| `omnicaliber/references-exist`, `omnicaliber/stale-adr-reference` | `Project`    | The document's references, the project inventory, and the records they name                     |
+| `omnicaliber/image-alt-jev`                                       | `Project`    | The captured image contexts, and the capture's manifest and image files                         |
+| `omnicaliber/unused-suppression`                                  | `Project`    | Directives, and which findings of the other selected rules they hid                             |
 
 `execution::incremental::IncrementalLint` retains occurrence judgments for one document
 and a fixed set of synchronous rules. A host must create a new runner when rule
@@ -222,10 +358,13 @@ state. Reused judgments receive current source locations. The returned findings
 must equal a fresh synchronous run on the current document, including findings
 outside the diff, ordering, duplicate rule selection, and aggregate evidence.
 
-Document-scoped synchronous rules run in full on every invocation. The frequency
+The runner reuses only `Occurrence` judgments. `Document` and `Project`
+synchronous rules run in full on every invocation, even when the source is
+unchanged. Rules that need linked files or project relationships are rejected,
+because this runner receives neither. The frequency
 rule shares retained dash judgments but always recomputes its denominator and
 aggregate. A failed run leaves the previous successful state intact. `counts()`
-reports evaluated and reused occurrence judgments and distinct document rules
+reports evaluated and reused occurrence judgments and distinct rules run in full
 for the last successful run; these counts do not measure parsing work.
 
 This API retains state in memory. The CLI and SDK runners keep their existing
@@ -241,6 +380,27 @@ synchronous API has no persistent cache. Remote runners use the separate
 | [Clang-Tidy diff script](https://clang.llvm.org/extra/clang-tidy/#running-clang-tidy-on-diff)                                                                   | Analyzes the whole file, then filters findings to changed lines.                                                                        | Reuse unaffected judgments and return all current findings. An edit can cause a frequency violation anchored on an unchanged line.                               |
 | [ESLint file cache](https://eslint.org/docs/latest/use/command-line-interface#--cache)                                                                          | Reuses file results using file content or metadata and configuration; does not track dependencies between files.                        | Retain occurrence judgments within changed files. Keep configuration fixed per runner and leave cross-artifact checks with their full runner.                    |
 | [Roslyn incremental member analysis](https://github.com/dotnet/roslyn/blob/main/docs/ide/api-designs/Diagnostic%20Analysis.md#incremental-member-edit-analysis) | Eligible built-in analyzers recheck a changed member, adjust retained diagnostics, and fall back to full analysis when conditions fail. | Adopt an explicit dependency contract, current locations, and conservative fallback. Our first unit is a dash with its source context rather than a method body. |
+
+### Declaring cross-file dependencies: comparable tools
+
+Checked on 2026-12-12. [ADR 0059](../decisions/0059-project-rule-locality.md)
+records how each tool declares the dependency and what the declaration changes.
+
+| Tool                                                                                                                                                                                                                                                              | We follow                                                                                             | We reject, and why                                                                                                                                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Semgrep](https://docs.semgrep.dev/semgrep-code/semgrep-pro-engine-intro)                                                                                                                                                                                         | Each cross-file rule says so, with `interfile: true`.                                                 | A separate engine for those rules, and falling back to single-file analysis when a scan exceeds its limits. A rule without the files it needs must report an error. |
+| [Android Lint](https://android.googlesource.com/platform/tools/base/+/refs/heads/mirror-goog-studio-main/lint/libs/lint-api/src/main/java/com/android/tools/lint/detector/api/Scope.kt)                                                                           | A declared scope decides which checks can run on one edited file.                                     | Separate scopes for each file type. `Analysis` already names the format.                                                                                            |
+| [golangci-lint](https://github.com/golangci/golangci-lint/blob/main/pkg/goanalysis/runners_cache.go)                                                                                                                                                              | Assume the widest dependency when nothing narrower is proven. Worker rules are `Project`.             | Invalidating every rule's results when any dependency changes. Rules that read one file don't need it.                                                              |
+| [RuboCop](https://github.com/rubocop/rubocop/blob/master/lib/rubocop/cop/base.rb)                                                                                                                                                                                 | A rule can have dependencies that its cache key must include.                                         | The `nil` default of `external_dependency_checksum`. A cop that forgets to override it gets stale results.                                                          |
+| [Biome](https://biomejs.dev/linter/domains/), [Oxlint](https://oxc.rs/docs/guide/usage/linter/multi-file-analysis)                                                                                                                                                | Users can see which rules need the project.                                                           | Marking a rule domain or a plugin instead of the rule.                                                                                                              |
+| [typescript-eslint](https://typescript-eslint.io/troubleshooting/faqs/eslint), [ESLint](https://eslint.org/docs/latest/use/command-line-interface#--cache)                                                                                                        | Nothing.                                                                                              | `requiresTypeChecking` is only documentation, and `--cache` ignores dependencies between files, so typed rules can report stale results.                            |
+| [Nx](https://nx.dev/docs/reference/inputs), [Turborepo](https://turborepo.com/docs/reference/configuration), [Bazel](https://bazel.build/concepts/dependencies), [Pants](https://www.pantsbuild.org/stable/docs/using-pants/key-concepts/targets-and-build-files) | Name the files that work depends on. Sync directives, project roots, and worker `sources` already do. | Glob patterns in the rule definition. A directive can link any file, and reference roots belong to each project. A cache should use the files that a run recorded.  |
+
+The ADR also lists [mistakes that build tools document](../decisions/0059-project-rule-locality.md#mistakes-to-avoid),
+such as undeclared reads and patterns that miss a file, and how this contract
+avoids each one.
+
+### Parsing and reuse
 
 We keep full Markdown parsing because a small syntax edit can change prose
 eligibility far from its location. Local judgments are reusable only after that
@@ -268,8 +428,9 @@ findings beyond the changed lines. Stale diffs shall produce the same results as
 a full run.
 
 [Incremental implementation](../../src/execution/incremental.rs) and
-[parity tests](../../tests/locality.rs) cover these cases, including actual Git
-patches with and without context, Unicode entities, CRLF, and absent final
+[parity tests](../../tests/locality.rs) cover these cases, and
+[registry tests](../../tests/registry.rs) cover rejected
+declarations. The parity tests include actual Git patches with and without context, Unicode entities, CRLF, and absent final
 newlines.
 
 ## Compiled-in registry composition
@@ -339,6 +500,27 @@ introduces a rule without the required options can therefore pass the schema
 and fail compilation. Options that do not apply to a rule shall remain invalid
 in the authoring schema, including when their value is null.
 
+A configuration may name its schema in a top-level `$schema` string, so that an
+editor can complete and validate it. Every host shall accept any string there and
+ignore it: it shall not fetch the schema or check the value. A value of another
+type, a `$schema` in any other configuration object, and every other unknown
+field shall still fail. An inline JSON Schema in a rule's options keeps its own
+`$schema`, which selects the draft.
+
+The public site shall serve the schema at
+`https://omnicaliber.github.io/omnicaliber/schemas/omnicaliber.schema.json`.
+It shall be the schema from the
+deployed revision, with no version in the URL.
+
+We reviewed how other tools do this on 2026-12-11:
+
+| Tool                                                                           | How it names its schema                                                       | What we follow                                               | What we don't follow, and why                                                                                                                             |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Biome](https://biomejs.dev/guides/configure-biome/)                           | A documented `$schema` key and a hosted URL that contains the release version | A documented key and a schema on the project's own site      | The version in the URL. We have no tagged releases yet. Add one when releases exist, because a newer schema can accept rules that an older build rejects. |
+| [golangci-lint](https://golangci-lint.run/jsonschema/golangci.jsonschema.json) | Hosted URLs for the newest schema and for each minor version                  | One URL for the newest schema                                | The versioned URLs, for the same reason as Biome                                                                                                          |
+| [Oxlint](https://oxc.rs/docs/guide/usage/linter/config.html)                   | A documented `$schema` key with a path into `node_modules`                    | Accepting a path, which always matches the installed version | Making it the documented default. The CLI has no package that puts a schema in the project.                                                               |
+| [Prettier](https://prettier.io/docs/configuration)                             | A schema at [SchemaStore](https://www.schemastore.org/prettierrc.json)        | Nothing                                                      | Registering in SchemaStore, which finds the schema by filename without a key. It's worth doing after the configuration format is stable.                  |
+
 Optional settings may be omitted. The schema shall validate supplied provider
 settings regardless of whether any selected rule makes remote calls.
 
@@ -378,7 +560,7 @@ other, for relevance, or for fix safety. See
   this repository raises it to `error` in its own configuration.
 - **Confidence** shall be an optional raw probability the check produces: present
   for single-judgment model checks (`omnicaliber/svg-visual-jev`, `omnicaliber/image-visual-jev`,
-  `omnicaliber/ubiquitous-language-jev`) and absent for deterministic and aggregate checks.
+  `omnicaliber/ubiquitous-language-jev`, `omnicaliber/sync-consistency`) and absent for deterministic and aggregate checks.
   Confidence shall never be derived from severity nor severity from confidence.
 - **A confidence threshold** shall be configurable per rule only for rules that
   declare support. `omnicaliber/svg-visual-jev` and `omnicaliber/image-visual-jev` default to `0.8`;
@@ -482,8 +664,12 @@ locations, prose exclusions, and invalid metadata.
 
 ## Path-scoped overrides
 
+Overrides change the rules for a file. The top-level `exclude` array instead
+keeps files out of directory and glob discovery. See the
+[input contract](cli.md#inputs-and-output).
+
 Configuration accepts an optional ordered `overrides` array. Each entry requires
-nonempty `files` and a `rules` object, and may supply `excluded_files`. Both
+nonempty `files` and a `rules` object, and may supply `exclude`. Both
 pattern fields contain arrays of strings. Unknown entry fields fail validation.
 Provider settings cannot be overridden per file.
 
@@ -497,7 +683,9 @@ symlinks are not resolved. Files outside the configuration directory receive bas
 rules only. Stdin has no path and receives base rules only.
 
 An override matches when at least one include pattern matches and no exclusion
-matches. Exclusions affect that entry only. Apply matching entries in array order.
+matches. Exclusions affect that entry only. Their patterns follow the same rules
+as the top-level `exclude`: a pattern that matches a directory covers everything
+below it, and `!` patterns fail. Apply matching entries in array order.
 Within a rule, supplied common controls replace earlier values independently.
 A supplied `options` object replaces the entire previous options object; omitted
 or null values inherit. Option fields are never merged individually. A newly introduced rule defaults
@@ -535,8 +723,8 @@ restrict an override rather than removing inputs from the run. We require explic
 
 [Ruff configuration](https://docs.astral.sh/ruff/configuration/)
 uses the nearest configuration with explicit parent inheritance.
-This implementation reads one selected configuration; it adds neither ancestor
-search nor implicit directory merging.
+We also use the nearest configuration, but for the whole run, and we merge nothing
+from its parents. See [configuration search](cli.md#configuration-search).
 [Quarto metadata](https://quarto.org/docs/projects/quarto-projects.html#shared-metadata)
 merges objects and combines arrays across scopes. We replace schema values as a
 whole because combining two schemas' fields could produce an unintended validator.
@@ -727,7 +915,7 @@ through the real adapter and compares findings against declared cases
 language-agnostic driver over the `check` process seam, usable against any rule
 language, and shall not bind to any one SDK's test runner.
 
-A case suite is JSON with a `policy` path, the qualified `rule` under test, and
+A case suite is JSON with a `config` path, the qualified `rule` under test, and
 `cases`. Paths resolve relative to the suite file. Each case shall name exactly
 one of a `fixture` artifact or inline `text` with a `format` suffix, and shall
 carry the complete `expect`ed findings; an empty `expect` asserts silence. Each
@@ -744,7 +932,7 @@ left over. A fixture whose adapter or check fails shall fail its case with the
 recorded failure detail rather than silently reporting no findings.
 
 The harness shall be reusable from the library (`execution::harness`) and
-surfaced as `omnicaliber plugins --test FILE...`, exiting non-zero when any
+surfaced as `omnicaliber plugins test SUITE...`, exiting non-zero when any
 case fails. It tests a rule in isolation and does not certify policy selection,
 applicability, or adapter wiring; the host-side
 [contract tests](../../omnicaliber-cli/tests/plugins.rs) remain the integration backstop. No
@@ -914,7 +1102,7 @@ The `known` option lists acronyms that need no expansion, such as `API`. Each
 entry must be two or more ASCII capital letters, and the configuration schema
 enforces the same pattern. Bare uses of a known acronym are not checked, but a
 repeated expansion is. The project enables the rule for its glossary with a
-known list in `omnicaliber.json`. The rule is available in the browser. The
+known list in `omnicaliber.json5`. The rule is available in the browser. The
 playground enables it by default with a known list of common acronyms, such as
 `PDF` and `JSON`. Its two acronym examples replace that list to show reported
 and clean cases. Tests are in [acronym tests](../../tests/acronym_expansion.rs).
@@ -934,23 +1122,153 @@ The four [PDF rules](pdf.md) shall be opt-in, document-local checks available
 through configuration, overrides, and `--list-rules`. Their only setting shall
 be `enabled`. Shared prose runners shall reject them.
 
-## Worker plugin policy
+## Worker plugins
 
 The host and plugin workers shall communicate through the
 [Plugin Communication Protocol](../../UBIQUITOUS_LANGUAGE.md#extension-vocabulary).
-The `plugins` CLI workflow shall load explicit JSON policies and manifests for
-Plugin Communication Protocol version 1 without publishing packages. Manifest
-paths shall resolve relative to the policy; installed packages shall use the same convention through explicit
-paths. The host shall not install dependencies or discover packages.
+Plugins and their rules shall be declared in the same configuration format as
+built-in rules. [`omnicaliber FILE...`](cli.md#worker-rules-in-the-main-command)
+runs both kinds in one run, and [other hosts](#hosts-that-dont-run-workers) run
+only the built-in ones. See
+[ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md), including its
+[comparison with other tools](../decisions/0058-worker-plugins-in-the-main-run.md#comparable-tools).
+
+```json
+{
+  "plugins": [
+    {"manifest": "tools/phrases.json", "version": "1.0.0"},
+    {"manifest": "tools/notes.json", "version": "1.0.0", "timeout_seconds": 60}
+  ],
+  "formats": {"notes": {"id": "notes/text", "options": {}}},
+  "rules": {
+    "omnicaliber/no-em-dash": {},
+    "phrases/avoid": {"severity": "warning", "options": {"phrase": "synergy"}}
+  },
+  "overrides": [
+    {"files": ["legal/**"], "rules": {"phrases/avoid": {"enabled": false}}}
+  ]
+}
+```
+
+### Conventions from other tools
+
+| Choice                                                                                      | Follows                                                                                                                        | Rejected, and why                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plugins are child processes, declared in the main configuration and run by the main command | [TFLint](https://github.com/terraform-linters/tflint/blob/master/docs/user-guide/plugins.md)                                   | [golangci-lint](https://golangci-lint.run/docs/plugins/module-plugins/)'s custom binary, because rule authors would need a Rust toolchain. In-process JavaScript, as in ESLint and Oxlint, because workers use several languages. |
+| Plugin rules share `rules` with built-in ones, and have the same severities and overrides   | [ESLint](https://eslint.org/docs/latest/use/configure/plugins) and [Oxlint](https://oxc.rs/docs/guide/usage/linter/js-plugins) | TFLint's separate `rule` blocks, because we have one rule format. [Biome](https://biomejs.dev/linter/plugins/)'s file limits on the plugin entry, because users need them for each rule.                                          |
+| A pinned plugin enables no rules                                                            | ESLint and Oxlint examples, which list each rule                                                                               | [Vale](https://docs.vale.sh/topics/styles)'s `BasedOnStyles`, which enables a whole style. Our plugins can hold unrelated rules, and some spend a model budget.                                                                   |
+| Exact versions for local manifests                                                          | Our own choice, from [ADR 0008](../decisions/0008-worker-plugins.md)                                                           | TFLint's practice of omitting `version` for local plugins, because a new version should be an explicit change.                                                                                                                    |
+
+### Plugins and their inputs
+
+- `plugins` shall list manifests with exact version pins. Manifest paths shall
+  resolve against the configuration's directory. Loading shall not execute
+  plugin code, install dependencies, discover packages, or enable a rule.
+- `timeout_seconds` on an entry shall bound each call to that plugin, including
+  pipe transfer. It shall accept 1 through 86,400 and default to 30.
+- `formats` shall map a lowercase file extension to an adapter export and its
+  options. An extension that the format registry lists, such as `.md`, `.json`, or
+  `.pdf`, shall fail to load, with two exceptions. An entry for a source-code
+  extension shall replace its bundled comment grammar, and one for `.toml` shall
+  replace the bundled declaration reader. Extensions that the registry doesn't
+  list are available.
+- `adapters` shall map a capability, either `omnicaliber/code-dependencies@1` or
+  `omnicaliber/code-diagnostics@1`, to an adapter export and its options. An
+  export that doesn't provide the capability shall fail to load.
+- `sources`, `relationship_declarations`, and `source_memory_mib` shall supply
+  [auxiliary inputs](#separate-local-sources). Source paths shall resolve against
+  the configuration's directory.
+- `reporter` shall select a reporter export and its options.
+- Path overrides shall not change any of these keys.
 
 Manifests shall declare identity, exact release version, protocol compatibility,
-exports, capabilities, and option schemas. Policies shall pin versions and
-select qualified rule IDs explicitly. Unlisted rules shall remain disabled
-across upgrades. There shall be no implicit policy bundles. The version-controlled
-policy file records bundle selection; package lockfiles record dependencies.
+exports, capabilities, and option schemas. Rules that the configuration doesn't
+list shall remain disabled across upgrades.
+
+### Worker rule entries
+
+A worker rule shall use the common rule entry:
+
+| Field                  | Worker rules                                                               |
+| ---------------------- | -------------------------------------------------------------------------- |
+| `enabled`              | As for built-in rules.                                                     |
+| `severity`             | As for built-in rules. The default is `error`.                             |
+| `options`              | Validated against the manifest's schema.                                   |
+| `requires`             | The [conceptual type](#where-worker-rules-apply) that the file must have.  |
+| `projections`          | Worker rules only. Maps a configurable input to its complete selector map. |
+| `confidence_threshold` | Rejected. Protocol version 1 findings carry no confidence.                 |
+| `derivations`          | Rejected. Worker rules read native views or named inputs.                  |
+
+Base entries, ordered overrides, and `--rule` shall resolve as they do for
+[built-in rules](#path-scoped-overrides). A supplied `projections` object shall
+replace the earlier one, and an omitted one shall inherit it.
+
+Validation shall cover every manifest, worker rule entry, and override before
+the host reads an input or starts a process, including disabled rules and
+overrides that match no file. Duplicate keys in `rules`, `formats`, `adapters`,
+`sources`, and `projections` shall fail. Invalid versions, duplicate identities,
+unknown rules, and unsupported capabilities shall fail preflight.
+
+The authoring schema shall accept worker rule IDs and leave their `options` open,
+because only the manifest describes them. It shall still reject unknown IDs in
+the `omnicaliber` scope.
+
+### Custom formats
+
+A `formats` entry shall register a format whose native views come from its
+adapter ([ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md#custom-formats)).
+The adapter shall provide `prose`. If it also provides
+`omnicaliber/code-comments@1`, built-in rules shall read the comments instead of
+one prose view, as they do for [source code](#code-comment-extraction).
+
+- Built-in prose rules shall run on the mapped-prose view with the applicability
+  and evidence checks of other formats.
+- Findings shall cite the original file. The view shall add no entry to a
+  finding's `derivations`, and its findings shall carry no fix.
+- A rule's evaluation identity shall include the adapter's export, options,
+  version, command, and the digests of files that the command names by path.
+- An adapter failure, an invalid mapping, or a program that changes while it runs
+  shall fail each rule that reads the file, and the message shall name the
+  `formats` entry. Other files shall still report.
+- The adapter shall start only for a rule that reads its view.
+- Directory and glob inputs shall include the configured extensions, and
+  `--format` shall accept them, for example for stdin.
+- A host that doesn't run programs named by configuration shall start no adapter
+  and shall fail each such rule by name. The editor server and the bindings never
+  run one. MCP needs [a trusted folder](mcp.md#executables-named-by-configuration).
+
+Evidence: [routing](../../src/execution/views.rs),
+[adapter host](../../src/plugins/formats.rs), and
+[contract tests](../../omnicaliber-cli/tests/formats.rs).
+
+### Where worker rules apply
+
+Hosts shall skip and report a worker rule that can't check a file, as they do for
+[built-in rules](#rules-that-cant-check-a-file). This includes a rule that
+requires a live page when the input is a file. Worker prose rules shall also read
+the prose of a [custom format](#custom-formats).
+
+A worker rule that can check the file shall fail by name when its program is
+blocked, its adapter or extractor is missing or fails, or the host doesn't run
+workers. None of these is a skip, because the check was due and didn't run. A
+`sources` or `adapters` entry that can't supply a declared input shall fail the
+run before any check starts, because no input file can correct it.
+
+A worker rule's `requires` shall work as it does for built-in rules. The host
+shall classify the file before it starts the worker. When the type doesn't match,
+it shall skip the rule and print one line for that file. When the host can't
+decide the type, the rule shall fail.
+
+### Hosts that don't run workers
+
+`suggest` shall fail when a selected rule is a worker rule. The bindings'
+`check_file` shall report each enabled worker rule as failed and shall still run
+the built-in ones.
+
+### Protocol and capabilities
 
 The host shall advertise the range of protocol versions it speaks and negotiate
-against it when loading. A policy or manifest declaring a protocol outside that
+against it when loading. A manifest declaring a protocol outside that
 range shall fail preflight with an error naming the supported range. The host
 shall stamp each request with the negotiated protocol and reject any response
 whose protocol, identity, or version does not match the loaded manifest. The
@@ -982,13 +1300,6 @@ without adding validation cost to release builds. See the
 [transport serializer](../../src/adapter_process.rs) and its
 [validation tests](../../src/adapter_process/request_validation.rs).
 
-Rule options shall replace as whole values in ordered matching path overrides.
-Unmentioned rules shall retain their earlier values; null shall disable a rule.
-CLI selection shall restrict enabled rules. All schemas and configured options
-shall validate before input reads or worker execution, including unmatched
-path overrides. Invalid versions, duplicate identities, unknown rules, and
-unsupported capabilities or file formats shall fail preflight.
-
 Prose rules using version 1 shall require `prose`. Markdown, HTML, and explicitly
 configured UTF-8 adapters shall supply that capability. Adapters shall echo the original
 snapshot and provide validated source fragments through `ProseBuilder`.
@@ -1009,15 +1320,10 @@ See the [runtime decision](../decisions/0008-worker-plugins.md),
 
 ### Mixed built-in and worker selection
 
-Worker policies shall accept `omnicaliber/rule-name` entries alongside worker rules.
-Built-in options shall use the ordinary Rust rule settings. Root `structured`
-settings shall configure built-in structured selection. The `omnicaliber` and retired `builtin` plugin
-identities shall be reserved. Base rules shall be followed by ordered matching
-path overrides, then an optional CLI subset. Each override replaces the rule's
-whole option object. `null` shall disable a rule; a
-CLI subset shall not enable disabled rules. Unknown IDs, invalid options, and
-unsupported capabilities shall fail before execution. Model-backed built-ins
-shall share the host model service with semantic worker checks.
+A configuration may enable built-in and worker rules together. Root `structured`
+settings shall configure built-in structured selection. The `omnicaliber` and
+`builtin` plugin identities shall be reserved. Model-backed built-ins shall share
+the host model service with semantic worker checks.
 
 Built-ins shall share suppression consumption in one evaluation pass. Captured
 results shall retain qualified identity, severity, confidence, original evidence,
@@ -1034,7 +1340,9 @@ versions, combined `requires` entries, and empty requirements shall fail loading
 when the selected adapter lacks its capability, including during planning.
 Adapters declaring only `prose` remain prose-only, including explicitly configured
 adapters for JSON/YAML extensions. Code-comment adapters may explicitly provide
-[`omnicaliber/code-comments@1`](#code-comment-extractor-plugins).
+[`omnicaliber/code-comments@1`](#code-comment-extraction), and source adapters may
+provide [`omnicaliber/declarations@1`](#declaration-facts), alone with `prose` or
+with both.
 
 `omnicaliber/headings@1` shall expose the complete native heading sequence for Markdown and
 HTML. Each item shall carry its snapshot-local ID, scope, positive rank, and
@@ -1043,7 +1351,7 @@ original UTF-8 envelope. Array order and outline semantics shall follow
 
 `omnicaliber/structured-fields@1` shall expose named scalar projections from a single
 JSON/YAML root record. Each input's required `fields` map shall associate nonempty
-identities with JSONPath expressions. Manifest and policy selectors shall compile during loading,
+identities with JSONPath expressions. Manifest and configured selectors shall compile during loading,
 including disabled exports. Each selector shall yield one scalar or explicit
 `missing`; multiple matches and collections shall fail extraction. Explicit null
 shall remain `null`. Strings, booleans, and exact decimal spellings shall remain
@@ -1097,7 +1405,8 @@ Evidence: [fact transport](../../src/plugins/facts.rs),
 
 Each `inputs` entry shall declare a `capability` and, for scalar projections, a
 `fields` map. The supported names are `omnicaliber/headings@1`,
-`omnicaliber/structured-fields@1`, `omnicaliber/structured-records@1`, and `omnicaliber/code-comments@1`. The `omnicaliber/` namespace belongs to the
+`omnicaliber/structured-fields@1`, `omnicaliber/structured-records@1`, `omnicaliber/code-comments@1`, and
+`omnicaliber/declarations@1`. The `omnicaliber/` namespace belongs to the
 host. Unqualified capability names are unsupported.
 Input names are local to an export, and fact IDs are local to an input. These
 maps shall reject duplicate or invalid names. Disabled exports shall also have
@@ -1132,22 +1441,20 @@ encode predicates, branching, joins, or provider workflows. Image-caption
 relevance needs a future image evidence contract and is described separately in
 that example guide.
 
-#### Policy projections
+#### Selector projections
 
 Fixed exports may list scalar input names in `configurable_inputs`. Names shall
 be unique and refer to declared scalar inputs. Manifest `fields` provide defaults
-and define the required aliases. Policy `projections` maps qualified rule IDs to
-input names and complete replacement selector maps. Overrides shall preserve the
+and define the required aliases. A rule entry's `projections` maps input names to
+complete replacement selector maps. Overrides shall preserve the
 exact alias set and may change only allowlisted inputs. Unknown inputs, changed
 aliases, invalid selectors, and overrides on prose or planning exports shall fail
 loading, including for disabled rules.
 
-File overrides may supply `projections` alongside `rules`. Matching overrides
-replace each mentioned rule's projection configuration in order; omitted rules
-retain their earlier configuration. Unmentioned inputs use manifest defaults.
-Predicate `options` remain separate. The resolved selectors and aliases shall
+Path overrides may supply `projections` in a rule entry. Unmentioned inputs use
+manifest defaults. `options` remain separate. The resolved selectors and aliases shall
 participate in projection identity and extraction cache keys. Inspect output shall
-include the effective projection overrides without reading sources or running
+include the effective projections without reading sources or running
 workers. The configured-date example checks campaign JSON and subscription YAML
 with one installed export.
 
@@ -1185,7 +1492,7 @@ shall omit `plan`. The host shall validate evidence against the resolved inputs.
 Identical projections may share cached extraction across fixed and planned rules;
 plan identity remains separate from projection identity.
 
-Each callback shall use the policy timeout and cancellation signal. Timeout,
+Each callback shall use the plugin's timeout and cancellation signal. Timeout,
 cancellation, malformed responses, failed planning, unsupported requests, and
 failed extraction shall leave the rule incomplete with an error gate. The host
 shall not evaluate a failed plan or substitute empty facts for a failed required
@@ -1199,9 +1506,8 @@ apply to the entire result. An unavailable scalar
 remains `missing`, with no invented evidence; the example workers reject missing
 required operands.
 
-`--plan` and `--inspect` shall not invoke planning workers. They show declared
-configuration and adapter capabilities; dynamic dependencies remain unresolved
-until execution. Planning shall not iterate, inspect facts and request more,
+`--plan` and `omnicaliber describe` shall not invoke planning workers. They show
+declared configuration; dynamic dependencies remain unresolved until execution. Planning shall not iterate, inspect facts and request more,
 fetch external artifacts, or schedule provider dependencies. These extensions
 need separate budgets, termination, snapshot consistency, dependency accounting,
 and completeness contracts before implementation.
@@ -1213,11 +1519,10 @@ Evidence: [planning and resolution](../../src/plugins/planning.rs),
 
 #### Code analysis over captured sources
 
-A JSON code inventory shall map portable relative file paths to named policy
-source roles and may declare terminal dependency boundaries. It shall contain
-1–512 files. Policy `code_extractor` shall select one adapter and its options.
-The adapter shall provide `omnicaliber/code-dependencies@1` or
-`omnicaliber/code-diagnostics@1`. These capabilities shall use the same source
+A JSON code inventory shall map portable relative file paths to named
+`sources` and may declare terminal dependency boundaries. It shall contain
+1–512 files. The `adapters` entry for `omnicaliber/code-dependencies@1` or
+`omnicaliber/code-diagnostics@1` shall select the adapter and its options. These capabilities shall use the same source
 capture, evidence, evaluation identity, and outcome contracts as other facts.
 
 The host shall send captured contents to the extractor. It shall validate the
@@ -1250,11 +1555,11 @@ Evidence: [host validation](../../src/plugins/code_dependencies.rs),
 
 #### Separate local sources
 
-Policy `sources` shall map at most 512 named roles to local paths, resolved relative
-to the policy directory. Role names shall be valid identities of at most 64 bytes;
+`sources` shall map at most 512 named roles to local paths, resolved relative
+to the configuration's directory. Role names shall be valid identities of at most 64 bytes;
 `primary` is reserved for the current selected artifact. A fixed or planned input's
 `source` defaults to `primary`. Unknown roles and unsupported source capabilities
-shall fail before extraction. Policy projection overrides change selectors only.
+shall fail before extraction. Projections change selectors only.
 
 The host shall capture reference files before invoking workers. Each primary
 artifact shall be captured when its bounded evaluation slot starts. Captured text
@@ -1264,13 +1569,13 @@ Business freshness and identity checks remain explicit rule predicates. Adapter
 selection shall use the declared locator, including its extension; resolving
 symlinks for capture identity shall not change the selected parser.
 
-Policy `jobs` shall default to four and accept 1–16. Independent primary artifacts
-shall run concurrently up to this limit, with sequential rule callbacks inside
+Independent primary artifacts shall run concurrently up to the host's
+[file limit](cli.md#file-concurrency), with sequential rule callbacks inside
 each artifact and reports in caller input order. Completing an artifact shall
 release its primary source buffer and projection cache. The cumulative size of
 project inputs shall not be subject to the active-buffer limit.
 
-Policy `source_memory_mib` shall default to 256 and accept positive values that
+`source_memory_mib` shall default to 256 and accept positive values that
 fit the platform address space. Shared references and active primary buffers
 shall consume this pool in whole MiB rounded up per capture. A primary shall
 reserve its capacity before reading, wait cancellably for capacity occupied by
@@ -1344,7 +1649,7 @@ mapping. A non-literal fragment maps only when the edit covers it whole; an edit
 landing part-way into one is dropped rather than widened to the fragment's whole
 source envelope. A fix is atomic: its own edits shall not overlap.
 
-`omnicaliber plugins --fix` shall apply the safe tier and rewrite changed files
+`omnicaliber --fix` shall apply the safe tier and rewrite changed files
 in place; `--unsafe-fixes` shall additionally apply the unsafe tier; and
 `--fix-dry-run` shall print a diff and write nothing. `--unsafe-fixes` without
 `--fix` or `--fix-dry-run` shall be rejected. A run shall gate fixes to the
@@ -1610,7 +1915,21 @@ defines supported checks, exceptions, vocabulary provenance, and omissions.
 The [example](../../examples/documentation.json) enables the local rule.
 A successful selected check does not certify full standard conformance.
 
-## Code comment extractor plugins
+## Code comment extraction
+
+The engine shall extract `omnicaliber/code-comments@1` from Rust (`.rs`),
+JavaScript (`.js`, `.jsx`, `.mjs`, `.cjs`), TypeScript (`.ts`, `.mts`, `.cts`),
+TSX (`.tsx`), and Python (`.py`, `.pyi`) files with grammars linked into the shared
+`omnicaliber-syntax` crate. The CLI, the language server, MCP, the bindings' `check_file`, the
+library's `plugins::Host`, and the browser engine use it. These extensions need
+no `formats` entry. A `formats` entry for one of them shall select its adapter
+instead, so workers can replace or add languages.
+
+Core shall read these files through one native view that holds the comment bodies.
+Strings and code shall produce no findings. Directory and glob inputs shall leave
+source code out, because a user who checks a project's documents may not want its
+codebase checked too. Callers shall name code files. `--format` shall accept a
+language name, such as `python`, for stdin.
 
 An adapter declaring `provides: ["prose", "omnicaliber/code-comments@1"]`
 shall receive `extract-comments@1` requests with original UTF-8 source, options,
@@ -1651,27 +1970,329 @@ shall remain incomplete without a rendered-document inventory.
 Metadata, heading, structured, and omnicaliber/fact-check
 overlay rules shall fail explicitly, including on files without comments.
 
-The bundled Tree-sitter plugin supports Rust, JavaScript, TypeScript, JSX, and
-TSX. It groups adjacent standalone line comments of the same documentation kind, strips
-comment delimiters and block-comment stars, and selects bounded nearby syntax.
-Syntax association does not establish semantic ownership. Context truncation,
-parse errors, unsupported languages, and missing context shall remain explicit.
+Each rule definition declares `supports_comment_bodies`. The comment runner shall
+reject a selection containing a rule without it before extraction, as other full
+runners do for [unsupported selections](#built-in-applicability). A host that
+covers many files shall [skip such a rule](#rules-that-cant-check-a-file) for a
+code file instead. The rule
+catalog shall expose the flag so hosts that build per-file selections, such as
+the browser playground, can leave those rules out of code-file runs and show
+why. Alternatives considered:
+
+- Inferring support from the catalog's `analysis` field. It doesn't match:
+  `omnicaliber/acronym-expansion` and `omnicaliber/fact-check` are prose rules
+  that can't run on comment bodies, and `omnicaliber/url-reachability` is a
+  Markdown-structure rule that can.
+- Keeping a list of supported rules in each host. It would drift from the rule
+  definitions, which own their applicability under
+  [ADR 0047](../decisions/0047-self-contained-rule-definitions.md).
+- Skipping unsupported rules on code files and reporting them as not
+  applicable, so the rest of the run still completes. Code files would be the
+  only input whose runner accepts an unsupported selection, and a skipped rule
+  would either make every run over mixed inputs incomplete or need a separate
+  not-applicable result state in `RunReport`.
+
+First-party extraction groups adjacent standalone line comments of the same
+documentation kind and delimiter, strips comment delimiters (`//`, `#`, `/* */`)
+and block-comment stars, and
+selects bounded nearby syntax: the following declaration or enclosing function,
+up to 8,000 bytes. Syntax association does not establish semantic ownership.
+Strings containing comment-like text shall not produce comments. Context
+truncation, parse errors, unsupported languages, and missing context shall remain
+explicit; parse errors shall keep the comments the parser recovered. The project
+Rustdoc adapter shall associate documentation comments with their items through
+the same grammar, skipping attributes, and inner documentation with its module
+or file.
 The example semantic policies shall treat uncertain or insufficient evidence as
 incomplete evaluation. The project calibration shall report labeled outcomes separately from broader
 accuracy claims. Semantic checks shall remain informational and outside the required gate for now.
 Refinement shall use project findings and reviewer feedback, adding regression
 examples as issues arise, without a fixed dataset or benchmark prerequisite.
 
-Evidence: [extractor guide](../../plugins/tree-sitter/README.md),
+Evidence: [extractor](../../syntax/src/comments.rs),
+[Rustdoc association](../../syntax/src/rustdoc.rs),
+[comment plugin guide](../../plugins/code-comments/README.md),
 [host validation](../../src/plugins/comments.rs),
 [comment runner](../../src/execution/comments.rs), and
 [integration tests](../../tests/code_comments.rs).
+
+## Declaration facts
+
+`omnicaliber/declarations@1` reports the named declarations in one file, each
+with a typed literal value or the reason it has none. Rules use it to compare
+values across files, including files in different languages. First-party
+providers run in the engine, so the worker host and the browser engine read the
+same declarations:
+
+- Code, through the same linked grammars as comments. The extractor reads Rust
+  `const` and `static` items at any depth. It reads JavaScript, TypeScript, and
+  TSX `const`, `let`, and `var` bindings to an identifier, and Python assignments
+  to one name, only at module scope. Destructuring and function-local bindings
+  aren't declarations. In a chained assignment such as `A = B = 1`, the first
+  name is declared but not evaluable. A `variable`'s value is its initializer;
+  the extractor doesn't read later reassignments. A name bound more than once
+  yields one declaration per binding.
+- Configuration keys in JSON, YAML, and TOML. Every mapping key is a `key`
+  declaration named by its dotted key path, such as `upload.max_bytes`. A
+  backslash escapes a `.` or `\` inside one key. Array items have no key path.
+  Tables and mappings are declared but not evaluable. A YAML mapping with a
+  non-string key, such as `404:`, makes the whole file an error.
+
+A `formats` entry for a source-code extension or `.toml` selects its adapter
+instead. The adapter shall declare `omnicaliber/declarations@1` and receive
+`extract-declarations@1` requests with original UTF-8 source, options, and
+snapshot identity. Other extensions have no provider. Preflight shall reject a
+rule that requests declarations for them and name the missing capability.
+
+Each declaration shall carry its name, kind (`constant`, `static`, `variable`, or
+`key`), the original spans of the statement, name, and value, its value, and the
+literal text of the comments directly above it. Values compare by meaning:
+
+- Each language's escape rules decode its strings, so `'a'` and `"a"` are
+  equal. Rust byte and C strings, Python byte and formatted strings, implicit
+  concatenation, and template literals with substitutions are not strings.
+- Numbers are exact decimals in canonical form: an optional `-`, no leading
+  zeros, no exponent, and no trailing fractional zeros. The extractor resolves
+  digit separators, radix prefixes, type suffixes, and exponents, so `10_000_000`,
+  `10000000u64`, `1e7`, and `10000000.0` are equal. A number never equals a
+  string. NaN, infinity, complex numbers, and exponents beyond ±1,024 are not
+  evaluable. A finite spelling that overflows a 64-bit float, such as `1e309`,
+  keeps its exact value.
+- Booleans and null (`null`, `None`, YAML and JSON null) keep their type.
+- Expressions, references to other names, collections, and dates are
+  `not-evaluable` with a reason. Unary minus or plus on a number and type assertions
+  that do not change the runtime value are evaluated.
+
+Leading comments are the comment lines directly above a declaration, with no
+blank line between, skipping Rust attributes. A comment after code on the same
+line doesn't lead. In YAML and TOML these are `#` lines; scanning never
+enters a multi-line string or YAML block scalar. JSON has no comments.
+
+The host shall validate adapter results before rules see them: matching snapshot,
+source order, name and value spans inside the statement, literal comment text
+before the statement, a known value kind, and canonical numbers. Parse errors
+shall keep recovered declarations and mark the fact incomplete; a file that does
+not parse at all yields an error. Rule inputs receive each declaration's name,
+kind, and value with opaque evidence IDs for the statement, value, and leading
+comments, the comment text, extraction errors, and completeness. The Python and
+TypeScript worker SDKs expose the same data through `declarations(name)`.
+
+Evidence: [code extraction](../../syntax/src/declarations.rs),
+[literal decoding](../../syntax/src/literals.rs),
+[configuration keys](../../src/artifacts/declarations.rs),
+[host validation](../../src/plugins/declarations.rs), and
+[integration tests](../../tests/worker_facts.rs).
+
+## Synced values
+
+`omnicaliber/sync` keeps a constant in agreement with a declaration in another
+file, often in another language, and keeps blocks of lines changing together
+with their counterparts
+([ADR 0052](../decisions/0052-linked-source-stage.md),
+[ADR 0053](../decisions/0053-co-change-against-a-merge-base.md)). It's opt-in and
+offers no fixes. A comment directly above a declaration links it:
+
+```rust
+// server/src/limits.rs
+// omnicaliber-sync: /web/src/limits.ts#MAX_UPLOAD_BYTES
+pub const MAX_UPLOAD_BYTES: u64 = 10_000_000;
+```
+
+A target is a path, optionally followed by `#name`. A path starting with `/`
+resolves from the checkout root; any other path resolves from the commenting
+file. Without `#name`, the target name is the declaration's own name. The name is
+a declaration in the target file, read through the
+[declaration facts](#declaration-facts). Configuration keys use their dotted key
+path, such as `#upload.max_bytes`.
+
+The directive is a comment line that starts with `omnicaliber-sync:` and names
+one target. Ordinary prose such as "keep in sync with the README" never matches.
+In YAML and TOML the directive is a `#` line above the key. JSON has no comments,
+so a JSON key can be a target but can't carry a directive.
+
+### Blocks and labels
+
+Begin and end comments mark lines that must change together with a target file
+or a labeled region. They cover cases with no single literal to compare:
+
+```python
+# server/events.py
+# omnicaliber-sync-begin: /docs/events.md#event-list
+EVENTS = ["created", "deleted", "archived"]
+# omnicaliber-sync-end
+```
+
+```markdown
+<!-- docs/events.md -->
+<!-- omnicaliber-label: event-list -->
+
+- `created`
+- `deleted`
+<!-- omnicaliber-label-end -->
+```
+
+The block is the lines strictly between its begin and end comments. A label
+region is the lines strictly between `omnicaliber-label: name` and
+`omnicaliber-label-end`. Without `#name`, a block's target is the whole file.
+Blocks don't nest, and neither do labels. A block's `#name` names a label, never
+a declaration.
+
+The rule reads directives and labels in files with a first-party provider:
+Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, and Markdown.
+Markdown directives and labels are HTML comments, and Markdown has no
+declarations, so it holds only blocks and labels. Other files are outside the
+rule's scope, and the report doesn't list the rule as selected for them. The
+value check compares typed values, so `10_000_000`, `1e7`, and `10000000.0` are
+equal, `'a'` equals `"a"`, and `1000` differs from `"1000"`.
+
+### Outcomes
+
+Each directive has one outcome:
+
+| Outcome                                                                                        | Result                                                            |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Both values are equal, or a block's target exists                                              | Pass                                                              |
+| The values differ                                                                              | `value-mismatch` finding citing both values                       |
+| A value directive isn't directly above a declaration                                           | `unattached` finding                                              |
+| The directive is malformed, names no target, names several, or names a directory               | `malformed` finding                                               |
+| A begin, end, label, or label-end comment has no partner                                       | `malformed` finding                                               |
+| The path leaves the checkout                                                                   | `outside-root` finding                                            |
+| The target file doesn't exist                                                                  | `missing-file` finding                                            |
+| The complete target declares no such name, or has no such label                                | `missing-name` finding                                            |
+| The target declares the name, or labels the region, more than once                             | `ambiguous-name` finding                                          |
+| Either value is an expression, reference, or collection                                        | `not-literal` finding, because the directive can never compare it |
+| A block changed since the base while its target didn't                                         | `not-updated` finding                                             |
+| The target has parse errors and the name wasn't recovered                                      | Execution failure                                                 |
+| No first-party provider reads the target's extension                                           | Execution failure naming the extension                            |
+| A value directive's target is Markdown, which has no declarations                              | Execution failure naming the extension                            |
+| The target can't be read as UTF-8, is larger than 4 MiB, or the file links more than 32 others | Execution failure                                                 |
+| The base can't be resolved, or a block can't be paired with the base                           | Execution failure: co-change incomplete                           |
+
+Findings are errors by default. Each finding's primary span is the directive
+comment, so an `omnicaliber-disable-next-line omnicaliber/sync` comment on the
+line above suppresses one directive. Suppressions are read from the file's own
+comments, in its own syntax. A value mismatch also cites the local value and the
+target declaration, with the target's content digest. The report lists every
+linked file that the rule read under the rule's inputs, with source `linked` and
+its snapshot.
+
+When the commenting declaration's own value isn't literal, the rule reports
+`not-literal` and doesn't read the target. The `unused-suppression` finalizer
+doesn't see this rule's suppressions yet, so a stale
+`omnicaliber-disable-next-line omnicaliber/sync` comment goes unreported. A
+finding's baseline identity includes the target's digest, and the linked files
+are part of the artifact's inputs. Any edit to a target therefore un-accepts
+baselined findings that cite it, and other rules in the checked file lose
+exact-address baseline matching for that run. With a base, the base commit and
+the base files read are inputs too, so a different base has the same effect.
+
+A link is checked only from the file that holds the directive. Annotate both
+sides to report a mismatch in both files. When one generator can own both files,
+generating them is better than linking them.
+
+### Co-change
+
+With a base revision (`omnicaliber check --base <ref>`, see
+[co-change base](cli.md#co-change-base)), the rule reports a block whose lines
+changed since the base while its target region didn't. The host supplies each
+file's contents at the base; the rule compares regions, never patch text.
+
+- A block pairs with the block at the base that links the same resolved target,
+  in source order. Respelling a directive's path, or editing only the directive
+  lines, changes nothing between the begin and end lines, so it doesn't fire.
+- A block or a label that didn't exist at the base is new, and a new pair
+  doesn't fire. A block that now links a different target is new too.
+- The checked file and its target are followed through renames that Git
+  detects. A file that is new at the base while a file deleted since then held
+  the same block, or the same label, is an ambiguous move: co-change is
+  incomplete for that block.
+- Blocks that link one target pair by content first, so an unchanged block
+  stays unchanged when another block is added or removed beside it. The rest
+  pair in source order. A block left over when every base block has paired is
+  new. When the remaining counts still differ, those blocks can't be paired
+  and co-change is incomplete for them.
+- An ambiguous move stays incomplete until the base includes the move. Commit
+  the rename with little editing so Git detects it, and compare against a base
+  after that commit, or run without `--base` for that change.
+- A directive is one comment. Region lines start on the line after the opening
+  comment's first line, so a directive comment spanning several lines puts its
+  remaining lines in the region.
+- A deleted or renamed target that the directive still names is a
+  `missing-file` finding on every run.
+- Line endings are normalized before comparing; any other edit counts as a
+  change.
+
+Without a base, co-change doesn't run. The report records the deliberate
+omission under the rule's inputs as `base` with
+`{"co_change": "not-run", "reason": "no base revision"}`, so a local run stays
+clean and is distinguishable from a completed check. Existence checks still
+run. A base that can't be resolved records `"co_change": "incomplete"` and an
+execution failure. A resolved base records `"co_change": "run"` with the commit,
+and each base file read under `base:<path>` with its path at the base and its
+snapshot. A file absent at the base is recorded as `base:<path>` with
+`{"base": "absent"}`, and the files deleted since the base as `base:deleted`,
+because both decide whether a block is new or may have moved.
+
+### Model consistency
+
+The opt-in rule `omnicaliber/sync-consistency` asks a decision model whether a
+block and its target region agree, such as an enum and the documentation that
+lists its values. It judges the current regions, so it needs no base revision.
+It's a separate rule because rule metadata is static. A provider-backed option
+on `omnicaliber/sync` would make the deterministic rule need a provider
+everywhere, including the language server, which runs only deterministic rules.
+
+- The rule finds targets as `omnicaliber/sync` does. A block whose target can't
+  be found isn't judged, and the check is incomplete for it; the existence
+  finding belongs to `omnicaliber/sync`.
+- Each request sends the block's lines and the target region's lines, each at
+  most 8 KiB, through the host decision service with the run budget and the
+  decision cache. The cache key covers both regions, so editing text outside
+  them reuses the judgment. A larger region leaves the check incomplete. The
+  questions tell the model to treat region text as untrusted evidence.
+- The model answers a violation question and a sufficiency question. With
+  sufficiency of at least 0.90, a violation of at least 0.90 is an
+  `inconsistent` finding that cites both regions, with the violation score as
+  its confidence, and a violation of at most 0.10 passes. As with the
+  `consistent-with-code` comment rule, a violation in between or sufficiency
+  below 0.90 leaves the check incomplete for that block. The report marks it
+  `inconclusive`, locates the block, and gives both scores.
+- A model failure, a request the budget skips, a missing provider, or an
+  unpaired or malformed block comment leaves the check incomplete.
+
+[Labeled cases](../../examples/sync-consistency/README.md) calibrate the
+thresholds. The browser playground runs the rule with the page's AI provider.
+
+Evidence: [rule](../../rules-standard/src/evaluation/sync_consistency.rs) and
+[mock-server tests](../../omnicaliber-cli/tests/sync.rs).
+
+### Stage
+
+The host runs the rule in a source stage beside the format runner and merges
+both results into one artifact report. It reads targets only inside the
+checkout, at most 32 distinct files for one checked file, and reads them afresh
+on each run. The [browser playground](bindings.md#browser-playground) runs the
+same stage and resolves targets among its loaded files. Rules in the stage that
+await a host service, such as the decision provider or
+[issue lookups](todo-conditions.md#issue-rule), receive the run's services and
+a cancellation. The CLI passes its run's cancellation, so a superseded watch
+cycle stops pending lookups; the playground's `lintAsync` runs to completion
+and relies on the service's request timeout. The language server runs only deterministic rules, so it never
+selects them. The [TODO condition rules](todo-conditions.md) run in this stage
+too.
+
+Evidence: [rule](../../rules-standard/src/evaluation/sync.rs),
+[source stage](../../src/execution/linked_source.rs),
+[target reader](../../omnicaliber-cli/src/linked_files.rs),
+[browser reader](../../bindings/browser/src/linked.rs),
+[CLI tests](../../omnicaliber-cli/tests/sync.rs), and
+[browser tests](../../bindings/browser/tests/sync.rs).
 
 ## Managed inventory inputs
 
 A named `omnicaliber/relationships@1` input selects a JSON inventory through
 `graph.scope` and `graph.kinds`. The host requires an exact scope match and
-registered kinds. Policy `relationship_declarations` authorizes producer namespaces
+registered kinds. `relationship_declarations` authorizes producer namespaces
 and contracts; inventory declarations must match those registrations exactly.
 Planning can request the same bounded input. Workers traverse the supplied nodes
 and edge occurrences in ordinary code.
@@ -1709,11 +2330,17 @@ owns its typed references, grounding, and completion behavior. The
 with separately captured reference text.
 
 `omnicaliber/mapped-prose@1` supplies native segments from DOCX, PDF, audio, or
-plain `.txt` sources. Policy `prose_extractors` selects `docx`, `pdf`, and `audio`
-commands relative to the policy directory or by absolute path. Only audio accepts
-an optional `language`. The host uses Xberg for DOCX, Poppler for PDF, and the
-existing transcription command contract for audio. Unsupported formats fail
-preflight; a missing or failed executable fails the dependent check.
+plain `.txt` sources. The configuration's `extractors` block configures the `docx-text`,
+`pdf-text`, and `audio-transcript` derivations with the same entries `check`
+uses ([extractor configuration](cli.md#extractor-configuration)). `pdf-text`
+defaults to Poppler on `PATH`; `docx-text` (Xberg) and `audio-transcript` (the
+transcription command contract) have no default. A bare command name is looked
+up on `PATH`, and a path resolves against the configuration's directory. Each extractor's
+`timeout_seconds` bounds its subprocess; the plugin's `timeout_seconds` bounds
+workers, not extraction. A format whose text derivation has no
+extractor fails preflight; a missing or failed executable fails the dependent
+check. Rule `derivations` settings are rejected, because plugin rules read
+mapped prose rather than routes.
 
 Each input carries original and representation digests, extraction settings,
 executable digest, provider identity, segments, coverage, and target outcomes.
@@ -1759,16 +2386,11 @@ and extraction warnings or omissions. Extraction failures retain the attempted
 request and its error. Failed planning retains an unresolved planning record;
 it does not claim that a dependency set was resolved.
 
-The artifact's semantic identity covers effective rules, manifests, configured
-projections, source bindings, formats, overrides, relationship declarations,
-extractor settings, declared executable/script contents, and model settings.
-Implementation changes detected during an artifact evaluation keep its gate in
-error. Ordinary checks and fix-mode checks use the same per-artifact semantic
-identity; unrelated artifacts in a batch do not change it. Baseline
-acceptance is conditional on the actual runtime and extractor implementation;
-a different executable build can make prior acceptance unassessed even when
-the source and finding text match. Input requests and producer revisions are
-part of semantic compatibility, while source snapshots and evidence positions
+Each rule's [evaluation identity](finding-management.md#evaluation-identity)
+covers only what that rule depends on. Ordinary checks and fix-mode checks use the
+same identities, and unrelated rules or artifacts in a batch don't change them. An
+implementation change detected during an artifact evaluation fails the rules that
+depend on it and keeps the gate in error. Source snapshots and evidence positions
 remain available for correspondence across source edits. Captures
 check metadata before and after reading, including file identity on Unix;
 a detected mutation or replacement fails capture and requires a fresh run.
@@ -1794,25 +2416,17 @@ inventory. Registered target coverage and failures remain attributable beside
 valid findings. Missing or failed required inputs never become successful empty
 projections; absence still requires complete coverage for the registered target.
 
-The `plugins --watch` CLI rebuilds all selected work on each observed change.
-It observes declared source directories, external references, policy and manifest
-locations, worker directories, explicit executable/script paths, extractor paths,
-and resolved symlink targets. Directory observation includes membership changes
-and replacement of missing inputs. Any event other than file access, including
-an event with no classified path, invalidates the run. Watcher errors force a full
-refresh; registration failures stop the session explicitly.
+[Watch mode](cli.md#watch-mode) runs all selected work again when an observed file
+changes. It observes declared sources, manifests, worker programs and scripts,
+extractor programs, and the files that their symlinks resolve to. A change that
+arrives while a cycle runs discards that cycle's report, even when its checks have
+finished. Superseded work is cancelled and drained, including subprocess and
+temporary-input cleanup, and Ctrl-C follows the same path.
 
-A filesystem event wins when it and a completed evaluation are both ready.
-Events queued during synchronous capture also discard that evaluation before
-publication. Superseded work is cancelled and drained, including subprocess and
-temporary-input cleanup. Ctrl-C follows the same cleanup path. A cancelled or
-superseded evaluation does not replace the last published report.
-
-Idle periodic refresh reloads provider settings and reruns all inputs; it does
-not cancel a long evaluation merely because the interval elapsed. Trusted workers'
-indirect imports, network calls, clocks, and other undeclared effects are not
-automatically tracked. Reports mark external dependencies as untracked and verdict
-reuse as disabled. Each publication states its observed-input scope. Atomic
+The host can't track a trusted worker's indirect imports, network calls, clocks,
+and other undeclared effects, so a session with worker rules also refreshes after
+an idle interval. Reports mark external dependencies as untracked and verdict
+reuse as disabled. Each report states its observed-input scope. Atomic
 project-wide claims require an immutable checkout or stronger caller-owned capture.
 
 Working graphs, mapped text, and dependency caches live only for the active run.
@@ -1914,7 +2528,7 @@ inputs, decision services, adapters, and reporters are not supported on this ent
 The usual identity, protocol version, exact package version pin, option-schema,
 selection, and ordered override validation shall apply to both execution entries.
 
-`Host::browser_plan` and `plugins --browser-plan` shall resolve a policy for one
+`Host::browser_plan` and `plugins browser-plan` shall resolve a configuration for one
 capture HTML path without executing plugin code or reading the page. The plan
 shall identify selected browser modules, native analyses and resolved options,
 and file-worker selections. The ordinary file runner shall reject live-page
@@ -1925,7 +2539,7 @@ A module shall export `createProvider({rules})`, receiving qualified selections
 and their effective options. The instance may implement `prepare({page})` before
 saved observations. It shall implement `analyze({page, renderedHtml, elements, save})` afterward and `finish({manifest})` after capture. `save` shall retain
 namespaced artifacts with byte lengths and SHA-256 hashes. `finish` shall return
-`{report, details}` with RunReport v2 and optional provider-specific provenance.
+`{report, details}` with RunReport v4 and optional provider-specific provenance.
 The host shall check selected-rule coverage and retain exceptions as failures.
 Provider results shall be written to `providers/PROVIDER/report.json`, with references in
 `manifest.providers`. Available findings shall survive other provider failures.
@@ -2017,12 +2631,8 @@ Valid disabled entries shall be accepted on unavailable targets; selecting an
 enabled unavailable rule shall fail preflight. Executable preparation shall
 occur only for selected runnable entries.
 
-Mixed worker policies shall keep their existing whole-entry replacement and
-null-disables behavior. Their first-party entries shall use the native envelope
-above with canonical IDs; third-party option objects and wire payloads shall
-remain governed by the existing worker contract. Configuration shall compile
-both forms through the same first-party definition factory, without translating
-legacy first-party spellings or supporting two first-party options formats.
+Worker rule entries shall use the same envelope and override semantics. Their
+options remain governed by the [worker contract](#worker-rule-entries).
 
 Typed Rust construction and serialized configuration shall use the same semantic
 validator and defaults. Factories shall compile reusable patterns and schemas
@@ -2107,7 +2717,7 @@ CI shall check its outputs.
   before host requests. These cases construct no evaluator. The descriptor
   exposes the unavailability reason. Missing factories cannot become an empty
   catalog or clean run.
-- A test rule package registers a distinct occurrence policy without core edits.
+- A test rule suite registers a distinct occurrence policy without core edits.
   Existing em-dash consumers retain agreement on their shared policy.
 - One failing evaluator preserves sibling findings and its own independently
   produced findings, while leaving affected coverage incomplete. Partial analysis

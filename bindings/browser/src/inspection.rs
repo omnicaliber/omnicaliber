@@ -1,6 +1,6 @@
 //! Transient browser presentation of the current run's claim analysis.
 use omnicaliber_core::{
-    Document, NodeKind,
+    artifacts::markdown::{Document, NodeKind},
     artifacts::text::TextSource,
     claims::{ClaimAnalysis, Feature, FeatureStatus, VerificationStatus},
 };
@@ -52,7 +52,7 @@ fn claim_captures(source: &str, analyses: &[ClaimAnalysis]) -> Vec<Value> {
                 VerificationStatus::Skipped => "skipped",
                 VerificationStatus::Planned => "planned",
                 VerificationStatus::Failed => "failed",
-                VerificationStatus::Verdict(verdict) => verdict.check_id(),
+                VerificationStatus::Verdict(verdict) => verdict.finding_code(),
                 VerificationStatus::PriorContradicted => "prior_contradicted",
             };
             json!({
@@ -96,6 +96,8 @@ fn structure(document: &Document<'_>, offsets: &[usize]) -> Value {
             NodeKind::Strong => ("Strong", json!({})),
             NodeKind::ThematicBreak => ("ThematicBreak", json!({})),
             NodeKind::HtmlBlock => ("HtmlBlock", json!({})),
+            NodeKind::FootnoteDefinition(label) => ("FootnoteDefinition", json!({"label": label})),
+            NodeKind::FootnoteReference(label) => ("FootnoteReference", json!({"label": label})),
             NodeKind::Html(_) | NodeKind::InlineHtml(_) => ("Html", json!({})),
         };
         let span = node.span();

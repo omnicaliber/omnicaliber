@@ -45,17 +45,17 @@ pub struct Case {
     pub fixed: Option<String>,
 }
 
-/// A rule's declared cases plus the policy that enables it.
+/// A rule's declared cases plus the configuration that enables it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Suite {
-    /// Policy file enabling the rule under test, relative to the suite file.
-    pub policy: PathBuf,
+    /// Configuration enabling the rule under test, relative to the suite file.
+    pub config: PathBuf,
     /// Qualified `plugin-id/rule-name` under test; restricts the run selection.
     pub rule: String,
     /// Declared cases; at least one must be a negative (silent) case.
     pub cases: Vec<Case>,
-    /// Directory the suite loaded from; resolves `policy` and each `fixture`.
+    /// Directory the suite loaded from; resolves `config` and each `fixture`.
     #[serde(skip)]
     root: PathBuf,
 }
@@ -164,18 +164,15 @@ impl Suite {
     /// Run every case against a freshly loaded host and report per-case outcomes.
     ///
     /// # Errors
-    /// Returns an error if the suite's policy cannot be loaded. Per-case
+    /// Returns an error if the suite's configuration cannot be loaded. Per-case
     /// failures are carried in the returned outcome, not raised here.
     pub async fn run(
         &self,
         registry: &crate::rule_definition::Registry,
-        #[cfg(not(target_arch = "wasm32"))] urls: Option<
-            std::sync::Arc<crate::url_fetch::UrlRetrieval>,
-        >,
+        urls: Option<std::sync::Arc<crate::url_fetch::UrlRetrieval>>,
         cancellation: &Cancellation,
     ) -> Result<SuiteOutcome, String> {
-        let host = Host::load(registry, &self.root.join(&self.policy))?;
-        #[cfg(not(target_arch = "wasm32"))]
+        let host = Host::load(registry, &self.root.join(&self.config))?;
         let host = match urls {
             Some(urls) => host.with_url_retrieval(urls),
             None => host,
@@ -222,7 +219,7 @@ impl Suite {
             let detail = artifact
                 .failures()
                 .iter()
-                .map(|failure| format!("{}: {}", failure.extension, failure.message))
+                .map(|failure| format!("{}: {}", failure.subject, failure.message))
                 .collect::<Vec<_>>()
                 .join("; ");
             return Err(format!("fixture failed: {detail}"));
@@ -262,11 +259,14 @@ impl Suite {
                 outcome.stop
             ));
         }
-        if !outcome.report.findings().is_empty() {
-            return Err(format!(
-                "{} finding(s) remain after fixing",
-                outcome.report.findings().len()
-            ));
+        let remaining: usize = outcome
+            .report
+            .artifacts()
+            .iter()
+            .map(|artifact| artifact.findings().len())
+            .sum();
+        if remaining > 0 {
+            return Err(format!("{remaining} finding(s) remain after fixing"));
         }
         Ok(())
     }
@@ -361,13 +361,13 @@ fn is_suffix(format: &str) -> bool {
 }
 
 fn finding_matches(finding: &Diagnostic, want: &Expectation) -> bool {
-    finding.rule_id == want.finding && excerpt(finding).contains(&want.substring)
+    finding.rule_id.as_str() == want.finding && excerpt(finding).contains(&want.substring)
 }
 
 /// The finding's original source evidence, joining fragments split across markup.
 fn excerpt(finding: &Diagnostic) -> String {
     finding
-        .fragments
+        .fragments()
         .iter()
         .map(|fragment| fragment.excerpt.as_str())
         .collect()

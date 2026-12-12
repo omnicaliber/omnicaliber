@@ -3,8 +3,8 @@
 mod common;
 
 use omnicaliber_core::{
-    Document,
     accounting::{Account, Assumptions, ModelAssumptions, RequestContext},
+    artifacts::markdown::Document,
     cancellation::Cancellation,
     decisions::DecisionOutcome,
     execution::fix::{FixSafety, Tier, apply_pass},
@@ -466,7 +466,7 @@ async fn cache_hits_are_revalidated_and_new_distant_findings_reject() {
                 let mut result = check(source)?;
                 if source != SOURCE {
                     let mut extra = result[0].clone();
-                    extra.fragments[0].span = source.len() - 1..source.len();
+                    extra.fragments_mut()[0].span = source.len() - 1..source.len();
                     result.push(extra);
                 }
                 Ok(result)

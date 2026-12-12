@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "phrases.json",
@@ -8,8 +7,10 @@
   ],
   "rules": {
     "phrases/avoid": {
-      "phrase": "utilise",
-      "replacement": "use"
+      "options": {
+        "phrase": "utilise",
+        "replacement": "use"
+      }
     }
   }
 }

@@ -35,7 +35,14 @@ jobs:
         with:
           key: mirror-browser
       - run: cargo install wasm-bindgen-cli --version 0.2.105 --locked
-      - run: cargo clippy --locked -p omnicaliber-core -p omnicaliber-browser --target wasm32-unknown-unknown --no-deps -- -D warnings
+      - name: Configure the C toolchain for wasm32 grammars
+        run: |
+          source scripts/wasm-c-toolchain.sh
+          echo "CFLAGS_wasm32_unknown_unknown=$CFLAGS_wasm32_unknown_unknown" >> "$GITHUB_ENV"
+          if [[ -n "${AR_wasm32_unknown_unknown:-}" ]]; then
+            echo "AR_wasm32_unknown_unknown=$AR_wasm32_unknown_unknown" >> "$GITHUB_ENV"
+          fi
+      - run: cargo clippy --locked -p omnicaliber-core -p omnicaliber-syntax -p omnicaliber-browser --target wasm32-unknown-unknown --no-deps -- -D warnings
       - run: npm --prefix docs-site ci
       - run: npm --prefix docs-site run check
       - run: npm --prefix docs-site run build
@@ -51,8 +58,11 @@ jobs:
       - run: npm --prefix obsidian run build
       - run: npm --prefix obsidian run check
       - run: npm --prefix obsidian test
-      - name: Assemble documentation and playground
-        run: cp -R docs-site/dist playground/dist/docs
+      - name: Assemble documentation, playground, and configuration schema
+        run: |
+          cp -R docs-site/dist playground/dist/docs
+          mkdir playground/dist/schemas
+          cp schemas/omnicaliber.schema.json playground/dist/schemas/
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
@@ -97,3 +107,7 @@ jobs:
         run: npm --prefix playground run test:docs
         env:
           DOCS_URL: ${{ steps.deployment.outputs.page_url }}docs/
+      - name: Smoke-test deployed configuration schema
+        run: curl --fail --silent --show-error --retry 3 "${PAGE_URL}schemas/omnicaliber.schema.json" | jq --exit-status .properties.rules
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}

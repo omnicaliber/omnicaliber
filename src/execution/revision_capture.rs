@@ -161,20 +161,12 @@ fn ground(
             locations,
             message: finding.message.clone(),
         },
-        Diagnostic {
-            producer: super::run_results::Producer::Native,
-            rule_id: evaluation.check.clone(),
-            check_id: None,
-            message: finding.message.clone(),
-            severity: finding.severity,
-            confidence: None,
-            accepted: false,
-            low_confidence: false,
-            origin: None,
+        Diagnostic::new(
+            super::run_results::Producer::Native,
+            crate::rule_id::RuleId::new(crate::rule_id::check_rule(&evaluation.check))?,
+            finding.message.clone(),
             fragments,
-            related: Vec::new(),
-            frequency: None,
-            fix: None,
-        },
+        )?
+        .with_severity(finding.severity),
     ))
 }

@@ -1,6 +1,8 @@
 //! Owned Python projections of the borrowed Rust document tree.
+use omnicaliber_core::artifacts::markdown::{
+    Document, FrequencyPolicy, NodeKind, ProseView, TextIndex,
+};
 use omnicaliber_core::artifacts::text::SourceSnapshot;
-use omnicaliber_core::{Document, FrequencyPolicy, NodeKind, ProseView, TextIndex};
 use pyo3::prelude::*;
 
 #[derive(Clone)]
@@ -32,6 +34,8 @@ fn nodes(document: &Document<'_>) -> Vec<Node> {
                 NodeKind::Item => ("item", None),
                 NodeKind::CodeBlock(_) => ("code_block", None),
                 NodeKind::HtmlBlock => ("html_block", None),
+                NodeKind::FootnoteDefinition(_) => ("footnote_definition", None),
+                NodeKind::FootnoteReference(_) => ("footnote_reference", None),
                 NodeKind::Emphasis => ("emphasis", None),
                 NodeKind::Strong => ("strong", None),
                 NodeKind::Link(_) => ("link", None),
@@ -64,6 +68,7 @@ fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(compare_decimal, module)?)?;
     module.add_function(wrap_pyfunction!(compare_dates, module)?)?;
     module.add_function(wrap_pyfunction!(finish_run, module)?)?;
+    module.add_function(wrap_pyfunction!(check_file, module)?)?;
     module.add_class::<Node>()?;
     module.add_class::<Snapshot>()?;
     module.add_class::<Evaluation>()?;
@@ -206,6 +211,52 @@ fn finish_run(request: &str, baseline: Option<&str>, generate: bool) -> PyResult
         baseline,
         generate,
     )
+    .map_err(value_error)
+}
+
+#[pyfunction]
+#[pyo3(signature = (data, config, config_dir, path, format=None, baseline=None, generate=false, allow_config_commands=false))]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::needless_pass_by_value,
+    reason = "mirrors the Python keyword arguments; PyO3 converts the path to an owned value"
+)]
+fn check_file(
+    py: Python<'_>,
+    data: &[u8],
+    config: &str,
+    config_dir: std::path::PathBuf,
+    path: &str,
+    format: Option<&str>,
+    baseline: Option<&str>,
+    generate: bool,
+    allow_config_commands: bool,
+) -> PyResult<String> {
+    use omnicaliber_core::extractors::ConfiguredPrograms;
+    let registry = rule_registry().map_err(value_error)?;
+    let programs = if allow_config_commands {
+        ConfiguredPrograms::Allowed
+    } else {
+        ConfiguredPrograms::Blocked {
+            hint: "pass allow_config_commands=True if you trust the configuration",
+        }
+    };
+    // Extractor subprocesses can run for seconds; let other threads proceed.
+    py.detach(|| {
+        omnicaliber_core::execution::sdk::check_file_json(
+            &registry,
+            &omnicaliber_core::execution::sdk::FileCheck {
+                data,
+                format,
+                config,
+                config_dir: &config_dir,
+                path,
+                programs,
+            },
+            baseline,
+            generate,
+        )
+    })
     .map_err(value_error)
 }
 

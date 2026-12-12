@@ -21,7 +21,10 @@ pub fn suite() -> Vec<omnicaliber_core::rule_definition::Descriptor> {
 }
 
 fn result(
-    result: Result<Vec<omnicaliber_core::execution::Finding>, omnicaliber_core::ProseError>,
+    result: Result<
+        Vec<omnicaliber_core::execution::Finding>,
+        omnicaliber_core::artifacts::markdown::ProseError,
+    >,
 ) -> omnicaliber_core::rules::CheckResult {
     match result {
         Ok(findings) => omnicaliber_core::rules::CheckResult {

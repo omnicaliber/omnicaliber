@@ -81,7 +81,7 @@ The example shall expose `--ffprobe-timeout-seconds` and
 `--transcript-timeout-seconds`, with the same defaults and a range of 1 through
 86400 whole seconds. Inspection and transcription shall run independently.
 Completed findings shall print even if the other adapter fails; any execution
-error shall produce exit code 2.
+failure shall produce exit code 2.
 
 ## Prose and evidence
 
@@ -113,14 +113,44 @@ cargo run --example audio-lint -- recording.wav \
 
 The example requires ffprobe on PATH. It exits 0 for no findings, 1 for findings,
 and 2 for inspection or transcription errors. Metadata-only invocation shall not
-run a transcript provider. The main CLI and Python/JavaScript bindings do not
-expose audio inputs in this change.
+run a transcript provider.
+
+## Audio in `check`
+
+The CLI shall infer `.wav`, `.mp3`, `.m4a`, `.flac`, and `.ogg`
+case-insensitively, accept `--format audio` including binary stdin, and
+include audio in directory discovery. `check`, MCP lint, and the Python and
+JavaScript `check_file` bindings read audio through
+`execution::views::lint_file`. `--fix` and the LSP server accept only text
+inputs.
+
+Prose rules shall run over the transcript from the configured
+`audio-transcript` [extractor](cli.md#extractor-configuration). It has no
+default backend, so without an entry each audio prose rule fails as
+unavailable and the message names the route. The
+[MCP server](mcp.md#executables-named-by-configuration) and the
+[bindings](bindings.md#programs-named-by-configuration) shall run it only after
+an opt-in. Findings carry `Audio` cue
+locations and `derivations: ["audio-transcript"]`. Cancellation shall stop the
+provider process and fail the route's rules. The output bound is the
+configured `output_limit_mib`, or 64 MiB. Transcripts are not cached, so
+`--watch` transcribes each audio file again every cycle.
+
+`Document::gaps` shall list what every host reports beside those findings,
+and the plugin host and `lint_file` shall both use it. A transcript without
+declared complete coverage carries an inconclusive `coverage` outcome, and an
+inconclusive `content` outcome when it has no cues. Each declared omission is
+an inconclusive `omission-N` outcome, and each retained provider diagnostic a
+failed `diagnostic-N` outcome. An outcome leaves its rule incomplete and the
+run partial. A transcript declared complete, with no omissions or diagnostics,
+can gate clean. A provider that writes progress to stderr therefore never
+gates clean; providers should keep stderr for problems.
 
 ## Evidence
 
 [Pure audio representation](../../src/artifacts/audio.rs),
 [inspection and provider hosts](../../src/audio.rs),
-[contract tests](../../tests/audio.rs),
+[contract and `lint_file` tests](../../tests/audio.rs),
 [deadline tests](../../omnicaliber-cli/tests/adapter_deadlines.rs), and
 [example rule tests](../../examples/audio-lint.rs).
 

@@ -5,6 +5,7 @@ use crate::artifacts::{
     headings::{HeadingArtifact, HeadingLocation},
     structured::{Document, FieldSelector, Input, RecordLocation, Selection, StructuredData},
 };
+use crate::execution::run_results::OutcomeStatus;
 use crate::formats::Format;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, ops::Range, path::Path, sync::Arc};
@@ -35,6 +36,14 @@ pub(crate) struct FactCache {
     bytes: usize,
 }
 impl FactCache {
+    /// Start from captured sources. Mapped prose can use what they leave.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn with_sources(sources: super::SourceCache) -> Self {
+        Self {
+            sources,
+            ..Self::default()
+        }
+    }
     fn capture_inputs(
         &mut self,
         host: &Host,
@@ -70,35 +79,6 @@ impl FactCache {
         self.dependencies.insert(id.into(), dependencies);
         Ok(resolved)
     }
-    pub(crate) fn producer_semantics(&self, semantics: &str) -> String {
-        let inputs: BTreeMap<_, BTreeMap<_, _>> = self
-            .dependencies
-            .iter()
-            .map(|(rule, inputs)| {
-                (
-                    rule,
-                    inputs
-                        .iter()
-                        .filter_map(|(name, input)| {
-                            input.evaluation.as_ref().map(|evaluation| {
-                                (
-                                    name,
-                                    json!({
-                                        "request": evaluation.get("request"),
-                                        "producer": evaluation.get("producer_revision"),
-                                    }),
-                                )
-                            })
-                        })
-                        .collect(),
-                )
-            })
-            .collect();
-        Snapshot::new(format!("{semantics}:{inputs:?}").as_bytes())
-            .digest()
-            .into()
-    }
-
     fn source_memory(&mut self) -> Arc<tokio::sync::Semaphore> {
         Arc::clone(self.memory.get_or_insert_with(|| {
             Arc::new(tokio::sync::Semaphore::new(
@@ -177,17 +157,29 @@ impl FactCache {
             dependency.error = Some(error.into());
         }
     }
-    fn record_outcomes(&mut self, id: &str, name: &str, facts: &PreparedFacts) {
+    fn record_outcomes(
+        &mut self,
+        id: &str,
+        name: &str,
+        facts: &PreparedFacts,
+    ) -> Result<(), String> {
+        let rule = crate::rule_id::RuleId::new(id)?;
         for outcome in facts.outcomes() {
             self.outcomes
                 .push(crate::execution::run_results::TargetOutcome {
-                    rule: id.into(),
+                    rule: rule.clone(),
                     input: name.into(),
                     target: outcome.target.clone(),
-                    status: outcome.status.to_string(),
+                    status: match outcome.status {
+                        protocol::ExtractionOutcomeStatus::Failed => OutcomeStatus::Failed,
+                        protocol::ExtractionOutcomeStatus::Inconclusive => {
+                            OutcomeStatus::Inconclusive
+                        }
+                    },
                     reason: outcome.reason.clone(),
                 });
         }
+        Ok(())
     }
     pub(crate) fn get_or_prepare(
         &mut self,
@@ -317,8 +309,7 @@ impl Host {
         &self,
         id: &str,
     ) -> Result<&crate::config::plugins::Rule, String> {
-        let worker = self.owner(&self.rules, id)?;
-        Ok(&worker.manifest.rules[local_name(id)?])
+        self.plugins.rule(id)
     }
 
     pub(crate) async fn prepare_rule_facts(
@@ -327,9 +318,10 @@ impl Host {
         path: &Path,
         source: Option<&str>,
         cache: &mut FactCache,
-        options: &Value,
+        settings: &crate::config::RuleConfig,
         cancel: &Cancellation,
     ) -> Result<Option<PreparedInputs>, String> {
+        let options = &settings.options;
         let rule = self.rule_definition(id)?;
         if rule.requires == ["prose"] {
             return Ok(None);
@@ -341,8 +333,8 @@ impl Host {
                 .await?;
             (inputs, Some(plan))
         } else {
-            let overrides = self.effective_projections(path)?;
-            (self.resolve_inputs(id, overrides.get(id))?, None)
+            let projections = settings.projections.as_ref();
+            (self.plugins.resolve_inputs(id, projections)?, None)
         };
         self.prepare_declared_inputs(id, path, source, cache, (inputs, plan), cancel)
             .await
@@ -400,7 +392,7 @@ impl Host {
             let dependencies = if cache.entries.contains_key(&key) {
                 None
             } else {
-                self.prepare_code_input(&input.capability, &captured, cache, cancel)
+                self.prepare_code_input(&input.capability, &input_path, &captured, cache, cancel)
                     .await
             };
             let facts = cache
@@ -424,7 +416,7 @@ impl Host {
                             captured.text()?,
                             &captured.snapshot,
                             request,
-                            &self.policy.relationship_declarations,
+                            &self.settings().relationship_declarations,
                             cancel,
                         )?
                     } else {
@@ -449,7 +441,7 @@ impl Host {
                 facts,
                 (producer, current),
             )?;
-            cache.record_outcomes(id, name, &facts);
+            cache.record_outcomes(id, name, &facts)?;
             prepared.insert(name.clone(), facts);
         }
         Ok(PreparedInputs {
@@ -489,7 +481,9 @@ impl Host {
         match capability {
             "omnicaliber/headings@1" => {
                 let facts = match Format::from_extension(&format) {
-                    Some(Format::Markdown) => crate::Document::parse(source).heading_facts(),
+                    Some(Format::Markdown) => {
+                        crate::artifacts::markdown::Document::parse(source).heading_facts()
+                    }
                     Some(Format::Html) => crate::artifacts::html::Document::parse(source)
                         .map_err(|e| e.to_string())?
                         .heading_facts(),
@@ -537,7 +531,7 @@ impl Host {
         prepared: &PreparedInputs,
         cancellation: &Cancellation,
     ) -> Result<FactResults, String> {
-        let worker = self.owner(&self.rules, id)?;
+        let worker = self.plugins.rule_worker(id)?;
         let inputs = &prepared.inputs;
         // Count repeated bindings before JSON construction duplicates their values.
         if inputs
@@ -631,7 +625,8 @@ impl Host {
                 .into_iter()
                 .map(|error| Err(format!("{id}: {error}"))),
         );
-        let (errors, outcomes) = validate_outcomes(id, inputs, &outcomes);
+        let (errors, outcomes) =
+            validate_outcomes(&crate::rule_id::RuleId::new(id)?, inputs, &outcomes);
         checked.extend(errors);
         checked.extend(prepared.extraction_errors());
         Ok((checked, outcomes))
@@ -639,7 +634,7 @@ impl Host {
 }
 
 fn validate_outcomes(
-    id: &str,
+    rule: &crate::rule_id::RuleId,
     inputs: &BTreeMap<String, Arc<PreparedFacts>>,
     supplied: &Value,
 ) -> FactResults {
@@ -677,10 +672,13 @@ fn validate_outcomes(
             outcome.target, outcome.status, outcome.reason
         )));
         outcomes.push(crate::execution::run_results::TargetOutcome {
-            rule: id.into(),
+            rule: rule.clone(),
             input: outcome.input,
             target: outcome.target,
-            status: outcome.status.to_string(),
+            status: match outcome.status {
+                protocol::TargetOutcomeStatus::Failed => OutcomeStatus::Failed,
+                protocol::TargetOutcomeStatus::Inconclusive => OutcomeStatus::Inconclusive,
+            },
             reason: outcome.reason,
         });
     }
@@ -1025,7 +1023,11 @@ mod tests {
             Path::new("examples/plugins/sale-price-policy.json"),
         )
         .unwrap();
-        let worker = host.workers.values_mut().next().unwrap();
+        let worker = Arc::make_mut(&mut host.plugins)
+            .workers
+            .values_mut()
+            .next()
+            .unwrap();
         let rule = worker.manifest.rules.get_mut("sale-price").unwrap();
         let input = rule.inputs["regular"].clone();
         rule.inputs.insert("sale".into(), input.clone());
@@ -1042,7 +1044,7 @@ mod tests {
                     Path::new("input.json"),
                     Some(source),
                     &mut cache,
-                    &json!({}),
+                    &crate::config::RuleConfig::default(),
                     &Cancellation::default(),
                 )
                 .await;
@@ -1052,7 +1054,7 @@ mod tests {
                     Path::new("input.json"),
                     Some(source),
                     &mut cache,
-                    &json!({}),
+                    &crate::config::RuleConfig::default(),
                     &Cancellation::default(),
                 )
                 .await;
@@ -1097,19 +1099,20 @@ mod tests {
             std::fs::copy(examples.join(&policy), directory.path().join(&policy)).unwrap();
             let host = Host::load(crate::test_registry(), &directory.path().join(&policy)).unwrap();
             let source = std::fs::read_to_string(examples.join(file)).unwrap();
-            let policy: Value =
+            let config: Value =
                 serde_json::from_str(&std::fs::read_to_string(examples.join(&policy)).unwrap())
                     .unwrap();
             let mut cache = FactCache::default();
             let mut identities = None;
-            for (id, options) in policy["rules"].as_object().unwrap() {
+            for (id, settings) in config["rules"].as_object().unwrap() {
+                let settings = serde_json::from_value(settings.clone()).unwrap();
                 let prepared = host
                     .prepare_rule_facts(
                         id,
                         Path::new(file),
                         Some(&source),
                         &mut cache,
-                        options,
+                        &settings,
                         &Cancellation::default(),
                     )
                     .await
@@ -1131,14 +1134,15 @@ mod tests {
                 let mut broken: Value = serde_json::from_str(&source).unwrap();
                 broken["suppliers"]["south"]["coverage"] = json!([]);
                 let mut failures = FactCache::default();
-                for (id, options) in policy["rules"].as_object().unwrap() {
+                for (id, settings) in config["rules"].as_object().unwrap() {
+                    let settings = serde_json::from_value(settings.clone()).unwrap();
                     assert!(
                         host.prepare_rule_facts(
                             id,
                             Path::new(file),
                             Some(&broken.to_string()),
                             &mut failures,
-                            options,
+                            &settings,
                             &Cancellation::default()
                         )
                         .await

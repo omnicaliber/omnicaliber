@@ -1,0 +1,11 @@
+{
+  "rules": {
+    "omnicaliber/preferred-terms": {
+      "derivations": ["pdf-rendered-pages", "image-ocr"],
+      "options": { "terms": { "utilize": "use" } }
+    },
+    "omnicaliber/repeated-sentence": {
+      "derivations": ["pdf-rendered-pages", "image-ocr"]
+    }
+  }
+}

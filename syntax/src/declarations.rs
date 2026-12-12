@@ -1,0 +1,562 @@
+//! Named declarations with typed literal values and original-byte evidence.
+use crate::{
+    Fragment, Language,
+    comments::{body_fragments, is_comment},
+    literals::{self, Value},
+};
+use std::ops::Range;
+use tree_sitter::Node;
+
+/// The declaration form that introduced a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// A Rust `const` or a JavaScript/TypeScript `const`.
+    Constant,
+    /// A Rust `static`.
+    Static,
+    /// A JavaScript/TypeScript `let` or `var`, or a Python assignment.
+    Variable,
+    /// A key in a configuration file, named by its dotted key path.
+    Key,
+}
+
+impl Kind {
+    /// Canonical name used on the wire.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Constant => "constant",
+            Self::Static => "static",
+            Self::Variable => "variable",
+            Self::Key => "key",
+        }
+    }
+}
+
+/// One named declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Declaration {
+    /// Declared name; configuration keys use their dotted key path.
+    pub name: String,
+    /// Declaration form.
+    pub kind: Kind,
+    /// Original byte range of the whole declaration statement.
+    pub span: Range<usize>,
+    /// Original byte range of the name.
+    pub name_span: Range<usize>,
+    /// Original byte range of the value expression, when one exists.
+    pub value_span: Option<Range<usize>>,
+    /// Typed literal value, or why it cannot be evaluated.
+    pub value: Value,
+    /// Body text of the comments directly above the declaration, with no blank
+    /// line between them, in source order.
+    pub leading_comments: Vec<Fragment>,
+}
+
+/// Every declaration in one snapshot, with the reasons extraction is incomplete.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Declarations {
+    /// Declarations in source order.
+    pub declarations: Vec<Declaration>,
+    /// Parse errors; recovered declarations survive them, but the extraction
+    /// is incomplete.
+    pub errors: Vec<String>,
+}
+
+/// Extract declarations from one immutable snapshot.
+///
+/// Rust `const` and `static` items are read at any depth. JavaScript and
+/// TypeScript `const`, `let`, and `var` declarations and Python assignments are
+/// read at module scope, where a name has one binding. Destructuring patterns
+/// are skipped. Parse errors keep the declarations the parser recovered.
+#[must_use]
+pub fn extract_declarations(source: &str, language: Language) -> Declarations {
+    let tree = match language.parse(source.as_bytes()) {
+        Ok(tree) => tree,
+        Err(error) => {
+            return Declarations {
+                declarations: Vec::new(),
+                errors: vec![error],
+            };
+        }
+    };
+    let root = tree.root_node();
+    let mut result = Declarations::default();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if node.is_error() || node.is_missing() {
+            result.errors.push(format!(
+                "parse error at bytes {}..{}",
+                node.start_byte(),
+                node.end_byte()
+            ));
+        }
+        let mut cursor = node.walk();
+        stack.extend(
+            node.children(&mut cursor)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev(),
+        );
+    }
+    if root.has_error() && result.errors.is_empty() {
+        result
+            .errors
+            .push("parser reported incomplete syntax".into());
+    }
+    let reader = Reader {
+        source,
+        language,
+        comment_errors: std::cell::RefCell::default(),
+    };
+    match language {
+        Language::Rust => reader.rust(root, &mut result.declarations),
+        Language::JavaScript | Language::TypeScript | Language::Tsx => {
+            reader.javascript(root, &mut result.declarations);
+        }
+        Language::Python => reader.python(root, &mut result.declarations),
+    }
+    result.errors.extend(reader.comment_errors.into_inner());
+    result
+        .declarations
+        .sort_by_key(|declaration| declaration.span.start);
+    result
+}
+
+struct Reader<'a> {
+    source: &'a str,
+    language: Language,
+    /// Failures reading leading comment text; they make the result incomplete.
+    comment_errors: std::cell::RefCell<Vec<String>>,
+}
+
+impl Reader<'_> {
+    fn text(&self, node: Node<'_>) -> &str {
+        &self.source[node.byte_range()]
+    }
+
+    fn rust(&self, root: Node<'_>, declarations: &mut Vec<Declaration>) {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            let kind = match node.kind() {
+                "const_item" => Some(Kind::Constant),
+                "static_item" => Some(Kind::Static),
+                _ => None,
+            };
+            if let (Some(kind), Some(name)) = (kind, node.child_by_field_name("name"))
+                && self.text(name) != "_"
+            {
+                declarations.push(self.declaration(
+                    node,
+                    name,
+                    node.child_by_field_name("value"),
+                    kind,
+                ));
+            }
+            let mut cursor = node.walk();
+            stack.extend(node.named_children(&mut cursor));
+        }
+    }
+
+    fn javascript(&self, root: Node<'_>, declarations: &mut Vec<Declaration>) {
+        let mut cursor = root.walk();
+        for statement in root.named_children(&mut cursor) {
+            let declaration = if statement.kind() == "export_statement" {
+                statement.child_by_field_name("declaration")
+            } else {
+                Some(statement)
+            };
+            let Some(declaration) = declaration else {
+                continue;
+            };
+            let kind = match declaration.kind() {
+                "lexical_declaration" => match declaration
+                    .child_by_field_name("kind")
+                    .map(|kind| self.text(kind))
+                {
+                    Some("const") => Kind::Constant,
+                    _ => Kind::Variable,
+                },
+                "variable_declaration" => Kind::Variable,
+                _ => continue,
+            };
+            let mut declarators = declaration.walk();
+            for declarator in declaration.named_children(&mut declarators) {
+                if declarator.kind() != "variable_declarator" {
+                    continue;
+                }
+                let Some(name) = declarator
+                    .child_by_field_name("name")
+                    .filter(|name| name.kind() == "identifier")
+                else {
+                    continue;
+                };
+                declarations.push(self.declaration(
+                    statement,
+                    name,
+                    declarator.child_by_field_name("value"),
+                    kind,
+                ));
+            }
+        }
+    }
+
+    fn python(&self, root: Node<'_>, declarations: &mut Vec<Declaration>) {
+        let mut cursor = root.walk();
+        for statement in root.named_children(&mut cursor) {
+            if statement.kind() != "expression_statement" {
+                continue;
+            }
+            let Some(assignment) = statement
+                .named_child(0)
+                .filter(|child| child.kind() == "assignment")
+            else {
+                continue;
+            };
+            let Some(name) = assignment
+                .child_by_field_name("left")
+                .filter(|left| left.kind() == "identifier")
+            else {
+                continue;
+            };
+            declarations.push(self.declaration(
+                statement,
+                name,
+                assignment.child_by_field_name("right"),
+                Kind::Variable,
+            ));
+        }
+    }
+
+    fn declaration(
+        &self,
+        statement: Node<'_>,
+        name: Node<'_>,
+        value: Option<Node<'_>>,
+        kind: Kind,
+    ) -> Declaration {
+        Declaration {
+            name: self.text(name).to_owned(),
+            kind,
+            span: statement.byte_range(),
+            name_span: name.byte_range(),
+            value_span: value.map(|value| value.byte_range()),
+            value: value.map_or_else(
+                || Value::not_evaluable("no value"),
+                |value| self.evaluate(value),
+            ),
+            leading_comments: self.leading_comments(statement),
+        }
+    }
+
+    fn evaluate(&self, node: Node<'_>) -> Value {
+        let text = self.text(node);
+        let inner = || {
+            node.named_child(0).map_or_else(
+                || Value::not_evaluable("expression"),
+                |inner| self.evaluate(inner),
+            )
+        };
+        let signed = || {
+            let operand = node
+                .child_by_field_name("argument")
+                .or_else(|| node.named_child(0));
+            match (text.trim_start().as_bytes().first(), operand) {
+                (Some(b'-'), Some(operand)) => self.evaluate(operand).negate(),
+                (Some(b'+'), Some(operand)) if self.language != Language::Rust => {
+                    match self.evaluate(operand) {
+                        number @ Value::Number(_) => number,
+                        Value::NotEvaluable(reason) => Value::NotEvaluable(reason),
+                        _ => Value::not_evaluable("expression"),
+                    }
+                }
+                _ => Value::not_evaluable("expression"),
+            }
+        };
+        let reference = || Value::not_evaluable(format!("reference to `{text}`"));
+        match (self.language, node.kind()) {
+            (Language::Rust, "integer_literal" | "float_literal") => literals::rust_number(text),
+            (Language::Rust, "boolean_literal") => Value::Boolean(text == "true"),
+            (Language::Rust, "string_literal" | "raw_string_literal") => {
+                literals::rust_string(text)
+            }
+            (Language::Rust, "char_literal") => Value::not_evaluable("character literal"),
+            (Language::Rust, "negative_literal") => match node.named_child(0) {
+                Some(literal) => self.evaluate(literal).negate(),
+                None => Value::not_evaluable("expression"),
+            },
+            (Language::Rust, "identifier" | "scoped_identifier" | "field_expression")
+            | (
+                Language::JavaScript | Language::TypeScript | Language::Tsx,
+                "identifier" | "member_expression",
+            )
+            | (Language::Python, "identifier" | "attribute") => reference(),
+            (_, "unary_expression" | "unary_operator") => signed(),
+            (_, "parenthesized_expression") => inner(),
+            (Language::JavaScript | Language::TypeScript | Language::Tsx, kind) => match kind {
+                "number" => literals::javascript_number(text),
+                "string" => literals::javascript_string(text),
+                "template_string" => {
+                    let mut cursor = node.walk();
+                    if node
+                        .named_children(&mut cursor)
+                        .any(|child| child.kind() == "template_substitution")
+                    {
+                        Value::not_evaluable("template literal with substitutions")
+                    } else {
+                        literals::javascript_template(text)
+                    }
+                }
+                "true" => Value::Boolean(true),
+                "false" => Value::Boolean(false),
+                "null" => Value::Null,
+                "undefined" => Value::not_evaluable("undefined"),
+                // Type assertions do not change the runtime value.
+                "as_expression" | "satisfies_expression" | "non_null_expression" => inner(),
+                _ => Value::not_evaluable("expression"),
+            },
+            (Language::Python, kind) => match kind {
+                "integer" | "float" => literals::python_number(text),
+                "string" => self.python_string(node),
+                "concatenated_string" => Value::not_evaluable("implicit string concatenation"),
+                "true" => Value::Boolean(true),
+                "false" => Value::Boolean(false),
+                "none" => Value::Null,
+                "assignment" => Value::not_evaluable("chained assignment"),
+                _ => Value::not_evaluable("expression"),
+            },
+            _ => Value::not_evaluable("expression"),
+        }
+    }
+
+    fn python_string(&self, node: Node<'_>) -> Value {
+        let mut cursor = node.walk();
+        let children: Vec<_> = node.children(&mut cursor).collect();
+        if children.iter().any(|child| child.kind() == "interpolation") {
+            return Value::not_evaluable("formatted string");
+        }
+        let (Some(start), Some(end)) = (
+            children.iter().find(|child| child.kind() == "string_start"),
+            children.iter().find(|child| child.kind() == "string_end"),
+        ) else {
+            return Value::not_evaluable("expression");
+        };
+        let opening = self.text(*start);
+        let prefix = opening.trim_end_matches(['"', '\'']);
+        literals::python_string(prefix, &self.source[start.end_byte()..end.start_byte()])
+    }
+
+    /// Comments directly above `statement`, skipping Rust attributes between
+    /// them, with no blank line and no code on the comment's own line.
+    fn leading_comments(&self, statement: Node<'_>) -> Vec<Fragment> {
+        let data = self.source.as_bytes();
+        let mut boundary_row = statement.start_position().row;
+        let mut comments = Vec::new();
+        let mut current = statement.prev_sibling();
+        while let Some(node) = current {
+            let end = node.end_position();
+            let end_row = if end.column == 0 && node.end_byte() > node.start_byte() {
+                end.row.saturating_sub(1)
+            } else {
+                end.row
+            };
+            if boundary_row.saturating_sub(end_row) > 1 {
+                break;
+            }
+            if node.kind() == "attribute_item" && self.language == Language::Rust {
+                boundary_row = node.start_position().row;
+            } else if is_comment(node)
+                && data[line_start(data, node.start_byte())..node.start_byte()]
+                    .iter()
+                    .all(|byte| matches!(byte, b' ' | b'\t'))
+            {
+                comments.push(node);
+                boundary_row = node.start_position().row;
+            } else {
+                break;
+            }
+            current = node.prev_sibling();
+        }
+        let mut errors = Vec::new();
+        let fragments = comments
+            .into_iter()
+            .rev()
+            .flat_map(|node| body_fragments(self.source, node.byte_range(), &mut errors))
+            .collect();
+        self.comment_errors.borrow_mut().extend(errors);
+        fragments
+    }
+}
+
+fn line_start(data: &[u8], offset: usize) -> usize {
+    data[..offset]
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |index| index + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Declaration, Kind, Value, extract_declarations};
+    use crate::Language;
+
+    fn only(source: &str, language: Language) -> Declaration {
+        let result = extract_declarations(source, language);
+        assert_eq!(result.errors, Vec::<String>::new(), "{source}");
+        let [declaration] = result.declarations.as_slice() else {
+            panic!("expected one declaration: {result:?}");
+        };
+        declaration.clone()
+    }
+
+    fn comment_text(declaration: &Declaration) -> Vec<&str> {
+        declaration
+            .leading_comments
+            .iter()
+            .map(|fragment| fragment.text.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn rust_constants_with_leading_comments_and_attributes() {
+        let source = "// omnicaliber-sync: /web/src/limits.ts#MAX_UPLOAD_BYTES\n#[allow(dead_code)]\npub const MAX_UPLOAD_BYTES: u64 = 10_000_000;\n";
+        let declaration = only(source, Language::Rust);
+        assert_eq!(declaration.name, "MAX_UPLOAD_BYTES");
+        assert_eq!(declaration.kind, Kind::Constant);
+        assert_eq!(declaration.value, Value::Number("10000000".into()));
+        assert_eq!(&source[declaration.name_span.clone()], "MAX_UPLOAD_BYTES");
+        assert_eq!(
+            &source[declaration.value_span.clone().unwrap_or_default()],
+            "10_000_000"
+        );
+        assert_eq!(
+            comment_text(&declaration),
+            ["omnicaliber-sync: /web/src/limits.ts#MAX_UPLOAD_BYTES"]
+        );
+        for fragment in &declaration.leading_comments {
+            assert_eq!(&source[fragment.span.clone()], fragment.text);
+        }
+    }
+
+    #[test]
+    fn rust_values_and_nested_items() {
+        let source = "static NAME: &str = \"a\\tb\";\nconst NEG: i32 = -5;\nconst PRODUCT: u64 = 10 * 1024;\nconst OTHER: u64 = NAME;\nimpl S { const INNER: bool = true; }\nconst _: () = ();\n";
+        let result = extract_declarations(source, Language::Rust);
+        let values: Vec<_> = result
+            .declarations
+            .iter()
+            .map(|declaration| (declaration.name.as_str(), declaration.value.clone()))
+            .collect();
+        assert_eq!(
+            values,
+            [
+                ("NAME", Value::String("a\tb".into())),
+                ("NEG", Value::Number("-5".into())),
+                ("PRODUCT", Value::NotEvaluable("expression".into())),
+                ("OTHER", Value::NotEvaluable("reference to `NAME`".into())),
+                ("INNER", Value::Boolean(true)),
+            ]
+        );
+        assert_eq!(result.declarations[0].kind, Kind::Static);
+    }
+
+    #[test]
+    fn blank_lines_and_trailing_comments_do_not_lead() {
+        let source = "// detached\n\nconst A: u8 = 1;\nfn f() {} // trailing\nconst B: u8 = 2;\n";
+        let result = extract_declarations(source, Language::Rust);
+        assert!(
+            result
+                .declarations
+                .iter()
+                .all(|declaration| declaration.leading_comments.is_empty()),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn typescript_module_scope_declarations() {
+        let source = "// omnicaliber-sync: /server/src/limits.rs#MAX_UPLOAD_BYTES\nexport const MAX_UPLOAD_BYTES = 10_000_000;\nlet mode = 'a' as const;\nvar empty;\nconst { a } = b;\nconst template = `x${y}`;\nconst ratio: number = -(0.5);\nfunction f() { const local = 1; }\n";
+        let result = extract_declarations(source, Language::TypeScript);
+        assert_eq!(result.errors, Vec::<String>::new());
+        let values: Vec<_> = result
+            .declarations
+            .iter()
+            .map(|declaration| {
+                (
+                    declaration.name.as_str(),
+                    declaration.kind,
+                    declaration.value.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            values,
+            [
+                (
+                    "MAX_UPLOAD_BYTES",
+                    Kind::Constant,
+                    Value::Number("10000000".into())
+                ),
+                ("mode", Kind::Variable, Value::String("a".into())),
+                (
+                    "empty",
+                    Kind::Variable,
+                    Value::NotEvaluable("no value".into())
+                ),
+                (
+                    "template",
+                    Kind::Constant,
+                    Value::NotEvaluable("template literal with substitutions".into())
+                ),
+                ("ratio", Kind::Constant, Value::Number("-0.5".into())),
+            ]
+        );
+        assert_eq!(
+            comment_text(&result.declarations[0]),
+            ["omnicaliber-sync: /server/src/limits.rs#MAX_UPLOAD_BYTES"]
+        );
+        let source =
+            "/** Limit. */\nexport const LIMIT = 1 satisfies number;\nconst view = <div/>;";
+        let result = extract_declarations(source, Language::Tsx);
+        assert_eq!(result.declarations.len(), 2, "{result:?}");
+        assert_eq!(comment_text(&result.declarations[0]), ["Limit. "]);
+    }
+
+    #[test]
+    fn python_module_assignments() {
+        let source = "# omnicaliber-sync: /limits.json#upload.max_bytes\nMAX_BYTES: int = 10_000_000\nNAME = 'a\\x41'\nRAW = r'\\d'\nJOINED = 'a' 'b'\nEMPTY = None\nFLAG = True\nA = B = 1\ndef f():\n    LOCAL = 1\n";
+        let result = extract_declarations(source, Language::Python);
+        assert_eq!(result.errors, Vec::<String>::new());
+        let values: Vec<_> = result
+            .declarations
+            .iter()
+            .map(|declaration| (declaration.name.as_str(), declaration.value.clone()))
+            .collect();
+        assert_eq!(
+            values,
+            [
+                ("MAX_BYTES", Value::Number("10000000".into())),
+                ("NAME", Value::String("aA".into())),
+                ("RAW", Value::String("\\d".into())),
+                (
+                    "JOINED",
+                    Value::NotEvaluable("implicit string concatenation".into())
+                ),
+                ("EMPTY", Value::Null),
+                ("FLAG", Value::Boolean(true)),
+                ("A", Value::NotEvaluable("chained assignment".into())),
+            ]
+        );
+        assert_eq!(
+            comment_text(&result.declarations[0]),
+            ["omnicaliber-sync: /limits.json#upload.max_bytes"]
+        );
+    }
+
+    #[test]
+    fn parse_errors_keep_recovered_declarations() {
+        let result = extract_declarations("const A: u8 = 1;\nfn f( {", Language::Rust);
+        assert!(!result.errors.is_empty());
+        assert_eq!(result.declarations[0].name, "A");
+    }
+}

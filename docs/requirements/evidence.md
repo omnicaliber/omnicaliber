@@ -13,7 +13,7 @@ have different original identities. Byte-identical artifacts share content
 identity; a path is display context and does not establish identity.
 
 Artifact adapters own mappings. Execution captures primary, related, and every
-frequency occurrence separately. Reporting serializes captured evidence. `GroundedFinding::validate` rejects a
+frequency occurrence separately. Reporting reads captured evidence, and the JSON report and `--verbose` text serialize it. `GroundedFinding::validate` rejects a
 different snapshot or representation. Missing mappings are errors. Built-in adapters cache original and analysis
 identities per immutable representation; grounding additional fragments does not
 rehash the artifact.
@@ -44,7 +44,7 @@ A related location may also be an external web citation: a URL, an optional
 title, and the excerpts a web-grounded verdict relied on (fact-checking,
 [ADR 0023](../decisions/0023-open-world-fact-checking.md)). A citation is
 provenance recorded with the finding, not a span in any inspected artifact, so
-it carries no snapshot `Target` and no byte range, and grounding passes it
+it carries no snapshot `ArtifactRef` and no byte range, and grounding passes it
 through unresolved. Because a citation is provenance and web sources drift, it
 shall not enter a finding's baseline fingerprint.
 
@@ -205,7 +205,7 @@ findings beside failed or inconclusive comparisons. It shall not infer absence
 from omissions, unassessed transcription accuracy, or unavailable OCR.
 
 Cross-artifact assertion and operand locations shall resolve to captured evidence
-before they support a grounded finding. Existing unresolved `Target` anchors shall
+before they support a grounded finding. Existing unresolved `ArtifactRef` anchors shall
 remain labeled as unresolved provenance and shall not authorize absence, revision
 acceptance, or automatic edits. Snapshot offsets and provider node IDs shall not
 establish identity across revisions; the existing revision correspondence contract

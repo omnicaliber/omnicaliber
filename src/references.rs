@@ -1,13 +1,14 @@
 //! Resolve file and symbolic references against an explicit, immutable inventory.
-use crate::rules::CheckResult;
 use std::{collections::BTreeMap, ops::Range};
 
 use regex::Regex;
 use serde::Deserialize;
 
-pub use crate::artifacts::evidence::Target;
-use crate::rules::references::check_references;
-use crate::{Document, NodeKind};
+pub use crate::artifacts::evidence::ArtifactRef;
+use crate::artifacts::markdown::{Document, NodeKind};
+
+mod overlay;
+pub use overlay::ReferenceOverlay;
 
 /// A configured reference type for symbolic references and their definitions.
 #[derive(Clone, Debug, Deserialize)]
@@ -45,7 +46,7 @@ pub struct Inventory {
     /// Projects whose targets this inventory describes.
     pub projects: Vec<Scope>,
     /// Targets with revisions; duplicate paths are invalid.
-    pub targets: Vec<Target>,
+    pub targets: Vec<ArtifactRef>,
     /// Rule-defined reference types with path-based definition strategies.
     pub reference_types: Vec<ReferenceType>,
 }
@@ -79,11 +80,11 @@ pub struct Reference {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Resolution {
     /// Exactly one target exists in a complete scope.
-    Resolved(Target),
+    Resolved(ArtifactRef),
     /// No target exists in a complete scope.
     Missing(String),
     /// Multiple definitions claim the same identifier.
-    Ambiguous(Vec<Target>),
+    Ambiguous(Vec<ArtifactRef>),
     /// The required scope or resolution capability is unavailable.
     Unavailable(String),
 }
@@ -91,7 +92,7 @@ pub enum Resolution {
 /// Extension point for applications with their own reference storage or strategies.
 pub trait ReferenceResolver {
     /// Resolve using the referring artifact's namespace and relative path.
-    fn resolve(&self, reference: &ReferenceKind, from: &Target) -> Resolution;
+    fn resolve(&self, reference: &ReferenceKind, from: &ArtifactRef) -> Resolution;
 }
 
 /// A rule-defined reference pattern, independent of target storage or resolution.
@@ -131,7 +132,7 @@ impl ReferencePattern {
     fn extract_node(
         &self,
         document: &Document<'_>,
-        node: &crate::Node<'_>,
+        node: &crate::artifacts::markdown::Node<'_>,
         result: &mut Vec<Reference>,
     ) {
         if !matches!(node.kind(), NodeKind::Text(_) | NodeKind::Code(_))
@@ -173,8 +174,8 @@ impl ReferencePattern {
 /// Reusable index built once for a declared inventory snapshot.
 pub struct ReferenceIndex {
     scopes: BTreeMap<String, bool>,
-    paths: BTreeMap<(String, String), Target>,
-    symbols: BTreeMap<(String, String, String), Vec<Target>>,
+    paths: BTreeMap<(String, String), ArtifactRef>,
+    symbols: BTreeMap<(String, String, String), Vec<ArtifactRef>>,
     reference_types: Vec<ReferencePattern>,
 }
 
@@ -249,22 +250,10 @@ impl ReferenceIndex {
     pub fn extract(&self, document: &Document<'_>) -> Vec<Reference> {
         extract_references(document, &self.reference_types)
     }
-
-    /// Check extracted occurrences with this index, preserving failures separately.
-    #[must_use]
-    pub fn check(&self, document: &Document<'_>, from: &Target) -> CheckResult {
-        check_references(
-            "omnicaliber/references-exist",
-            document,
-            from,
-            &self.extract(document),
-            self,
-        )
-    }
 }
 
 impl ReferenceResolver for ReferenceIndex {
-    fn resolve(&self, reference: &ReferenceKind, from: &Target) -> Resolution {
+    fn resolve(&self, reference: &ReferenceKind, from: &ArtifactRef) -> Resolution {
         let project = match reference {
             ReferenceKind::Symbol {
                 project: Some(project),

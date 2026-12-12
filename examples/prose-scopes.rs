@@ -1,6 +1,6 @@
 //! Inspect structural selection and reuse it for a custom editorial detector.
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     artifacts::scopes::{ProseScope, ProseSelector},
 };
 

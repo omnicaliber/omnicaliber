@@ -170,6 +170,25 @@ class CommentFact:
     context_id: str | None = None
 
 
+class DeclarationKind(Enum):
+    constant = "constant"
+    static = "static"
+    variable = "variable"
+    key = "key"
+
+
+@dataclass
+class NumberValue:
+    kind: Literal["number"]
+    value: str
+
+
+@dataclass
+class NotEvaluableValue:
+    kind: Literal["not-evaluable"]
+    reason: str
+
+
 @dataclass
 class GraphRequest:
     scope: str
@@ -233,6 +252,7 @@ class Capability(Enum):
     omnicaliber_headings_1 = "omnicaliber/headings@1"
     omnicaliber_structured_fields_1 = "omnicaliber/structured-fields@1"
     omnicaliber_code_comments_1 = "omnicaliber/code-comments@1"
+    omnicaliber_declarations_1 = "omnicaliber/declarations@1"
 
 
 @dataclass
@@ -459,6 +479,11 @@ class CodeComments:
     comments: list[CommentFact]
 
 
+DeclarationValue: TypeAlias = (
+    StringValue | NumberValue | BooleanValue | NullValue | NotEvaluableValue
+)
+
+
 @dataclass
 class RelationshipDeclaration:
     kind: str
@@ -596,6 +621,36 @@ class ExtractCommentsRequest(Request):
 
 
 @dataclass
+class ExtractDeclarationsRequest(Request):
+    operation: Literal["extract-declarations@1"]
+    source: str
+    snapshot: Snapshot
+
+
+@dataclass
+class SourceDeclaration:
+    name: str
+    kind: DeclarationKind
+    span: Span
+    name_span: Span
+    value_span: Span | None
+    value: DeclarationValue
+    leading_comments: list[MappedText]
+
+
+@dataclass
+class ExtractedDeclarations:
+    snapshot: Snapshot
+    declarations: list[SourceDeclaration]
+    errors: list[str]
+
+
+@dataclass
+class ExtractDeclarationsResponse(Response):
+    result: ExtractedDeclarations
+
+
+@dataclass
 class ExtractDependenciesRequest(Request):
     operation: Literal["extract-dependencies@1"]
     request_identity: str
@@ -615,6 +670,17 @@ RecordRelationshipDeclaration: TypeAlias = dict[str, RelationshipDeclaration]
 
 
 @dataclass
+class DeclarationFact:
+    id: str
+    name: str
+    kind: DeclarationKind
+    value: DeclarationValue
+    value_id: str | None = None
+    comment: str | None = None
+    comment_id: str | None = None
+
+
+@dataclass
 class RelationshipFacts:
     source: SourceIdentity
     identity: str
@@ -630,6 +696,17 @@ class RelationshipFacts:
 
 
 @dataclass
+class Declarations:
+    source: SourceIdentity
+    identity: str
+    capability: Literal["omnicaliber/declarations@1"]
+    snapshot: Snapshot
+    complete: bool
+    errors: list[str]
+    declarations: list[DeclarationFact]
+
+
+@dataclass
 class InputCheckRequest(Request):
     operation: Literal["check-inputs@1"]
     inputs: dict[
@@ -638,6 +715,7 @@ class InputCheckRequest(Request):
         | StructuredFields
         | StructuredRecords
         | CodeComments
+        | Declarations
         | RelationshipFacts
         | DependencyFacts
         | CodeDiagnostics

@@ -1,7 +1,9 @@
 //! Node-API projection of the borrowed Rust document tree.
 use napi_derive::napi;
+use omnicaliber_core::artifacts::markdown::{
+    Document, FrequencyPolicy, NodeKind, ProseView, TextIndex,
+};
 use omnicaliber_core::artifacts::text::SourceSnapshot;
-use omnicaliber_core::{Document, FrequencyPolicy, NodeKind, ProseView, TextIndex};
 
 #[derive(Clone)]
 #[napi(object)]
@@ -39,6 +41,8 @@ fn nodes(document: &Document<'_>) -> napi::Result<Vec<Node>> {
                 NodeKind::Item => ("item", None),
                 NodeKind::CodeBlock(_) => ("code_block", None),
                 NodeKind::HtmlBlock => ("html_block", None),
+                NodeKind::FootnoteDefinition(_) => ("footnote_definition", None),
+                NodeKind::FootnoteReference(_) => ("footnote_reference", None),
                 NodeKind::Emphasis => ("emphasis", None),
                 NodeKind::Strong => ("strong", None),
                 NodeKind::Link(_) => ("link", None),
@@ -278,6 +282,52 @@ pub fn finish_run(
     omnicaliber_core::execution::sdk::finish_json_with_registry(
         &rule_registry().map_err(napi::Error::from_reason)?,
         &request,
+        baseline.as_deref(),
+        generate,
+    )
+    .map_err(napi::Error::from_reason)
+}
+
+/// Check one file's bytes with a configuration through core's view entry
+/// point and finalize the run. `format` is inferred from `path` when absent.
+///
+/// # Errors
+/// Returns an error for an unknown format, invalid configuration, a relative
+/// configuration directory, or a rule the format can't reach.
+#[napi]
+#[allow(
+    clippy::needless_pass_by_value,
+    clippy::too_many_arguments,
+    reason = "Node-API owns converted values; mirrors the wrapper's options"
+)]
+pub fn check_file(
+    data: napi::bindgen_prelude::Buffer,
+    config: String,
+    config_dir: String,
+    path: String,
+    format: Option<String>,
+    baseline: Option<String>,
+    generate: bool,
+    allow_config_commands: bool,
+) -> napi::Result<String> {
+    use omnicaliber_core::extractors::ConfiguredPrograms;
+    let programs = if allow_config_commands {
+        ConfiguredPrograms::Allowed
+    } else {
+        ConfiguredPrograms::Blocked {
+            hint: "pass allowConfigCommands: true if you trust the configuration",
+        }
+    };
+    omnicaliber_core::execution::sdk::check_file_json(
+        &rule_registry().map_err(napi::Error::from_reason)?,
+        &omnicaliber_core::execution::sdk::FileCheck {
+            data: &data,
+            format: format.as_deref(),
+            config: &config,
+            config_dir: std::path::Path::new(&config_dir),
+            path: &path,
+            programs,
+        },
         baseline.as_deref(),
         generate,
     )

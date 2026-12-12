@@ -6,8 +6,8 @@ use super::{
     run_results::RunReport,
 };
 use crate::{
-    artifacts::svg::Document, decisions::OpenRouter, formats::InputKind, rules::Rule,
-    suppressions::Suppressions,
+    artifacts::svg::Document, decisions::OpenRouter,
+    finding_management::suppressions::Suppressions, formats::InputKind, rules::Rule,
 };
 
 /// Run markup and extracted-text rules, retaining local findings if vision fails.
@@ -19,7 +19,7 @@ pub async fn lint_svg(
 ) -> RunReport {
     let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
         .with_finding_policy(super::capture::rule_policy(rules))
-        .with_evaluation_semantics(super::evaluation_identity(rules));
+        .with_identities(super::identity::run_identities(rules, provider));
     let mut sink = CheckSink::new(document, &mut artifact);
     let planning = provider.is_some_and(OpenRouter::planning);
     let (supported, rejected) = Runner::asynchronous(InputKind::Svg).partition(rules);
@@ -37,7 +37,7 @@ pub async fn lint_svg(
         .filter(|rule| {
             matches!(
                 rule.executor(),
-                Executor::Prose(_) | Executor::AsyncProse(_) | Executor::SuppressionFinalizer
+                Executor::Prose(_) | Executor::AsyncProse(_) | Executor::SuppressionFinalizer(_)
             )
         })
         .cloned()
@@ -64,11 +64,12 @@ pub async fn lint_svg(
     }
     let mut unused = Vec::new();
     if complete {
-        crate::unused_suppression::append(
+        crate::finding_management::unused_suppression::append(
             &mut unused,
             document,
             &suppressions,
             &crate::rules::rule_ids(rules),
+            crate::execution::rule_executor::other_stage(rules),
         );
     }
     sink.findings(unused);

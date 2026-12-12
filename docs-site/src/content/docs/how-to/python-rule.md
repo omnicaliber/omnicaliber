@@ -84,15 +84,19 @@ document.
    virtual environment, replace `python3` with its Python, for example
    `.venv/bin/python`.
 
-4. Write the policy in `policy.json`. The policy selects the manifest and the
-   rule:
+4. Write the configuration in `policy.json`. The configuration selects the
+   manifest and the rule:
 
    <!-- example: examples/docs/python-worker/policy.json -->
 
    ```json
    {
-     "protocol": 1,
-     "plugins": [{ "manifest": "project.json", "version": "1.0.0" }],
+     "plugins": [
+       {
+         "manifest": "project.json",
+         "version": "1.0.0"
+       }
+     ],
      "rules": {
        "project/no-todo": {}
      }
@@ -111,20 +115,21 @@ document.
    Café. TODO: add the release date.
    ```
 
-2. Run the policy on your files. Give the path of each file. This command does
+2. Run the rule on your files. Give the path of each file. This command does
    not find the files in a directory.
 
    ```sh
-   omnicaliber plugins --config policy.json notes.md
+   omnicaliber --config policy.json notes.md
    ```
 
-3. Read the findings. The CLI writes each finding, followed by its evidence.
-   Columns count UTF-8 bytes. The first line for the example file is:
+3. Read the findings. The CLI writes each finding, followed by the text that caused it.
+   Columns count UTF-8 bytes. The finding for the example file is:
 
    <!-- example: examples/docs/python-worker/output.txt -->
 
    ```text
-   notes.md:3:8: project/no-todo: Resolve the TODO.
+   notes.md:3:8: error: project/no-todo: Resolve the TODO.
+     "TODO"
    ```
 
    The exit code is 1 when there are error findings. The exit code is 2 when

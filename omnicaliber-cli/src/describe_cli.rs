@@ -10,6 +10,7 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
 
+use crate::applicability::Applicability;
 use omnicaliber_core::describe::{Description, FileDescription, RuleDescription};
 
 /// Serialization of the effective ruleset.
@@ -35,6 +36,9 @@ pub(crate) struct Options {
     /// Serialization: json (default), text, or markdown.
     #[arg(long, value_enum, default_value_t = DescribeFormat::Json)]
     output_format: DescribeFormat,
+    /// Describe every file as this format, as when checking with `--format`.
+    #[arg(long, value_name = "FORMAT")]
+    format: Option<String>,
     /// When expanding directory and glob inputs, do not read .gitignore or
     /// .ignore files. Hidden files and symlinks are still skipped.
     #[arg(long)]
@@ -47,9 +51,10 @@ pub(crate) struct Options {
 /// Resolve the effective ruleset for each requested path and emit it.
 pub(crate) fn run(options: Options) -> Result<u8, String> {
     let Options {
-        config,
+        config: explicit,
         selected,
         output_format,
+        format,
         no_ignore,
         files: requested,
     } = options;
@@ -60,8 +65,22 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
         return Err("describe inspects paths, not content; stdin ('-') is not supported".into());
     }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let (config, root) = crate::read_config_from(config.as_deref(), &cwd)?;
+    let crate::Loaded {
+        config,
+        root,
+        notice,
+        ..
+    } = crate::read_config_from(explicit.as_deref(), &cwd)?;
     let config = config.compile(&crate::composition::registry()?, &root)?;
+    if let Some(notice) = notice {
+        eprintln!("{notice}");
+    }
+    let host = omnicaliber_core::plugins::Host::new(
+        config.clone(),
+        omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
+    )?
+    .with_format(format.as_deref());
+    let mut applicability = Applicability::default();
     // No paths means the repository default set: base rules, no path overrides.
     // Given paths are expanded like `check`'s inputs so overrides resolve per
     // concrete file; a literal path passes through even if it does not exist
@@ -69,29 +88,40 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
     let files = if requested.is_empty() {
         vec![FileDescription {
             path: None,
-            rules: config.describe(None, &selected)?,
+            rules: host.describe(None, &selected)?,
             facets: config.describe_facets(None, &selected)?,
         }]
     } else {
-        crate::discovery::resolve(&requested, !no_ignore, true)?
-            .iter()
-            .map(|path| {
-                let absolute = cwd.join(path);
-                let rules = config
-                    .describe(Some(absolute.as_path()), &selected)
-                    .map_err(|error| format!("{}: {error}", path.display()))?;
-                let facets = config
-                    .describe_facets(Some(absolute.as_path()), &selected)
-                    .map_err(|error| format!("{}: {error}", path.display()))?;
-                Ok::<_, String>(FileDescription {
-                    path: Some(path.display().to_string()),
-                    rules,
-                    facets,
-                })
+        crate::discovery::resolve(
+            &requested,
+            &crate::discovery::Filters {
+                respect_ignore: !no_ignore,
+                extensions: format
+                    .is_none()
+                    .then(|| config.format_extensions().map(str::to_owned).collect()),
+                exclusions: config.exclusions(),
+                force_exclude: false,
+                baselines: &[],
+            },
+        )?
+        .iter()
+        .map(|path| {
+            let absolute = cwd.join(path);
+            let (rules, facets) =
+                applicability.describe(&host, path, &absolute, format.as_deref(), &selected)?;
+            Ok::<_, String>(FileDescription {
+                path: Some(path.display().to_string()),
+                rules,
+                facets,
             })
-            .collect::<Result<Vec<_>, _>>()?
+        })
+        .collect::<Result<Vec<_>, _>>()?
     };
-    let document = Description::new(files);
+    applicability.require(&selected)?;
+    for line in applicability.summary() {
+        eprintln!("{line}");
+    }
+    let document = Description::new(host.run_settings()?, files);
     let rendered = match output_format {
         DescribeFormat::Json => {
             serde_json::to_string_pretty(&document).map_err(|error| error.to_string())?
@@ -113,10 +143,21 @@ fn path_label(file: &FileDescription) -> &str {
 fn enforcement(rule: &RuleDescription) -> String {
     let gate = if rule.blocks { "blocks" } else { "advisory" };
     let mut facts = format!("{} ({gate})", rule.severity);
+    if rule.locality == omnicaliber_core::rules::Locality::Project.id() {
+        facts.push_str(", can depend on other files");
+    }
     if rule.requires_remote_model {
         facts.push_str(", requires a remote model");
     }
     facts
+}
+
+/// What supplies the check: a built-in rule's analysis, or a plugin.
+fn supplier(rule: &RuleDescription) -> String {
+    match (&rule.plugin, &rule.analysis) {
+        (Some(plugin), _) => format!("plugin {} {}", plugin.id, plugin.version),
+        (None, analysis) => analysis.clone().unwrap_or_default(),
+    }
 }
 
 fn render_text(document: &Description) -> String {
@@ -131,7 +172,7 @@ fn render_text(document: &Description) -> String {
                 "  {}: {}, {}",
                 rule.id,
                 enforcement(rule),
-                rule.analysis
+                supplier(rule)
             ));
             if rule
                 .options
@@ -146,7 +187,13 @@ fn render_text(document: &Description) -> String {
             if let Some(required) = &rule.requires {
                 lines.push(format!("    requires conceptual type: {required}"));
             }
-            lines.push(format!("    {}", rule.summary));
+            if let Some(derivations) = &rule.derivations {
+                lines.push(format!("    derivations: {}", derivations.join(", ")));
+            }
+            if let Some(projections) = &rule.projections {
+                lines.push(format!("    projections: {projections}"));
+            }
+            lines.extend(rule.summary.iter().map(|summary| format!("    {summary}")));
         }
         for facet in &file.facets {
             let how = if facet.model_classified {
@@ -201,9 +248,13 @@ fn render_markdown(document: &Description) -> String {
             } else {
                 "advisory"
             };
+            let guidance = match (&rule.summary, &rule.fix) {
+                (Some(summary), Some(fix)) => format!("{summary} _Fix:_ {fix}"),
+                _ => format!("Supplied by {}.", supplier(rule)),
+            };
             lines.push(format!(
-                "- **`{}`** ({}, {}). {} _Fix:_ {}",
-                rule.id, rule.severity, gate, rule.summary, rule.fix
+                "- **`{}`** ({}, {gate}). {guidance}",
+                rule.id, rule.severity
             ));
             if rule
                 .options
@@ -217,6 +268,9 @@ fn render_markdown(document: &Description) -> String {
             }
             if let Some(required) = &rule.requires {
                 lines.push(format!("  - Requires conceptual type: `{required}`"));
+            }
+            if let Some(derivations) = &rule.derivations {
+                lines.push(format!("  - Derivations: `{}`", derivations.join("`, `")));
             }
         }
         for facet in &file.facets {

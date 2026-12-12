@@ -3,8 +3,10 @@
 
 use crate::artifacts::evidence::Evidence;
 use crate::artifacts::evidence::Snapshot;
+use crate::execution::identity::Identities;
 use crate::execution::results::order_findings;
 use crate::finding_management::run_gate;
+use crate::rule_id::RuleId;
 use serde::Serialize;
 
 /// Whether selected work finished, was only planned, or has gaps.
@@ -22,9 +24,10 @@ pub enum Completion {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Gate {
-    /// Complete evaluation with no findings.
+    /// Complete evaluation with no blocking findings. Warnings, low-confidence, and
+    /// accepted findings can remain.
     Clean,
-    /// Complete evaluation with findings.
+    /// Complete evaluation with at least one blocking finding.
     Findings,
     /// Execution failed or was cancelled.
     Error,
@@ -113,25 +116,47 @@ impl Producer {
 }
 
 /// Owned diagnostic; the first fragment is primary and the rest related.
+///
+/// Producers build one with [`Diagnostic::new`], which requires a primary
+/// fragment, and may declare an initial severity with
+/// [`Diagnostic::with_severity`]. Only finding management in this module sets
+/// baseline acceptance, low-confidence status, and configured severity.
+/// ```compile_fail,E0616
+/// use omnicaliber_core::execution::run_results::Diagnostic;
+/// fn accept(finding: &mut Diagnostic) {
+///     finding.accepted = true;
+/// }
+/// ```
+/// The fragment list cannot be emptied after construction.
+/// ```compile_fail,E0616
+/// use omnicaliber_core::execution::run_results::Diagnostic;
+/// fn erase(finding: &mut Diagnostic) {
+///     finding.fragments.clear();
+/// }
+/// ```
 #[derive(Clone, Debug, Serialize)]
 pub struct Diagnostic {
     /// Execution path that produced this finding.
     pub producer: Producer,
-    /// Qualified owner/rule identity.
-    pub rule_id: String,
-    /// Stable detector identity within the rule, when supplied.
-    pub check_id: Option<String>,
+    /// Qualified owner/rule identity, first-party or supplied by a plugin or callback.
+    pub rule_id: RuleId,
+    /// Stable code for the kind of finding within the rule, when supplied.
+    pub finding_code: Option<String>,
     /// Effective policy severity, defaulting to error for worker checks.
-    pub severity: crate::severity::Severity,
+    severity: crate::severity::Severity,
     /// Producer confidence; absent for deterministic checks.
     pub confidence: Option<f64>,
     /// Whether the supplied baseline accepted this occurrence.
-    pub accepted: bool,
+    accepted: bool,
     /// Confidence policy excludes this finding from gating, without deleting it.
-    pub low_confidence: bool,
+    low_confidence: bool,
     /// Format-specific provenance for this finding, such as an extracted image's parent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin: Option<serde_json::Value>,
+    /// Derivations, in order, that produced the artifact this finding is on,
+    /// such as `pdf-rendered-pages` (ADR 0056). Empty for a native view.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub derivations: Vec<String>,
     /// Related evidence that is not a local source fragment.
     pub related: Vec<crate::execution::RelatedLocation>,
     /// Aggregate measurements, if this is a frequency finding.
@@ -139,7 +164,7 @@ pub struct Diagnostic {
     /// Human-readable explanation.
     pub message: String,
     /// Nonempty, host-validated original fragments. These are not edit ranges.
-    pub fragments: Vec<Fragment>,
+    fragments: Vec<Fragment>,
     /// Optional machine-applicable remedy, with edits remapped to original source
     /// spans (ADR 0019). Absent when the rule declared none or its edits could not
     /// be mapped to contiguous source. These are the edit ranges, not `fragments`.
@@ -147,6 +172,75 @@ pub struct Diagnostic {
     pub fix: Option<crate::execution::fix::Fix>,
 }
 impl Diagnostic {
+    /// Capture an unaccepted finding at error severity.
+    ///
+    /// The first fragment is primary and the rest are related. Producers
+    /// collect fragments as a list, so emptiness is checked here rather than
+    /// by a separate primary parameter.
+    ///
+    /// # Errors
+    /// Returns an error when `fragments` is empty: a finding needs original evidence.
+    pub fn new(
+        producer: Producer,
+        rule_id: RuleId,
+        message: impl Into<String>,
+        fragments: Vec<Fragment>,
+    ) -> Result<Self, String> {
+        if fragments.is_empty() {
+            return Err(format!("{rule_id}: finding requires a primary fragment"));
+        }
+        Ok(Self {
+            producer,
+            rule_id,
+            finding_code: None,
+            severity: crate::severity::Severity::Error,
+            confidence: None,
+            accepted: false,
+            low_confidence: false,
+            origin: None,
+            derivations: Vec::new(),
+            related: Vec::new(),
+            frequency: None,
+            message: message.into(),
+            fragments,
+            fix: None,
+        })
+    }
+    /// Declare the producer's severity before recording; configured policy replaces it.
+    #[must_use]
+    pub fn with_severity(mut self, severity: crate::severity::Severity) -> Self {
+        self.severity = severity;
+        self
+    }
+    /// Effective severity: the producer's, then the configured policy's once applied.
+    #[must_use]
+    pub fn severity(&self) -> crate::severity::Severity {
+        self.severity
+    }
+    /// Whether the supplied baseline accepted this occurrence.
+    #[must_use]
+    pub fn accepted(&self) -> bool {
+        self.accepted
+    }
+    /// Whether confidence policy excludes this finding from gating.
+    #[must_use]
+    pub fn low_confidence(&self) -> bool {
+        self.low_confidence
+    }
+    /// The fragment that locates the finding.
+    #[must_use]
+    pub fn primary(&self) -> &Fragment {
+        &self.fragments[0]
+    }
+    /// The primary fragment followed by related fragments; never empty.
+    #[must_use]
+    pub fn fragments(&self) -> &[Fragment] {
+        &self.fragments
+    }
+    /// Edit fragments in place, such as remapping spans, without changing their number.
+    pub fn fragments_mut(&mut self) -> &mut [Fragment] {
+        &mut self.fragments
+    }
     /// Whether this unaccepted finding blocks an evaluated run under its resolved policy.
     #[must_use]
     pub fn gates(&self) -> bool {
@@ -156,10 +250,140 @@ impl Diagnostic {
 /// Failed or cancelled work, separate from policy findings.
 #[derive(Clone, Debug, Serialize)]
 pub struct Failure {
-    /// Qualified extension identity, or input/adapter for preparation failures.
-    pub extension: String,
+    /// The rule or host stage whose work failed.
+    #[serde(rename = "extension")]
+    pub subject: FailureSubject,
     /// Actionable failure detail.
     pub message: String,
+    /// Failed work, or completed work that supports no conclusion.
+    pub status: OutcomeStatus,
+    /// Where in the artifact the work stopped, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<FailureLocation>,
+    /// Measurements behind an inconclusive status, such as model scores.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Other evidence a reader needs to settle the question.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<super::RelatedLocation>,
+}
+/// Original-source position of a failure.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FailureLocation {
+    /// UTF-8 byte span.
+    pub span: std::ops::Range<usize>,
+    /// One-based line.
+    pub line: usize,
+    /// One-based byte column.
+    pub column: usize,
+}
+impl std::fmt::Display for Failure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)?;
+        if let Some(detail) = &self.detail {
+            write!(formatter, " ({detail})")?;
+        }
+        Ok(())
+    }
+}
+impl Failure {
+    /// Attribute a failure to one rule's evaluation.
+    #[must_use]
+    pub fn rule(id: RuleId, message: impl Into<String>) -> Self {
+        Self::stage(FailureSubject::Rule(id), message)
+    }
+    /// Attribute a failure to a host stage rather than a rule.
+    #[must_use]
+    pub fn stage(subject: FailureSubject, message: impl Into<String>) -> Self {
+        Self {
+            subject,
+            message: message.into(),
+            status: OutcomeStatus::Failed,
+            location: None,
+            detail: None,
+            related: Vec::new(),
+        }
+    }
+    /// Keep the status and location of the evaluation that `error` stopped.
+    /// A span outside `source` is dropped; the failure itself stays.
+    #[must_use]
+    pub(super) fn stopped_by(mut self, error: &super::ExecutionError, source: &str) -> Self {
+        if let Some(stopped) = &error.stopped {
+            self.status = stopped.status;
+            self.detail.clone_from(&stopped.detail);
+            self.related.clone_from(&stopped.related);
+            self.location = super::capture::fragment(source, stopped.span.clone())
+                .ok()
+                .map(|fragment| FailureLocation {
+                    span: fragment.span,
+                    line: fragment.line,
+                    column: fragment.column,
+                });
+        }
+        self
+    }
+    /// Position for a diagnostic prefix: `path`, or `path:line:column`.
+    #[must_use]
+    pub fn anchor(&self, path: &str) -> String {
+        self.location.as_ref().map_or_else(
+            || path.to_owned(),
+            |location| format!("{path}:{}:{}", location.line, location.column),
+        )
+    }
+    /// The failed rule, when the failure belongs to one.
+    #[must_use]
+    pub fn rule_id(&self) -> Option<&RuleId> {
+        match &self.subject {
+            FailureSubject::Rule(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+/// What a [`Failure`] is attributed to: a selected rule or a host stage.
+///
+/// Serialized as one string. Rule identities always contain `/`, so they
+/// never collide with the bare stage names.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FailureSubject {
+    /// A rule's evaluation, whether first-party or supplied by a plugin or callback.
+    Rule(RuleId),
+    /// Capturing or reading the artifact under evaluation.
+    Input,
+    /// Writing host output after evaluation.
+    Output,
+    /// Rule selection itself, such as a malformed or duplicate identity.
+    Selection,
+    /// Extracting code comments before rules evaluate them.
+    Comments,
+    /// Applying machine fixes.
+    Fix,
+    /// Reading or matching a baseline.
+    Baseline,
+}
+impl FailureSubject {
+    /// Serialized spelling: the rule identity or the stage name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Rule(id) => id.as_str(),
+            Self::Input => "input",
+            Self::Output => "output",
+            Self::Selection => "selection",
+            Self::Comments => "comments",
+            Self::Fix => "fix",
+            Self::Baseline => "baseline",
+        }
+    }
+}
+impl std::fmt::Display for FailureSubject {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+impl Serialize for FailureSubject {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
 }
 /// One declared input and its capture outcome, including clean evaluations.
 #[derive(Clone, Debug, Serialize)]
@@ -176,19 +400,72 @@ pub struct InputSource {
     /// Capture error; never treated as an empty input.
     pub error: Option<String>,
 }
+/// Why a target's evaluation did not reach a conclusion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeStatus {
+    /// Preparing or extracting the target failed.
+    Failed,
+    /// The target was evaluated, but the evidence cannot settle the check.
+    Inconclusive,
+}
+impl std::fmt::Display for OutcomeStatus {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Failed => "failed",
+            Self::Inconclusive => "inconclusive",
+        })
+    }
+}
 /// Input-qualified uncertainty or failure retained beside valid findings.
 #[derive(Clone, Debug, Serialize)]
 pub struct TargetOutcome {
     /// Qualified rule identifier.
-    pub rule: String,
+    pub rule: RuleId,
     /// Rule-local named input.
     pub input: String,
     /// Registered target or attempted dependency.
     pub target: String,
     /// Failed extraction or inconclusive evaluation.
-    pub status: String,
+    pub status: OutcomeStatus,
     /// Explanation supplied by the host or worker.
     pub reason: String,
+}
+/// Why part of an artifact's evaluation is incomplete, for text and notifications.
+/// Rules that share a target, status, and reason share one entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unresolved {
+    /// Whether work failed or the evidence couldn't settle the check.
+    pub status: OutcomeStatus,
+    /// Affected rules, input, target, and reason, without the artifact's path.
+    pub message: String,
+}
+/// A selected rule that the host left out because it can't check the artifact.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SkippedRule {
+    /// Qualified rule identifier.
+    pub rule: String,
+    /// Why the rule can't check this artifact.
+    pub reason: String,
+}
+/// Source text that prose rules left out because it may or may not be prose.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UnreadText {
+    /// Where the text is.
+    #[serde(flatten)]
+    pub location: FailureLocation,
+    /// Why prose rules didn't read it.
+    pub reason: String,
+}
+impl UnreadText {
+    /// One line that places the text and says why it wasn't checked.
+    #[must_use]
+    pub fn describe(&self, path: &str) -> String {
+        format!(
+            "{path}:{}:{}: not checked by prose rules: {}",
+            self.location.line, self.location.column, self.reason
+        )
+    }
 }
 /// Captured results for one artifact, retaining identity even when checks fail.
 #[derive(Clone, Debug, Serialize)]
@@ -200,18 +477,24 @@ pub struct ArtifactReport {
     finding_policy: crate::finding_management::FindingPolicy,
     /// Explicit revision contract for derived inputs or caller-owned identity.
     revision: Option<crate::artifacts::revisions::Revision>,
-    /// Rule implementation/configuration revision supplied by the host.
-    semantics: String,
+    /// What each selected rule's judgments depend on, for baseline matching.
+    evaluation_identities: Identities,
     /// Correspondence decisions, preserving ambiguity and previous occurrences.
     comparison: Option<crate::artifacts::revisions::Comparison>,
     /// Original byte identity; absent for unreadable inputs and planning.
     snapshot: Option<Snapshot>,
     /// Explicit effective rule selection.
-    selected: Vec<String>,
+    selected: Vec<RuleId>,
+    /// Rules that the host left out because they can't check this artifact.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    skipped: Vec<SkippedRule>,
+    /// Text that prose rules didn't check, in source order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unread: Vec<UnreadText>,
     /// Declared fact inputs by rule and input name; absent before input planning.
     inputs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, InputSource>>,
     /// Rules that completed successfully, including clean checks.
-    completed: Vec<String>,
+    completed: Vec<RuleId>,
     /// Valid findings retained from independently completed checks.
     findings: Vec<Diagnostic>,
     /// Failed checks or input preparation.
@@ -277,6 +560,17 @@ impl ArtifactReport {
     pub(crate) fn finding_policy(&self) -> &crate::finding_management::FindingPolicy {
         &self.finding_policy
     }
+    /// Rules that the host left out because they can't check this artifact.
+    #[must_use]
+    pub fn skipped(&self) -> &[SkippedRule] {
+        &self.skipped
+    }
+    /// Text that prose rules didn't check, in source order. It changes neither
+    /// completion nor the gate, because it may not be prose at all.
+    #[must_use]
+    pub fn unread(&self) -> &[UnreadText] {
+        &self.unread
+    }
     /// Attributed execution failures, including request origin and local stage.
     #[must_use]
     pub fn execution_errors(&self) -> &[super::ExecutionError] {
@@ -297,10 +591,10 @@ impl ArtifactReport {
     pub fn revision(&self) -> &Option<crate::artifacts::revisions::Revision> {
         &self.revision
     }
-    /// Read the captured semantics.
+    /// Read each selected rule's evaluation identity.
     #[must_use]
-    pub fn semantics(&self) -> &String {
-        &self.semantics
+    pub fn evaluation_identities(&self) -> &Identities {
+        &self.evaluation_identities
     }
     /// Read the captured comparison.
     #[must_use]
@@ -314,7 +608,7 @@ impl ArtifactReport {
     }
     /// Read the selected rule identities.
     #[must_use]
-    pub fn selected(&self) -> &[String] {
+    pub fn selected(&self) -> &[RuleId] {
         &self.selected
     }
     /// Read the captured inputs.
@@ -326,7 +620,7 @@ impl ArtifactReport {
     }
     /// Read the successfully completed rule identities.
     #[must_use]
-    pub fn completed(&self) -> &[String] {
+    pub fn completed(&self) -> &[RuleId] {
         &self.completed
     }
     /// Read the captured findings.
@@ -343,6 +637,60 @@ impl ArtifactReport {
     #[must_use]
     pub fn outcomes(&self) -> &[TargetOutcome] {
         &self.outcomes
+    }
+    /// Incomplete work that [`failures`](Self::failures) doesn't list: target
+    /// outcomes, then inputs that a rule declared but the host couldn't capture.
+    #[must_use]
+    pub fn unresolved(&self) -> Vec<Unresolved> {
+        let mut groups: Vec<(&TargetOutcome, Vec<&str>)> = Vec::new();
+        for outcome in &self.outcomes {
+            match groups.iter_mut().find(|(known, _)| {
+                known.status == outcome.status
+                    && known.input == outcome.input
+                    && known.target == outcome.target
+                    && known.reason == outcome.reason
+            }) {
+                Some((_, rules)) if rules.contains(&outcome.rule.as_str()) => {}
+                Some((_, rules)) => rules.push(outcome.rule.as_str()),
+                None => groups.push((outcome, vec![outcome.rule.as_str()])),
+            }
+        }
+        // A failed rule names the gaps that stopped it, so don't repeat those.
+        let reported = |rule: &str, reason: &str| {
+            self.failures
+                .iter()
+                .any(|failure| failure.subject.as_str() == rule && failure.message.contains(reason))
+        };
+        groups.retain_mut(|(outcome, rules)| {
+            let gap = format!("{}: {}: {}", outcome.target, outcome.status, outcome.reason);
+            rules.retain(|rule| !reported(rule, &gap));
+            !rules.is_empty()
+        });
+        let outcomes = groups.into_iter().map(|(outcome, rules)| Unresolved {
+            status: outcome.status,
+            message: format!(
+                "{}: {} {} {}: {}",
+                rules.join(", "),
+                outcome.status,
+                outcome.input,
+                outcome.target,
+                outcome.reason
+            ),
+        });
+        let inputs = self.inputs.iter().flat_map(|(rule, inputs)| {
+            inputs.iter().filter_map(move |(name, input)| {
+                let error = input.error.as_ref()?;
+                if reported(rule, error) {
+                    return None;
+                }
+                Some(Unresolved {
+                    status: OutcomeStatus::Failed,
+                    message: format!("{rule}: failed {name} {}: {error}", input.path),
+                })
+            })
+        });
+        let outcomes: Vec<_> = outcomes.collect();
+        outcomes.into_iter().chain(inputs).collect()
     }
 }
 
@@ -361,7 +709,7 @@ impl RunReport {
         };
         let gate = run_gate(completion, &artifacts);
         Self {
-            version: 2,
+            version: 4,
             artifacts,
             completion,
             gate,
@@ -398,6 +746,28 @@ impl RunReport {
         }
         self.gate = run_gate(self.completion, &self.artifacts);
     }
+    /// Fold another evaluation of the same inputs into this report, such as the
+    /// source stage beside a format runner (ADR 0052). Artifacts with the same
+    /// path become one artifact whose rule selection is the union of both; the
+    /// others are kept as they are.
+    #[must_use]
+    pub fn combine(self, other: Self) -> Self {
+        let planned = self.planned || other.planned;
+        let details = self.details;
+        let mut artifacts = self.artifacts;
+        for incoming in other.artifacts {
+            match artifacts
+                .iter_mut()
+                .find(|artifact| artifact.path == incoming.path)
+            {
+                Some(artifact) => artifact.absorb(incoming),
+                None => artifacts.push(incoming),
+            }
+        }
+        let mut result = Self::new(artifacts, planned);
+        result.details = details.or(other.details);
+        result
+    }
     /// Combine captured artifacts without changing their evidence or losing planning state.
     #[must_use]
     pub fn merge(mut self, other: Self) -> Self {
@@ -409,10 +779,35 @@ impl RunReport {
         };
         result
     }
-    /// Set host identity before baseline matching or rendering.
-    pub fn identify(&mut self, path: &str, semantics: &str) {
+    /// A report in which each rule failed because the host can't run it. Combine
+    /// it with the results of the rules that did run.
+    #[must_use]
+    pub fn not_run(path: &str, rules: impl IntoIterator<Item = RuleId>, reason: &str) -> Self {
+        let rules: Vec<RuleId> = rules.into_iter().collect();
+        if rules.is_empty() {
+            return Self::new(Vec::new(), false);
+        }
+        let mut artifact = ArtifactAccumulator::new(path.into(), "unevaluated", rules.clone());
+        for rule in rules {
+            artifact.fail(Failure::rule(rule, reason));
+        }
+        Self::new(vec![artifact.finish()], false)
+    }
+    /// Record the rules that the host left out of the artifact at `path`. This
+    /// changes neither completion nor the gate.
+    pub fn record_skipped(&mut self, path: &str, skipped: impl IntoIterator<Item = SkippedRule>) {
+        if let Some(artifact) = self
+            .artifacts
+            .iter_mut()
+            .find(|artifact| artifact.path == path)
+        {
+            artifact.skipped.extend(skipped);
+        }
+    }
+    /// Name the artifact before baseline matching or rendering.
+    pub fn identify(&mut self, path: &str) {
         for artifact in &mut self.artifacts {
-            if artifact.path != path || artifact.semantics != semantics {
+            if artifact.path != path {
                 artifact.comparison = None;
                 artifact.revision = None;
                 for finding in &mut artifact.findings {
@@ -420,9 +815,36 @@ impl RunReport {
                 }
             }
             artifact.path = path.into();
-            artifact.semantics = semantics.into();
         }
         self.gate = run_gate(self.completion, &self.artifacts);
+    }
+    /// Add what an evaluation read beyond the rules' own definitions, such as
+    /// extractor settings, to the identity of each rule it names.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn depend_on(
+        &mut self,
+        dependencies: &std::collections::BTreeMap<RuleId, serde_json::Value>,
+    ) {
+        for artifact in &mut self.artifacts {
+            for (rule, identity) in &mut artifact.evaluation_identities {
+                if let Some(facts) = dependencies.get(rule) {
+                    *identity = crate::execution::identity::extend(identity, facts);
+                }
+            }
+        }
+    }
+    /// Prefix every captured finding's derivations with the ones that produced
+    /// its artifact; a finding over OCR text of an extracted image already
+    /// records `image-ocr`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn record_derivations(&mut self, derivations: &[&str]) {
+        for artifact in &mut self.artifacts {
+            for finding in &mut artifact.findings {
+                finding
+                    .derivations
+                    .splice(0..0, derivations.iter().map(|name| (*name).to_owned()));
+            }
+        }
     }
     /// Attribute captured findings to the binding that executed the run.
     pub fn set_producer(&mut self, producer: &Producer) {
@@ -448,15 +870,36 @@ impl RunReport {
     /// Retain a host failure without losing captured results or planning state.
     pub fn fail(&mut self, failure: Failure) {
         if let Some(artifact) = self.artifacts.first_mut() {
-            artifact.completed.retain(|id| id != &failure.extension);
+            if let Some(failed) = failure.rule_id() {
+                artifact.completed.retain(|id| id != failed);
+            }
             artifact.comparison = None;
             for finding in &mut artifact.findings {
                 finding.accepted = false;
             }
             artifact.failures.push(failure);
         } else {
-            let mut artifact = ArtifactAccumulator::new("<input>".into(), "host".into(), vec![]);
+            let mut artifact = ArtifactAccumulator::new("<input>".into(), "host", vec![]);
             artifact.fail(failure);
+            self.artifacts.push(artifact.finish());
+        }
+        self.completion = Completion::Partial;
+        self.gate = Gate::Error;
+    }
+    /// Retain an extraction outcome on the first artifact. Like a failure, it
+    /// leaves the run partial and the rule incomplete, but keeps its findings.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn record_outcome(&mut self, outcome: TargetOutcome) {
+        if let Some(artifact) = self.artifacts.first_mut() {
+            artifact.completed.retain(|id| *id != outcome.rule);
+            artifact.comparison = None;
+            for finding in &mut artifact.findings {
+                finding.accepted = false;
+            }
+            artifact.outcomes.push(outcome);
+        } else {
+            let mut artifact = ArtifactAccumulator::new("<input>".into(), "host", vec![]);
+            artifact.record_outcome(outcome);
             self.artifacts.push(artifact.finish());
         }
         self.completion = Completion::Partial;
@@ -552,10 +995,37 @@ impl ArtifactReport {
                 .flat_map(|inputs| inputs.values())
                 .any(|input| input.error.is_some())
     }
+    fn absorb(&mut self, other: Self) {
+        self.evaluation_identities
+            .extend(other.evaluation_identities);
+        self.snapshot = self.snapshot.take().or(other.snapshot);
+        self.selected.extend(other.selected);
+        self.selected.sort();
+        self.selected.dedup();
+        self.completed.extend(other.completed);
+        self.completed.sort();
+        self.completed.dedup();
+        self.skipped.extend(other.skipped);
+        for unread in other.unread {
+            if !self.unread.contains(&unread) {
+                self.unread.push(unread);
+            }
+        }
+        self.unread.sort_by_key(|unread| unread.location.span.start);
+        self.inputs.extend(other.inputs);
+        self.findings.extend(other.findings);
+        order_findings(&mut self.findings);
+        self.failures.extend(other.failures);
+        self.outcomes.extend(other.outcomes);
+        self.execution_errors.extend(other.execution_errors);
+        self.claim_analyses.extend(other.claim_analyses);
+    }
     /// Retain a host failure and invalidate completion for this artifact.
     #[must_use]
     pub fn with_failure(mut self, failure: Failure) -> Self {
-        self.completed.retain(|id| id != &failure.extension);
+        if let Some(failed) = failure.rule_id() {
+            self.completed.retain(|id| id != failed);
+        }
         self.comparison = None;
         for finding in &mut self.findings {
             finding.accepted = false;
@@ -569,41 +1039,71 @@ pub struct ArtifactAccumulator {
     finding_policy: crate::finding_management::FindingPolicy,
     path: String,
     revision: Option<crate::artifacts::revisions::Revision>,
-    semantics: String,
+    identities: Identities,
     snapshot: Option<Snapshot>,
-    selected: Vec<String>,
+    selected: Vec<RuleId>,
     inputs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, InputSource>>,
     findings: Vec<Diagnostic>,
     failures: Vec<Failure>,
     outcomes: Vec<TargetOutcome>,
-    returned: std::collections::BTreeSet<String>,
+    returned: std::collections::BTreeSet<RuleId>,
     execution_errors: Vec<super::ExecutionError>,
     claim_analyses: Vec<crate::claims::ClaimAnalysis>,
+    unread: Vec<UnreadText>,
 }
 impl ArtifactAccumulator {
-    /// Select work before recording any check results.
+    /// Select identities from configuration, a plugin registry, or a caller.
+    ///
+    /// A malformed identity cannot be selected as a rule, so it is recorded as a
+    /// selection failure naming it and the artifact cannot complete.
     #[must_use]
-    pub fn new(path: String, semantics: String, mut selected: Vec<String>) -> Self {
+    pub fn select<I: AsRef<str>>(
+        path: String,
+        semantics: &str,
+        identities: impl IntoIterator<Item = I>,
+    ) -> Self {
+        let mut selected = Vec::new();
+        let mut invalid = Vec::new();
+        for identity in identities {
+            match RuleId::new(identity) {
+                Ok(id) => selected.push(id),
+                Err(message) => invalid.push(message),
+            }
+        }
+        let mut artifact = Self::new(path, semantics, selected);
+        for message in invalid {
+            artifact.fail(Failure::stage(FailureSubject::Selection, message));
+        }
+        artifact
+    }
+    /// Select work before recording any check results. `semantics` is the
+    /// caller's revision of each selected rule's behavior.
+    #[must_use]
+    pub fn new(path: String, semantics: &str, mut selected: Vec<RuleId>) -> Self {
         selected.sort();
         let duplicate = selected.windows(2).any(|pair| pair[0] == pair[1]);
         selected.dedup();
         Self {
             finding_policy: crate::finding_management::FindingPolicy::default(),
             path,
-            semantics,
+            identities: selected
+                .iter()
+                .map(|rule| (rule.clone(), semantics.to_owned()))
+                .collect(),
             selected,
             returned: std::collections::BTreeSet::default(),
             execution_errors: Vec::new(),
             claim_analyses: Vec::new(),
+            unread: Vec::new(),
             revision: None,
             snapshot: None,
             inputs: std::collections::BTreeMap::default(),
             findings: Vec::new(),
             failures: if duplicate {
-                vec![Failure {
-                    extension: "selection".into(),
-                    message: "duplicate selected check".into(),
-                }]
+                vec![Failure::stage(
+                    FailureSubject::Selection,
+                    "duplicate selected check",
+                )]
             } else {
                 Vec::new()
             },
@@ -616,8 +1116,14 @@ impl ArtifactAccumulator {
         self.finding_policy = policy;
         self
     }
-    pub(crate) fn with_evaluation_semantics(mut self, semantics: String) -> Self {
-        self.semantics = semantics;
+    /// Replace the identities of selected rules that `identities` names.
+    #[must_use]
+    pub fn with_identities(mut self, identities: Identities) -> Self {
+        for (rule, identity) in identities {
+            if let Some(known) = self.identities.get_mut(&rule) {
+                *known = identity;
+            }
+        }
         self
     }
     pub(super) fn finding_policy(&self) -> &crate::finding_management::FindingPolicy {
@@ -640,48 +1146,44 @@ impl ArtifactAccumulator {
     ) {
         self.claim_analyses.extend(analyses);
     }
-    pub(super) fn selected(&self) -> &[String] {
+    pub(super) fn extend_unread(&mut self, unread: impl IntoIterator<Item = UnreadText>) {
+        self.unread.extend(unread);
+    }
+    pub(super) fn selected(&self) -> &[RuleId] {
         &self.selected
     }
     /// Record a returned check, retaining findings even when capture failed.
     pub fn record(
         &mut self,
-        id: &str,
+        id: &RuleId,
         findings: impl IntoIterator<Item = Result<Diagnostic, String>>,
     ) {
         self.mark_returned(id);
         for finding in findings {
             match finding {
                 Ok(finding) => self.push_finding(id, finding),
-                Err(message) => self.fail(Failure {
-                    extension: id.into(),
-                    message,
-                }),
+                Err(message) => self.fail(Failure::rule(id.clone(), message)),
             }
         }
     }
-    pub(super) fn mark_returned(&mut self, id: &str) {
-        if !self.selected.iter().any(|selected| selected == id) || !self.returned.insert(id.into())
-        {
-            self.fail(Failure {
-                extension: id.into(),
-                message: "unselected or duplicate check result".into(),
-            });
+    pub(super) fn mark_returned(&mut self, id: &RuleId) {
+        if !self.selected.contains(id) || !self.returned.insert(id.clone()) {
+            self.fail(Failure::rule(
+                id.clone(),
+                "unselected or duplicate check result",
+            ));
         }
     }
     // Streamed native findings must pass the same validation as batched results.
-    pub(super) fn push_finding(&mut self, id: &str, mut finding: Diagnostic) {
-        if !self.selected.iter().any(|selected| selected == id) {
-            self.fail(Failure {
-                extension: id.into(),
-                message: "unselected check finding".into(),
-            });
+    pub(super) fn push_finding(&mut self, id: &RuleId, mut finding: Diagnostic) {
+        if !self.selected.contains(id) {
+            self.fail(Failure::rule(id.clone(), "unselected check finding"));
         }
-        if finding.rule_id != id {
-            self.fail(Failure {
-                extension: id.into(),
-                message: "finding belongs to a different check".into(),
-            });
+        if &finding.rule_id != id {
+            self.fail(Failure::rule(
+                id.clone(),
+                "finding belongs to a different check",
+            ));
         }
         finding.accepted = false;
         if let Some(severity) = self.finding_policy.declared_severity(&finding.rule_id) {
@@ -694,22 +1196,23 @@ impl ArtifactAccumulator {
     }
     pub(super) fn set_dependencies(
         &mut self,
-        semantics: String,
         inputs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, InputSource>>,
         outcomes: Vec<TargetOutcome>,
     ) {
-        self.semantics = semantics;
         self.inputs = inputs;
         self.outcomes = outcomes;
+    }
+    pub(super) fn record_inputs(
+        &mut self,
+        inputs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, InputSource>>,
+    ) {
+        self.inputs.extend(inputs);
     }
     pub(super) fn record_outcome(&mut self, outcome: TargetOutcome) {
         self.outcomes.push(outcome);
     }
     pub(super) fn path(&self) -> &str {
         &self.path
-    }
-    pub(super) fn semantics(&self) -> &str {
-        &self.semantics
     }
     pub(super) fn inputs(
         &self,
@@ -745,9 +1248,9 @@ impl ArtifactAccumulator {
                         && !self
                             .failures
                             .iter()
-                            .any(|failure| &failure.extension == *id)
+                            .any(|failure| failure.rule_id() == Some(*id))
                         && !self.outcomes.iter().any(|outcome| &outcome.rule == *id)
-                        && !self.inputs.get(*id).is_some_and(|inputs| {
+                        && !self.inputs.get(id.as_str()).is_some_and(|inputs| {
                             inputs.values().any(|input| input.error.is_some())
                         })
                 })
@@ -758,7 +1261,7 @@ impl ArtifactAccumulator {
             finding_policy: self.finding_policy,
             path: self.path,
             revision: self.revision,
-            semantics: self.semantics,
+            evaluation_identities: self.identities,
             comparison: None,
             snapshot: self.snapshot,
             selected: self.selected,
@@ -768,6 +1271,8 @@ impl ArtifactAccumulator {
             failures: self.failures,
             outcomes: self.outcomes,
             execution_errors: self.execution_errors,
+            skipped: Vec::new(),
+            unread: self.unread,
             claim_analyses: self.claim_analyses,
         }
     }

@@ -1,6 +1,20 @@
-//! Retired rule identities cannot silently carry accepted findings into a new run.
-use omnicaliber_core::finding_management::baseline::Baseline;
+//! Accepted findings carry over only while their own rule's identity holds.
+#![allow(clippy::unwrap_used, reason = "test fixtures")]
+mod common;
+use omnicaliber_core::{
+    artifacts::{
+        markdown::Document,
+        structured::{self, Input, Selection},
+    },
+    execution::{
+        Services, lint_document, lint_document_sync, lint_structured, run_results::RunReport, sdk,
+    },
+    finding_management::baseline::Baseline,
+    plugins::{Cancellation, Host},
+    rules::Rule,
+};
 use serde_json::json;
+use std::collections::BTreeMap;
 
 fn record(check: &str) -> serde_json::Value {
     json!({
@@ -45,4 +59,295 @@ fn canonical_and_caller_owned_checks_remain_readable() -> Result<(), String> {
 #[test]
 fn malformed_encoded_lengths_are_not_reinterpreted() {
     assert!(Baseline::from_json(&record("6:omnicaliber/no-em-dash-").to_string()).is_err());
+}
+
+fn configured(rules: &[(&str, serde_json::Value)]) -> Vec<Rule> {
+    rules
+        .iter()
+        .map(|(id, options)| common::rule(id, options.clone()))
+        .collect()
+}
+
+/// Accepted state of each finding, by rule, after matching `baseline`.
+fn accepted(mut report: RunReport, baseline: &Baseline) -> BTreeMap<String, bool> {
+    baseline.apply(&mut report).unwrap();
+    report.artifacts()[0]
+        .findings()
+        .iter()
+        .map(|finding| (finding.rule_id.to_string(), finding.accepted()))
+        .collect()
+}
+
+#[test]
+fn another_rule_s_configuration_leaves_accepted_findings_alone() {
+    let document = Document::parse("Utilize it — now.");
+    let dash = ("omnicaliber/no-em-dash", json!({}));
+    let terms = |preferred: &str| {
+        (
+            "omnicaliber/preferred-terms",
+            json!({"terms": {"utilize": preferred}}),
+        )
+    };
+    let run =
+        |rules: &[(&str, serde_json::Value)]| lint_document_sync(&document, &configured(rules));
+    let baseline = Baseline::from_report(&run(std::slice::from_ref(&dash))).unwrap();
+    let added = accepted(run(&[dash.clone(), terms("use")]), &baseline);
+    assert!(added["omnicaliber/no-em-dash"]);
+    assert!(!added["omnicaliber/preferred-terms"]);
+
+    let baseline = Baseline::from_report(&run(&[dash.clone(), terms("use")])).unwrap();
+    let changed = accepted(run(&[dash, terms("apply")]), &baseline);
+    assert!(changed["omnicaliber/no-em-dash"]);
+    assert!(!changed["omnicaliber/preferred-terms"]);
+}
+
+#[tokio::test]
+async fn a_structured_selection_is_part_of_the_identity() {
+    let source = r#"{"body":"one—two"}"#;
+    let rules = configured(&[("omnicaliber/no-em-dash", json!({}))]);
+    let run = async |selection: serde_json::Value| {
+        let input = Input::from_document(structured::Document::parse_json(source).unwrap());
+        let selection: Selection = serde_json::from_value(selection).unwrap();
+        lint_structured(&input, &selection.compile().unwrap(), &rules, None).await
+    };
+    let baseline = Baseline::from_report(&run(json!({"fields": ["$.body"]})).await).unwrap();
+    let same = accepted(run(json!({"fields": ["$.body"]})).await, &baseline);
+    assert!(same["omnicaliber/no-em-dash"]);
+    let other = accepted(run(json!({"fields": ["$.*"]})).await, &baseline);
+    assert!(!other["omnicaliber/no-em-dash"]);
+}
+
+#[tokio::test]
+async fn a_model_identifies_only_the_rules_that_call_it() {
+    use omnicaliber_core::{
+        accounting::{Account, Assumptions},
+        decisions::{OpenRouter, OpenRouterConfig},
+    };
+    let rules = configured(&[
+        ("omnicaliber/no-em-dash", json!({})),
+        (
+            "omnicaliber/documentation-jev",
+            json!({"documentation": {
+                "edition": "ASD-STE100 Issue 9",
+                "document_type": "reference",
+                "mode": "descriptive"
+            }}),
+        ),
+    ]);
+    let run = async |key: &str, model: &str| {
+        // A planning account makes no requests.
+        let price = json!({
+            "per_request": 0, "input_per_million": 0, "output_per_million": 0,
+            "bytes_per_token": 4, "output_tokens": 0
+        });
+        let assumptions = json!({
+            "source": "offline fixture", "budget_usd": 1,
+            "models": {"first": price, "second": price}
+        });
+        let assumptions = Assumptions::parse(&assumptions.to_string()).unwrap();
+        let settings = OpenRouterConfig {
+            model: model.into(),
+            ..OpenRouterConfig::default()
+        };
+        let provider = OpenRouter::new(key, settings)
+            .unwrap()
+            .with_account(Account::new(assumptions, true).unwrap())
+            .unwrap();
+        let report = lint_document(
+            &Document::parse("Plain text."),
+            &rules,
+            Services {
+                provider: Some(&provider),
+                ..Services::default()
+            },
+            &Cancellation::default(),
+        )
+        .await;
+        report.artifacts()[0].evaluation_identities().clone()
+    };
+    let first = run("one", "first").await;
+    assert_eq!(first, run("another key", "first").await);
+    let other = run("one", "second").await;
+    let changed: Vec<_> = first
+        .keys()
+        .filter(|id| first[*id] != other[*id])
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(changed, ["omnicaliber/documentation-jev"]);
+}
+
+#[test]
+fn caller_semantics_apply_only_to_callback_rules() {
+    let run = |semantics: &str, baseline: Option<&str>| -> serde_json::Value {
+        let request = json!({
+            "path": "input.md", "source": "one — two", "semantics": semantics,
+            "checks": [{"id": "test/check", "failures": [], "findings": [
+                {"message": "flagged", "spans": [{"start": 0, "end": 3}]}
+            ]}],
+            "builtin_rules": {"omnicaliber/no-em-dash": {}}
+        });
+        let result = sdk::finish_json_with_registry(
+            common::registry(),
+            &request.to_string(),
+            baseline,
+            baseline.is_none(),
+        );
+        serde_json::from_str(&result.unwrap()).unwrap()
+    };
+    let baseline = run("v1", None)["baseline"].to_string();
+    let changed = run("v2", Some(&baseline));
+    let findings = changed["report"]["artifacts"][0]["findings"]
+        .as_array()
+        .unwrap();
+    assert_eq!(findings.len(), 2);
+    for finding in findings {
+        assert_eq!(
+            finding["accepted"],
+            finding["rule_id"] == "omnicaliber/no-em-dash"
+        );
+    }
+}
+
+/// Two worker plugins that each flag the first byte of any file.
+struct Workers(tempfile::TempDir);
+
+impl Workers {
+    fn new() -> Self {
+        let workers = Self(tempfile::tempdir().unwrap());
+        for name in ["first", "second"] {
+            workers.write(
+                &format!("{name}.json"),
+                &json!({
+                    "protocol": 1, "id": name, "version": "1.0.0",
+                    "command": ["python3", format!("./{name}.py")],
+                    "rules": {"check": {
+                        "requires": ["prose"], "options_schema": {"type": "object"}
+                    }}
+                })
+                .to_string(),
+            );
+            workers.script(name, "");
+        }
+        workers.policy(&json!({}), &json!({}));
+        workers.write("input.md", "text");
+        workers.write("reference.md", "reference");
+        workers
+    }
+
+    fn write(&self, file: &str, content: &str) {
+        std::fs::write(self.0.path().join(file), content).unwrap();
+    }
+
+    fn script(&self, name: &str, body: &str) {
+        self.write(
+            &format!("{name}.py"),
+            &format!(
+                "import json, pathlib, sys\njson.load(sys.stdin)\n{body}\nprint(json.dumps({{'protocol': 1, 'id': '{name}', 'version': '1.0.0', 'result': {{'findings': [{{'message': 'flagged', 'span': {{'start': 0, 'end': 1}}}}]}}}}))\n"
+            ),
+        );
+    }
+
+    fn policy(&self, second: &serde_json::Value, sources: &serde_json::Value) {
+        self.write(
+            "policy.json",
+            &json!({
+                "plugins": [
+                    {"manifest": "first.json", "version": "1.0.0"},
+                    {"manifest": "second.json", "version": "1.0.0"}
+                ],
+                "sources": sources,
+                "rules": {"first/check": {}, "second/check": {"options": second}}
+            })
+            .to_string(),
+        );
+    }
+
+    async fn run(&self) -> RunReport {
+        Host::load(common::registry(), &self.0.path().join("policy.json"))
+            .unwrap()
+            .run(
+                &[self.0.path().join("input.md")],
+                &[],
+                false,
+                &Cancellation::default(),
+            )
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn worker_findings_return_only_for_the_rule_that_changed() {
+    let workers = Workers::new();
+    let baseline = Baseline::from_report(&workers.run().await).unwrap();
+
+    workers.policy(&json!({}), &json!({"unused": "reference.md"}));
+    let unrelated = accepted(workers.run().await, &baseline);
+    assert!(unrelated["first/check"] && unrelated["second/check"]);
+
+    workers.policy(&json!({"level": 2}), &json!({}));
+    let options = accepted(workers.run().await, &baseline);
+    assert!(options["first/check"] && !options["second/check"]);
+
+    workers.policy(&json!({}), &json!({}));
+    workers.script("second", "# a new revision");
+    let edited = accepted(workers.run().await, &baseline);
+    assert!(edited["first/check"] && !edited["second/check"]);
+}
+
+#[tokio::test]
+async fn a_planned_rule_depends_on_the_diagnostics_adapter() {
+    let workers = Workers::new();
+    workers.write(
+        "first.json",
+        &json!({
+            "protocol": 1, "id": "first", "version": "1.0.0",
+            "command": ["python3", "./first.py"],
+            "rules": {"check": {
+                "requires": ["omnicaliber/plan-inputs@1"], "options_schema": {"type": "object"}
+            }},
+            "adapters": {"scan": {
+                "provides": ["omnicaliber/code-diagnostics@1"],
+                "options_schema": {"type": "object"}
+            }}
+        })
+        .to_string(),
+    );
+    let identity = async |options: serde_json::Value| {
+        workers.write(
+            "policy.json",
+            &json!({
+                "plugins": [{"manifest": "first.json", "version": "1.0.0"}],
+                "adapters": {"omnicaliber/code-diagnostics@1": {
+                    "id": "first/scan", "options": options
+                }},
+                "rules": {"first/check": {}}
+            })
+            .to_string(),
+        );
+        let report = workers.run().await;
+        report.artifacts()[0].evaluation_identities().clone()
+    };
+    let first = identity(json!({})).await;
+    assert_eq!(first, identity(json!({})).await);
+    assert_ne!(first, identity(json!({"level": 2})).await);
+}
+
+#[tokio::test]
+async fn a_worker_that_changes_during_the_run_fails_only_its_own_rules() {
+    let workers = Workers::new();
+    workers.script(
+        "second",
+        "path = pathlib.Path(__file__)\npath.write_text(path.read_text() + '\\n# changed')",
+    );
+    let report = workers.run().await;
+    let artifact = &report.artifacts()[0];
+    assert_eq!(artifact.findings().len(), 2);
+    assert_eq!(artifact.completed(), ["first/check"]);
+    let failed: Vec<_> = artifact
+        .failures()
+        .iter()
+        .map(|failure| failure.subject.as_str())
+        .collect();
+    assert_eq!(failed, ["second/check"]);
 }

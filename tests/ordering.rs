@@ -15,7 +15,7 @@
 use omnicaliber_core::artifacts::audio::{Cue, Document, Transcription};
 use omnicaliber_core::audio::timed_observations;
 use omnicaliber_core::ordering::{Check, Metric, Observation, Proposition, Scope, Subject, Trace};
-use omnicaliber_core::references::Target;
+use omnicaliber_core::references::ArtifactRef;
 use omnicaliber_core::relationships::{Direction, EdgeKind, NodeRef, RelationshipGraph};
 
 fn prop(id: &'static str) -> Proposition {
@@ -273,7 +273,7 @@ fn published_doc_has_no_surviving_todo() {
 // --- Spec / requirements over the relationship overlay: Response via reachability ---
 
 fn requirement_node(id: &str) -> NodeRef {
-    NodeRef::artifact(Target {
+    NodeRef::artifact(ArtifactRef {
         project: "docs".into(),
         path: format!("requirements/{id}.md"),
         revision: "r1".into(),
@@ -281,7 +281,7 @@ fn requirement_node(id: &str) -> NodeRef {
 }
 
 fn test_node(id: &str) -> NodeRef {
-    NodeRef::artifact(Target {
+    NodeRef::artifact(ArtifactRef {
         project: "tests".into(),
         path: format!("tests/{id}.rs"),
         revision: "r1".into(),

@@ -12,6 +12,6 @@
         "case_sensitive": false,
         "whole_words": true
        } },
-    "omnicaliber/image-visual-jev": {}
+    "omnicaliber/image-visual-jev": { "derivations": ["pdf-rendered-pages"] }
   }
 }

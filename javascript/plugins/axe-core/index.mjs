@@ -276,7 +276,7 @@ function diagnostic(record, violation, node, start) {
   };
   return {
     rule_id: qualify(violation.id),
-    check_id: violation.id,
+    finding_code: violation.id,
     severity: severity(node.impact ?? violation.impact),
     confidence: null,
     accepted: false,
@@ -310,7 +310,7 @@ function diagnostic(record, violation, node, start) {
   };
 }
 
-// RunReport v2 coordinates address retained analyzer JSON, never application source.
+// RunReport v4 coordinates address retained analyzer JSON, never application source.
 function accessibilityReport(manifest) {
   const scan = manifest.accessibility;
   const findings = [];
@@ -369,14 +369,19 @@ function accessibilityReport(manifest) {
     ? 'findings'
     : 'clean';
   return {
-    version: 2,
+    version: 4,
     completion: hasErrors ? 'partial' : 'complete',
     gate: hasErrors ? 'error' : findingGate,
     artifacts: [
       {
         path: manifest.documentUrl ?? manifest.requestedUrl,
         revision: null,
-        semantics: `axe-core@${scan.analyzer.version}:${JSON.stringify(scan.configuration)}`,
+        evaluation_identities: Object.fromEntries(
+          scan.selected.map((rule) => [
+            qualify(rule),
+            `axe-core@${scan.analyzer.version}:${JSON.stringify(scan.configuration)}`,
+          ]),
+        ),
         comparison: null,
         snapshot: null,
         selected: scan.selected.map((rule) => qualify(rule)),

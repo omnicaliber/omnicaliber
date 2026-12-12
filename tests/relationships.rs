@@ -1,5 +1,5 @@
-//! Public-API tests for the relationship overlay, its declared check contract,
-//! and the stale-ADR finding example.
+//! Public-API tests for the relationship overlay and its declared check
+//! contract. The stale-reference rule built on it is tested in `rules-standard`.
 //!
 //! The overlay is the worked case behind ADR 0016: a `References` hop alone
 //! cannot decide the finding, because the current ADR is an unbounded number of
@@ -7,15 +7,14 @@
 //! the finding path through a declared [`RelationshipSelector`].
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 
-use omnicaliber_core::execution::{Finding, RelatedLocation};
-use omnicaliber_core::references::Target;
+use omnicaliber_core::references::ArtifactRef;
 use omnicaliber_core::relationships::{
     DependencyScope, Direction, EdgeKind, NodeRef, Relationship, RelationshipError,
-    RelationshipGraph, RelationshipSelector, stale_adr_references, uncovered_requirements,
+    RelationshipGraph, RelationshipSelector,
 };
 
 fn adr(path: &str) -> NodeRef {
-    NodeRef::artifact(Target {
+    NodeRef::artifact(ArtifactRef {
         project: "docs".into(),
         path: format!("decisions/{path}"),
         revision: "r1".into(),
@@ -23,25 +22,11 @@ fn adr(path: &str) -> NodeRef {
 }
 
 fn spec(path: &str) -> NodeRef {
-    NodeRef::artifact(Target {
+    NodeRef::artifact(ArtifactRef {
         project: "docs".into(),
         path: format!("requirements/{path}"),
         revision: "r1".into(),
     })
-}
-
-/// The cross-artifact targets a finding's `related` locations name, in order.
-fn related_paths(finding: &Finding) -> Vec<String> {
-    finding
-        .related
-        .iter()
-        .filter_map(|location| match location {
-            RelatedLocation::CrossArtifact { artifact, .. } => Some(artifact.path.clone()),
-            RelatedLocation::SameArtifact(_)
-            | RelatedLocation::Structured { .. }
-            | RelatedLocation::ExternalCitation { .. } => None,
-        })
-        .collect()
 }
 
 /// A realistic overlay: two supersession chains and three specs, one of which
@@ -78,21 +63,6 @@ fn overlay() -> RelationshipGraph {
     );
 
     builder.build()
-}
-
-#[test]
-fn reports_only_the_stale_reference_with_its_current_target() {
-    let findings = stale_adr_references(&overlay());
-
-    assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check_id, Some("stale"));
-    // Anchored at the stale reference occurrence in spec-b's snapshot.
-    assert_eq!(findings[0].span, 12..42);
-    // Naming the superseded ADR and its current head, both cross-artifact.
-    assert_eq!(
-        related_paths(&findings[0]),
-        vec!["decisions/0002.md", "decisions/0009.md"]
-    );
 }
 
 #[test]
@@ -133,68 +103,6 @@ fn resolve_hands_a_rule_the_declared_related_context() {
     assert_eq!(context.related(), [adr("0009.md")]);
     assert!(context.errors().is_empty());
     assert!(context.is_complete());
-}
-
-#[test]
-fn a_cycle_in_the_chain_is_surfaced_as_a_malformed_finding() {
-    let mut builder = RelationshipGraph::builder().complete(true);
-    builder.edge(adr("0002.md"), adr("0005.md"), EdgeKind::SUPERSEDES, None);
-    builder.edge(adr("0005.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
-    builder.edge(
-        spec("b.md"),
-        adr("0002.md"),
-        EdgeKind::REFERENCES,
-        Some(1..5),
-    );
-    let graph = builder.build();
-
-    let findings = stale_adr_references(&graph);
-    assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check_id, Some("malformed-chain"));
-}
-
-#[test]
-fn incomplete_overlays_still_report_a_found_supersession() {
-    // Completeness only gates *absence* claims; a supersession that is present
-    // is a true finding regardless of whether the whole scope was loaded.
-    let mut builder = RelationshipGraph::builder().complete(false);
-    builder.edge(adr("0005.md"), adr("0002.md"), EdgeKind::SUPERSEDES, None);
-    builder.edge(spec("b.md"), adr("0002.md"), EdgeKind::REFERENCES, None);
-    let graph = builder.build();
-
-    assert!(!graph.is_complete());
-    let findings = stale_adr_references(&graph);
-    assert_eq!(findings.len(), 1);
-    assert_eq!(findings[0].check_id, Some("stale"));
-}
-
-#[test]
-fn uncovered_requirements_gate_absence_on_completeness() {
-    // req-covered has a covering test; req-open has none.
-    let edges = |complete: bool| {
-        let mut builder = RelationshipGraph::builder().complete(complete);
-        builder.edge(
-            spec("test.md"),
-            spec("req-covered.md"),
-            EdgeKind::COVERS,
-            None,
-        );
-        builder.node(spec("req-open.md"));
-        builder.build()
-    };
-    let requirements = [spec("req-covered.md"), spec("req-open.md")];
-
-    // Complete: the uncovered requirement is reported.
-    let findings = uncovered_requirements(&edges(true), &requirements).findings;
-    assert_eq!(findings.len(), 1);
-    assert!(findings[0].message.contains("req-open.md"));
-
-    // Incomplete: absence is inconclusive, so nothing is reported.
-    assert!(
-        uncovered_requirements(&edges(false), &requirements)
-            .findings
-            .is_empty()
-    );
 }
 
 #[test]
@@ -306,20 +214,15 @@ fn parallel_edges_resolve_multi_hop_chains_and_preserve_reference_anchors() {
         assert_eq!(context.related(), [head]);
         assert!(context.errors().is_empty());
     }
-    let findings = stale_adr_references(&graph);
-    let mut spans: Vec<_> = findings
-        .iter()
-        .map(|finding| finding.span.clone())
+    // Each parallel reference edge keeps its own occurrence anchor.
+    let anchors: Vec<_> = graph
+        .edges(&EdgeKind::REFERENCES)
+        .map(|edge| (edge.source.clone(), edge.anchor.cloned()))
         .collect();
-    spans.sort_by_key(|span| span.start);
-    assert_eq!(spans, vec![0..2, 4..6]);
-    for finding in findings {
-        assert_eq!(finding.check_id, Some("stale"));
-        assert_eq!(
-            related_paths(&finding),
-            vec!["decisions/old.md", "decisions/new.md"]
-        );
-    }
+    assert_eq!(
+        anchors,
+        vec![(spec("a.md"), Some(0..2)), (spec("a.md"), Some(4..6))]
+    );
 }
 
 #[test]
@@ -431,40 +334,4 @@ fn missing_targets_are_errors_for_every_query_form_and_identity_component() {
             registered
         );
     }
-}
-
-#[test]
-fn coverage_preserves_findings_errors_and_inconclusive_targets() {
-    let missing = spec("outside.md");
-    let isolated = spec("isolated.md");
-    let covered = spec("covered.md");
-    for complete in [false, true] {
-        let mut builder = RelationshipGraph::builder().complete(complete);
-        builder.node(isolated.clone());
-        builder.edge(spec("test.md"), covered.clone(), EdgeKind::COVERS, None);
-        let graph = builder.build();
-        let report = uncovered_requirements(
-            &graph,
-            &[missing.clone(), isolated.clone(), covered.clone()],
-        );
-        assert_eq!(
-            report.errors,
-            vec![RelationshipError::MissingTarget(missing.clone())]
-        );
-        if complete {
-            assert_eq!(report.findings.len(), 1);
-            assert!(report.findings[0].message.contains("isolated.md"));
-            assert!(report.inconclusive.is_empty());
-        } else {
-            assert!(report.findings.is_empty());
-            assert_eq!(report.inconclusive, vec![isolated.clone()]);
-        }
-    }
-    let empty = RelationshipGraph::builder().complete(true).build();
-    let report = uncovered_requirements(&empty, std::slice::from_ref(&missing));
-    assert!(report.findings.is_empty());
-    assert_eq!(
-        report.errors,
-        vec![RelationshipError::MissingTarget(missing)]
-    );
 }

@@ -1,4 +1,4 @@
-use crate::Document;
+use crate::artifacts::markdown::Document;
 
 pub use crate::artifacts::text::Position;
 

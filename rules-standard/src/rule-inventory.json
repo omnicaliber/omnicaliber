@@ -176,6 +176,16 @@
   },
   {
     "definition": "Definition",
+    "module": "references_exist",
+    "source": "rules-standard/src/references_exist.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "stale_adr_reference",
+    "source": "rules-standard/src/stale_adr_reference.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "svg_aspect_ratio",
     "source": "rules-standard/src/svg_aspect_ratio.rs"
   },
@@ -193,6 +203,31 @@
     "definition": "Definition",
     "module": "svg_visual_jev",
     "source": "rules-standard/src/svg_visual_jev.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "sync",
+    "source": "rules-standard/src/sync.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "sync_consistency",
+    "source": "rules-standard/src/sync_consistency.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "todo_date",
+    "source": "rules-standard/src/todo_date.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "todo_issue",
+    "source": "rules-standard/src/todo_issue.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "todo_world_claim",
+    "source": "rules-standard/src/todo_world_claim.rs"
   },
   {
     "definition": "Definition",

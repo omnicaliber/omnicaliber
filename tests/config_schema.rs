@@ -49,6 +49,33 @@ fn bounds_schema_and_runtime_accept_null_inheritance_and_reject_bad_policies() {
     );
 }
 
+#[test]
+fn an_editor_schema_reference_is_accepted_only_as_a_top_level_string() {
+    let validator = schema();
+    for (config, valid) in [
+        (
+            json!({"$schema": "https://example.com/any.json", "rules": {}}),
+            true,
+        ),
+        (json!({"$schema": null, "rules": {}}), false),
+        (json!({"$schema": {}, "rules": {}}), false),
+        (json!({"schema": "x.json", "rules": {}}), false),
+        (
+            json!({"rules": {"omnicaliber/no-em-dash": {"$schema": "x.json"}}}),
+            false,
+        ),
+    ] {
+        let source = config.to_string();
+        let document = Document::parse_json(&source).unwrap();
+        assert_eq!(validator.validate(&document).is_empty(), valid, "{source}");
+        assert_eq!(
+            serde_json::from_str::<Config>(&source).is_ok(),
+            valid,
+            "{source}"
+        );
+    }
+}
+
 fn check_config(path: &Path, validator: &JsonSchema) {
     let source = fs::read_to_string(path).unwrap();
     // JSON5 configuration is already supported by the host. Validate its decoded
@@ -82,7 +109,7 @@ fn check_config(path: &Path, validator: &JsonSchema) {
 fn example_configs_match_schema() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let validator = schema();
-    check_config(&root.join("omnicaliber.json"), &validator);
+    check_config(&root.join("omnicaliber.json5"), &validator);
     let mut paths: Vec<_> = fs::read_dir(root.join("examples"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -100,11 +127,79 @@ fn example_configs_match_schema() {
 }
 
 #[test]
+fn plugin_configs_match_schema() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let validator = schema();
+    for file in [
+        "plugins/code-comments/semantic-policy.json",
+        "plugins/dependencies/python-policy.json",
+        "plugins/dependencies/typescript-policy.json",
+        "examples/docs/javascript-worker/policy.json",
+        "examples/docs/python-worker/policy.json",
+        "examples/live-website/website.json",
+        "examples/live-website/website-semantic.json",
+        "examples/spec-driven/policy.json",
+    ] {
+        check_config(&root.join(file), &validator);
+    }
+    let mut checked = 0;
+    for entry in fs::read_dir(root.join("examples/plugins")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if name.ends_with("policy.json") {
+            check_config(&path, &validator);
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+fn worker_rules_are_open_outside_the_first_party_scope() {
+    let validator = schema();
+    let accepts = |value: &Value| {
+        validator
+            .validate(&Document::parse_json(&value.to_string()).unwrap())
+            .is_empty()
+    };
+    assert!(accepts(&json!({
+        "plugins": [{"manifest": "phrases.json", "version": "1.0.0", "timeout_seconds": 60}],
+        "formats": {"notes": {"id": "notes/text", "options": {}}},
+        "adapters": {"omnicaliber/code-dependencies@1": {"id": "grimp/imports", "options": {}}},
+        "sources": {"terms": "terms.json"},
+        "rules": {"phrases/avoid": {
+            "severity": "warning",
+            "options": {"anything": [1]},
+            "projections": {"document": {"lower": "$.lower"}}
+        }},
+        "overrides": [{"files": ["legal/**"], "rules": {"phrases/avoid": {"enabled": false}}}]
+    })));
+    for rejected in [
+        json!({"rules": {"omnicaliber/unknown": {}}}),
+        json!({"rules": {}, "overrides": [{"files": ["a"], "rules": {"omnicaliber/unknown": {}}}]}),
+        json!({"rules": {"omnicaliber/no-em-dash": {"projections": {}}}}),
+        json!({"rules": {"phrases/avoid": {"phrase": "synergy"}}}),
+        json!({"rules": {"phrases/avoid": {"confidence_threshold": 0.5}}}),
+        json!({"rules": {"phrases/avoid": {"derivations": ["pdf-text"]}}}),
+        json!({"rules": {}, "plugins": [{"manifest": "phrases.json"}]}),
+        json!({"rules": {}, "plugins": [{"manifest": "phrases.json", "version": "1.0"}]}),
+        json!({"rules": {}, "plugins": [{"manifest": "a.json", "version": "1.0.0", "timeout_seconds": 0}]}),
+        json!({"rules": {}, "adapters": {"prose": {"id": "notes/text", "options": {}}}}),
+        json!({"rules": {}, "sources": {"primary": "terms.json"}}),
+    ] {
+        assert!(!accepts(&rejected), "{rejected}");
+    }
+}
+
+#[test]
 fn rejects_unknown_fields_and_invalid_rule_specific_options() {
     let validator = schema();
     for value in [
         json!({}),
         json!({"rules": {}, "typo": true}),
+        json!({"rules": {}, "exclude": "vendor/**"}),
+        json!({"rules": {}, "exclude": ["/vendor/**"]}),
+        json!({"rules": {}, "exclude": ["!vendor/keep.md"]}),
         json!({"rules": {"typo": {}}}),
         json!({"rules": {"omnicaliber/no-em-dash": { "options": { "schema": {} } }}}),
         json!({"rules": {"omnicaliber/em-dash-frequency": {"enabled": false}}}),

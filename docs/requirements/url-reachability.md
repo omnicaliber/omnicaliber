@@ -19,6 +19,8 @@ unless a host opts in.
   and never fetched; local reference existence is a separate rule.
 - Identical URLs are fetched once; the resulting verdict anchors one finding to
   each occurrence's source span.
+- A footnote that holds only an `http` or `https` URL counts as a link to it, and
+  a finding shall anchor to the URL in the footnote.
 - Bare URLs sitting in prose text (not written as a link) are not extracted:
   the CommonMark parser runs with autolinking disabled. Surfacing URLs from
   other artifact types (for example a website shown in an image) is future work
@@ -33,10 +35,10 @@ unless a host opts in.
   wall returns: the built-in HTTP backend cannot distinguish a wall from a
   genuine block. A stricter check widens `failed_status_codes`.
 - A transport failure (DNS, TLS, connection, or timeout) establishes no status.
-  By default, the rule skips that URL without a finding or execution error.
+  By default, the rule skips that URL without a finding or execution failure.
   This does not establish that the URL is reachable. With `strict: true`, it
-  records an execution error and the run fails as incomplete. Cancellation and
-  a missing fetcher remain execution errors in either mode.
+  records an execution failure and the run fails as incomplete. Cancellation and
+  a missing fetcher remain execution failures in either mode.
 - A finding is suppressed by a `omnicaliber-disable` directive naming
   `omnicaliber/url-reachability`, like any other rule.
 
@@ -75,7 +77,7 @@ unless a host opts in.
   a host-provided backend may impose a shorter limit. Cache reads and waiting
   for another caller's retrieval are outside this timeout.
 
-- `strict`: whether transport failures become execution errors. Defaults to
+- `strict`: whether transport failures become execution failures. Defaults to
   `false`. It does not change `failed_status_codes`, retries, or cache storage.
 
 - `ignore_patterns`: regular expressions matched against the entire extracted
@@ -83,7 +85,7 @@ unless a host opts in.
   anywhere skips that URL; use `^` and `$` to anchor a pattern. Invalid patterns
   are configuration errors even when the rule is disabled.
 
-Ignored URLs produce no findings or execution errors and never reach either
+Ignored URLs produce no findings or execution failures and never reach either
 cache or the fetcher. A document with no remaining URLs needs no retrieval
 service. The repository enables this rule at `error` severity for Markdown and
 ignores URLs under its private GitHub repository, which return unauthenticated
@@ -95,7 +97,7 @@ for the choice of matching syntax.
 Each retrieval service owns an in-memory cache with a capacity of 10,000 URL entries.
 It stores HTTP statuses, including failing and rate-limited responses, and
 transport failures for reuse across documents and runs. Cached transport failures
-produce execution errors only in strict mode. Errors and broken-link findings from either
+produce execution failures only in strict mode. Errors and broken-link findings from either
 cache explicitly include `cached URL observation` in their messages. Cancelled
 retrievals never populate the cache. Only the final outcome after retries enters
 the cache. A fresh cached failure is reused without retrying, even if the retry
@@ -134,7 +136,7 @@ Capacity eviction can cause a fetch before the TTL expires.
   require the `OpenRouter` decision model, so selecting it alone does not demand
   an `OPENROUTER_API_KEY`.
 - With URLs left to check and no retrieval service, the rule records an execution
-  error rather than certifying the links clean.
+  failure rather than certifying the links clean.
 - A planning run does not fetch. A planning run previews model spend, which this
   rule has none of, so the CLI drops it under `--plan` rather than reaching the
   network; with a planning provider attached it is skipped at dispatch instead.

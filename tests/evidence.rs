@@ -4,7 +4,7 @@ use omnicaliber_core::rules::CheckResult;
 mod common;
 
 use omnicaliber_core::{
-    Document,
+    artifacts::markdown::Document,
     artifacts::{
         audio::{Cue, Transcription},
         evidence::{Location, Precision, Snapshot},
@@ -16,7 +16,7 @@ use omnicaliber_core::{
 fn finding(span: std::ops::Range<usize>) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static("test/check"),
-        check_id: None,
+        finding_code: None,
         structured: None,
         message: "review".into(),
         span,
@@ -146,14 +146,14 @@ fn decoded_fragments_and_related_evidence_survive_composition() {
             artifact.snapshot(),
             &Some(source.original_snapshot().unwrap())
         );
-        for fragment in &artifact.findings()[0].fragments {
+        for fragment in artifact.findings()[0].fragments() {
             assert_eq!(
                 fragment.evidence.representation().original(),
                 &source.original_snapshot().unwrap()
             );
         }
     }
-    assert!(combined.artifacts()[0].findings()[0].fragments.len() > 1);
+    assert!(combined.artifacts()[0].findings()[0].fragments().len() > 1);
     assert!(second.resolve_evidence(0..1).is_err());
     assert_eq!(
         second.resolve_evidence(0..2).unwrap().precision(),

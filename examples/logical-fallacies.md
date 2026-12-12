@@ -80,6 +80,6 @@ python3 examples/evaluate-logical-fallacies.py
 The evaluator prints every model score and compares detector labels with the
 corpus. When a request fails, completed findings still count; only completed
 judgments can count as missed labels. Failed judgments remain unknown. It exits
-1 for false positives, missed labels, or execution errors. The
+1 for false positives, missed labels, or execution failures. The
 recorded runs therefore exit 1 for the known misses. Use `--scores` with the Rust
 example to inspect an individual document's scores.

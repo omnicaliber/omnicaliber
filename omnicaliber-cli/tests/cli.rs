@@ -57,7 +57,7 @@ fn stdin_and_exit_codes() {
     assert_eq!(result.status.code(), Some(1));
     let output = String::from_utf8(result.stdout).unwrap();
     assert!(output.contains("-:1:6: error: omnicaliber/no-em-dash:"));
-    assert!(output.contains("[5, 12): \"&mdash;\""));
+    assert!(output.contains("  \"&mdash;\"\n"));
     for args in [
         vec!["--rule", "typo", "-"],
         vec!["--config", "missing.json", "-"],
@@ -97,8 +97,8 @@ fn collection_uniqueness_exit_codes_and_related_records() {
         if source.contains("broken") || status == 1 {
             let stdout = String::from_utf8(output.stdout).unwrap();
             assert!(stdout.contains("omnicaliber/unique-values:"));
-            assert!(stdout.contains("related structured:"));
-            assert!(stdout.contains("\"field_pointer\":\"/sku\""));
+            // The finding and its related record each name their field.
+            assert_eq!(stdout.matches("field \"/sku\"").count(), 2, "{stdout}");
         }
     }
     let output = run(
@@ -138,9 +138,8 @@ fn structured_bounds_distinguish_clean_violations_and_incomplete_evaluation() {
         );
         if status == 1 {
             let stdout = String::from_utf8(output.stdout).unwrap();
-            assert!(stdout.contains("related structured:"));
-            assert!(stdout.contains("\"field_pointer\":\"/lower\""));
-            assert!(stdout.contains("\"field_pointer\":\"/upper\""));
+            assert!(stdout.contains("field \"/lower\""), "{stdout}");
+            assert!(stdout.contains("field \"/upper\""), "{stdout}");
         }
     }
     let mixed = run(
@@ -489,7 +488,7 @@ fn schema_rule_reports_yaml_locations_and_input_failures() {
     assert_eq!(result.status.code(), Some(1));
     let output = String::from_utf8(result.stdout).unwrap();
     assert!(output.contains("-:2:8: error: omnicaliber/front-matter-schema: /Title:"));
-    assert!(output.contains("[11, 13): \"42\""));
+    assert!(output.contains("  \"42\"\n"));
     assert_eq!(run(&args, b"No metadata").status.code(), Some(1));
     assert_eq!(
         run(&args, b"---\nTitle: [broken\n---\n").status.code(),
@@ -685,7 +684,7 @@ fn html_stdin_and_explicit_format() {
         output.contains("-:1:9: error: omnicaliber/no-em-dash:"),
         "{output}"
     );
-    assert!(output.contains("[8, 15): \"&mdash;\""), "{output}");
+    assert!(output.contains("  \"&mdash;\"\n"), "{output}");
     assert_eq!(
         run(&["--format", "html", "-"], b"<script>\"&mdash;\"</script>")
             .status
@@ -705,11 +704,11 @@ fn html_stdin_and_explicit_format() {
         ],
         b"<p>Text</p>",
     );
-    assert_eq!(unsupported.status.code(), Some(2));
+    assert_eq!(unsupported.status.code(), Some(0));
     assert!(
         String::from_utf8(unsupported.stderr)
             .unwrap()
-            .contains("omnicaliber/unslop-jev does not support HTML")
+            .contains("-: skipped omnicaliber/unslop-jev: does not support HTML")
     );
 }
 
@@ -794,7 +793,7 @@ fn svg_stdin_markup_and_invalid_format_combinations() {
         )
         .status
         .code(),
-        Some(2)
+        Some(0)
     );
 }
 
@@ -854,12 +853,13 @@ fn image_format_rejects_invalid_bytes_and_unsupported_rules() {
 #[cfg(unix)]
 #[test]
 fn image_cli_runs_ocr_and_reports_pixels() {
-    use std::os::unix::fs::PermissionsExt;
     let root = std::env::temp_dir().join(format!("lint-image-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let engine = root.join("tesseract");
-    std::fs::write(&engine, "#!/bin/sh\n/bin/cat >/dev/null\n[ \"$1 $2 $3 $4 $5\" = 'stdin stdout -l eng tsv' ] || exit 7\n/bin/cat <<'TSV'\nlevel\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n1\t1\t0\t0\t0\t0\t0\t0\t200\t100\t-1\t\n5\t1\t1\t1\t1\t1\t10\t20\t80\t15\t91\tHello—world\nTSV\n").unwrap();
-    std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o700)).unwrap();
+    common::write_executable(
+        &engine,
+        "#!/bin/sh\n/bin/cat >/dev/null\n[ \"$1 $2 $3 $4 $5\" = 'stdin stdout -l eng tsv' ] || exit 7\n/bin/cat <<'TSV'\nlevel\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n1\t1\t0\t0\t0\t0\t0\t0\t200\t100\t-1\t\n5\t1\t1\t1\t1\t1\t10\t20\t80\t15\t91\tHello—world\nTSV\n",
+    );
     for (extension, signature) in [
         ("PNG", b"\x89PNG\r\n\x1a\n".as_slice()),
         ("jpg", &[0xff, 0xd8, 0xff]),
@@ -890,11 +890,10 @@ fn image_cli_runs_ocr_and_reports_pixels() {
                 .contains("cannot start Tesseract")
         );
     }
-    std::fs::write(
+    common::write_executable(
         &engine,
         "#!/bin/sh\n/bin/cat >/dev/null\necho 'bad image' >&2\nexit 1\n",
-    )
-    .unwrap();
+    );
     let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .arg(root.join("sample.PNG"))
         .env("PATH", &root)
@@ -944,9 +943,9 @@ fn html_seo_configuration_findings_and_unsupported_formats() {
                 format,
                 "-",
             ],
-            b"<svg/>",
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
         );
-        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(output.status.code(), Some(0));
         assert!(
             String::from_utf8(output.stderr)
                 .unwrap()
@@ -989,7 +988,6 @@ fn parallel_files_preserve_serial_output_and_errors() {
 #[cfg(unix)]
 #[test]
 fn file_workers_overlap_ocr_and_preserve_argument_order() {
-    use std::os::unix::fs::PermissionsExt;
     let root = std::env::temp_dir().join(format!("lint-parallel-ocr-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(
@@ -1007,7 +1005,9 @@ fn file_workers_overlap_ocr_and_preserve_argument_order() {
     let engine = root.join("ocr");
     // The first worker cannot finish until the second starts. The third must
     // stay queued while these two occupy the bounded window.
-    std::fs::write(&engine, r#"#!/bin/sh
+    common::write_executable(
+        &engine,
+        r#"#!/bin/sh
 input=$(/bin/cat)
 case "$input" in
   *first) id=first; peer=second ;;
@@ -1034,19 +1034,18 @@ if [ "$id" = first ]; then
 fi
 : > "$id.finished"
 echo '{"width":100,"height":100,"words":[{"text":"one—two","bounds":{"x":0,"y":0,"width":50,"height":10},"line":0}]}'
-"#).unwrap();
-    std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o700)).unwrap();
+"#,
+    );
+    let config = common::config_file(
+        &root,
+        None,
+        &serde_json::json!({"extractors": {"image-ocr": {"backend": "command", "command": "./ocr"}}}),
+    );
     let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .current_dir(&root)
-        .args([
-            "--jobs",
-            "2",
-            "--ocr-command",
-            "./ocr",
-            "first.png",
-            "second.png",
-            "third.png",
-        ])
+        .arg("--config")
+        .arg(config)
+        .args(["--jobs", "2", "first.png", "second.png", "third.png"])
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(0), "{result:?}");
@@ -1209,11 +1208,11 @@ fn standalone_schema_formats_locations_and_failures() {
         )
         .status
         .code(),
-        Some(2)
+        Some(0)
     );
     assert_eq!(
         run(&["--format", "json", "-"], b"{}").status.code(),
-        Some(2)
+        Some(0)
     );
     let directory = std::env::temp_dir().join(format!("omnicaliber-schema-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -1267,7 +1266,7 @@ fn ubiquitous_language_is_listed_and_empty_input_needs_no_remote_request() {
         ],
         b"<p>Text.</p>",
     );
-    assert_eq!(unsupported.status.code(), Some(2));
+    assert_eq!(unsupported.status.code(), Some(0));
     assert!(
         String::from_utf8(unsupported.stderr)
             .unwrap()
@@ -1525,8 +1524,8 @@ fn slop_prose_and_html_are_local_and_keep_evidence() {
     assert_eq!(result.status.code(), Some(0));
     let output = String::from_utf8(result.stdout).unwrap();
     assert!(output.contains("omnicaliber/repeated-sentence"));
-    assert!(output.contains("-:1:1: UTF-8 bytes"));
-    assert!(output.contains("-:3:1: UTF-8 bytes"));
+    assert!(output.contains(&format!("-:1:1: {sentence:?}")));
+    assert!(output.contains("-:3:1: "));
     let root = std::env::temp_dir().join(format!("lint-slop-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let config = root.join("config.json");
@@ -1553,7 +1552,11 @@ fn visual_png_planning_skips_ocr_and_rejects_unsupported_formats() {
     std::fs::create_dir_all(&root).unwrap();
     let config = root.join("config.json");
     let image = root.join("image.png");
-    std::fs::write(&config, r#"{"rules":{"omnicaliber/image-visual-jev":{}}}"#).unwrap();
+    std::fs::write(
+        &config,
+        r#"{"rules":{"omnicaliber/image-visual-jev":{}},"extractors":{"image-ocr":{"backend":"command","command":"/nonexistent-ocr"}}}"#,
+    )
+    .unwrap();
     std::fs::write(
         &image,
         resvg::tiny_skia::Pixmap::new(8, 4)
@@ -1574,8 +1577,6 @@ fn visual_png_planning_skips_ocr_and_rejects_unsupported_formats() {
                 "examples/budget.json5",
                 "--plan",
                 "--no-env-file",
-                "--ocr-command",
-                "/nonexistent-ocr",
                 image.to_str().unwrap(),
             ])
             .env_remove("OPENROUTER_API_KEY")
@@ -1619,16 +1620,14 @@ fn structured_examples_report_source_and_record_identity() {
         let output = run(&["--config", config, path], b"");
         assert_eq!(output.status.code(), Some(exit), "{output:?}");
         let text = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(text.matches("  structured: ").count(), count, "{text}");
-        assert!(text.contains("record_id"));
+        assert_eq!(text.matches("\n  record ").count(), count, "{text}");
     }
     let result = run(&["--config", "examples/structured-dataset.json", "--format", "jsonl", "-"], b"bad\n{\"id\":\"a\",\"messages\":[{\"role\":\"assistant\",\"content\":\"one\\u2014two\"}]}\n");
     assert_eq!(result.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&result.stderr).contains("JSONL line 1"));
     let text = String::from_utf8(result.stdout).unwrap();
     assert!(text.contains("-:2:"));
-    assert!(text.contains("\"record_line\":2"));
-    assert!(text.contains("\"field_pointer\":\"/messages/0/content\""));
+    assert!(text.contains("  record \"a\", field \"/messages/0/content\"\n"));
 }
 
 #[test]
@@ -1696,7 +1695,7 @@ fn email_stdin_selection_and_unsupported_formats() {
         ],
         b"text",
     );
-    assert_eq!(wrong.status.code(), Some(2));
+    assert_eq!(wrong.status.code(), Some(0));
     assert!(
         String::from_utf8(wrong.stderr)
             .unwrap()
@@ -1712,7 +1711,7 @@ fn email_stdin_selection_and_unsupported_formats() {
         ],
         b"Subject: hello\n\nbody",
     );
-    assert_eq!(wrong.status.code(), Some(2));
+    assert_eq!(wrong.status.code(), Some(0));
     assert!(
         String::from_utf8(wrong.stderr)
             .unwrap()
@@ -1791,9 +1790,7 @@ fn csv_detection_stdin_and_incomplete_runs() {
     );
     assert_eq!(result.status.code(), Some(0), "{result:?}");
     let text = String::from_utf8_lossy(&result.stdout);
-    assert!(text.contains("\"record_id\":\"002\""));
-    assert!(text.contains("\"field_pointer\":\"/description\""));
-    assert!(text.contains("\"coarse\":true"));
+    assert!(text.contains("  record \"002\", field \"/description\"\n"));
     for (source, code) in [
         ("id,description\n001,clean\n", 0),
         ("id,description\n001,bad—text\n", 0),
@@ -1852,20 +1849,15 @@ async fn structured_cli_agrees_with_library_for_partial_input_and_empty_plan() {
     );
     assert_eq!(output.status.code(), Some(2));
     let text = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        text.matches("  structured: ").count(),
-        report.findings().len()
-    );
+    assert_eq!(text.matches("\n  record ").count(), report.findings().len());
+    let address = report.findings()[0].primary().structured.as_ref().unwrap();
     assert!(
-        text.contains(
-            &serde_json::to_string(
-                report.findings()[0].fragments[0]
-                    .structured
-                    .as_ref()
-                    .unwrap()
-            )
-            .unwrap()
-        )
+        text.contains(&format!(
+            "  record {:?}, field {:?}\n",
+            address.record_id.as_ref().unwrap(),
+            address.field_pointer
+        )),
+        "{text}"
     );
     assert!(
         String::from_utf8(output.stderr)
@@ -1969,7 +1961,6 @@ fn watch_reruns_the_pipeline_on_edits() {
 #[cfg(unix)]
 fn watch_kills_in_flight_ocr_on_a_superseding_edit() {
     use std::io::Read;
-    use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, Instant};
 
     let dir = std::env::temp_dir().join(format!("lint-watch-cancel-{}", std::process::id()));
@@ -1984,17 +1975,15 @@ fn watch_kills_in_flight_ocr_on_a_superseding_edit() {
     let started = dir.join("started.pid");
     let completed = dir.join("completed");
     let ocr = dir.join("slow-ocr");
-    std::fs::write(
+    common::write_executable(
         &ocr,
-        format!(
+        &format!(
             "#!/bin/sh\necho $$ > {started}\n/bin/cat >/dev/null\nsleep 10\ntouch {completed}\n\
              echo '{{\"width\":1,\"height\":1,\"words\":[]}}'\n",
             started = started.display(),
             completed = completed.display(),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&ocr, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
 
     // Native backends can omit events for identical-byte atomic replacements.
     // Polling isolates the cancellation contract from that event-delivery behavior.
@@ -2007,9 +1996,13 @@ fn watch_kills_in_flight_ocr_on_a_superseding_edit() {
             "50",
             "--format",
             "image",
-            "--ocr-command",
+            "--config",
         ])
-        .arg(&ocr)
+        .arg(common::config_file(
+            &dir,
+            None,
+            &serde_json::json!({"extractors": {"image-ocr": {"backend": "command", "command": &ocr}}}),
+        ))
         .arg("img.png")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -2132,7 +2125,7 @@ fn output_format_json_is_a_versioned_document() {
     let result = run(&["--output-format", "json", "-"], "a — b".as_bytes());
     assert_eq!(result.status.code(), Some(1));
     let document: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(document["version"], 2);
+    assert_eq!(document["version"], 4);
     assert_eq!(document["completion"], "complete");
     assert_eq!(document["gate"], "findings");
     let artifact = &document["artifacts"][0];
@@ -2174,7 +2167,7 @@ fn output_format_sarif_is_a_2_1_0_log() {
     assert!(region["byteLength"].is_number());
 
     let native = omnicaliber_core::execution::lint_document_sync(
-        &omnicaliber_core::Document::parse("a — b"),
+        &omnicaliber_core::artifacts::markdown::Document::parse("a — b"),
         &[common::rule(
             "omnicaliber/no-em-dash",
             serde_json::json!({}),
@@ -2216,22 +2209,6 @@ fn output_format_is_a_view_and_never_changes_the_exit_code() {
 }
 
 #[test]
-fn aggregate_output_formats_are_rejected_in_watch_mode() {
-    // A named input isolates the aggregate-format rejection from the separate
-    // stdin-in-watch rejection; validation runs before any file is read.
-    let result = run(
-        &["--watch", "--output-format", "sarif", "nonexistent.md"],
-        b"",
-    );
-    assert_eq!(result.status.code(), Some(2));
-    assert!(
-        String::from_utf8(result.stderr)
-            .unwrap()
-            .contains("--output-format json and sarif are not supported with --watch")
-    );
-}
-
-#[test]
 fn explain_prints_rule_documentation() {
     let output = run(&["--explain", "omnicaliber/no-em-dash"], b"");
     assert_eq!(output.status.code(), Some(0));
@@ -2243,6 +2220,11 @@ fn explain_prints_rule_documentation() {
     // The facts line and a fragment of the rationale.
     assert!(text.contains("warning severity, prose"));
     assert!(text.contains("AI-writing tell"));
+    assert!(!text.contains("can depend on other files"));
+
+    let output = run(&["--explain", "omnicaliber/sync"], b"");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("can depend on other files"), "{text}");
 }
 
 #[test]
@@ -2411,6 +2393,296 @@ fn discovers_directories_globs_and_ignores() {
     assert_eq!(invoke(&["empty"]).status.code(), Some(2));
 
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn configuration_excludes_files_from_discovery_only() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    for path in ["docs/a.md", "docs/fixtures/b.md", "other/c.md", "logo.png"] {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "a—b").unwrap();
+    }
+    let configure = |exclude: &str| {
+        std::fs::write(
+            root.join("omnicaliber.json5"),
+            format!("{{exclude: [{exclude}], rules: {{'omnicaliber/no-em-dash': {{}}}}}}"),
+        )
+        .unwrap();
+    };
+    let invoke = |cwd: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(root.join(cwd))
+            .arg("--no-env-file")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+    // Every spelling of a directory pattern covers its contents.
+    for exclude in [
+        "'docs/fixtures'",
+        "'docs/fixtures/'",
+        "'docs/fixtures/**'",
+        "'docs/fixtures/**/'",
+        "'**/fixtures'",
+    ] {
+        configure(exclude);
+        let out = text(&invoke("", &["."]).stdout);
+        assert!(out.contains("docs/a.md:"), "{exclude}: {out}");
+        assert!(!out.contains("fixtures"), "{exclude}: {out}");
+    }
+    configure("'docs/fixtures/**', '**/*.png'");
+
+    // Excluding the image also keeps it from blocking a baseline run.
+    let baseline = root.join("baseline.txt");
+    std::fs::write(&baseline, r#"{"version":4,"entries":{}}"#).unwrap();
+    for args in [
+        &["."][..],
+        &["--no-ignore", "."],
+        &["**/*.md"],
+        &["--baseline", "baseline.txt", "."],
+    ] {
+        let output = invoke("", args);
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        let out = text(&output.stdout);
+        assert!(out.contains("docs/a.md:"), "{args:?}: {out}");
+        assert!(out.contains("other/c.md:"), "{args:?}: {out}");
+        assert!(!out.contains("fixtures"), "{args:?}: {out}");
+    }
+
+    // `describe` reports the same files.
+    let described = text(&invoke("", &["describe", "."]).stdout);
+    assert!(described.contains("docs/a.md"), "{described}");
+    assert!(!described.contains("fixtures"), "{described}");
+
+    // Patterns resolve against the configuration directory, not the current one.
+    let nested = invoke("docs", &["--config", "../omnicaliber.json5", "."]);
+    let out = text(&nested.stdout);
+    assert!(out.contains("a.md:"), "{nested:?}");
+    assert!(!out.contains("fixtures"), "{out}");
+
+    // Naming the file directly still checks it.
+    let literal = text(&invoke("", &["docs/fixtures/b.md"]).stdout);
+    assert!(literal.contains("docs/fixtures/b.md:"), "{literal}");
+
+    // An input that is entirely excluded fails and says why.
+    for input in ["docs/fixtures", "docs/fixtures/*.md"] {
+        let output = invoke("", &[input]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let error = text(&output.stderr);
+        assert!(
+            error.contains("`exclude` in the configuration skipped some paths"),
+            "{error}"
+        );
+    }
+
+    // An invalid pattern fails even when no argument needs discovery.
+    for (pattern, message) in [
+        ("'../outside/**'", "exclude: invalid relative glob"),
+        (
+            "'!docs/a.md'",
+            "exclude: negated patterns are not supported",
+        ),
+        ("'/'", "exclude: invalid relative glob: \"/\""),
+        ("'docs//'", "exclude: invalid directory pattern"),
+        ("'{docs/,other/}'", "exclude: invalid directory pattern"),
+    ] {
+        configure(pattern);
+        for input in [".", "docs/a.md"] {
+            let output = invoke("", &[input]);
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            let error = text(&output.stderr);
+            assert!(error.contains(message), "{error}");
+        }
+    }
+}
+
+/// Hooks pass changed files by name, so `--force-exclude` filters those too.
+#[test]
+fn force_exclude_applies_to_named_files() {
+    let directory = tempfile::tempdir().unwrap();
+    // Exclusion doesn't resolve symlinks, and macOS's temporary path has one.
+    let root = &directory.path().canonicalize().unwrap();
+    for path in ["docs/a.md", "vendor/x.md", "vendor/y.md"] {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "a—b").unwrap();
+    }
+    std::fs::write(
+        root.join("omnicaliber.json5"),
+        "{exclude: ['vendor'], rules: {'omnicaliber/no-em-dash': {severity: 'error'}}}",
+    )
+    .unwrap();
+    let invoke = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(root)
+            .args(["--no-env-file", "--force-exclude"])
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+
+    // Files that remain are checked, and the run reports what it skipped.
+    let absolute = root.join("vendor/y.md");
+    let (code, out, error) = invoke(&["docs/a.md", "./vendor/x.md", absolute.to_str().unwrap()]);
+    assert_eq!(code, Some(1), "{error}");
+    assert!(out.contains("docs/a.md:"), "{out}");
+    assert!(!out.contains("vendor"), "{out}");
+    assert_eq!(
+        error,
+        "`exclude` in the configuration skipped 2 named files\n"
+    );
+
+    // With nothing left to check the run succeeds and says so, even when it
+    // selects a rule or would otherwise watch.
+    for args in [
+        &["vendor/x.md"][..],
+        &["--rule", "omnicaliber/no-em-dash", "vendor/x.md"],
+        &["--fix", "vendor/x.md"],
+        &["--watch", "vendor/x.md"],
+    ] {
+        let (code, out, error) = invoke(args);
+        assert_eq!(code, Some(0), "{args:?}: {error}");
+        assert_eq!(out, "", "{args:?}");
+        assert_eq!(
+            error, "`exclude` in the configuration skipped 1 named file; no files to check\n",
+            "{args:?}"
+        );
+    }
+
+    // Machine-readable output is still one valid document.
+    let (code, out, _) = invoke(&["--output-format", "json", "vendor/x.md"]);
+    assert_eq!(code, Some(0));
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(report["artifacts"], serde_json::json!([]));
+
+    // A run that checked nothing must not erase recorded findings.
+    let baseline = root.join("base.json");
+    assert_eq!(
+        invoke(&["--write-baseline", "base.json", "docs/a.md"]).0,
+        Some(0)
+    );
+    let recorded = std::fs::read(&baseline).unwrap();
+    let (code, _, error) = invoke(&["--write-baseline", "base.json", "vendor/x.md"]);
+    assert_eq!(code, Some(2), "{error}");
+    assert!(error.contains("the baseline was not written"), "{error}");
+    assert_eq!(std::fs::read(&baseline).unwrap(), recorded);
+
+    // The flag leaves other inputs alone: an excluded directory is still a
+    // usage error, and a missing file that no pattern covers is still reported.
+    assert_eq!(invoke(&["vendor"]).0, Some(2));
+    assert_eq!(invoke(&["docs/missing.md"]).0, Some(2));
+}
+
+/// The published hook must offer exactly the files that need no extractor, and
+/// its command must accept a commit that touches only excluded files.
+#[test]
+fn published_pre_commit_hook_matches_the_cli() {
+    use omnicaliber_core::formats::Format;
+    let hook = include_str!("../../.pre-commit-hooks.yaml");
+    let field = |name: &str| {
+        hook.lines()
+            .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(": "))
+            .unwrap()
+    };
+    let mut offered: Vec<_> = field("files")
+        .strip_prefix(r"'(?i)\.(")
+        .and_then(|pattern| pattern.strip_suffix(")$'"))
+        .unwrap()
+        .split('|')
+        .collect();
+    let mut expected: Vec<_> = Format::all()
+        .filter(|format| format.discovered() && format.is_text())
+        .flat_map(Format::extensions)
+        .copied()
+        .collect();
+    offered.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(offered, expected);
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("omnicaliber.json5"),
+        "{exclude: ['vendor'], rules: {}}",
+    )
+    .unwrap();
+    let mut command = field("entry").split(' ');
+    assert_eq!(command.next(), Some("omnicaliber"));
+    let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(directory.path())
+        .args(command)
+        .arg("vendor/x.md")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+/// Discovery and rule selection share one read, so a pipe works as `--config`.
+#[cfg(unix)]
+#[test]
+fn directory_inputs_accept_a_piped_configuration() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("a.md"), "a—b").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(directory.path())
+        .args(["--no-env-file", "--config", "/dev/stdin", "."])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"rules":{"omnicaliber/no-em-dash":{"severity":"error"}}}"#)
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+}
+
+/// An unreadable directory warns when the walk enters it, so silence shows that
+/// the walk skipped it.
+#[cfg(unix)]
+#[test]
+fn discovery_does_not_enter_excluded_directories() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let locked = root.join("vendor/locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::write(root.join("a.md"), "clean").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&locked).is_ok() {
+        return; // Root ignores permissions, so there is nothing to observe.
+    }
+    let stderr = |exclude: &str| {
+        std::fs::write(
+            root.join("omnicaliber.json5"),
+            format!("{{exclude: [{exclude}], rules: {{}}}}"),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(root)
+            .args(["--no-env-file", "."])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    assert!(stderr("").contains("vendor/locked"));
+    for exclude in ["'vendor'", "'vendor/'", "'vendor/**'", "'vendor/locked/**'"] {
+        assert_eq!(stderr(exclude), "", "{exclude}");
+    }
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// Wire `--fix` into the built-in `check` command (ADR 0019, internal/147). The
@@ -2702,7 +2974,7 @@ fn describe_reports_effective_rules_as_versioned_json() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let json = String::from_utf8(output.stdout).unwrap();
-    assert!(json.contains("\"version\": 2"), "{json}");
+    assert!(json.contains("\"version\": 3"), "{json}");
     assert!(
         json.contains("\"path\": null"),
         "default set has no path: {json}"
@@ -3055,16 +3327,67 @@ fn scoped_terminology_fixes_only_authorized_regions() {
 }
 
 #[test]
-fn verbose_text_exposes_producer_without_changing_default_output() {
+fn verbose_text_adds_producer_and_evidence_to_readable_output() {
     let input = "a — b".as_bytes();
     let ordinary = run(&["-"], input);
     let verbose = run(&["--verbose", "-"], input);
     assert_eq!(ordinary.status.code(), verbose.status.code());
     let ordinary = String::from_utf8(ordinary.stdout).unwrap();
     let verbose = String::from_utf8(verbose.stdout).unwrap();
-    assert!(!ordinary.contains("producer:"));
-    assert!(verbose.contains("producer: builtin"));
-    assert_eq!(verbose.replace("  producer: builtin\n", ""), ordinary);
+    let header = "-:1:3: error: omnicaliber/no-em-dash: Avoid em dashes in prose; use a comma, colon, or parentheses.";
+    assert_eq!(ordinary, format!("{header}\n  \"—\"\n"));
+    let lines: Vec<_> = verbose.lines().collect();
+    assert_eq!(
+        lines[..3],
+        [
+            "  producer: builtin",
+            header,
+            "  -:1:3: UTF-8 bytes [2, 5): \"—\""
+        ]
+    );
+    let fragments: serde_json::Value = serde_json::from_str(lines[3]).unwrap();
+    assert_eq!(fragments[0]["evidence"]["representation"]["kind"], "Source");
+    assert_eq!(lines.len(), 4);
+}
+
+#[test]
+fn readable_text_locates_binary_and_structured_findings() {
+    let cases: [(&[&str], &[&str]); 2] = [
+        (
+            &[
+                "--config",
+                "examples/pdf.lint.json",
+                "examples/pdf/unsafe-redaction.pdf",
+            ],
+            &["  examples/pdf/unsafe-redaction.pdf: page 1, PDF coordinates [68, 695, 438, 717]\n"],
+        ),
+        (
+            &[
+                "--config",
+                "examples/csv.json",
+                "examples/structured/catalog.csv",
+            ],
+            &[
+                "examples/structured/catalog.csv:3:1: ",
+                "  record \"002\", field \"/description\"\n",
+                // The evidence is the whole row, not the field.
+                "  \"002,A bright—adjustable lamp.\\n\" (approximate location)\n",
+            ],
+        ),
+    ];
+    for (args, expected) in cases {
+        let output = String::from_utf8(run(args, b"").stdout).unwrap();
+        for text in expected {
+            assert!(output.contains(text), "{output}");
+        }
+        assert!(!output.contains("UTF-8 bytes"), "{output}");
+        assert!(!output.contains("digest"), "{output}");
+        // A generated observation isn't repeated as its own excerpt.
+        assert!(
+            output.matches("retained text beneath").count() < 2,
+            "{output}"
+        );
+    }
 }
 
 #[test]
@@ -3146,4 +3469,484 @@ fn fix_write_failure_preserves_findings_and_continues_other_files() {
         std::fs::read_to_string(directory.path().join("b.md")).unwrap(),
         "The quick brown fox jumps over the lazy dog. \n"
     );
+}
+
+/// `check` reads an audio file through the configured `audio-transcript`
+/// extractor, and directory discovery includes audio. A transcript without
+/// declared complete coverage keeps its finding beside an inconclusive
+/// outcome, so the run exits 2.
+#[cfg(unix)]
+#[test]
+fn check_lints_audio_transcripts_through_the_configured_extractor() {
+    let directory = tempfile::tempdir().unwrap();
+    let provider = directory.path().join("transcribe");
+    common::write_executable(
+        &provider,
+        r#"#!/bin/sh
+[ "$1" = --input ] && [ -f "$2" ] || exit 8
+echo '{"duration":4.0,"provider":"fixture/v1","cues":[{"text":"wait—what","start":1.0,"end":2.0}]}'
+"#,
+    );
+    let config = common::config_file(
+        directory.path(),
+        None,
+        &serde_json::json!({"extractors": {"audio-transcript": {"backend": "command", "command": provider}}}),
+    );
+    let audio = directory.path().join("media");
+    std::fs::create_dir(&audio).unwrap();
+    std::fs::write(audio.join("episode.mp3"), b"ID3 audio").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("--config")
+        .arg(&config)
+        .args([
+            "--no-env-file",
+            "--rule",
+            "omnicaliber/no-em-dash",
+            "--output-format",
+            "json",
+        ])
+        .arg(&audio)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let [artifact] = report["artifacts"].as_array().unwrap().as_slice() else {
+        panic!("expected one artifact: {report}");
+    };
+    assert!(artifact["path"].as_str().unwrap().ends_with("episode.mp3"));
+    let finding = &artifact["findings"][0];
+    assert_eq!(finding["rule_id"], "omnicaliber/no-em-dash");
+    assert_eq!(
+        finding["derivations"],
+        serde_json::json!(["audio-transcript"])
+    );
+    assert_eq!(
+        finding["fragments"][0]["evidence"]["locations"][0]["Audio"]["start"],
+        1.0
+    );
+    assert_eq!(artifact["outcomes"][0]["target"], "coverage");
+    assert_eq!(artifact["outcomes"][0]["status"], "inconclusive");
+    let verbose = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("--config")
+        .arg(&config)
+        .args([
+            "--no-env-file",
+            "--verbose",
+            "--rule",
+            "omnicaliber/no-em-dash",
+        ])
+        .arg(&audio)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&verbose.stdout);
+    assert!(text.contains("audio 1.00-2.00s"), "{text}");
+    let errors = String::from_utf8_lossy(&verbose.stderr);
+    assert!(
+        errors.contains(
+            "episode.mp3: omnicaliber/no-em-dash: inconclusive audio-transcript coverage: "
+        ),
+        "{errors}"
+    );
+    let sarif = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("--config")
+        .arg(&config)
+        .args([
+            "--no-env-file",
+            "--rule",
+            "omnicaliber/no-em-dash",
+            "--output-format",
+            "sarif",
+        ])
+        .arg(&audio)
+        .output()
+        .unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&sarif.stdout).unwrap();
+    let notification = &document["runs"][0]["invocations"][0]["toolExecutionNotifications"][0];
+    assert_eq!(notification["level"], "warning");
+    assert!(
+        notification["message"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("inconclusive audio-transcript coverage")
+    );
+}
+
+#[test]
+fn rules_that_cannot_check_a_file_are_skipped_and_reported() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(root)
+            .args(["--no-env-file"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    std::fs::write(root.join("a.md"), "bad\u{2014}dash\n").unwrap();
+    std::fs::write(root.join("package.json"), "{}").unwrap();
+    std::fs::write(root.join("tsconfig.json"), "{}").unwrap();
+
+    // The default rules check prose, and no field of these JSON files is selected.
+    let output = invoke(&["."]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("a.md:1:4"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(
+            "2 json files: skipped omnicaliber/no-em-dash, omnicaliber/unused-suppression: "
+        ),
+        "{stderr}"
+    );
+
+    // A hook names the changed file, so a named file behaves the same way.
+    let output = invoke(&["package.json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("package.json: skipped"));
+
+    // Skipping the rules doesn't skip opening the file.
+    for (name, code) in [
+        ("broken.json", 2),
+        ("broken.pdf", 2),
+        ("broken.png", 2),
+        // Core has no parser for these two, only extractors.
+        ("sound.wav", 0),
+        ("page.docx", 0),
+    ] {
+        std::fs::write(root.join(name), "{").unwrap();
+        std::fs::write(
+            root.join("headings.json5"),
+            "{rules: {'omnicaliber/heading-increment': {}}}",
+        )
+        .unwrap();
+        let output = invoke(&[
+            "--config",
+            "headings.json5",
+            "--output-format",
+            "json",
+            name,
+        ]);
+        assert_eq!(output.status.code(), Some(code), "{name}: {output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let artifact = &report["artifacts"][0];
+        assert_eq!(artifact["path"], name, "{report}");
+        assert_eq!(
+            artifact["skipped"][0]["rule"], "omnicaliber/heading-increment",
+            "{report}"
+        );
+        std::fs::remove_file(root.join(name)).unwrap();
+    }
+
+    let output = invoke(&["--output-format", "sarif", "package.json"]);
+    let sarif: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let invocation = &sarif["runs"][0]["invocations"][0];
+    assert_eq!(invocation["executionSuccessful"], true);
+    let notification = &invocation["toolExecutionNotifications"][0];
+    assert_eq!(notification["level"], "note");
+    assert!(
+        notification["message"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("package.json: skipped omnicaliber/no-em-dash: ")
+    );
+
+    // Comment rules read Markdown and source files, so HTML is a skip.
+    std::fs::write(root.join("t.html"), "<!-- TODO(2020-01-01): x -->").unwrap();
+    std::fs::write(
+        root.join("todo.json5"),
+        "{rules: {'omnicaliber/todo-date': {}}}",
+    )
+    .unwrap();
+    let todo = ["--config", "todo.json5", "--rule", "omnicaliber/todo-date"];
+    let output = invoke(&[todo[0], todo[1], todo[2], todo[3], "t.html"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("omnicaliber/todo-date can't check"),
+        "{output:?}"
+    );
+    std::fs::remove_file(root.join("t.html")).unwrap();
+
+    // `--rule` may name a rule that fits only some inputs, but not one that fits none.
+    let rule = ["--rule", "omnicaliber/no-em-dash"];
+    let output = invoke(&[rule[0], rule[1], "."]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let output = invoke(&[rule[0], rule[1], "package.json", "tsconfig.json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("can't check any input"));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(root)
+        .args(["describe", "package.json", "a.md"])
+        .output()
+        .unwrap();
+    let description: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(description["files"][0]["rules"], serde_json::json!([]));
+    assert_ne!(description["files"][1]["rules"], serde_json::json!([]));
+}
+
+#[test]
+fn a_rule_that_names_a_route_from_the_format_is_not_skipped() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("page.docx"), "unread").unwrap();
+    std::fs::write(
+        root.join("rules.json"),
+        r#"{"rules":{"omnicaliber/heading-increment":{"derivations":["docx-text"]}}}"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(root)
+        .args(["--no-env-file", "--config", "rules.json", "page.docx"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("through [docx-text]"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn discovery_leaves_out_the_run_s_baseline() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/a.md"), "bad\u{2014}dash\n").unwrap();
+    std::fs::write(root.join("docs/rules.json"), "{}").unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(root)
+            .args(["--no-env-file"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for input in [".", "docs", "**/*.json"] {
+        for _ in 0..2 {
+            let output = invoke(&["--write-baseline", "docs/../docs/base.json", input]);
+            assert_eq!(output.status.code(), Some(0), "{input}: {output:?}");
+        }
+        let baseline = std::fs::read_to_string(root.join("docs/base.json")).unwrap();
+        assert!(!baseline.contains("docs/base.json"), "{baseline}");
+    }
+    // A damaged input of the same name elsewhere is still checked.
+    std::fs::write(root.join("base.json"), "{").unwrap();
+    let output = invoke(&["--baseline", "docs/base.json", "."]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("base.json: input:"));
+
+    // A named file is a request, so overwriting it stays an error.
+    let output = invoke(&["--write-baseline", "docs/base.json", "docs/base.json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("must not overwrite"));
+}
+
+#[test]
+fn a_subdirectory_run_uses_the_project_configuration() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    std::fs::create_dir_all(root.join("docs/drafts")).unwrap();
+    std::fs::create_dir_all(root.join("docs/skipped")).unwrap();
+    for path in [
+        "docs/page.md",
+        "docs/drafts/page.md",
+        "docs/skipped/page.md",
+    ] {
+        std::fs::write(root.join(path), "one—two\n").unwrap();
+    }
+    let command = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(root.join("docs"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let stdout = |output: &std::process::Output| String::from_utf8(output.stdout.clone()).unwrap();
+    let stderr = |output: &std::process::Output| String::from_utf8(output.stderr.clone()).unwrap();
+
+    // The run says that it found no configuration, with or without Git.
+    std::fs::create_dir(root.join(".git")).unwrap();
+    for args in [&["page.md"][..], &["describe", "page.md"]] {
+        let output = command(args);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let message = stderr(&output);
+        assert!(message.contains("using the default rules"), "{message}");
+        assert_eq!(message.matches("omnicaliber.json5").count(), 1, "{message}");
+    }
+
+    // `exclude` and override patterns stay relative to the configuration file.
+    std::fs::write(
+        root.join("omnicaliber.json"),
+        r#"{"rules":{"omnicaliber/no-em-dash":{"severity":"error"}},
+            "exclude":["docs/skipped"],
+            "overrides":[{"files":["docs/drafts/**"],"rules":{"omnicaliber/no-em-dash":{"severity":"info"}}}]}"#,
+    )
+    .unwrap();
+    let output = command(&["."]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let text = stdout(&output);
+    assert!(text.contains("page.md:1:4: error: "), "{text}");
+    assert!(text.contains("drafts/page.md:1:4: info: "), "{text}");
+    assert!(!text.contains("skipped"), "{text}");
+    assert_eq!(stderr(&output), "");
+
+    let output = command(&["describe", "drafts/page.md"]);
+    let description: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(description["files"][0]["rules"][0]["severity"], "info");
+    assert_eq!(stderr(&output), "");
+}
+
+#[test]
+fn watch_reports_and_uses_the_configuration_that_becomes_active() {
+    use std::io::BufRead;
+    use std::time::Duration;
+
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let docs = root.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::create_dir(root.join(".git")).unwrap();
+    let outer = root.join("omnicaliber.json");
+    let nearer = docs.join("omnicaliber.json");
+    std::fs::write(&outer, r#"{"rules":{}}"#).unwrap();
+    std::fs::write(docs.join("page.md"), "one\u{2014}two\n").unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(&docs)
+        .args(["--watch", "--watch-debounce-ms", "50", "page.md"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = std::io::BufReader::new(child.stderr.take().unwrap());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in stderr.lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let wait_for = |expected: &str| {
+        let mut seen = Vec::new();
+        while let Ok(line) = receiver.recv_timeout(Duration::from_secs(20)) {
+            if line.contains(expected) {
+                return true;
+            }
+            seen.push(line);
+        }
+        eprintln!("no {expected:?} in {seen:?}");
+        false
+    };
+
+    let mut passed = wait_for("no findings");
+    std::fs::write(
+        &nearer,
+        r#"{"rules":{"omnicaliber/no-em-dash":{"severity":"error"}}}"#,
+    )
+    .unwrap();
+    passed = passed
+        && wait_for(&format!("configuration is now {}", nearer.display()))
+        && wait_for("findings reported");
+    std::fs::remove_file(&nearer).unwrap();
+    passed = passed && wait_for(&format!("configuration is now {}", outer.display()));
+    std::fs::remove_file(&outer).unwrap();
+    passed = passed && wait_for("using the default rules");
+
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(passed);
+}
+
+#[test]
+fn readable_text_names_related_files_and_never_repeats_a_whole_file() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    for (path, text) in [
+        (
+            "config.json",
+            r#"{"rules":{"omnicaliber/sync":{},"omnicaliber/json-schema":{"options":{"schema":{"type":"object","required":["name"]}}}}}"#,
+        ),
+        ("a.py", "# omnicaliber-sync: b.py#LIMIT\nLIMIT = 30\n"),
+        ("b.py", "LIMIT = 60\n"),
+        ("data.json", "{\n  \"a\": 1\n}\n"),
+    ] {
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    let command = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(root)
+            .args(["--config", "config.json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let text = command(&["a.py"]);
+    assert!(text.contains("\n  a.py:2:9: \"30\"\n"), "{text}");
+    assert!(text.ends_with("\n  related file b.py\n"), "{text}");
+    assert!(!text.contains("UTF-8 bytes"), "{text}");
+    let verbose = command(&["--verbose", "a.py"]);
+    assert!(verbose.contains("  related artifact "), "{verbose}");
+
+    let text = command(&["data.json"]);
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(text.ends_with("\n  (whole file)\n"), "{text}");
+}
+
+#[test]
+fn unread_text_is_reported_without_changing_the_gate() {
+    let root = tempfile::tempdir().unwrap();
+    let source = "# T\u{e9}\n\n!!! note\n\n    Body text\n";
+    std::fs::write(root.path().join("a.md"), source).unwrap();
+    let invoke = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(root.path())
+            .args(args)
+            .arg("a.md")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        (output.stdout, stderr)
+    };
+    let start = source.find("Body").unwrap();
+    let line = "a.md:5:5: not checked by prose rules: CommonMark reads the indented text after \
+                `!!! note` as code";
+
+    let (_, stderr) = invoke(&[]);
+    assert_eq!(stderr.matches(line).count(), 1, "{stderr}");
+
+    let (stdout, _) = invoke(&["--output-format", "json"]);
+    let report: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(report["completion"], "complete");
+    assert_eq!(report["gate"], "clean");
+    let unread = &report["artifacts"][0]["unread"];
+    assert_eq!(unread.as_array().unwrap().len(), 1, "{report}");
+    assert_eq!(unread[0]["span"]["start"], start);
+    assert_eq!(unread[0]["line"], 5);
+
+    let (stdout, _) = invoke(&["--output-format", "sarif"]);
+    let log: serde_json::Value = serde_json::from_slice(&stdout).unwrap();
+    let note = &log["runs"][0]["invocations"][0]["toolExecutionNotifications"][0];
+    assert_eq!(note["level"], "note", "{log}");
+    assert!(note["message"]["text"].as_str().unwrap().starts_with(line));
+    let region = &note["locations"][0]["physicalLocation"]["region"];
+    assert_eq!(region["byteOffset"], start);
+
+    // A run whose rules don't read prose leaves nothing unread.
+    std::fs::write(
+        root.path().join("headings.json"),
+        r#"{"rules": {"omnicaliber/heading-increment": {}}}"#,
+    )
+    .unwrap();
+    let (_, stderr) = invoke(&["--config", "headings.json"]);
+    assert!(!stderr.contains("not checked"), "{stderr}");
 }

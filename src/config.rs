@@ -4,16 +4,18 @@ pub(crate) mod plugins;
 use std::{
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
+    sync::Arc,
 };
 
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use crate::{rule_definition::Registry, rules::Rule};
+use crate::{plugins::Plugins, rule_definition::Registry, rule_id::RuleId, rules::Rule};
+use plugins::{Pin, Projections, Selection, unique_map};
 
 /// Common policy and rule-owned options. Omitted `enabled` means true.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuleConfig {
     /// Whether this rule participates in a run.
@@ -23,12 +25,23 @@ pub struct RuleConfig {
     #[serde(default = "empty_options")]
     pub options: serde_json::Value,
     /// Override the rule's default severity.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub severity: Option<crate::severity::Severity>,
     /// Override a supported reporting confidence threshold.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence_threshold: Option<f64>,
     /// Conceptual type required before evaluation.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<crate::facet::ConceptualType>,
+    /// Derivations the rule runs over (ADR 0056). When set, the rule runs on
+    /// every route that uses only these derivations; omitted, it runs on its
+    /// analysis's default route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub derivations: Option<Vec<String>>,
+    /// Selectors for a worker rule's configurable inputs. Each named input
+    /// takes a complete selector map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) projections: Option<Projections>,
 }
 
 fn empty_options() -> serde_json::Value {
@@ -43,6 +56,8 @@ impl Default for RuleConfig {
             severity: None,
             confidence_threshold: None,
             requires: None,
+            derivations: None,
+            projections: None,
         }
     }
 }
@@ -108,13 +123,21 @@ const fn default_facet_threshold() -> f64 {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// Where an editor finds the JSON Schema for this file. Nothing here reads it.
+    #[serde(default, rename = "$schema")]
+    pub schema: String,
     /// Field and record selection for structured inputs.
     #[serde(default)]
     pub structured: crate::artifacts::structured::Selection,
+    /// Globs for files and directories that directory and glob discovery skips.
+    /// A file named directly is still checked.
+    #[serde(default)]
+    pub exclude: Vec<String>,
     /// Ordered path-scoped patches to the base rules.
     #[serde(default)]
     pub overrides: Vec<OverrideConfig>,
     /// Settings keyed by stable rule ID.
+    #[serde(deserialize_with = "unique_map")]
     pub rules: BTreeMap<String, RuleConfig>,
     /// Shared decision-provider settings. Credentials come from the CLI environment.
     #[serde(default)]
@@ -130,6 +153,37 @@ pub struct Config {
     /// deterministic signals for the remainder.
     #[serde(default)]
     pub facets: BTreeMap<String, FacetConfig>,
+    /// Project inputs for project-relationship rules, relative to this file
+    /// (ADR 0050). The CLI's `--project` replaces it.
+    #[serde(default)]
+    pub project: Option<PathBuf>,
+    /// Backends for each derivation, keyed by derivation name (ADR 0056).
+    /// Executables resolve against this file's directory.
+    #[serde(default)]
+    pub extractors: crate::extractors::ExtractorConfig,
+    /// Plugin manifests with exact version pins, relative to this file. A
+    /// pinned plugin enables no rule.
+    #[serde(default)]
+    pub(crate) plugins: Vec<Pin>,
+    /// Adapter exports that read other file extensions, keyed by extension.
+    #[serde(default, deserialize_with = "unique_map")]
+    pub(crate) formats: BTreeMap<String, Selection>,
+    /// Adapter exports that supply code facts, keyed by capability.
+    #[serde(default, deserialize_with = "unique_map")]
+    pub(crate) adapters: BTreeMap<String, Selection>,
+    /// Named files that worker rules read beside the checked file, relative to
+    /// this file.
+    #[serde(default, deserialize_with = "unique_map")]
+    pub(crate) sources: BTreeMap<String, PathBuf>,
+    /// Relationship kinds that worker rules can request.
+    #[serde(default)]
+    pub(crate) relationship_declarations: Vec<crate::relationships::inventory::Declaration>,
+    /// Reporter export that renders a run.
+    #[serde(default)]
+    pub(crate) reporter: Option<Selection>,
+    /// Limit on the bytes retained for worker inputs.
+    #[serde(default = "plugins::source_memory_mib")]
+    pub(crate) source_memory_mib: u32,
 }
 
 /// Default settings for the Parallel verifier: the shared decision defaults with
@@ -144,11 +198,22 @@ fn parallel_defaults() -> crate::decisions::OpenRouterConfig {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            schema: String::new(),
             structured: crate::artifacts::structured::Selection::default(),
+            exclude: Vec::new(),
             overrides: Vec::new(),
             decisions: crate::decisions::ProviderConfig::default(),
             parallel: parallel_defaults(),
             facets: BTreeMap::new(),
+            project: None,
+            extractors: crate::extractors::ExtractorConfig::default(),
+            plugins: Vec::new(),
+            formats: BTreeMap::new(),
+            adapters: BTreeMap::new(),
+            sources: BTreeMap::new(),
+            relationship_declarations: Vec::new(),
+            reporter: None,
+            source_memory_mib: plugins::source_memory_mib(),
             rules: BTreeMap::from([
                 ("omnicaliber/no-em-dash".into(), RuleConfig::default()),
                 (
@@ -168,6 +233,10 @@ impl Config {
         let mut thresholds = BTreeMap::new();
         for (id, settings) in &self.rules {
             let Some(descriptor) = registry.get(id) else {
+                // A worker finding keeps its own severity unless configured.
+                if let Some(severity) = settings.severity {
+                    severities.insert(id.clone(), severity);
+                }
                 continue;
             };
             let metadata = descriptor.metadata();
@@ -182,13 +251,34 @@ impl Config {
         crate::finding_management::FindingPolicy::new(severities, thresholds)
     }
 
-    fn validate(&self, registry: &Registry) -> Result<(), String> {
+    /// Validate every entry. `plugins` is absent on hosts that have only the
+    /// configuration text; worker rules stay unchecked there and can't run.
+    fn validate(&self, registry: &Registry, plugins: Option<&Plugins>) -> Result<(), String> {
         self.structured.compile()?;
+        self.extractors.resolve(
+            Path::new("/"),
+            crate::extractors::ConfiguredPrograms::Allowed,
+        )?;
         for (id, settings) in &self.rules {
-            let descriptor = registry
-                .get(id)
-                .ok_or_else(|| format!("unknown rule: {id}"))?;
+            let Some(descriptor) = registry.get(id) else {
+                if id.starts_with("omnicaliber/") {
+                    return Err(format!("unknown rule: {id}"));
+                }
+                if let Some(plugins) = plugins {
+                    plugins.validate_rule(id, settings)?;
+                }
+                continue;
+            };
             registry.validate(id, settings.options.clone())?;
+            if settings.projections.is_some() {
+                return Err(format!(
+                    "{id}: projections are for worker rules; set this rule's selectors in options"
+                ));
+            }
+            if let Some(names) = &settings.derivations {
+                crate::extractors::validate_names(names)
+                    .map_err(|error| format!("{id}: derivations: {error}"))?;
+            }
             if let Some(threshold) = settings.confidence_threshold {
                 if !descriptor.metadata().supports_confidence_threshold {
                     return Err(format!("{id}: confidence_threshold is not supported"));
@@ -203,12 +293,30 @@ impl Config {
         self.validate_facets()
     }
 
-    /// Validate all entries before preparing selected, enabled rules.
+    /// Validate all entries before preparing selected, enabled rules, for hosts
+    /// that have only the configuration text and can't run plugins.
     ///
     /// # Errors
-    /// Rejects invalid options, unavailable execution, and unknown or disabled selections.
+    /// Rejects invalid options, unavailable execution, unknown or disabled
+    /// selections, and enabled worker rules.
     pub fn select(&self, registry: &Registry, selected: &[String]) -> Result<Vec<Rule>, String> {
-        self.validate(registry)?;
+        let selected = self.prepare(registry, None, selected)?;
+        match selected.workers.first() {
+            Some(rule) => Err(format!(
+                "{}: not a built-in rule, and this host doesn't run worker plugins",
+                rule.id()
+            )),
+            None => Ok(selected.builtin),
+        }
+    }
+
+    fn prepare(
+        &self,
+        registry: &Registry,
+        plugins: Option<&Plugins>,
+        selected: &[String],
+    ) -> Result<Selected, String> {
+        self.validate(registry, plugins)?;
         for id in selected {
             if !self.rules.get(id).is_some_and(|settings| settings.enabled) {
                 return Err(format!(
@@ -216,13 +324,72 @@ impl Config {
                 ));
             }
         }
-        self.rules
-            .iter()
-            .filter(|(id, settings)| {
-                settings.enabled && (selected.is_empty() || selected.contains(id))
-            })
-            .map(|(id, settings)| registry.configure(id, settings.options.clone()))
-            .collect()
+        let mut rules = Selected::default();
+        for (id, settings) in &self.rules {
+            if !settings.enabled || !(selected.is_empty() || selected.contains(id)) {
+                continue;
+            }
+            if registry.get(id).is_none() {
+                rules.workers.push(WorkerRule {
+                    id: RuleId::new(id)?,
+                });
+                continue;
+            }
+            let rule = registry.configure(id, settings.options.clone())?;
+            rules.builtin.push(match &settings.derivations {
+                Some(names) => rule.with_derivations(
+                    crate::extractors::validate_names(names)
+                        .map_err(|error| format!("{id}: derivations: {error}"))?,
+                ),
+                None => rule,
+            });
+        }
+        Ok(rules)
+    }
+
+    /// This configuration with only the rules that `keep` accepts.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn with_rules(&self, keep: impl Fn(&str) -> bool) -> Self {
+        let mut config = self.clone();
+        config.rules.retain(|id, _| keep(id));
+        config
+    }
+}
+
+/// The enabled rules for one input. Built-in and worker rules are separate
+/// lists, so a host can't overlook the rules it doesn't run.
+#[derive(Clone, Debug, Default)]
+pub struct Selected {
+    /// Prepared built-in rules.
+    pub builtin: Vec<Rule>,
+    /// Rules that plugin workers supply.
+    pub workers: Vec<WorkerRule>,
+    /// Rules that apply to the input but that this host won't run. A bare
+    /// directive may hide one of their findings, so it can't be judged unused.
+    pub left_out: Vec<RuleId>,
+}
+
+impl Selected {
+    /// The ID of every rule to run.
+    #[must_use]
+    pub fn ids(&self) -> Vec<String> {
+        let builtin = self.builtin.iter().map(|rule| rule.id().to_owned());
+        let workers = self.workers.iter().map(|rule| rule.id().to_string());
+        builtin.chain(workers).collect()
+    }
+}
+
+/// An enabled rule that a pinned plugin supplies.
+#[derive(Clone, Debug)]
+pub struct WorkerRule {
+    id: RuleId,
+}
+
+impl WorkerRule {
+    /// The qualified `plugin-id/rule-name`.
+    #[must_use]
+    pub const fn id(&self) -> &RuleId {
+        &self.id
     }
 }
 
@@ -240,6 +407,10 @@ pub struct RuleOverride {
     pub confidence_threshold: Option<f64>,
     /// Replace the conceptual-type requirement; omitted or null inherits it.
     pub requires: Option<crate::facet::ConceptualType>,
+    /// Replace the derivations the rule runs over; omitted or null inherits them.
+    pub derivations: Option<Vec<String>>,
+    /// Replace a worker rule's selectors; omitted or null inherits them.
+    pub(crate) projections: Option<Projections>,
 }
 
 /// One ordered override selected relative to the configuration directory.
@@ -250,17 +421,19 @@ pub struct OverrideConfig {
     pub structured: Option<crate::artifacts::structured::Selection>,
     /// Nonempty list of include globs.
     pub files: Vec<String>,
-    /// Globs that exclude files from this override only.
+    /// Globs for files and directories that this override does not apply to.
     #[serde(default)]
-    pub excluded_files: Vec<String>,
+    pub exclude: Vec<String>,
     /// Option patches keyed by rule ID.
+    #[serde(deserialize_with = "unique_map")]
     pub rules: BTreeMap<String, RuleOverride>,
 }
 
+#[derive(Clone)]
 struct CompiledOverride {
     structured: Option<crate::artifacts::structured::Selection>,
     include: GlobSet,
-    exclude: GlobSet,
+    exclude: Exclusions,
     rules: BTreeMap<String, RuleOverride>,
 }
 
@@ -331,12 +504,92 @@ impl FacetPlan {
     }
 }
 
+/// The paths that an `exclude` array covers, for discovery or for one override. A
+/// pattern that matches a directory covers everything below it, so a walker can
+/// skip the directory without reading it. Paths are normalized lexically, and only paths
+/// below the configuration directory are ever excluded.
+#[derive(Clone, Debug)]
+pub struct Exclusions {
+    root: PathBuf,
+    files: GlobSet,
+    /// `files`, plus `dir` for each `dir/` and `dir/**`, which do not match `dir`.
+    directories: GlobSet,
+}
+
+impl Exclusions {
+    fn new(exclude: &[String], root: &Path) -> Result<Self, String> {
+        Self::compile(exclude, root).map_err(|error| format!("exclude: {error}"))
+    }
+
+    fn compile(exclude: &[String], root: &Path) -> Result<Self, String> {
+        let mut files = Vec::new();
+        let mut directories = Vec::new();
+        for pattern in exclude {
+            // `globset` would match a literal `!`, so a negation written for
+            // another tool would otherwise do nothing.
+            if pattern.starts_with('!') {
+                return Err(format!("negated patterns are not supported: {pattern:?}"));
+            }
+            compile_pattern(pattern)?;
+            // These can't match a path, so they would also do nothing.
+            if ["//", "/,", "/}"].iter().any(|part| pattern.contains(part)) {
+                return Err(format!("invalid directory pattern: {pattern:?}"));
+            }
+            if let Some(directory) = pattern.strip_suffix('/') {
+                let directory = directory.strip_suffix("/**").unwrap_or(directory);
+                directories.push(directory.to_owned());
+                continue;
+            }
+            directories.extend(pattern.strip_suffix("/**").map(str::to_owned));
+            directories.push(pattern.clone());
+            files.push(pattern.clone());
+        }
+        Ok(Self {
+            root: normalized(root)?,
+            files: patterns(&files)?,
+            directories: patterns(&directories)?,
+        })
+    }
+
+    fn relative(&self, path: &Path) -> Option<PathBuf> {
+        if self.directories.is_empty() {
+            return None;
+        }
+        let path = normalized(path).ok()?;
+        path.strip_prefix(&self.root).ok().map(Path::to_path_buf)
+    }
+
+    fn covers(&self, directory: &Path) -> bool {
+        directory
+            .ancestors()
+            .filter(|ancestor| !ancestor.as_os_str().is_empty())
+            .any(|ancestor| self.directories.is_match(ancestor))
+    }
+
+    /// Whether the patterns cover this absolute file path.
+    #[must_use]
+    pub fn excludes_file(&self, path: &Path) -> bool {
+        self.relative(path).is_some_and(|path| {
+            self.files.is_match(&path) || path.parent().is_some_and(|parent| self.covers(parent))
+        })
+    }
+
+    /// Whether the patterns cover everything below this absolute directory path.
+    #[must_use]
+    pub fn excludes_directory(&self, path: &Path) -> bool {
+        self.relative(path).is_some_and(|path| self.covers(&path))
+    }
+}
+
 /// Validated configuration with compiled path patterns.
+#[derive(Clone)]
 pub struct ScopedConfig {
     base: Config,
     root: PathBuf,
+    exclusions: Exclusions,
     overrides: Vec<CompiledOverride>,
     registry: Registry,
+    plugins: Arc<Plugins>,
 }
 
 /// Compile one relative glob with the matcher semantics shared by path-scoped
@@ -391,6 +644,12 @@ fn apply(rules: &mut BTreeMap<String, RuleConfig>, patches: &BTreeMap<String, Ru
         if let Some(required) = &patch.requires {
             rule.requires = Some(required.clone());
         }
+        if let Some(derivations) = &patch.derivations {
+            rule.derivations = Some(derivations.clone());
+        }
+        if let Some(projections) = &patch.projections {
+            rule.projections = Some(projections.clone());
+        }
     }
 }
 
@@ -412,13 +671,66 @@ fn normalized(path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Config {
+    /// Read a JSON or, with a `.json5` extension, JSON5 configuration file.
+    ///
+    /// # Errors
+    /// Names the file that can't be read or parsed.
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let name = |error: String| format!("{}: {error}", path.display());
+        let text = std::fs::read_to_string(path).map_err(|error| name(error.to_string()))?;
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json5")
+        {
+            json5::from_str(&text).map_err(|error| name(error.to_string()))
+        } else {
+            serde_json::from_str(&text).map_err(|error| name(error.to_string()))
+        }
+    }
+
+    /// Extensions that `formats` maps to adapters, for hosts that expand their
+    /// inputs before compiling the configuration.
+    pub fn format_extensions(&self) -> impl Iterator<Item = &str> {
+        self.formats.keys().map(String::as_str)
+    }
+
+    /// The manifest of each pinned plugin, below the configuration's `root`.
+    pub fn plugin_manifests(&self, root: &Path) -> impl Iterator<Item = PathBuf> {
+        self.plugins.iter().map(move |pin| root.join(&pin.manifest))
+    }
+
+    /// Whether a `sources` entry, relative to the configuration's `root`, names
+    /// `path`.
+    #[must_use]
+    pub fn names_source(&self, root: &Path, path: &Path) -> bool {
+        let Ok(path) = crate::plugins::resolved_path(path) else {
+            return false;
+        };
+        self.sources
+            .values()
+            .any(|source| crate::plugins::resolved_path(&root.join(source)).as_ref() == Ok(&path))
+    }
+
+    /// Compile the discovery exclusions without validating the rules, for hosts
+    /// that expand their inputs before selecting rules.
+    ///
+    /// # Errors
+    /// Rejects invalid patterns or a relative configuration directory.
+    pub fn exclusions(&self, root: &Path) -> Result<Exclusions, String> {
+        Exclusions::new(&self.exclude, root)
+    }
+
     /// Validate every override, even if no input matches, and compile its globs.
     /// Each override must be valid when applied to the base rules alone.
     ///
+    /// Pinned manifests are read from `root`; no plugin code runs.
+    ///
     /// # Errors
-    /// Rejects invalid rules, patterns, or a relative configuration directory.
+    /// Rejects invalid rules, patterns, or plugins, or a relative configuration
+    /// directory.
     pub fn compile(self, registry: &Registry, root: &Path) -> Result<ScopedConfig, String> {
-        self.validate(registry)?;
+        let plugins = Plugins::load(&self, root)?;
+        self.validate(registry, Some(&plugins))?;
         let mut overrides = Vec::new();
         for (index, entry) in self.overrides.iter().enumerate() {
             let compile = || -> Result<CompiledOverride, String> {
@@ -430,11 +742,11 @@ impl Config {
                 if let Some(selection) = &entry.structured {
                     config.structured = selection.clone();
                 }
-                config.validate(registry)?;
+                config.validate(registry, Some(&plugins))?;
                 Ok(CompiledOverride {
                     structured: entry.structured.clone(),
                     include: patterns(&entry.files)?,
-                    exclude: patterns(&entry.excluded_files)?,
+                    exclude: Exclusions::new(&entry.exclude, root)?,
                     rules: entry.rules.clone(),
                 })
             };
@@ -442,9 +754,11 @@ impl Config {
         }
         Ok(ScopedConfig {
             root: normalized(root)?,
+            exclusions: self.exclusions(root)?,
             base: self,
             overrides,
             registry: registry.clone(),
+            plugins: Arc::new(plugins),
         })
     }
 }
@@ -461,7 +775,7 @@ impl Config {
     /// Rejects reserved or version-mismatched targets, a signal filed under the
     /// wrong namespace, an out-of-range threshold, or an uncompilable path glob.
     pub fn facet_plan(&self) -> Result<FacetPlan, String> {
-        use crate::facet::{ConceptualType, OTHER};
+        use crate::facet::ConceptualType;
         let mut requires: BTreeMap<String, ConceptualType> = BTreeMap::new();
         for (id, settings) in &self.rules {
             if !settings.enabled {
@@ -482,73 +796,117 @@ impl Config {
             if namespaces.contains_key(namespace) {
                 continue;
             }
-            let config = self.facets.get(namespace);
-            let version = config.map_or(1, |config| config.version);
-            let threshold = config.map_or_else(default_facet_threshold, |config| config.threshold);
-            if !(0.0..=1.0).contains(&threshold) {
-                return Err(format!(
-                    "facets.{namespace}: threshold must be between 0.0 and 1.0"
-                ));
-            }
-            // Candidate values, deduplicated by value name and pinned to the
-            // namespace version so a stale target cannot widen the option set.
-            let mut options: BTreeMap<String, ConceptualType> = BTreeMap::new();
-            for target in requires.values().filter(|t| t.namespace() == namespace) {
-                if target.version() != version {
-                    return Err(format!(
-                        "facets.{namespace}: target {target} does not match namespace version {version}"
-                    ));
-                }
-                if !target.is_wildcard() {
-                    options.insert(target.value_name().to_owned(), target.clone());
-                }
-            }
-            let mut signals = Vec::new();
-            if let Some(config) = config {
-                for signal in &config.signals {
-                    let conceptual_type = &signal.conceptual_type;
-                    if conceptual_type.namespace() != namespace {
-                        return Err(format!(
-                            "facets.{namespace}: signal type {conceptual_type} is not in this namespace"
-                        ));
-                    }
-                    if conceptual_type.version() != version {
-                        return Err(format!(
-                            "facets.{namespace}: signal type {conceptual_type} does not match namespace version {version}"
-                        ));
-                    }
-                    options.insert(
-                        conceptual_type.value_name().to_owned(),
-                        conceptual_type.clone(),
-                    );
-                    signals.push(CompiledSignal {
-                        conceptual_type: conceptual_type.clone(),
-                        front_matter: lowercased(&signal.front_matter),
-                        paths: patterns(&signal.paths)?,
-                        filenames: lowercased(&signal.filenames),
-                    });
-                }
-            }
-            options.insert(
-                OTHER.to_owned(),
-                ConceptualType::value(namespace, OTHER, version),
-            );
+            let targets: Vec<&ConceptualType> = requires
+                .values()
+                .filter(|target| target.namespace() == namespace)
+                .collect();
             namespaces.insert(
                 namespace.to_owned(),
-                NamespacePlan {
-                    question: config
-                        .map(|config| config.question.clone())
-                        .unwrap_or_default(),
-                    version,
-                    threshold,
-                    options: options.into_values().collect(),
-                    signals,
-                },
+                self.namespace_plan(namespace, &targets)?,
             );
         }
         Ok(FacetPlan {
             namespaces,
             requires,
+        })
+    }
+
+    /// The deterministic classifier for one declared type, for hosts that assign
+    /// project membership by type rather than gating a rule on it (ADR 0050).
+    ///
+    /// # Errors
+    /// Rejects a reserved or wildcard type, an invalid namespace configuration,
+    /// and a type no deterministic signal assigns: membership that nothing can
+    /// establish would make every check over it pass vacuously.
+    pub fn type_classifier(
+        &self,
+        conceptual_type: &crate::facet::ConceptualType,
+    ) -> Result<NamespacePlan, String> {
+        if conceptual_type.is_reserved() || conceptual_type.is_wildcard() {
+            return Err(format!(
+                "{conceptual_type}: a declared record type must be a concrete, unreserved type"
+            ));
+        }
+        let namespace = conceptual_type.namespace();
+        let plan = self.namespace_plan(namespace, &[conceptual_type])?;
+        if !plan
+            .signals
+            .iter()
+            .any(|signal| &signal.conceptual_type == conceptual_type)
+        {
+            return Err(format!(
+                "facets.{namespace}: no deterministic signal assigns {conceptual_type}"
+            ));
+        }
+        Ok(plan)
+    }
+
+    /// Build one namespace's plan whose candidate set includes `targets`.
+    fn namespace_plan(
+        &self,
+        namespace: &str,
+        targets: &[&crate::facet::ConceptualType],
+    ) -> Result<NamespacePlan, String> {
+        use crate::facet::{ConceptualType, OTHER};
+        let config = self.facets.get(namespace);
+        let version = config.map_or(1, |config| config.version);
+        let threshold = config.map_or_else(default_facet_threshold, |config| config.threshold);
+        if !(0.0..=1.0).contains(&threshold) {
+            return Err(format!(
+                "facets.{namespace}: threshold must be between 0.0 and 1.0"
+            ));
+        }
+        // Candidate values, deduplicated by value name and pinned to the
+        // namespace version so a stale target cannot widen the option set.
+        let mut options: BTreeMap<String, ConceptualType> = BTreeMap::new();
+        for target in targets {
+            if target.version() != version {
+                return Err(format!(
+                    "facets.{namespace}: target {target} does not match namespace version {version}"
+                ));
+            }
+            if !target.is_wildcard() {
+                options.insert(target.value_name().to_owned(), (*target).clone());
+            }
+        }
+        let mut signals = Vec::new();
+        if let Some(config) = config {
+            for signal in &config.signals {
+                let conceptual_type = &signal.conceptual_type;
+                if conceptual_type.namespace() != namespace {
+                    return Err(format!(
+                        "facets.{namespace}: signal type {conceptual_type} is not in this namespace"
+                    ));
+                }
+                if conceptual_type.version() != version {
+                    return Err(format!(
+                        "facets.{namespace}: signal type {conceptual_type} does not match namespace version {version}"
+                    ));
+                }
+                options.insert(
+                    conceptual_type.value_name().to_owned(),
+                    conceptual_type.clone(),
+                );
+                signals.push(CompiledSignal {
+                    conceptual_type: conceptual_type.clone(),
+                    front_matter: lowercased(&signal.front_matter),
+                    paths: patterns(&signal.paths)?,
+                    filenames: lowercased(&signal.filenames),
+                });
+            }
+        }
+        options.insert(
+            OTHER.to_owned(),
+            ConceptualType::value(namespace, OTHER, version),
+        );
+        Ok(NamespacePlan {
+            question: config
+                .map(|config| config.question.clone())
+                .unwrap_or_default(),
+            version,
+            threshold,
+            options: options.into_values().collect(),
+            signals,
         })
     }
 
@@ -596,13 +954,123 @@ impl ScopedConfig {
         self.effective(path)?.facet_plan()
     }
 
-    fn effective(&self, path: Option<&Path>) -> Result<Config, String> {
+    /// The base configuration's deterministic classifier for one declared type.
+    ///
+    /// # Errors
+    /// See [`Config::type_classifier`].
+    pub fn type_classifier(
+        &self,
+        conceptual_type: &crate::facet::ConceptualType,
+    ) -> Result<NamespacePlan, String> {
+        self.base.type_classifier(conceptual_type)
+    }
+
+    /// The directory that relative path globs resolve against.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The files and directories that discovery skips.
+    #[must_use]
+    pub const fn exclusions(&self) -> &Exclusions {
+        &self.exclusions
+    }
+
+    /// [`Config::format_extensions`] of the base configuration.
+    pub fn format_extensions(&self) -> impl Iterator<Item = &str> {
+        self.base.format_extensions()
+    }
+
+    /// The format `check` reads a file as: the named one, or the one its
+    /// extension selects. A `formats` entry takes precedence over the bundled
+    /// reader for its extension.
+    ///
+    /// # Errors
+    /// Reports a name that is neither a format nor a `formats` extension.
+    pub fn format(
+        &self,
+        named: Option<&str>,
+        path: &Path,
+    ) -> Result<crate::formats::Format, String> {
+        let extension = named
+            .or_else(|| path.extension().and_then(std::ffi::OsStr::to_str))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        // A format's name selects the same reader as its extension.
+        let alias = named
+            .and_then(crate::formats::Format::from_name)
+            .and_then(|format| format.extensions().first().copied());
+        let Some((index, extension)) =
+            std::iter::once(extension.as_str())
+                .chain(alias)
+                .find_map(|name| {
+                    let index = self.base.formats.keys().position(|key| key == name)?;
+                    Some((index, name))
+                })
+        else {
+            return crate::formats::Format::select(named, path);
+        };
+        let adapter = self.plugins.adapter(&self.base.formats[extension].id)?;
+        Ok(crate::formats::Format::Configured(
+            crate::formats::FormatId {
+                index,
+                comments: adapter
+                    .provides
+                    .iter()
+                    .any(|capability| capability == "omnicaliber/code-comments@1"),
+            },
+        ))
+    }
+
+    /// Whether `check` reads a file through a `formats` adapter.
+    #[must_use]
+    pub fn uses_format_adapter(&self, named: Option<&str>, path: &Path) -> bool {
+        matches!(
+            self.format(named, path),
+            Ok(crate::formats::Format::Configured(_))
+        )
+    }
+
+    /// The configured extractors, resolved against the configuration directory.
+    /// `programs` says whether this host runs programs the configuration names.
+    ///
+    /// # Errors
+    /// Rejects an invalid `extractors` entry.
+    pub fn extractors(
+        &self,
+        programs: crate::extractors::ConfiguredPrograms,
+    ) -> Result<crate::extractors::Extractors, String> {
+        self.base.extractors.resolve(&self.root, programs)
+    }
+
+    /// The configured project inputs, resolved against the configuration
+    /// directory.
+    #[must_use]
+    pub fn project_inputs(&self) -> Option<PathBuf> {
+        self.base.project.as_ref().map(|path| self.root.join(path))
+    }
+
+    /// Settings that path overrides can't change.
+    pub(crate) const fn base(&self) -> &Config {
+        &self.base
+    }
+
+    pub(crate) const fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    pub(crate) const fn plugins(&self) -> &Arc<Plugins> {
+        &self.plugins
+    }
+
+    pub(crate) fn effective(&self, path: Option<&Path>) -> Result<Config, String> {
         let mut config = self.base.clone();
         if let Some(path) = path {
             let path = normalized(path)?;
             if let Ok(relative) = path.strip_prefix(&self.root) {
                 for entry in &self.overrides {
-                    if entry.include.is_match(relative) && !entry.exclude.is_match(relative) {
+                    if entry.include.is_match(relative) && !entry.exclude.excludes_file(&path) {
                         apply(&mut config.rules, &entry.rules);
                         if let Some(selection) = &entry.structured {
                             config.structured = selection.clone();
@@ -631,9 +1099,9 @@ impl ScopedConfig {
     ///
     /// # Errors
     /// Rejects relative paths, invalid merged rules, and disabled or unknown selections.
-    pub fn select(&self, path: Option<&Path>, selected: &[String]) -> Result<Vec<Rule>, String> {
-        let config = self.effective(path)?;
-        config.select(&self.registry, selected)
+    pub fn select(&self, path: Option<&Path>, selected: &[String]) -> Result<Selected, String> {
+        self.effective(path)?
+            .prepare(&self.registry, Some(&self.plugins), selected)
     }
 
     /// Resolve the effective severity and confidence policy for an input path.
@@ -665,7 +1133,7 @@ impl ScopedConfig {
         path: Option<&Path>,
         selected: &[String],
     ) -> Result<Vec<crate::describe::RuleDescription>, String> {
-        let rules = self.select(path, selected)?;
+        let rules = self.select(path, selected)?.builtin;
         let policy = self.finding_policy(path)?;
         let plan = self.facet_plan(path)?;
         Ok(rules

@@ -48,16 +48,16 @@ protocol with the same local backends:
 ```sh
 cargo build --locked --example image-extractor
 cargo run --locked -p omnicaliber-cli -- \
-  --config examples/conceptual-type-facet.json \
-  --rule omnicaliber/image-visual-jev \
-  --image-extraction-command ./target/debug/examples/image-extractor \
+  --config examples/embedded-images/command-extractor.json \
   --plan --budget examples/budget.json5 \
   examples/embedded-images/pie-chart.docx
 ```
 
 The example reads stdin, calls the public `ImageExtractor` trait, and writes the
 versioned response. Replace its backend to use another extraction method.
-Use `--image-extraction-command /path/to/adapter` to select your own executable.
+[`command-extractor.json`](command-extractor.json) selects it as the `command`
+backend for both embedded-image extractors; point `command` at your own
+executable to replace it. Relative paths resolve against the config's directory.
 The [command protocol](../../docs/requirements/images.md#replaceable-extraction)
 describes the required JSON response. Custom commands own their dependencies,
 remote access, and extraction charges, including when used during planning.

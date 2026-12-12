@@ -1,6 +1,7 @@
 """Shared Rust results, baseline matching, and completion for Python rules."""
 
 import json
+import os
 import re
 from collections.abc import Mapping
 from typing import Any, cast
@@ -17,7 +18,7 @@ def _capture(finding: Finding) -> dict[str, Any]:
         "message": finding.message,
         "severity": finding.severity,
         "confidence": finding.confidence,
-        "check_id": finding.check_id,
+        "finding_code": finding.finding_code,
         "spans": [{"start": item.start, "end": item.end} for item in locations],
         "frequency": None
         if frequency is None
@@ -96,6 +97,47 @@ def run(
         }
     )
     return json.loads(_native.finish_run(request, baseline, generate_baseline))
+
+
+def check_file(
+    data: bytes | bytearray | memoryview,
+    *,
+    config: Mapping[str, Any],
+    config_dir: str | os.PathLike[str],
+    path: str | os.PathLike[str],
+    format: str | None = None,
+    baseline: str | None = None,
+    generate_baseline: bool = False,
+    allow_config_commands: bool = False,
+) -> dict[str, Any]:
+    """Check one file's bytes with a configuration and return report, baseline,
+    and baseline_error.
+
+    ``config`` has the schema the CLI reads: its rules, overrides, severity
+    policy, and extractors apply. ``config_dir`` anchors override globs and
+    extractor commands; a relative directory resolves against the working
+    directory. ``path`` names the file, relative to ``config_dir`` or absolute,
+    and selects overrides; ``format`` defaults to the one its extension implies,
+    as in the CLI, and a missing or unknown extension needs ``format``. PDF, DOCX,
+    audio, and image routes run the configured extractors as subprocesses.
+
+    An extractor that sets ``command`` runs only with
+    ``allow_config_commands=True``; otherwise the rules that need it fail by
+    name. Pass it only for a configuration you trust, because the command runs
+    with this process's permissions.
+    """
+    return json.loads(
+        _native.check_file(
+            bytes(data),
+            json.dumps(config),
+            os.path.abspath(config_dir),
+            os.fspath(path),
+            format,
+            baseline,
+            generate_baseline,
+            allow_config_commands,
+        )
+    )
 
 
 def list_rules() -> list[dict[str, Any]]:

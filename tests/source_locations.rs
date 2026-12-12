@@ -4,7 +4,7 @@
     reason = "test failures should identify invalid fixtures"
 )]
 
-use omnicaliber_core::{Document, artifacts::text::SourceSnapshot};
+use omnicaliber_core::{artifacts::markdown::Document, artifacts::text::SourceSnapshot};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

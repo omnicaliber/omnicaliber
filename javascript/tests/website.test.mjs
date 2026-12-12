@@ -25,7 +25,6 @@ const websitePolicy = path.join(root, 'website-policy.json');
 await writeFile(
   websitePolicy,
   JSON.stringify({
-    protocol: 1,
     rules: { 'omnicaliber/no-em-dash': { enabled: true, severity: 'error' } },
   }),
 );

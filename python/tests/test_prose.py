@@ -6,7 +6,7 @@ from omnicaliber import Document, FrequencyPolicy
 
 class ProseTests(unittest.TestCase):
     def test_custom_detector_and_shared_metrics(self):
-        document = Document("😀 ve**ry** &amp; very `very`\n\n<div>very</div>")
+        document = Document("😀 ve**ry** &amp; very `very`\n\n<pre>very</pre>")
         view = document.prose()
         self.assertIs(view, document.prose())
         matches = [

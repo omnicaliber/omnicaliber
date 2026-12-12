@@ -20,6 +20,7 @@ impl RuleDefinition for Definition {
                 summary: "The page has no meta description, or its content is empty.",
                 rationale: "The meta description is the summary many search engines and share cards display.",
                 fix: "Add a meta description with nonblank content.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Html,
             requires_provider: false,

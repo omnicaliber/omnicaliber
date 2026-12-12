@@ -13,10 +13,10 @@ Capture a live page for omnicaliber. Requires Playwright's Chromium or Google Ch
   --ready-selector CSS        Wait for a visible element after the load event
   --width N --height N        Viewport CSS pixels (default 1280 x 720)
   --timeout N                 Capture timeout in milliseconds (default 30000)
-  --lint EXECUTABLE           Rust CLI executable for shared policy resolution and captured artifacts
+  --lint EXECUTABLE           Rust CLI executable for shared rule resolution and captured artifacts
   --rule ID                   Qualified rule ID, repeatable; requires --lint and --config
   --budget FILE               Model assumptions and per-invocation spending cap; requires --lint
-  --config FILE               Plugin policy with version pins, rules, and overrides; requires --lint
+  --config FILE               OmniCaliber configuration with plugins, rules, and overrides; requires --lint
 
 Exit codes: 0 capture/lint succeeded, 1 lint findings, 2 incomplete capture or error.
 Provider findings are saved in providers/PROVIDER/report.json.
@@ -63,13 +63,13 @@ try {
     };
     if (values.lint) {
       if (!values.config) {
-        throw new Error('--lint requires --config with a plugin policy');
+        throw new Error('--lint requires --config');
       }
       const described = spawnSync(
         values.lint,
         [
           'plugins',
-          '--browser-plan',
+          'browser-plan',
           '--config',
           path.resolve(values.config),
           ...(values.rule ?? []).flatMap((rule) => ['--rule', rule]),
@@ -138,7 +138,6 @@ try {
       const result = spawnSync(
         values.lint,
         [
-          'plugins',
           '--config',
           path.resolve(values.config),
           ...(values.budget ? ['--budget', path.resolve(values.budget)] : []),

@@ -22,6 +22,7 @@ impl RuleDefinition for Definition {
                 summary: "A selected numeric lower bound exceeds its upper bound, or equals an exclusive upper bound.",
                 rationale: "Individually valid numbers can form an invalid interval; exact comparison avoids rounding boundary values.",
                 fix: "Correct the selected bounds. Enable numeric_strings explicitly for CSV or other numeric text.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Structured,
             requires_provider: false,

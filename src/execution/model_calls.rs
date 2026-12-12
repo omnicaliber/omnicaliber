@@ -5,11 +5,7 @@ use crate::{
     plugins::{Cancellation, Host, Worker},
 };
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{collections::BTreeMap, path::Path};
 
 /// One metered provider shared by all selected checks in a host run.
 pub struct ModelService {
@@ -32,27 +28,18 @@ impl ModelService {
     }
 }
 impl Host {
-    pub(crate) fn builtin_provider(
+    /// The run's shared provider, attributed to one checked file.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn model_provider(
         &self,
-        path: &Path,
-        source: &str,
+        artifact: &str,
         cancellation: &Cancellation,
     ) -> Option<OpenRouter> {
         self.models.as_ref().map(|models| {
-            let snapshot = crate::artifacts::evidence::Snapshot::new(source.as_bytes());
             models
                 .provider
                 .clone()
-                .with_artifact(path.display().to_string())
-                .with_sources(std::collections::BTreeMap::from([(
-                    "primary".into(),
-                    crate::accounting::context::SourceSnapshot {
-                        role: "primary".into(),
-                        path: path.display().to_string(),
-                        digest: snapshot.digest().to_owned(),
-                        byte_length: source.len() as u64,
-                    },
-                )]))
+                .with_artifact(artifact)
                 .with_cancellation(cancellation.clone())
         })
     }
@@ -62,30 +49,6 @@ impl Host {
     pub fn with_models(mut self, models: ModelService) -> Self {
         self.models = Some(models);
         self
-    }
-
-    /// Determine whether selected work needs model configuration; executes no workers.
-    /// # Errors
-    /// Returns invalid selection or applicability errors.
-    pub fn needs_models(&self, paths: &[PathBuf], selected: &[String]) -> Result<bool, String> {
-        self.inspect(paths, selected)?;
-        for path in paths {
-            for (id, options) in self.effective(path, selected)? {
-                if id.starts_with("omnicaliber/") {
-                    if self
-                        .builtin_config(&id, &options)?
-                        .select(&self.registry, &[])?
-                        .iter()
-                        .any(|rule| rule.metadata().needs_decision_model())
-                    {
-                        return Ok(true);
-                    }
-                } else if !self.rule_definition(&id)?.services.is_empty() {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
     }
 
     pub(crate) async fn model_conversation(
@@ -136,7 +99,7 @@ impl Host {
             executable,
             arguments,
             request,
-            Duration::from_millis(self.timeout_ms()),
+            worker.timeout,
             |message| {
                 let mut context = RequestContext::new(artifact, &rule);
                 context.sources = sources.clone();

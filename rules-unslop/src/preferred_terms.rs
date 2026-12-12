@@ -8,7 +8,7 @@ use omnicaliber_core::{
         Finding, RelatedLocation,
         fix::{Edit, Fix, FixSafety},
     },
-    suppressions::Suppressions,
+    finding_management::suppressions::Suppressions,
 };
 
 pub(crate) struct PreferredTerms;
@@ -64,7 +64,7 @@ impl CompiledPreferredTerms {
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static(
                     "omnicaliber/preferred-terms",
                 ),
-                check_id: None,
+                finding_code: None,
                 structured: None,
                 message: format!("Use {replacement:?} instead of {:?}.", &prose.text()[range]),
                 span,
@@ -250,6 +250,7 @@ impl RuleDefinition for PreferredTerms {
                 summary: "Prose contains a configured disallowed term.",
                 rationale: "Explicit terminology mappings keep project wording consistent.",
                 fix: "Use the configured preferred wording. Exact source replacements require unsafe-fixes.",
+                limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
             requires_provider: false,

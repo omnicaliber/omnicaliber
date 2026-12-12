@@ -1,0 +1,142 @@
+//! First-party source-code extraction shared by the CLI and the browser engine.
+//!
+//! Tree-sitter grammars link into this crate, so every host that embeds the
+//! engine parses the same languages the same way (ADR 0051). Other languages
+//! reach the engine through worker adapters that provide the same capabilities.
+mod comments;
+mod declarations;
+mod literals;
+mod rustdoc;
+
+pub use comments::{Comment, DEFAULT_CONTEXT_BYTES, Extraction, Fragment, extract_comments};
+pub use declarations::{Declaration, Declarations, Kind, extract_declarations};
+pub use literals::{Value, canonical_decimal};
+pub use rustdoc::{Documentation, Owner, rust_documentation};
+
+use std::path::Path;
+
+/// A source language with a linked first-party grammar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Language {
+    /// Rust.
+    Rust,
+    /// JavaScript, including JSX.
+    JavaScript,
+    /// TypeScript without JSX.
+    TypeScript,
+    /// TypeScript with JSX.
+    Tsx,
+    /// Python.
+    Python,
+}
+
+impl Language {
+    /// Every first-party language.
+    pub const ALL: [Self; 5] = [
+        Self::Rust,
+        Self::JavaScript,
+        Self::TypeScript,
+        Self::Tsx,
+        Self::Python,
+    ];
+
+    /// Canonical name used in configuration and reports.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::JavaScript => "javascript",
+            Self::TypeScript => "typescript",
+            Self::Tsx => "tsx",
+            Self::Python => "python",
+        }
+    }
+
+    /// Filename extensions, without the leading dot, that select this grammar.
+    #[must_use]
+    pub const fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Rust => &["rs"],
+            Self::JavaScript => &["js", "jsx", "mjs", "cjs"],
+            Self::TypeScript => &["ts", "mts", "cts"],
+            Self::Tsx => &["tsx"],
+            Self::Python => &["py", "pyi"],
+        }
+    }
+
+    /// Resolve a canonical name.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|language| language.name() == name)
+    }
+
+    /// Recognize an ASCII-case-insensitive extension without its leading dot.
+    #[must_use]
+    pub fn from_extension(extension: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|language| {
+            language
+                .extensions()
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(extension))
+        })
+    }
+
+    /// Recognize the final extension of a path, without reading the file.
+    #[must_use]
+    pub fn from_path(path: impl AsRef<Path>) -> Option<Self> {
+        Self::from_extension(path.as_ref().extension()?.to_str()?)
+    }
+
+    fn grammar(self) -> tree_sitter::Language {
+        match self {
+            Self::Rust => tree_sitter_rust::LANGUAGE.into(),
+            Self::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+            Self::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+            Self::Python => tree_sitter_python::LANGUAGE.into(),
+        }
+    }
+
+    fn parse(self, source: &[u8]) -> Result<tree_sitter::Tree, String> {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&self.grammar())
+            .map_err(|error| format!("{} grammar is unusable: {error}", self.name()))?;
+        parser
+            .parse(source, None::<&tree_sitter::Tree>)
+            .ok_or_else(|| format!("{} parser returned no syntax tree", self.name()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Language;
+
+    #[test]
+    fn names_and_extensions_round_trip_case_insensitively() {
+        let mut seen = std::collections::HashSet::new();
+        for language in Language::ALL {
+            assert_eq!(Language::from_name(language.name()), Some(language));
+            for extension in language.extensions() {
+                assert!(seen.insert(*extension), "duplicate {extension}");
+                assert_eq!(Language::from_extension(extension), Some(language));
+                assert_eq!(
+                    Language::from_path(format!("dir/file.{}", extension.to_uppercase())),
+                    Some(language)
+                );
+            }
+        }
+        assert_eq!(Language::from_path("file.go"), None);
+        assert_eq!(Language::from_path("file"), None);
+    }
+
+    #[test]
+    fn every_grammar_loads() -> Result<(), String> {
+        for language in Language::ALL {
+            language.parse(b"")?;
+        }
+        Ok(())
+    }
+}

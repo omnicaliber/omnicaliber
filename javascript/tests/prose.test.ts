@@ -4,7 +4,7 @@ import { Document, FrequencyPolicy } from '../src/index.ts';
 
 test('custom regex detector uses shared metrics and source fragments', () => {
   const document = new Document(
-    '😀 ve**ry** &amp; very `very`\n\n<div>very</div>',
+    '😀 ve**ry** &amp; very `very`\n\n<pre>very</pre>',
   );
   const view = document.prose();
   assert.equal(view, document.prose());

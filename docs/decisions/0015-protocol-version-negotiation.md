@@ -119,7 +119,7 @@ added with their first consumer, not speculatively.
 
 The deprecation-window and schema-diff obligations bind the *next* protocol
 version and are not yet implemented, because only version 1 exists. The
-[worker plugin policy](../requirements/rules.md#worker-plugin-policy) golden spec
+[worker plugin](../requirements/rules.md#worker-plugins) golden spec
 records the shipped negotiation behavior; this record carries the forward
 obligations. internal/114's follow-on encodes the transition mechanism when
 protocol 2 is authored.

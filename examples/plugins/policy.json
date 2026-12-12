@@ -1,5 +1,4 @@
 {
-  "protocol": 1,
   "plugins": [
     {
       "manifest": "phrases.json",
@@ -14,29 +13,35 @@
       "version": "1.0.0"
     }
   ],
-  "rules": {
-    "phrases/avoid": {
-      "phrase": "Café & tea"
-    }
-  },
   "formats": {
     "notes": {
       "id": "notes/text",
       "options": {}
     }
   },
-  "reporter": {
-    "id": "reports/json",
-    "options": {}
+  "rules": {
+    "phrases/avoid": {
+      "options": {
+        "phrase": "Café & tea"
+      }
+    }
   },
   "overrides": [
     {
-      "files": "clean.md",
+      "files": [
+        "clean.md"
+      ],
       "rules": {
         "phrases/avoid": {
-          "phrase": "forbidden"
+          "options": {
+            "phrase": "forbidden"
+          }
         }
       }
     }
-  ]
+  ],
+  "reporter": {
+    "id": "reports/json",
+    "options": {}
+  }
 }

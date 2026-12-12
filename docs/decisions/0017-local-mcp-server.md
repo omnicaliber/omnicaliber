@@ -77,7 +77,9 @@ explicitly-enabled capability, mirroring ast-grep's gated rewrites.
   (`unslop-jev`, `ubiquitous-language-jev`, the visual rules) through MCP yet.
   Lifting that needs a budget story (a conservative cap or explicit opt-in) and
   is deferred. (Update: lifted by [ADR 0020](0020-mcp-budget-gated-paid-rules.md),
-  which adds an opt-in `--budget` path; the default stays local-only.)
+  which adds an opt-in `--budget` path; the default stays local-only. Later,
+  [ADR 0060](0060-mcp-matches-cli-without-a-budget.md) replaced the local-only
+  default.)
 - SARIF output and a richer `explain`/`list_policies` surface are deferred; the
   first cut keeps the tool set small and workflow-shaped.
 - Golden behavior lives in [the MCP server spec](../requirements/mcp.md). Server

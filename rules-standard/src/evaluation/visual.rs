@@ -32,8 +32,8 @@ const CHART_CHECKS: [(&str, &str); 1] = [(
 /// so the same check reads identically as a source finding, a whole-image visual
 /// finding, and a report record. Unknown ids fall back to the raw id.
 #[must_use]
-pub fn check_description(check_id: &str) -> &str {
-    match check_id {
+pub fn check_description(finding_code: &str) -> &str {
+    match finding_code {
         "overlapping_text" => "text overlaps other text, so labels are difficult to read",
         "clipped_text" => "text is cut off by the image boundary or a clipping region",
         "malformed_anatomy" => "a depicted figure has malformed anatomy",
@@ -77,7 +77,7 @@ pub(crate) async fn check_svg(
                     rule_id: omnicaliber_core::rule_id::RuleId::from_static(
                         "omnicaliber/svg-visual-jev",
                     ),
-                    check_id: Some(*id),
+                    finding_code: Some(*id),
                     structured: None,
                     message: format!(
                         "Possible issue in the rendered SVG: {} (probability {probability:.2}).",
@@ -136,7 +136,7 @@ pub async fn check_image(
                     rule_id: omnicaliber_core::rule_id::RuleId::from_static(
                         "omnicaliber/image-visual-jev",
                     ),
-                    check_id: id,
+                    finding_code: id,
                     description: check_description(id).to_owned(),
                     probability,
                     bounds: omnicaliber_core::artifacts::image::BoundingBox {

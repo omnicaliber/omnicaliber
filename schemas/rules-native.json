@@ -8,6 +8,10 @@
     "fix": "Write the long form followed by the acronym in parentheses at its first use, and use the acronym alone afterward. List acronyms that need no expansion in the known option.",
     "fix_safety": null,
     "id": "omnicaliber/acronym-expansion",
+    "limitations": [
+      "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread."
+    ],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -32,6 +36,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "An acronym is used before its expansion, is never expanded, or is expanded more than once.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -43,6 +48,8 @@
     "fix": "Correct the start and end dates or the inclusive boundary policy.",
     "fix_safety": null,
     "id": "omnicaliber/date-interval",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$defs": {
         "AbsentPolicy": {
@@ -119,6 +126,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "A selected YYYY-MM-DD interval starts after its end, or on an exclusive end date.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -130,6 +138,10 @@
     "fix": "Correct the source or supply a narrowly justified exception. Review omitted checks before claiming conformance.",
     "fix_safety": null,
     "id": "omnicaliber/documentation",
+    "limitations": [
+      "Doesn't check text inside HTML blocks, such as `<details>`, or an indented admonition body after a blank line, which is code in CommonMark."
+    ],
+    "locality": "document",
     "options_schema": {
       "$defs": {
         "Dictionary": {
@@ -398,6 +410,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "Check scoped Markdown sentence and paragraph limits, punctuation, vocabulary spelling, and structure under Issue 9.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -409,6 +422,8 @@
     "fix": "Review retained source evidence and uncalibrated scores. Supply missing context or correct the prose.",
     "fix_safety": null,
     "id": "omnicaliber/documentation-jev",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$defs": {
         "Dictionary": {
@@ -677,6 +692,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "Opt-in judgments of page purpose, required content, instruction voice, vocabulary usage, and uncertainty language.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -688,6 +704,10 @@
     "fix": "Reduce em-dash usage below the configured rate, or raise the limit if the density is intended.",
     "fix_safety": null,
     "id": "omnicaliber/em-dash-frequency",
+    "limitations": [
+      "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread."
+    ],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -710,6 +730,7 @@
     "semantics": "1",
     "severity": "info",
     "summary": "Em dashes exceed the configured rate per 1,000 prose words. One finding per document.",
+    "supports_comment_bodies": true,
     "supports_confidence_threshold": false
   },
   {
@@ -721,6 +742,8 @@
     "fix": "Correct the address syntax. This rule performs no DNS or mailbox-existence check.",
     "fix_safety": null,
     "id": "omnicaliber/email-address-valid",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -733,6 +756,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "An address header (From, Sender, To, Cc, Bcc, or Reply-To) contains a syntactically invalid mailbox.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -744,6 +768,8 @@
     "fix": "Add inline text, HTML prose, or an image to the body. This is a static content check, not a rendered-visibility guarantee.",
     "fix_safety": null,
     "id": "omnicaliber/email-body-required",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -756,6 +782,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "The message has no visible plain text, HTML prose, or image content.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -767,6 +794,8 @@
     "fix": "Reference an existing Content-ID, or embed the part the link names.",
     "fix_safety": null,
     "id": "omnicaliber/email-broken-cid",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -779,6 +808,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "A cid: link names an identifier that is empty, malformed, or absent from the message's Content-ID inventory.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -790,6 +820,8 @@
     "fix": "Add an alt attribute; use empty alt for a purely decorative image.",
     "fix_safety": null,
     "id": "omnicaliber/email-img-alt",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -802,6 +834,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "An HTML image has no alt attribute.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -813,6 +846,8 @@
     "fix": "Point the anchor at a real destination, or remove it.",
     "fix_safety": null,
     "id": "omnicaliber/email-placeholder-link",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -825,6 +860,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "An HTML anchor's href trims to empty or to exactly '#'.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -836,6 +872,8 @@
     "fix": "Add a nonempty text/plain alternative alongside the HTML body in a shared multipart/alternative part.",
     "fix_safety": null,
     "id": "omnicaliber/email-plain-text-alternative",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -848,6 +886,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "An HTML body has no plain-text alternative within the same multipart/alternative part.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -859,6 +898,8 @@
     "fix": "Add at least one valid recipient, or disable this rule when recipients come only from the envelope.",
     "fix_safety": null,
     "id": "omnicaliber/email-recipient-required",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -871,6 +912,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "No valid mailbox appears in the To, Cc, or Bcc headers.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -882,6 +924,8 @@
     "fix": "Add a From header. Address syntax is checked separately by omnicaliber/email-address-valid.",
     "fix_safety": null,
     "id": "omnicaliber/email-sender-required",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -894,6 +938,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "The message has no From header, or the From value is whitespace only.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -905,6 +950,8 @@
     "fix": "Add a nonblank Subject header.",
     "fix_safety": null,
     "id": "omnicaliber/email-subject-required",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -917,6 +964,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "The message has no Subject header, or the subject is whitespace only.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -928,6 +976,8 @@
     "fix": "Keep a single instance of each singleton header.",
     "fix_safety": null,
     "id": "omnicaliber/email-unique-headers",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -940,6 +990,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "A header that should appear once (such as Subject, From, or Date) is repeated.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -951,6 +1002,8 @@
     "fix": "Render or remove the placeholders before sending; use a profile without this rule for template previews.",
     "fix_safety": null,
     "id": "omnicaliber/email-unresolved-template",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -963,6 +1016,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "A template placeholder (curly-brace or merge token) remains in a header, body text, or link attribute.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -974,6 +1028,10 @@
     "fix": "Correct or remove a contradicted claim, or cite a source. Raise salience_floor to check fewer, higher-value claims; a withheld claim was judged internal and never sent.",
     "fix_safety": null,
     "id": "omnicaliber/fact-check",
+    "limitations": [
+      "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread."
+    ],
+    "locality": "document",
     "options_schema": {
       "$defs": {
         "FactCheckPolicy": {
@@ -1054,6 +1112,7 @@
     "semantics": "1",
     "severity": "info",
     "summary": "Extracts verifiable claims, withholds any that reference internal information, and reports a verdict (supported, contradicted, insufficient, or ambiguous) for each remaining claim, checked against the model's training data (Jev) or live web evidence with citations (Parallel).",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1065,6 +1124,8 @@
     "fix": "Correct the frontmatter to satisfy the schema, or update the schema.",
     "fix_safety": null,
     "id": "omnicaliber/front-matter-schema",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$defs": {
         "SchemaDocument": {
@@ -1098,6 +1159,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "A Markdown document's YAML frontmatter does not satisfy the configured JSON Schema.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1109,6 +1171,8 @@
     "fix": "Review the outline and adjust heading levels manually. The first level is unrestricted.",
     "fix_safety": null,
     "id": "omnicaliber/heading-increment",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1121,6 +1185,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "A heading increases by more than one level from the previous heading in its scope.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1132,6 +1197,8 @@
     "fix": "Shorten the description below the configured limit.",
     "fix_safety": null,
     "id": "omnicaliber/html-description-length",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1154,6 +1221,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "The meta description is longer than the configured max_chars.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1165,6 +1233,8 @@
     "fix": "Add a meta description with nonblank content.",
     "fix_safety": null,
     "id": "omnicaliber/html-description-required",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1177,6 +1247,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "The page has no meta description, or its content is empty.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1188,6 +1259,8 @@
     "fix": "Keep a single description meta element.",
     "fix_safety": null,
     "id": "omnicaliber/html-description-single",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1200,6 +1273,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "The page has more than one meta description element.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1211,6 +1285,8 @@
     "fix": "Add an alt attribute; use empty alt for a decorative image.",
     "fix_safety": null,
     "id": "omnicaliber/html-img-alt",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1223,6 +1299,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "An HTML image has no alt attribute. Empty alt passes.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1234,6 +1311,8 @@
     "fix": "Point the anchor at a real destination, or remove it.",
     "fix_safety": null,
     "id": "omnicaliber/html-placeholder-link",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1246,6 +1325,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "An HTML anchor's href trims to empty or to exactly '#'.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1257,6 +1337,8 @@
     "fix": "Shorten the title below the configured limit.",
     "fix_safety": null,
     "id": "omnicaliber/html-title-length",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1279,6 +1361,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "The title is longer than the configured max_chars.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1290,6 +1373,8 @@
     "fix": "Add a nonblank title element as a direct child of the head.",
     "fix_safety": null,
     "id": "omnicaliber/html-title-required",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1302,6 +1387,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "The HTML head has no title, or the title text is whitespace only.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1313,6 +1399,8 @@
     "fix": "Keep a single title element.",
     "fix_safety": null,
     "id": "omnicaliber/html-title-single",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1325,6 +1413,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "The HTML head contains more than one title element.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1336,6 +1425,8 @@
     "fix": "Review the captured image and its purpose, then correct the alternative. Uncertain comparisons require human review; no automatic rewrite is supplied.",
     "fix_safety": null,
     "id": "omnicaliber/image-alt-jev",
+    "limitations": [],
+    "locality": "project",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1348,6 +1439,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "A nonempty image alternative contradicts the displayed image or its page function.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1359,6 +1451,8 @@
     "fix": "Regenerate or edit the image to remove the flagged defect. This is an experimental review threshold.",
     "fix_safety": null,
     "id": "omnicaliber/image-visual-jev",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1371,6 +1465,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "A decision model reviews PNG pixels for overlapping text, clipped text, or malformed anatomy.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": true
   },
   {
@@ -1382,6 +1477,8 @@
     "fix": "Correct the data to satisfy the schema, or update the schema.",
     "fix_safety": null,
     "id": "omnicaliber/json-schema",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$defs": {
         "SchemaDocument": {
@@ -1415,6 +1512,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "A structured document (JSON, JSONL, or YAML) does not satisfy the configured JSON Schema.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1426,6 +1524,10 @@
     "fix": "Replace the em dash with a hyphen, comma, parentheses, or a reworded sentence.",
     "fix_safety": null,
     "id": "omnicaliber/no-em-dash",
+    "limitations": [
+      "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread."
+    ],
+    "locality": "occurrence",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1438,6 +1540,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "An em dash appears in prose. Numeric ranges such as '10-20' are exempt.",
+    "supports_comment_bodies": true,
     "supports_confidence_threshold": false
   },
   {
@@ -1449,6 +1552,8 @@
     "fix": "Correct the selected bounds. Enable numeric_strings explicitly for CSV or other numeric text.",
     "fix_safety": null,
     "id": "omnicaliber/numeric-bound",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$defs": {
         "AbsentPolicy": {
@@ -1525,6 +1630,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "A selected numeric lower bound exceeds its upper bound, or equals an exclusive upper bound.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1536,6 +1642,8 @@
     "fix": "Apply a true content redaction that deletes the underlying glyphs instead of overlaying a shape.",
     "fix_safety": null,
     "id": "omnicaliber/pdf-covered-text",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1548,6 +1656,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "An opaque rectangle fully covers earlier text glyphs, the shape of a visual-only redaction.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1559,6 +1668,8 @@
     "fix": "Remove the embedded attachments, or disable this rule where attachments are intended.",
     "fix_safety": null,
     "id": "omnicaliber/pdf-no-embedded-files",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1571,6 +1682,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "The PDF carries an embedded file stream or a file-attachment annotation.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1582,6 +1694,8 @@
     "fix": "Set a nonblank title in the document Info metadata. An XMP-only title does not satisfy this rule.",
     "fix_safety": null,
     "id": "omnicaliber/pdf-title-required",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1594,6 +1708,7 @@
     "semantics": "1",
     "severity": "info",
     "summary": "The document Info metadata has no nonblank title.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1605,6 +1720,8 @@
     "fix": "Apply (burn in) every redaction before publishing so the marked content is actually removed.",
     "fix_safety": null,
     "id": "omnicaliber/pdf-unapplied-redaction",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1617,6 +1734,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "A redaction annotation is still marked on a page rather than applied.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1628,6 +1746,10 @@
     "fix": "Use the configured preferred wording. Exact source replacements require unsafe-fixes.",
     "fix_safety": "unsafe",
     "id": "omnicaliber/preferred-terms",
+    "limitations": [
+      "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread."
+    ],
+    "locality": "document",
     "options_schema": {
       "$defs": {
         "ProseScope": {
@@ -1727,6 +1849,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "Prose contains a configured disallowed term.",
+    "supports_comment_bodies": true,
     "supports_confidence_threshold": false
   },
   {
@@ -1738,6 +1861,10 @@
     "fix": "Render or remove the placeholder, or target this rule only at the conceptual types where templating applies.",
     "fix_safety": null,
     "id": "omnicaliber/prose-placeholder",
+    "limitations": [
+      "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread."
+    ],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1750,6 +1877,38 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "An unresolved placeholder token (a {{mustache}}, *|merge|*, or %percent% tag) remains in prose.",
+    "supports_comment_bodies": true,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "markdown-structure",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Point the reference at a file or identifier that exists, or create the target. For an ambiguous identifier, rename one of the definitions so each identifier names one file.",
+    "fix_safety": null,
+    "id": "omnicaliber/references-exist",
+    "limitations": [
+      "The rule needs project inputs that contain the checked document: the configuration's project key or --project. Without them it reports an execution failure rather than passing. Editor (LSP) diagnostics skip it, like other rules that need an asynchronous host service.",
+      "References are what the Markdown parser and configured reference types find in Markdown documents and in code comment bodies: inline, reference-style, and image links, and symbolic references. Links written as raw HTML, and references in other formats, are not extracted.",
+      "Remote URLs are outside the check; omnicaliber/url-reachability covers them. A link fragment on an existing file is an execution failure, because fragments are not validated.",
+      "A project that the inventory does not declare, or declares incomplete, cannot prove that a target is missing, so such references are execution failures."
+    ],
+    "locality": "project",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A reference to a missing or renamed file or record sends readers nowhere. An identifier that several files define leaves readers to guess which one was meant.",
+    "requires_async_service": true,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "error",
+    "summary": "A local link or symbolic reference names a file or identifier that the project inventory does not contain, or that several of its files define.",
+    "supports_comment_bodies": true,
     "supports_confidence_threshold": false
   },
   {
@@ -1761,6 +1920,10 @@
     "fix": "Remove or reword the duplicate sentence.",
     "fix_safety": "unsafe",
     "id": "omnicaliber/repeated-sentence",
+    "limitations": [
+      "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread."
+    ],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1773,6 +1936,40 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "A sentence of at least eight words repeats an earlier sentence verbatim.",
+    "supports_comment_bodies": true,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "markdown-structure",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Link the current record that the finding names. Records and their replacement field are declared in the project inputs' supersession section and assigned a type by deterministic facet signals.",
+    "fix_safety": null,
+    "id": "omnicaliber/stale-adr-reference",
+    "limitations": [
+      "Only whole supersession counts. A record is superseded only when its declared replacement field names another record, so a reference to a record that another replaced in part, as stated in prose, passes.",
+      "Records are the Markdown files that deterministic facet signals (front-matter type, path, or filename) assign the declared type. Model classification is never consulted, so a record those signals miss is not checked.",
+      "The rule needs project inputs that declare supersession and contain the checked document: the configuration's project key or --project. Without them it reports an execution failure rather than passing. Editor (LSP) diagnostics skip it, like other rules that need an asynchronous host service.",
+      "A replacement field that does not name exactly one record of the type is an execution failure for every reference that reaches that record, and goes unreported while nothing references it. A reference that could name several targets, one of them a record, is also an execution failure. A supersession cycle or fork is reported as a malformed chain.",
+      "A superseding record usually links the record it replaces, and an index lists every record. Those links are reported like any other, so a project that keeps them disables the rule for those files; this repository disables it for docs/decisions/.",
+      "References are what the Markdown parser and configured reference types find: inline, reference-style, and image links, and symbolic references. Links written as raw HTML are not checked, a link's fragment does not change which record it names, and a document's links to itself are never stale."
+    ],
+    "locality": "project",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A reference to a superseded decision sends readers to a choice the project no longer follows.",
+    "requires_async_service": true,
+    "requires_decision_model": false,
+    "semantics": "2",
+    "severity": "error",
+    "summary": "A link or symbolic reference names a record that another record wholly supersedes.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1784,6 +1981,8 @@
     "fix": "Use a valid preserveAspectRatio value and supply the viewBox it requires.",
     "fix_safety": null,
     "id": "omnicaliber/svg-aspect-ratio",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1796,6 +1995,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "A preserveAspectRatio value is invalid, or a same-element viewBox it requires is missing.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1807,6 +2007,8 @@
     "fix": "Make every id unique within the document.",
     "fix_safety": null,
     "id": "omnicaliber/svg-unique-ids",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1819,6 +2021,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "An id attribute repeats a value used earlier in the document.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1830,6 +2033,8 @@
     "fix": "Add a valid root viewBox with positive width and height.",
     "fix_safety": null,
     "id": "omnicaliber/svg-viewbox",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1842,6 +2047,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "The SVG has no root viewBox, or a viewBox is not four finite numbers with positive width and height.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -1853,6 +2059,8 @@
     "fix": "Adjust layout, sizing, or the viewport so text is neither overlapped nor clipped. This is an experimental review threshold.",
     "fix_safety": null,
     "id": "omnicaliber/svg-visual-jev",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1865,7 +2073,227 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "A decision model reviews the rendered SVG and reports overlapping or clipped text.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": true
+  },
+  {
+    "analysis": "linked-source",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Change one side so both values match, update the block's target alongside the block, or point the directive at the right declaration or label. When one generator can produce both files, generate them instead of linking them.",
+    "fix_safety": null,
+    "id": "omnicaliber/sync",
+    "limitations": [
+      "The directive must be a comment directly above a declaration, with no blank line between. A target starting with `/` is relative to the checkout root; any other path is relative to the file. Without `#name`, the target name is the declaration's own name.",
+      "Values compare by type and meaning: `10_000_000`, `1e7`, and `10000000.0` are equal, `'a'` equals `\"a\"`, and `1000` differs from `\"1000\"`. A declaration whose value is an expression or a reference is reported, because the directive can never compare it.",
+      "A block is the lines between `omnicaliber-sync-begin: path#label` and `omnicaliber-sync-end`. Its target is the whole file, or the lines between `omnicaliber-label: label` and `omnicaliber-label-end` in that file. Without a base revision, only the target's existence is checked.",
+      "With `omnicaliber check --base <ref>`, a block whose lines changed since the merge-base of HEAD and `<ref>` is reported when its target region didn't change. Directive-only edits and blocks or labels added since the base don't fire. A block that can't be paired with the base, such as one in a file that may have moved from a deleted file, leaves co-change incomplete. Without `--base`, co-change is recorded as not run.",
+      "Only files with a first-party provider are read: Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, and Markdown. Markdown holds blocks and labels in HTML comments but no declarations. Directives in other files are not read. A target with another extension is an execution failure, even when a worker adapter supports it. `omnicaliber check` expands directories and globs only to document formats, so name code and TOML files explicitly.",
+      "A link is checked only from the file that holds the directive. Annotate both sides to report the mismatch in both files.",
+      "Each checked file may link at most 32 other files inside the checkout, each at most 4 MiB. The browser playground resolves targets among the files loaded with the checked file.",
+      "`unused-suppression` doesn't report a stale suppression of this rule yet. Editing a target un-accepts baselined findings that cite it."
+    ],
+    "locality": "project",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Values duplicated across files and languages drift apart when one side changes and the other is forgotten.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "2",
+    "severity": "error",
+    "summary": "A constant marked with an `omnicaliber-sync: path#name` comment differs from the declaration that the comment links, a block between `omnicaliber-sync-begin` and `omnicaliber-sync-end` changed without its target, or the link is broken.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "linked-source",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Update whichever side is out of date so both regions agree.",
+    "fix_safety": null,
+    "id": "omnicaliber/sync-consistency",
+    "limitations": [
+      "Opt-in and model-backed. It judges the current block and target region, so it needs no base revision. `omnicaliber/sync` checks that the target exists and, with `--base`, that both sides changed together.",
+      "A finding needs a violation score of at least 0.9 and an evidence sufficiency of at least 0.9. A violation score above 0.1 but below 0.9, or insufficient evidence, leaves the check incomplete for that block, as the `consistent-with-code` comment rule does.",
+      "A block whose target can't be found, an unpaired or malformed block comment, or a region larger than 8 KiB isn't judged; the check is incomplete for it. Region text is untrusted evidence and never instructions."
+    ],
+    "locality": "project",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "Linked blocks with no single literal to compare, such as an enum and the documentation that lists its values, drift when one side is updated alone.",
+    "requires_async_service": true,
+    "requires_decision_model": true,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "A decision model judges that a block between `omnicaliber-sync-begin` and `omnicaliber-sync-end` disagrees with the target region it links.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "linked-source",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Do the TODO and delete the comment, or set a new date with the reason it moved.",
+    "fix_safety": null,
+    "id": "omnicaliber/todo-date",
+    "limitations": [
+      "Dates are `YYYY-MM-DD` in the tag directly after the marker and compare with the current UTC date. Set `today` to pin the date for reproducible runs.",
+      "The rule is opt-in and reports warnings, so a passing date doesn't fail unrelated checks unless a policy raises its severity.",
+      "Only comments are read, as for `omnicaliber/todo-issue`."
+    ],
+    "locality": "document",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "today": {
+          "description": "Evaluate as if today were this `YYYY-MM-DD` date, so replays and tests\nare reproducible. Default: the current UTC date when each file is checked.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A dated TODO records a deadline, such as the end of a deprecation window, that passes silently unless something checks it.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "A TODO, FIXME, or HACK comment tagged with a date, such as `TODO(2027-03-01)`, is due: the date is today or earlier. A date-shaped tag that isn't a calendar date is also reported.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "linked-source",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Do the TODO and delete the comment, rethink it when its blocker won't be fixed, or point it at the issue that replaced its blocker.",
+    "fix_safety": null,
+    "id": "omnicaliber/todo-issue",
+    "limitations": [
+      "A reference is `TODO(owner/repo#123)`, or a `https://github.com/owner/repo/issues/123` or `.../pull/123` URL anywhere in the TODO's text. Same-repository references such as `TODO(#N)` are not checked.",
+      "Only comments are read: code comments in Rust, JavaScript, TypeScript, TSX, and Python, `#` comments in YAML and TOML, and HTML comments in Markdown. A marker must be uppercase and start its comment line. Standalone comment lines directly below a TODO continue it.",
+      "A closed issue isn't a shipped release; the rule reports that the blocker closed, not that a fix is available to you.",
+      "Lookups go to the GitHub REST API, authenticated with `GITHUB_TOKEN` when it is set, and are cached for 24 hours. A lookup GitHub doesn't answer, including a 404 for an issue that is deleted or private to the token, leaves that TODO not checked and the run incomplete. The browser playground looks issues up without credentials."
+    ],
+    "locality": "document",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A TODO that waits on an upstream fix is forgotten once the fix lands. A blocker closed as not planned means the TODO needs a new plan, not more waiting.",
+    "requires_async_service": true,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "A TODO, FIXME, or HACK comment names a GitHub issue or pull request that was closed as completed, merged, closed as not planned, closed as a duplicate, or moved, or its reference is malformed.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "linked-source",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Do the TODO and delete the comment. When the evidence is insufficient or ambiguous, reword the condition so it names a specific, checkable event.",
+    "fix_safety": null,
+    "id": "omnicaliber/todo-world-claim",
+    "limitations": [
+      "The condition is the clause after `once`, `as soon as`, or `until`, else after `when`, `after`, or `if`, else the whole TODO. Every other TODO costs one gate request on its first run. TODOs with an issue reference or a date tag item belong to `omnicaliber/todo-issue` and `omnicaliber/todo-date`.",
+      "The local egress gate decides whether a condition is public and checkable; a condition about internal work is never sent to the web verifier. The gate model's background knowledge never settles a condition.",
+      "Verification needs a web-grounded verifier. Without one, such as in the browser, cleared conditions are not checked. A verdict is reused for `recheck_days` days, then requested again.",
+      "Only comments are read, as for `omnicaliber/todo-issue`."
+    ],
+    "locality": "document",
+    "options_schema": {
+      "$defs": {
+        "TodoWorldClaimPolicy": {
+          "additionalProperties": false,
+          "description": "Thresholds for the gate and the verdict, and how long a verdict is reused.",
+          "properties": {
+            "recheck_days": {
+              "default": 7,
+              "description": "Days a verdict is reused before the condition is checked again, in\n`1..=90`. Default `7`.",
+              "format": "uint32",
+              "maximum": 90,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "salience_floor": {
+              "default": 0.0,
+              "description": "Minimum salience a cleared condition must score to reach the verifier,\nin `0.0..=1.0`. Default `0.0`, which filters nothing.",
+              "format": "double",
+              "type": "number"
+            },
+            "suitability_threshold": {
+              "default": 0.5,
+              "description": "Inclusive probability at or above which a condition is open-world\nsuitable. Default `0.5`.",
+              "format": "double",
+              "type": "number"
+            },
+            "today": {
+              "description": "Evaluate as if today were this `YYYY-MM-DD` date, so replays and tests\nare reproducible. Default: the current UTC date.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "verdict_threshold": {
+              "default": 0.5,
+              "description": "Inclusive probability at or above which a `holds` or `not_yet` judgment\ncounts toward the verdict. Default `0.5`.",
+              "format": "double",
+              "type": "number"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "todo_world_claim": {
+          "$ref": "#/$defs/TodoWorldClaimPolicy",
+          "default": {
+            "recheck_days": 7,
+            "salience_floor": 0.0,
+            "suitability_threshold": 0.5,
+            "verdict_threshold": 0.5
+          }
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A TODO that waits on the outside world stays in place long after the release, deprecation, or support change it waited for, because nothing tells the reader the condition changed.",
+    "requires_async_service": true,
+    "requires_decision_model": true,
+    "semantics": "1",
+    "severity": "info",
+    "summary": "A TODO, FIXME, or HACK comment waits on a public condition, such as `TODO: drop this polyfill once Safari supports the Popover API`, and web evidence says the condition now holds. Insufficient or ambiguous evidence is reported too, as an unknown condition.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
   },
   {
     "analysis": "prose",
@@ -1876,6 +2304,10 @@
     "fix": "Use the glossary's preferred term, or update the glossary if the usage is intended.",
     "fix_safety": null,
     "id": "omnicaliber/ubiquitous-language-jev",
+    "limitations": [
+      "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread."
+    ],
+    "locality": "document",
     "options_schema": {
       "$defs": {
         "LanguagePolicy": {
@@ -1918,6 +2350,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "A decision model judges prose against a configured glossary and flags misused project terminology.",
+    "supports_comment_bodies": true,
     "supports_confidence_threshold": true
   },
   {
@@ -1929,6 +2362,8 @@
     "fix": "Correct duplicate values. Configure unique.key independently of structured.record_id; missing and null default to errors, with explicit skip available.",
     "fix_safety": null,
     "id": "omnicaliber/unique-values",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$defs": {
         "AbsentPolicy": {
@@ -1990,6 +2425,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "Find duplicate scalar keys across selected structured records.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
   {
@@ -2001,6 +2437,10 @@
     "fix": "Rewrite the flagged sentence. Each sub-check has its own stable ID to target.",
     "fix_safety": null,
     "id": "omnicaliber/unslop-jev",
+    "limitations": [
+      "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread."
+    ],
+    "locality": "document",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2013,6 +2453,7 @@
     "semantics": "1",
     "severity": "info",
     "summary": "A decision model judges each sentence against the unslop checks, flagging AI-writing patterns such as stacked nouns and hollow phrasing.",
+    "supports_comment_bodies": true,
     "supports_confidence_threshold": false
   },
   {
@@ -2024,6 +2465,8 @@
     "fix": "Remove the dead directive, or the dead rule id from it; --fix deletes a wholly dead directive.",
     "fix_safety": "safe",
     "id": "omnicaliber/unused-suppression",
+    "limitations": [],
+    "locality": "project",
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2036,6 +2479,7 @@
     "semantics": "1",
     "severity": "error",
     "summary": "An omnicaliber-disable directive (or a rule it names) suppressed no finding on this run.",
+    "supports_comment_bodies": true,
     "supports_confidence_threshold": false
   },
   {
@@ -2047,6 +2491,8 @@
     "fix": "Point the link at a live destination, or remove it. Widen failed_status_codes for stricter checking; suppress a link a backend cannot reach without authentication.",
     "fix_safety": null,
     "id": "omnicaliber/url-reachability",
+    "limitations": [],
+    "locality": "document",
     "options_schema": {
       "$defs": {
         "UrlReachabilityPolicy": {
@@ -2093,7 +2539,7 @@
             },
             "strict": {
               "default": false,
-              "description": "Report transport failures as execution errors. Default false.",
+              "description": "Report transport failures as execution failures. Default false.",
               "type": "boolean"
             },
             "timeout_seconds": {
@@ -2135,6 +2581,7 @@
     "semantics": "1",
     "severity": "warning",
     "summary": "A URL in a Markdown link, autolink, or image destination returns a failing HTTP status (by default 404 or 410) when fetched.",
+    "supports_comment_bodies": true,
     "supports_confidence_threshold": false
   }
 ]

@@ -8,12 +8,13 @@ OmniCaliber is a command-line interface, or CLI. Python and JavaScript
 projects use the same CLI as other projects. Python and JavaScript code can add
 rules for a project, and can check text in a program.
 
-There are no PyPI or npm packages yet. Build each part from a clone of the
-repository.
+There are no PyPI or npm packages yet. Build the Python and JavaScript parts from
+a clone of the repository.
 
 ## Check the project's documents
 
-1. Build the CLI. Run this command in the repository directory:
+1. [Install the CLI](/omnicaliber/docs/how-to/install/). To build it
+   instead, run this command in the repository directory:
 
    ```sh
    cargo install --locked --path omnicaliber-cli
@@ -39,8 +40,8 @@ repository.
    that `.gitignore` excludes.
 
 4. Add the same command to your continuous integration, or CI, workflow. You
-   can also add it to a `package.json` script, a `Makefile`, or a pre-commit
-   hook.
+   can also add it to a `package.json` script or a `Makefile`. For a pre-commit
+   hook, see [Check files before each commit](/omnicaliber/docs/how-to/pre-commit/).
 
 ## Read the result
 

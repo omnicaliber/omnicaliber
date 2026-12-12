@@ -2,11 +2,12 @@
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 use super::rule_executor::{PreparedImagePixels, PreparedProse as ProseStage};
 use crate::{
-    Document,
+    artifacts::markdown::Document,
     artifacts::{
         prose::{Occurrence, ProseView},
         text::ProseArtifact,
     },
+    finding_management::suppressions::Suppressions,
     rule_definition::{Descriptor, Metadata, ProseCheck, Registry, RuleDefinition},
     rule_id::RuleId,
     rules::{
@@ -14,7 +15,6 @@ use crate::{
         catalog::{Analysis, RuleDoc},
     },
     severity::Severity,
-    suppressions::Suppressions,
 };
 use std::sync::{
     Arc,
@@ -47,6 +47,7 @@ fn metadata(id: &'static str, analysis: Analysis, asynchronous: bool) -> Metadat
             summary: "Report the input.",
             rationale: "Verify dispatch and evidence.",
             fix: "Review the input.",
+            limitations: &[],
         },
     }
 }
@@ -77,7 +78,7 @@ impl ProseCheck for PreparedProse {
         CheckResult {
             findings: vec![super::Finding {
                 rule_id: RuleId::from_static("test/custom-prose"),
-                check_id: None,
+                finding_code: None,
                 structured: None,
                 span: 0..document.source().len(),
                 message: "Retained finding".into(),
@@ -110,7 +111,7 @@ fn custom_rule_dispatch_retains_findings_beside_evaluation_failure() {
         "test/custom-prose"
     );
     assert_eq!(
-        report.artifacts()[0].findings()[0].severity,
+        report.artifacts()[0].findings()[0].severity(),
         Severity::Warning
     );
     assert!(!report.artifacts()[0].failures().is_empty());
@@ -132,11 +133,11 @@ async fn one_prepared_rule_keeps_concurrent_artifact_evidence_separate() {
     assert_eq!(left.completion(), super::run_results::Completion::Complete);
     assert_eq!(right.completion(), super::run_results::Completion::Complete);
     assert_eq!(
-        left.artifacts()[0].findings()[0].fragments[0].excerpt,
+        left.artifacts()[0].findings()[0].primary().excerpt,
         "left evidence"
     );
     assert_eq!(
-        right.artifacts()[0].findings()[0].fragments[0].excerpt,
+        right.artifacts()[0].findings()[0].primary().excerpt,
         "right evidence"
     );
 }
@@ -178,7 +179,7 @@ async fn a_new_pixel_rule_dispatches_without_ocr_or_model_requirements() {
         .unwrap()
         .encode_png()
         .unwrap();
-    let report = super::lint_image(png, &[rule], &NoOcr, "eng", None).await;
+    let report = super::lint_image(png, &[rule], Some((&NoOcr, "eng")), None).await;
     assert_eq!(
         report.completion(),
         super::run_results::Completion::Complete
@@ -204,18 +205,16 @@ fn normalized_options_change_report_evaluation_identity() {
     let equivalent = super::lint_document_sync(&document, &[explicit_default]);
     let changed = super::lint_document_sync(&document, &[failing]);
     assert!(
-        first.artifacts()[0]
-            .semantics()
-            .starts_with("rule-definitions-v1:")
+        first.artifacts()[0].evaluation_identities()["test/custom-prose"]
+            .starts_with("rule-definition-v2:")
     );
-    assert!(first.artifacts()[0].semantics().len() < 100);
     assert_eq!(
-        first.artifacts()[0].semantics(),
-        equivalent.artifacts()[0].semantics()
+        first.artifacts()[0].evaluation_identities(),
+        equivalent.artifacts()[0].evaluation_identities()
     );
     assert_ne!(
-        first.artifacts()[0].semantics(),
-        changed.artifacts()[0].semantics()
+        first.artifacts()[0].evaluation_identities(),
+        changed.artifacts()[0].evaluation_identities()
     );
 }
 
@@ -318,7 +317,7 @@ fn incomplete_checks_leave_suppression_finalization_unjudged() {
         report.artifacts()[0]
             .failures()
             .iter()
-            .any(|failure| failure.extension == "omnicaliber/unused-suppression")
+            .any(|failure| failure.subject.as_str() == "omnicaliber/unused-suppression")
     );
 }
 
@@ -347,7 +346,8 @@ async fn missing_model_capability_fails_before_image_decoding_or_ocr() {
     let rule = registry
         .configure("test/model-pixels", serde_json::json!({}))
         .unwrap();
-    let report = super::lint_image(b"not a PNG".to_vec(), &[rule], &NoOcr, "eng", None).await;
+    let report =
+        super::lint_image(b"not a PNG".to_vec(), &[rule], Some((&NoOcr, "eng")), None).await;
     assert_eq!(report.completion(), super::run_results::Completion::Partial);
     assert!(
         report.artifacts()[0]
@@ -506,8 +506,174 @@ async fn rejected_output_leaves_suppression_directives_unjudged() {
                 artifact
                     .failures()
                     .iter()
-                    .any(|failure| failure.extension == "omnicaliber/unused-suppression")
+                    .any(|failure| failure.subject.as_str() == "omnicaliber/unused-suppression")
             );
         }
     }
+}
+
+/// Fails on 3-pixel-wide images and passes others.
+struct FussyPixels;
+impl RuleDefinition for FussyPixels {
+    type Options = Options;
+    type Prepared = PreparedImagePixels;
+    fn metadata() -> Metadata {
+        metadata("test/fussy-pixels", Analysis::ImagePixels, true)
+    }
+    fn validate(_: &mut Options) -> Result<(), String> {
+        Ok(())
+    }
+    fn prepare(_: Options) -> Result<PreparedImagePixels, String> {
+        Ok(PreparedImagePixels(Arc::new(|image, _| {
+            let wide = image.dimensions().0 == 3;
+            Box::pin(async move {
+                if wide {
+                    Err("pixel model timed out".to_owned().into())
+                } else {
+                    Ok(crate::decisions::DecisionOutcome::Evaluated(Vec::new()))
+                }
+            })
+        })))
+    }
+}
+
+/// Reads every image as one word, except images whose bytes equal `fails`.
+struct OneWordOcr {
+    fails: Vec<u8>,
+}
+impl crate::ocr::OcrBackend for OneWordOcr {
+    fn recognize(
+        &self,
+        bytes: &[u8],
+        _: &str,
+    ) -> Result<crate::artifacts::image::Document, String> {
+        if bytes == self.fails.as_slice() {
+            return Err("recognition failed".into());
+        }
+        let recognition: crate::artifacts::image::Recognition = serde_json::from_value(
+            serde_json::json!({
+                "width": 2, "height": 2,
+                "words": [{"text": "word", "bounds": {"x": 0, "y": 0, "width": 2, "height": 2}, "confidence": null, "line": 0}],
+            }),
+        )
+        .map_err(|error| error.to_string())?;
+        crate::artifacts::image::Document::from_recognition(recognition)
+    }
+}
+
+fn failed_rules(artifact: &super::run_results::ArtifactReport) -> Vec<&str> {
+    artifact
+        .failures()
+        .iter()
+        .filter_map(super::run_results::Failure::rule_id)
+        .map(RuleId::as_str)
+        .collect()
+}
+
+fn png(width: u32) -> Vec<u8> {
+    resvg::tiny_skia::Pixmap::new(width, 2)
+        .and_then(|pixmap| pixmap.encode_png().ok())
+        .unwrap_or_default()
+}
+
+/// Pixel and OCR rules share one artifact over extracted images; a failure on
+/// one image fails only the rule it belongs to, and the other keeps its
+/// findings and completion.
+#[tokio::test]
+async fn shared_extraction_attributes_each_failure_to_its_own_rule() {
+    use crate::image_extraction::{Candidate, Coverage, Extraction, Location};
+    let registry = Registry::new([
+        Descriptor::of::<FussyPixels>(),
+        Descriptor::of::<CustomProse>(),
+    ])
+    .unwrap();
+    let rules = [
+        registry
+            .configure("test/fussy-pixels", serde_json::json!({}))
+            .unwrap(),
+        registry
+            .configure("test/custom-prose", serde_json::json!({}))
+            .unwrap(),
+    ];
+    let extraction = |images: Vec<Vec<u8>>| Extraction {
+        parent: crate::artifacts::evidence::Snapshot::new(b"parent"),
+        method: "fixture".into(),
+        coverage: Coverage::RenderedPages,
+        images: (1..)
+            .zip(images)
+            .map(|(page, png)| Candidate {
+                png,
+                location: Location::PdfPage { page },
+            })
+            .collect(),
+        errors: Vec::new(),
+    };
+    let ocr = |fails: Vec<u8>| OneWordOcr { fails };
+
+    // The pixel rule fails on page 2; OCR succeeds on both pages.
+    let backend = ocr(Vec::new());
+    let report = super::lint_extracted_images(
+        extraction(vec![png(2), png(3)]),
+        &rules,
+        Some(super::ImageOcr {
+            backend: &backend,
+            language: "eng",
+            derivation: "image-ocr",
+        }),
+        None,
+        None,
+    )
+    .await;
+    let artifact = &report.artifacts()[0];
+    let failed = failed_rules(artifact);
+    assert_eq!(failed, ["test/fussy-pixels"], "{:?}", artifact.failures());
+    assert!(
+        artifact.failures()[0].message.starts_with("page 2: "),
+        "{:?}",
+        artifact.failures()
+    );
+    assert_eq!(artifact.findings().len(), 2);
+    for finding in artifact.findings() {
+        assert_eq!(finding.derivations, ["image-ocr"]);
+        assert!(finding.origin.is_some());
+    }
+    assert!(
+        artifact
+            .completed()
+            .iter()
+            .any(|id| id.as_str() == "test/custom-prose"),
+        "{:?}",
+        artifact.completed()
+    );
+
+    // OCR fails on page 2; the pixel rule passes both pages.
+    let backend = ocr(png(5));
+    let report = super::lint_extracted_images(
+        extraction(vec![png(2), png(5)]),
+        &rules,
+        Some(super::ImageOcr {
+            backend: &backend,
+            language: "eng",
+            derivation: "image-ocr",
+        }),
+        None,
+        None,
+    )
+    .await;
+    let artifact = &report.artifacts()[0];
+    let failed = failed_rules(artifact);
+    assert_eq!(failed, ["test/custom-prose"], "{:?}", artifact.failures());
+    assert_eq!(
+        artifact.findings().len(),
+        1,
+        "page 1's OCR finding survives"
+    );
+    assert!(
+        artifact
+            .completed()
+            .iter()
+            .any(|id| id.as_str() == "test/fussy-pixels"),
+        "{:?}",
+        artifact.completed()
+    );
 }

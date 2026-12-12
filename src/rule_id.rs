@@ -51,6 +51,24 @@ impl RuleId {
     }
 }
 
+/// The qualified rule inside a check identity.
+///
+/// Native check identities are `<length>:<rule>` followed by `-` or `+<check>`,
+/// where the length counts the rule's bytes. Any other identity is returned whole,
+/// so callers that own plain `owner/name` identities can pass them unchanged.
+#[must_use]
+pub fn check_rule(check: &str) -> &str {
+    if let Some((length, rest)) = check.split_once(':')
+        && let Ok(length) = length.parse::<usize>()
+        && let Some(rule) = rest.get(..length)
+        && let Some(suffix) = rest.get(length..)
+        && (suffix == "-" || suffix.starts_with('+'))
+    {
+        return rule;
+    }
+    check
+}
+
 const fn valid(value: &str) -> bool {
     let bytes = value.as_bytes();
     let mut slash = 0;
@@ -179,6 +197,18 @@ mod tests {
         );
         assert_eq!(id, ID);
         Ok(())
+    }
+
+    #[test]
+    fn check_identities_name_their_rule() {
+        for (check, rule) in [
+            ("22:omnicaliber/no-em-dash-", "omnicaliber/no-em-dash"),
+            ("10:acme/check+sentences", "acme/check"),
+            ("acme.lint/plugin_check", "acme.lint/plugin_check"),
+            ("3:abc*", "3:abc*"),
+        ] {
+            assert_eq!(super::check_rule(check), rule);
+        }
     }
 
     #[test]

@@ -18,6 +18,7 @@ impl RuleDefinition for Definition {
                 summary: "The message has no From header, or the From value is whitespace only.",
                 rationale: "A message with no sender is ambiguous to recipients and likely to be filtered or rejected.",
                 fix: "Add a From header. Address syntax is checked separately by omnicaliber/email-address-valid.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Email,
             requires_provider: false,

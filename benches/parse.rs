@@ -2,7 +2,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use omnicaliber_core::Document;
+use omnicaliber_core::artifacts::markdown::Document;
 
 fn measure(name: &str, source: &str, operation: impl Fn(&str)) {
     for _ in 0..10 {

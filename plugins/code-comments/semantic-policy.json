@@ -1,0 +1,12 @@
+{
+  "plugins": [
+    {
+      "manifest": "rules.json",
+      "version": "0.2.0"
+    }
+  ],
+  "rules": {
+    "comment-policy/what-not-why": {},
+    "comment-policy/consistent-with-code": {}
+  }
+}

@@ -4,7 +4,10 @@ use std::sync::Arc;
 use omnicaliber_core::artifacts::structured::{yaml_location as location, yaml_to_json as to_json};
 use serde_json::{Map, Value};
 
-use omnicaliber_core::{Document, FrontMatterValue, ProseError, rules::Finding};
+use omnicaliber_core::{
+    artifacts::markdown::{Document, FrontMatterValue, ProseError},
+    rules::Finding,
+};
 
 /// A compiled JSON Schema reusable across structured source formats.
 #[derive(Clone, Debug)]
@@ -32,7 +35,7 @@ impl JsonSchema {
                     rule_id: omnicaliber_core::rule_id::RuleId::from_static(
                         "omnicaliber/json-schema",
                     ),
-                    check_id: None,
+                    finding_code: None,
                     structured: Some(omnicaliber_core::artifacts::structured::RecordLocation {
                         record_id: None,
                         record_line: None,
@@ -95,7 +98,8 @@ impl JsonSchema {
             Some(root) if !matches!(root.value, FrontMatterValue::Null) => to_json(root)?,
             _ => Value::Object(Map::new()),
         };
-        let suppressions = omnicaliber_core::suppressions::Suppressions::new(document);
+        let suppressions =
+            omnicaliber_core::finding_management::suppressions::Suppressions::new(document);
         Ok(self
             .validator
             .iter_errors(&instance)
@@ -110,7 +114,7 @@ impl JsonSchema {
                     rule_id: omnicaliber_core::rule_id::RuleId::from_static(
                         "omnicaliber/front-matter-schema",
                     ),
-                    check_id: None,
+                    finding_code: None,
                     structured: None,
                     message: format!(
                         "{}: {error}",

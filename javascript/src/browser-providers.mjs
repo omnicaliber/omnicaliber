@@ -22,14 +22,19 @@ const namespace = (id) =>
 
 function failureReport(manifest, selection, failures) {
   return {
-    version: 2,
+    version: 4,
     completion: 'partial',
     gate: 'error',
     artifacts: [
       {
         path: manifest.requestedUrl,
         revision: null,
-        semantics: `${selection.id}@${selection.version}`,
+        evaluation_identities: Object.fromEntries(
+          Object.keys(selection.rules).map((rule) => [
+            rule,
+            `${selection.id}@${selection.version}`,
+          ]),
+        ),
         comparison: null,
         snapshot: null,
         selected: Object.keys(selection.rules),
@@ -43,14 +48,24 @@ function failureReport(manifest, selection, failures) {
   };
 }
 
+// A severity in the configuration replaces the one the provider chose.
+function applySeverities(report, severities = {}) {
+  const findings = report.artifacts.flatMap((artifact) => artifact.findings);
+  for (const finding of findings) {
+    if (Object.hasOwn(severities, finding.rule_id)) {
+      finding.severity = severities[finding.rule_id];
+    }
+  }
+}
+
 function validateReport(report, rules) {
   if (
-    report?.version !== 2 ||
+    report?.version !== 4 ||
     !Array.isArray(report.artifacts) ||
     !['clean', 'findings', 'error'].includes(report.gate) ||
     !['complete', 'partial'].includes(report.completion)
   ) {
-    throw new Error('Provider must return RunReport v2');
+    throw new Error('Provider must return RunReport v4');
   }
   const selected = new Set();
   for (const artifact of report.artifacts) {
@@ -225,6 +240,7 @@ export class BrowserProviders {
           this.timeout,
         );
         validateReport(result.report, selection.rules);
+        applySeverities(result.report, selection.severities);
       } catch (error) {
         failures.push({ extension: selection.id, message: error.message });
         result = { report: failureReport(manifest, selection, []) };

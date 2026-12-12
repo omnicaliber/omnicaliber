@@ -22,6 +22,7 @@ impl RuleDefinition for Definition {
                 summary: "The meta description is longer than the configured max_chars.",
                 rationale: "An overlong description is truncated in search snippets and share cards.",
                 fix: "Shorten the description below the configured limit.",
+                limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Html,
             requires_provider: false,

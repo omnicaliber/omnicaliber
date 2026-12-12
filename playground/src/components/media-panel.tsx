@@ -160,6 +160,7 @@ export function MediaPanel({ model }: { model: Playground }) {
                 <PdfPreview
                   file={file.blob}
                   initialPage={segments[0]?.page ?? 1}
+                  segments={segments}
                 />
               )
             ) : (
