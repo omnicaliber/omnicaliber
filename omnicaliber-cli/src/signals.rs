@@ -2,7 +2,6 @@
 //!
 //! Each program has its own process group, so a terminal's signals reach only
 //! this process (ADR 0061).
-use omnicaliber_core::process_groups;
 
 /// Contain the programs that this process starts, and stop them when a signal
 /// ends it. `interrupts` says whether that includes Ctrl-C; a command that
@@ -12,6 +11,7 @@ use omnicaliber_core::process_groups;
 /// Reports a signal that can't be observed.
 #[cfg(unix)]
 pub(crate) fn contain_programs(interrupts: bool) -> std::io::Result<()> {
+    use omnicaliber_core::process_groups;
     use std::io::IsTerminal as _;
     use tokio::signal::unix::{SignalKind, signal};
 
