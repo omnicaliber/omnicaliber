@@ -22,7 +22,7 @@ impl RuleDefinition for Definition {
                 fix: "Do the TODO and delete the comment, rethink it when its blocker won't be fixed, or point it at the issue that replaced its blocker.",
                 limitations: &[
                     "A reference is `TODO(owner/repo#123)`, or a `https://github.com/owner/repo/issues/123` or `.../pull/123` URL anywhere in the TODO's text. Same-repository references such as `TODO(#N)` are not checked.",
-                    "Only comments are read: code comments in Rust, JavaScript, TypeScript, TSX, and Python, `#` comments in YAML and TOML, and HTML comments in Markdown. A marker must be uppercase and start its comment line. Standalone comment lines directly below a TODO continue it.",
+                    "Only comments are read: code comments in Rust, JavaScript, TypeScript, TSX, and Python, `#` comments in YAML and TOML, HTML comments in Markdown, and, in MDX, the comments in expressions and in import and export blocks. In MDX, comments in component props aren't read. A marker must be uppercase and start its comment line. Standalone comment lines directly below a TODO continue it.",
                     "A closed issue isn't a shipped release; the rule reports that the blocker closed, not that a fix is available to you.",
                     "Lookups go to the GitHub REST API, authenticated with `GITHUB_TOKEN` when it is set, and are cached for 24 hours. A lookup GitHub doesn't answer, including a 404 for an issue that is deleted or private to the token, leaves that TODO not checked and the run incomplete. The browser playground looks issues up without credentials.",
                 ],

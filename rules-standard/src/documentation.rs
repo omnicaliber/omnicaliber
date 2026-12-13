@@ -23,6 +23,7 @@ impl RuleDefinition for Definition {
                 fix: "Correct the source or supply a narrowly justified exception. Review omitted checks before claiming conformance.",
                 limitations: &[
                     "Doesn't check text inside HTML blocks, such as `<details>`, or an indented admonition body after a blank line, which is code in CommonMark.",
+                    "In MDX, doesn't check component props, or JavaScript in imports, exports, and expressions.",
                 ],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::MarkdownStructure,

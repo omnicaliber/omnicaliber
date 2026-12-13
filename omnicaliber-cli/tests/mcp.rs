@@ -584,6 +584,40 @@ fn a_server_without_a_budget_matches_the_command_line() {
     }
 }
 
+/// An inventory that can't be built fails its rules, not the whole call.
+#[cfg(unix)]
+#[test]
+fn an_inventory_gap_keeps_unrelated_findings() {
+    let mut client = Client::new(
+        "inventory-gap",
+        &json!({
+            "rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/references-exist": {}},
+            "project": "project.json"
+        }),
+    );
+    let project = json!({"projects": [{"name": "local", "root": ".", "revision": "worktree"}]});
+    std::fs::write(client.root.join("project.json"), project.to_string()).unwrap();
+    std::fs::write(client.root.join("draft.md"), "a \u{2014} b").unwrap();
+    let made = Command::new("mkfifo")
+        .arg(client.root.join("pipe"))
+        .status();
+    assert!(made.unwrap().success());
+    let response = client.request(
+        "tools/call",
+        &json!({"name": "lint", "arguments": {"paths": ["draft.md"]}}),
+    );
+    let result = &response["result"]["structuredContent"];
+    assert_eq!(
+        result["findings"][0]["rule"], "omnicaliber/no-em-dash",
+        "{response}"
+    );
+    assert_eq!(result["incomplete"], true, "{response}");
+    assert!(
+        result["errors"].to_string().contains("local:pipe: "),
+        "{response}"
+    );
+}
+
 #[test]
 fn a_missing_credential_stops_a_call_as_it_stops_the_command() {
     let mut client = Client::new(
@@ -671,8 +705,8 @@ impl Decisions {
         let answers: serde_json::Map<_, _> = request["questions"]
             .as_object()
             .unwrap()
-            .keys()
-            .map(|id| (id.clone(), json!({"type": "noul", "noul": 1.0})))
+            .iter()
+            .map(|(id, question)| (id.clone(), Self::judge(question)))
             .collect();
         let body = json!({"answers": answers}).to_string();
         load.lock().unwrap().0 -= 1;
@@ -682,6 +716,23 @@ impl Decisions {
             body.len()
         )
         .unwrap();
+    }
+
+    /// Agree with every question, and call every document an email.
+    fn judge(question: &Value) -> Value {
+        if question["type"] != "choice" {
+            return json!({"type": "noul", "noul": 1.0});
+        }
+        let scores: serde_json::Map<_, _> = question["criteria"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(|option| {
+                let score = if option == "email" { 1.0 } else { 0.0 };
+                (option.clone(), json!(score))
+            })
+            .collect();
+        json!({"type": "choice", "probabilities": scores})
     }
 
     fn provider(&self) -> Value {
@@ -763,23 +814,44 @@ fn typed_workspace(name: &str, genre: &Value, decisions: &Value, options: &[&str
 
 #[cfg(unix)]
 #[test]
-fn a_budgeted_server_classifies_files_for_rules_that_call_no_model() {
-    let decisions = Decisions::start();
+fn files_are_classified_for_rules_that_call_no_model() {
     let outside = tempfile::tempdir().unwrap();
     let budget = free_budget(outside.path());
-    let mut client = typed_workspace(
-        "classified",
-        &json!({"question": "Is this an email?", "version": 1, "threshold": 0.6}),
-        &decisions.provider(),
-        &["--no-cache", "--budget", &budget],
-    );
-    let response = client.request(
-        "tools/call",
-        &json!({"name": "lint", "arguments": {"paths": ["draft.md"]}}),
-    );
-    assert!(decisions.load.lock().unwrap().2 > 0, "{response}");
-    let errors = response["result"]["structuredContent"]["errors"].to_string();
-    assert!(!errors.contains("no decision provider"), "{errors}");
+    for options in [
+        vec!["--no-cache"],
+        vec!["--no-cache", "--budget", budget.as_str()],
+    ] {
+        let decisions = Decisions::start();
+        let mut client = typed_workspace(
+            "classified",
+            &json!({
+                "question": "Is this an email?", "version": 1, "threshold": 0.6,
+                "signals": [{"type": "genre/guide@1", "filenames": ["guide.md"]}],
+            }),
+            &decisions.provider(),
+            &options,
+        );
+        std::fs::write(client.root.join("guide.md"), "bad day").unwrap();
+        for (path, requests, completed) in [("guide.md", 0, false), ("draft.md", 1, true)] {
+            let output = command_line(&client, &["--no-cache", path]);
+            let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+            let response = client.request(
+                "tools/call",
+                &json!({"name": "lint", "arguments": {"paths": [path]}}),
+            );
+            let result = &response["result"]["structuredContent"];
+            assert_eq!(result["errors"], json!([]), "{options:?}: {response}");
+            assert_eq!(
+                printed["artifacts"][0]["completed"] == json!(["team/check"]),
+                completed,
+                "{printed}"
+            );
+            assert_eq!(result["skipped"] == json!([]), completed, "{response}");
+            // One for the command line and one for the server.
+            let sent = std::mem::take(&mut decisions.load.lock().unwrap().2);
+            assert_eq!(sent, 2 * requests, "{options:?}: {path}");
+        }
+    }
 }
 
 /// A rule skipped for the file's type reports that, as the command line does.

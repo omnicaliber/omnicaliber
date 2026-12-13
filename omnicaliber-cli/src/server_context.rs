@@ -378,7 +378,18 @@ pub(crate) async fn run_buffer_lint(request: BufferRequest<'_>) -> Result<Buffer
         .narrow(host, path, input, format, rules)
         .map_err(name)?;
     let (rules, others) = context.split_services(&rules)?;
-    let unserved = others.into_iter().map(|rule| rule.to_string()).collect();
+    let bytes = omnicaliber_core::execution::views::FileInput::Bytes(text.as_bytes());
+    let models = crate::FileModels::default();
+    // Text fails classification only for want of a model.
+    let gate = context
+        .type_gate((format, bytes, input), &rules, &models)
+        .await?;
+    let unserved = others
+        .iter()
+        .chain(gate.failed.iter().map(|(rule, _)| rule))
+        .map(ToString::to_string)
+        .collect();
+    let rules = gate.narrow(&rules);
     // Blocked rules stay in the run and fail there, so that directives naming
     // them aren't reported as unused.
     let ids = rules.ids();
@@ -395,11 +406,11 @@ pub(crate) async fn run_buffer_lint(request: BufferRequest<'_>) -> Result<Buffer
     let report = Box::pin(context.report_file(
         &path.display().to_string(),
         &rules,
-        None,
+        &models,
         crate::CheckedFile {
             path: &absolute,
             format,
-            content: omnicaliber_core::execution::views::FileInput::Bytes(text.as_bytes()),
+            content: bytes,
             input,
             admission: None,
         },

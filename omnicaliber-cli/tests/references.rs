@@ -3,8 +3,8 @@
 use omnicaliber_core::{
     artifacts::markdown::Document,
     references::{
-        ArtifactRef, Inventory, ReferenceIndex, ReferenceKind, ReferenceResolver, ReferenceType,
-        Resolution, Scope,
+        ArtifactRef, HeadingAnchors, Inventory, PathBase, ReferenceIndex, ReferenceKind,
+        ReferenceResolver, ReferenceType, Resolution, Scope, Symlink, SymlinkTarget,
     },
 };
 
@@ -19,7 +19,9 @@ fn adr_type() -> ReferenceType {
     ReferenceType {
         name: "adr".into(),
         references: r"\b(?:(?P<project>[A-Za-z0-9_-]+):)?ADR-(?P<id>[0-9]{4})\b".into(),
-        definitions: r"^docs/decisions/(?P<id>[0-9]{4})-[^/]+\.md$".into(),
+        definitions: Some(r"^docs/decisions/(?P<id>[0-9]{4})-[^/]+\.md$".into()),
+        paths_from: None,
+        documents: None,
         inline_code: true,
     }
 }
@@ -29,10 +31,14 @@ fn inventory() -> Inventory {
             Scope {
                 name: "local".into(),
                 complete: true,
+                heading_anchors: None,
+                line_links: false,
             },
             Scope {
                 name: "platform".into(),
                 complete: true,
+                heading_anchors: None,
+                line_links: false,
             },
         ],
         targets: vec![
@@ -41,6 +47,7 @@ fn inventory() -> Inventory {
             target("platform", "docs/decisions/0002-api.md"),
             target("local", "images/café logo.png"),
         ],
+        symlinks: vec![],
         reference_types: vec![adr_type()],
     }
 }
@@ -55,7 +62,7 @@ fn check(
         "omnicaliber/references-exist",
         document,
         from,
-        &index.extract(document),
+        &index.extract(document, from),
         index,
         &omnicaliber_core::finding_management::suppressions::Suppressions::new(document),
     )
@@ -123,7 +130,7 @@ fn extraction_preserves_utf8_spans_and_configurable_code_scope() {
     let document = Document::parse(source);
     let index = ReferenceIndex::new(inventory()).unwrap();
     let symbols: Vec<_> = index
-        .extract(&document)
+        .extract(&document, &target("local", "README.md"))
         .into_iter()
         .filter(|r| matches!(r.kind, ReferenceKind::Symbol { .. }))
         .map(|r| source[r.span].to_owned())
@@ -134,7 +141,7 @@ fn extraction_preserves_utf8_spans_and_configurable_code_scope() {
     let index = ReferenceIndex::new(data).unwrap();
     assert_eq!(
         index
-            .extract(&document)
+            .extract(&document, &target("local", "README.md"))
             .iter()
             .filter(|r| matches!(r.kind, ReferenceKind::Symbol { .. }))
             .count(),
@@ -176,7 +183,71 @@ fn local_links_resolve_relative_root_and_percent_encoded_paths() {
     let report = check(&index, &document, &from);
     assert!(report.findings.is_empty());
     assert!(report.errors.is_empty());
-    assert_eq!(index.extract(&document).len(), 2);
+    assert_eq!(index.extract(&document, &from).len(), 2);
+}
+
+fn directory(path: &str) -> Resolution {
+    Resolution::Directory {
+        project: "local".into(),
+        path: path.into(),
+    }
+}
+
+#[test]
+fn links_to_directories_resolve_when_the_inventory_has_an_entry_below_them() {
+    let mut data = inventory();
+    data.targets.push(target("local", "docs-site/index.md"));
+    data.targets.push(target("platform", "vendor/lib.md"));
+    let index = symlink_index(
+        vec![
+            link("records", "docs/decisions"),
+            link("links/home.md", "README.md"),
+        ],
+        data,
+    )
+    .unwrap();
+    let resolve = |path: &str, from: &str| {
+        index.resolve(&ReferenceKind::File(path.into()), &target("local", from))
+    };
+    for path in [
+        "docs",
+        "docs/",
+        "./docs/",
+        "/docs/",
+        "docs/?plain=1",
+        "docs/#",
+    ] {
+        assert_eq!(resolve(path, "README.md"), directory("docs"), "{path}");
+    }
+    assert_eq!(resolve("../docs/", "docs/guide.md"), directory("docs"));
+    for path in [".", "./", "/", "docs/.."] {
+        assert_eq!(resolve(path, "README.md"), directory(""), "{path}");
+    }
+    assert_eq!(
+        resolve("records/", "README.md"),
+        directory("docs/decisions")
+    );
+    // A directory that holds only a symlink is in a checkout too.
+    assert_eq!(resolve("links/", "README.md"), directory("links"));
+    // A name's prefix and another project's directory aren't directories here.
+    for path in ["doc", "docs/dec", "absent/", "vendor/"] {
+        assert!(
+            matches!(resolve(path, "README.md"), Resolution::Missing(_)),
+            "{path}"
+        );
+    }
+    assert!(matches!(
+        resolve("docs/#guide", "README.md"),
+        Resolution::Unavailable(_)
+    ));
+    assert_eq!(
+        resolve("README.md/", "docs/guide.md"),
+        Resolution::Missing("local:docs/README.md".into())
+    );
+    assert_eq!(
+        resolve("../README.md/", "docs/guide.md"),
+        Resolution::Resolved(target("local", "README.md"))
+    );
 }
 
 #[test]
@@ -185,7 +256,9 @@ fn custom_reference_types_work_without_adr_assumptions() {
     data.reference_types = vec![ReferenceType {
         name: "requirement".into(),
         references: r"REQ-(?P<id>[a-z]+)".into(),
-        definitions: r"^requirements/(?P<id>[a-z]+)\.md$".into(),
+        definitions: Some(r"^requirements/(?P<id>[a-z]+)\.md$".into()),
+        paths_from: None,
+        documents: None,
         inline_code: true,
     }];
     data.targets.push(target("local", "requirements/auth.md"));
@@ -234,7 +307,7 @@ fn invalid_inventories_fail_before_checks() {
     data.reference_types[0].references = "[".into();
     invalid.push(data);
     let mut data = inventory();
-    data.reference_types[0].definitions = "no-capture".into();
+    data.reference_types[0].definitions = Some("no-capture".into());
     invalid.push(data);
     for data in invalid {
         assert!(ReferenceIndex::new(data).is_err());
@@ -275,6 +348,11 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        let _ = std::fs::set_permissions(
+            self.0.join("local/sealed"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        );
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -412,6 +490,270 @@ fn cli_reports_the_rule_incomplete_without_an_inventory_entry() {
     );
 }
 
+/// Check `local/` with an em-dash rule and a reference rule, after `prepare`
+/// adds entries to the `local` project root.
+#[cfg(unix)]
+fn run_with_entry(
+    name: &str,
+    gitignore: bool,
+    file: (&str, &str),
+    args: &[&str],
+    prepare: impl FnOnce(&std::path::Path),
+) -> std::process::Output {
+    let fixture = Fixture::new(name);
+    let root = fixture.0.join("local");
+    prepare(&root);
+    std::fs::write(root.join(file.0), file.1).unwrap();
+    std::fs::write(
+        fixture.0.join("rules.json"),
+        r#"{"rules":{"omnicaliber/no-em-dash":{"severity":"error"},"omnicaliber/references-exist":{},"omnicaliber/repeated-sentence":{},"omnicaliber/unused-suppression":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.0.join("project.json"),
+        serde_json::json!({"projects": [
+            {"name": "local", "root": "local", "revision": "worktree", "gitignore": gitignore}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(&fixture.0)
+        .args(["--no-env-file", "--no-cache", "--config", "rules.json"])
+        .args(["--project", "project.json"])
+        .args(args)
+        .arg(format!("local/{}", file.0))
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+fn fifo(path: &std::path::Path) {
+    let made = std::process::Command::new("mkfifo").arg(path).status();
+    assert!(made.unwrap().success());
+}
+
+/// An entry that can't be inventoried fails only the rules that read the
+/// inventory, and never supports a missing-target finding.
+#[cfg(unix)]
+#[test]
+fn inventory_gaps_fail_only_the_rules_that_read_the_inventory() {
+    for gitignore in [false, true] {
+        for (file, source) in [
+            ("README.md", "Bad \u{2014} dash and [link](absent.md).\n"),
+            (
+                "lib.rs",
+                "// Bad \u{2014} dash and [link](absent.md).\nfn f() {}\n",
+            ),
+        ] {
+            let output = run_with_entry(
+                "gap",
+                gitignore,
+                (file, source),
+                &["--output-format", "json"],
+                |root| {
+                    fifo(&root.join("a-pipe"));
+                    fifo(&root.join("b-pipe"));
+                },
+            );
+            assert_eq!(output.status.code(), Some(2), "{file}");
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let artifact = &report["artifacts"][0];
+            let findings = artifact["findings"].as_array().unwrap();
+            assert_eq!(findings.len(), 1, "{report}");
+            assert_eq!(findings[0]["rule_id"], "omnicaliber/no-em-dash", "{report}");
+            let failures = artifact["failures"].to_string();
+            assert!(
+                failures.contains("omnicaliber/references-exist"),
+                "{report}"
+            );
+            assert!(failures.contains("local:a-pipe: "), "{report}");
+            assert!(failures.contains("(and 1 more entry)"), "{report}");
+        }
+    }
+}
+
+/// The failed rule might have used the bare directive, so nothing may call it
+/// unused.
+#[cfg(unix)]
+#[test]
+fn inventory_gaps_leave_bare_directives_unjudged() {
+    let directive = "<!-- omnicaliber-disable-next-line -->";
+    for (file, source) in [
+        ("README.md", format!("{directive}\n[link](absent.md)\n")),
+        (
+            "lib.rs",
+            format!("// {directive}\n// [link](absent.md)\nfn f() {{}}\n"),
+        ),
+    ] {
+        for gap in [false, true] {
+            let output = run_with_entry(
+                "gap-directive",
+                false,
+                (file, &source),
+                &[
+                    "--rule",
+                    "omnicaliber/references-exist",
+                    "--rule",
+                    "omnicaliber/unused-suppression",
+                    "--output-format",
+                    "json",
+                ],
+                |root| {
+                    if gap {
+                        fifo(&root.join("pipe"));
+                    }
+                },
+            );
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let expected = if gap { 2 } else { 0 };
+            assert_eq!(output.status.code(), Some(expected), "{file}: {report}");
+            let findings = report["artifacts"][0]["findings"].as_array().unwrap();
+            assert!(findings.is_empty(), "{file}: {report}");
+        }
+    }
+}
+
+/// Both walkers name the same first entry by its path in the project.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_directory_is_an_inventory_gap() {
+    use std::os::unix::fs::PermissionsExt;
+    for gitignore in [false, true] {
+        let mut sealed = None;
+        let output = run_with_entry(
+            "gap-directory",
+            gitignore,
+            ("README.md", "[link](absent.md)\n"),
+            &[],
+            |root| {
+                let directory = root.join("sealed");
+                std::fs::create_dir(&directory).unwrap();
+                std::fs::set_permissions(&directory, PermissionsExt::from_mode(0o000)).unwrap();
+                // Root can read every directory.
+                sealed = Some(std::fs::read_dir(&directory).is_err());
+            },
+        );
+        if sealed == Some(false) {
+            return;
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(
+            stderr.contains("local:sealed: Permission denied"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("more entr"), "{stderr}");
+    }
+}
+
+/// Without the ignore rules, the inventory would hold files that it should leave
+/// out, and a link to one would pass.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_gitignore_is_an_inventory_gap() {
+    for (rules, code) in [(&b"build/\n"[..], 1), (&b"build/\n\xe9\n"[..], 2)] {
+        let output = run_with_entry(
+            "gap-gitignore",
+            true,
+            ("README.md", "[link](build/o.md)\n"),
+            &[],
+            |root| {
+                std::fs::create_dir(root.join("build")).unwrap();
+                std::fs::write(root.join("build/o.md"), "").unwrap();
+                std::fs::write(root.join(".gitignore"), rules).unwrap();
+            },
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{stderr}");
+        assert_eq!(stderr.contains("local:.gitignore: "), code == 2, "{stderr}");
+    }
+}
+
+/// A fix pass applies the fixes of the rules that ran.
+#[cfg(unix)]
+#[test]
+fn inventory_gaps_do_not_stop_fixes() {
+    let output = run_with_entry(
+        "gap-fix",
+        false,
+        (
+            "README.md",
+            "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog.\n",
+        ),
+        &[
+            "--rule",
+            "omnicaliber/repeated-sentence",
+            "--rule",
+            "omnicaliber/references-exist",
+            "--fix",
+            "--unsafe-fixes",
+        ],
+        |root| fifo(&root.join("pipe")),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("fixed"), "{stderr}");
+    assert!(
+        !stdout.contains("omnicaliber/repeated-sentence"),
+        "{stdout}"
+    );
+    assert!(stderr.contains("local:pipe: "), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_gaps_do_not_affect_a_run_without_project_rules() {
+    let output = run_with_entry(
+        "gap-unselected",
+        false,
+        ("README.md", "Bad \u{2014} dash and [link](absent.md).\n"),
+        &["--rule", "omnicaliber/no-em-dash"],
+        |root| fifo(&root.join("pipe")),
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(!stderr.contains("pipe"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn inventory_gaps_appear_in_sarif() {
+    let output = run_with_entry(
+        "gap-sarif",
+        false,
+        ("README.md", "Bad \u{2014} dash.\n"),
+        &["--output-format", "sarif"],
+        |root| fifo(&root.join("pipe")),
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let sarif: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let run = &sarif["runs"][0];
+    assert_eq!(run["results"].as_array().unwrap().len(), 1, "{sarif}");
+    assert!(
+        run["invocations"].to_string().contains("local:pipe: "),
+        "{sarif}"
+    );
+}
+
+/// The inventory can't represent this path, because a reference never contains a
+/// backslash.
+#[cfg(unix)]
+#[test]
+fn a_backslash_in_a_file_name_is_an_inventory_gap() {
+    let output = run_with_entry(
+        "gap-backslash",
+        false,
+        ("README.md", "Bad \u{2014} dash.\n"),
+        &[],
+        |root| std::fs::write(root.join("a\\b.md"), "").unwrap(),
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("omnicaliber/no-em-dash"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("must not contain backslashes"));
+}
+
 #[test]
 fn rule_accepts_custom_resolvers_and_rejects_invalid_source_spans() {
     use omnicaliber_core::references::Reference;
@@ -427,10 +769,12 @@ fn rule_accepts_custom_resolvers_and_rejects_invalid_source_spans() {
         Reference {
             kind: symbol("0001", None),
             span: 6..14,
+            image: false,
         },
         Reference {
             kind: symbol("0002", None),
             span: 4..5,
+            image: false,
         },
     ];
     let report = check_references(
@@ -492,8 +836,785 @@ fn no_symbolic_types_are_implicitly_registered() {
     data.reference_types.clear();
     let index = ReferenceIndex::new(data).unwrap();
     let document = Document::parse("ADR-9999 REQ-missing [missing](absent.md)");
-    let report = check(&index, &document, &target("local", "README.md"));
-    assert_eq!(index.extract(&document).len(), 1);
+    let from = target("local", "README.md");
+    let report = check(&index, &document, &from);
+    assert_eq!(index.extract(&document, &from).len(), 1);
     assert_eq!(report.findings.len(), 1);
     assert!(report.findings[0].message.contains("absent.md"));
+}
+
+fn symlink_index(symlinks: Vec<Symlink>, data: Inventory) -> Result<ReferenceIndex, String> {
+    ReferenceIndex::new(Inventory { symlinks, ..data })
+}
+
+fn link(path: &str, to: &str) -> Symlink {
+    Symlink {
+        project: "local".into(),
+        path: path.into(),
+        target: SymlinkTarget::Path(to.into()),
+    }
+}
+
+fn unfollowed(path: &str, may_hold_files: bool) -> Symlink {
+    Symlink {
+        project: "local".into(),
+        path: path.into(),
+        target: SymlinkTarget::Unfollowed {
+            reason: "leads nowhere".into(),
+            may_hold_files,
+        },
+    }
+}
+
+#[test]
+fn references_through_symlinks_resolve_to_their_targets() {
+    let index = symlink_index(
+        vec![
+            link("alias.md", "README.md"),
+            link("adr", "docs/decisions"),
+            link("docs/up", ""),
+            link("docs/adr", "adr"),
+            link("a", "b/c"),
+            link("b", "a"),
+            unfollowed("gone", false),
+        ],
+        inventory(),
+    )
+    .unwrap();
+    let resolve = |path: &str| {
+        index.resolve(
+            &ReferenceKind::File(path.into()),
+            &target("local", "README.md"),
+        )
+    };
+    let storage = Resolution::Resolved(target("local", "docs/decisions/0001-storage.md"));
+    assert_eq!(
+        resolve("alias.md"),
+        Resolution::Resolved(target("local", "README.md"))
+    );
+    assert_eq!(resolve("adr/0001-storage.md"), storage);
+    assert_eq!(resolve("docs/up/docs/up/adr/0001-storage.md"), storage);
+    assert_eq!(resolve("docs/adr/0001-storage.md"), storage);
+    // The message keeps the path as the author wrote it.
+    assert_eq!(
+        resolve("adr/absent.md"),
+        Resolution::Missing("local:adr/absent.md".into())
+    );
+    for path in ["gone", "gone/below.md"] {
+        assert_eq!(
+            resolve(path),
+            Resolution::Unavailable("local:gone is a symlink that leads nowhere".into())
+        );
+    }
+    assert!(matches!(resolve("gone.md"), Resolution::Missing(_)));
+    let Resolution::Unavailable(reason) = resolve("a/x.md") else {
+        panic!("a symlink cycle can't be resolved")
+    };
+    assert!(reason.contains("too many levels"), "{reason}");
+}
+
+#[test]
+fn symlinks_never_duplicate_or_hide_a_definition() {
+    let resolve = |symlinks, id| {
+        symlink_index(symlinks, inventory())
+            .unwrap()
+            .resolve(&symbol(id, None), &target("local", "README.md"))
+    };
+    let storage = Resolution::Resolved(target("local", "docs/decisions/0001-storage.md"));
+    let record = "docs/decisions/0001-storage.md";
+    assert_eq!(
+        resolve(
+            vec![link("docs/decisions/0001-old-name.md", record)],
+            "0001"
+        ),
+        storage
+    );
+    // A symlink's own path can define an identifier for its target.
+    assert_eq!(
+        resolve(vec![link("docs/decisions/0007-again.md", record)], "0007"),
+        storage
+    );
+    let broken = unfollowed("docs/decisions/0009-gone.md", false);
+    assert!(matches!(
+        resolve(vec![broken.clone()], "0009"),
+        Resolution::Unavailable(_)
+    ));
+    assert!(matches!(
+        resolve(vec![broken], "0008"),
+        Resolution::Missing(_)
+    ));
+    let outside = unfollowed("shared", true);
+    assert!(matches!(
+        resolve(vec![outside.clone()], "0008"),
+        Resolution::Unavailable(_)
+    ));
+    assert_eq!(resolve(vec![outside], "0001"), storage);
+
+    let mut data = inventory();
+    data.targets = vec![target("local", "records/0001-storage.md")];
+    let index = symlink_index(vec![link("docs/decisions", "records")], data).unwrap();
+    assert_eq!(
+        index.resolve(&symbol("0001", None), &target("local", "README.md")),
+        Resolution::Resolved(target("local", "records/0001-storage.md"))
+    );
+}
+
+/// Records reached through a directory symlink and then a second symlink.
+#[test]
+fn definitions_behind_several_symlinks_are_known() {
+    let resolve = |files: &[&str], symlinks: Vec<Symlink>| {
+        let mut data = inventory();
+        data.targets = files.iter().map(|path| target("local", path)).collect();
+        symlink_index(symlinks, data)
+            .unwrap()
+            .resolve(&symbol("0002", None), &target("local", "README.md"))
+    };
+    let moved = || {
+        vec![
+            link("docs/decisions", "records"),
+            link("records/0002-b.md", "archive/0002-b.md"),
+            link("records/up", ""),
+        ]
+    };
+    let archived = target("local", "archive/0002-b.md");
+    assert_eq!(
+        resolve(&["archive/0002-b.md"], moved()),
+        Resolution::Resolved(archived.clone())
+    );
+    assert_eq!(
+        resolve(&["archive/0002-b.md", "records/0002-c.md"], moved()),
+        Resolution::Ambiguous(vec![archived, target("local", "records/0002-c.md")])
+    );
+    let broken = vec![
+        link("docs/decisions", "records"),
+        unfollowed("records/0002-b.md", false),
+    ];
+    assert_eq!(
+        resolve(&["records/0001-a.md"], broken),
+        Resolution::Unavailable("local:records/0002-b.md is a symlink that leads nowhere".into())
+    );
+}
+
+#[test]
+fn invalid_symlinks_fail_before_checks() {
+    for symlinks in [
+        vec![link("README.md", "images")],
+        vec![link("a", "images"), link("a", "docs")],
+        vec![link("../a", "images")],
+        vec![link("", "images")],
+        vec![link("a", "../images")],
+        vec![Symlink {
+            project: "unknown".into(),
+            ..link("a", "images")
+        }],
+    ] {
+        assert!(symlink_index(symlinks, inventory()).is_err());
+    }
+}
+
+/// Add one symlink of each kind to the project root.
+#[cfg(unix)]
+fn link_everything(root: &std::path::Path) {
+    use std::os::unix::fs::symlink;
+    std::fs::write(root.parent().unwrap().join("outside.md"), "").unwrap();
+    std::fs::write(root.join("target.md"), "").unwrap();
+    std::fs::write(root.join(".gitignore"), "/ignored/\n").unwrap();
+    std::fs::create_dir_all(root.join("ignored")).unwrap();
+    std::fs::write(root.join("ignored/file.md"), "").unwrap();
+    for (to, path) in [
+        ("target.md", "alias.md"),
+        ("docs/decisions", "records"),
+        (".", "loop"),
+        ("absent.md", "dangling.md"),
+        ("cycle-b", "cycle-a"),
+        ("cycle-a", "cycle-b"),
+        ("../outside.md", "outside.md"),
+        ("..", "parent"),
+        ("../absent-checkout", "absent-checkout"),
+        ("ignored", "to-ignored"),
+    ] {
+        symlink(to, root.join(path)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn links_follow_symlinks_inside_the_project() {
+    let followed = "[a](target.md) [b](alias.md) [c](records/0001-storage.md) \
+                    [d](loop/loop/records/0001-storage.md)";
+    for gitignore in [false, true] {
+        for (source, code, expected) in [
+            (followed, 0, ""),
+            ("[x](records/absent.md)", 1, "local:records/absent.md"),
+            (
+                "[x](dangling.md)",
+                2,
+                "local:dangling.md is a symlink that leads to a missing path",
+            ),
+            (
+                "[x](cycle-a/x.md)",
+                2,
+                "local:cycle-a is a symlink that can't be followed",
+            ),
+            (
+                "[x](outside.md)",
+                2,
+                "local:outside.md is a symlink that leads outside the project root",
+            ),
+            (
+                "[x](absent-checkout/x.md)",
+                2,
+                "local:absent-checkout is a symlink that leads outside the project root",
+            ),
+            (
+                "[x](parent/local/target.md)",
+                2,
+                "local:parent is a symlink that leads outside the project root",
+            ),
+        ] {
+            let output = run_with_entry(
+                "symlinks",
+                gitignore,
+                ("README.md", source),
+                &[],
+                link_everything,
+            );
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(output.status.code(), Some(code), "{source}: {text}");
+            assert!(text.contains(expected), "{source}: {text}");
+        }
+        let output = run_with_entry(
+            "symlink-to-ignored",
+            gitignore,
+            ("README.md", "[x](to-ignored/file.md)"),
+            &[],
+            link_everything,
+        );
+        // A clean checkout has no ignored files, so the link isn't known to work.
+        let expected = if gitignore { 2 } else { 0 };
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "gitignore: {gitignore}"
+        );
+    }
+}
+
+#[test]
+fn links_to_directories_pass_when_a_checkout_has_them() {
+    let add = |root: &std::path::Path| {
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        std::fs::create_dir_all(root.join("build")).unwrap();
+        std::fs::write(root.join("docs/record.md"), "# Record\n").unwrap();
+        std::fs::write(root.join("build/out.md"), "# Output\n").unwrap();
+        std::fs::write(root.join(".gitignore"), "build/\n").unwrap();
+    };
+    for (gitignore, source, missing) in [
+        (
+            true,
+            "[a](docs) [b](docs/) [c](./docs/) [d](/docs/) [e](.) [f](/)",
+            None,
+        ),
+        (
+            true,
+            "[x](absent/)",
+            Some("reference target does not exist: local:absent"),
+        ),
+        (
+            true,
+            "[x](empty/)",
+            Some("reference target does not exist: local:empty"),
+        ),
+        (
+            true,
+            "[x](build/)",
+            Some("reference target does not exist: local:build"),
+        ),
+        (
+            true,
+            "[a](docs/) ![x](docs/)",
+            Some("image target is a directory: local:docs"),
+        ),
+        (false, "[x](build/)", None),
+    ] {
+        let output = run_with_entry("directories", gitignore, ("README.md", source), &[], add);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let code = i32::from(missing.is_some());
+        assert_eq!(output.status.code(), Some(code), "{source}: {text}");
+        if let Some(message) = missing {
+            assert_eq!(text.matches(message).count(), 1, "{source}: {text}");
+        }
+    }
+}
+
+/// Git doesn't apply these rules, but the walker does.
+#[cfg(unix)]
+#[test]
+fn a_gitignore_that_is_a_symlink_is_an_inventory_gap() {
+    for (gitignore, code) in [(false, 0), (true, 2)] {
+        let output = run_with_entry(
+            "symlink-gitignore",
+            gitignore,
+            ("README.md", "[x](target.md)"),
+            &[],
+            |root| {
+                std::fs::write(root.join("target.md"), "").unwrap();
+                std::fs::write(root.join("rules"), "target.md\n").unwrap();
+                std::os::unix::fs::symlink("rules", root.join(".gitignore")).unwrap();
+            },
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{stderr}");
+        assert_eq!(
+            stderr.contains("local:.gitignore: Git"),
+            gitignore,
+            "{stderr}"
+        );
+    }
+}
+
+/// The directory is in the checkout, so its files might define an identifier.
+#[cfg(unix)]
+#[test]
+fn a_symlink_to_an_ignored_directory_hides_definitions() {
+    let fixture = Fixture::new("ignored-definitions");
+    let inputs = std::fs::read_to_string(fixture.0.join("references.json"))
+        .unwrap()
+        .replace(r#""root":"local","#, r#""root":"local","gitignore":true,"#);
+    std::fs::write(fixture.0.join("references.json"), inputs).unwrap();
+    let root = fixture.0.join("local");
+    std::fs::create_dir(root.join("build")).unwrap();
+    std::fs::write(root.join(".gitignore"), "/build/\n").unwrap();
+    std::os::unix::fs::symlink("build", root.join("linked")).unwrap();
+    assert_eq!(fixture.run("ADR-9999", &[]).status.code(), Some(2));
+    assert_eq!(fixture.run("ADR-0001", &[]).status.code(), Some(0));
+}
+
+/// An identifier might be defined in a directory that this checkout lacks.
+#[cfg(unix)]
+#[test]
+fn a_broken_symlink_hides_definitions_only_outside_the_root() {
+    let fixture = Fixture::new("dangling-definitions");
+    let link = fixture.0.join("local/linked");
+    std::os::unix::fs::symlink("cycle", fixture.0.join("cycle")).unwrap();
+    for (to, code) in [
+        ("../absent", 2),
+        ("docs/../../absent", 2),
+        ("../rules.json/below-a-file", 2),
+        ("../cycle", 2),
+        ("absent", 1),
+        ("linked", 1),
+    ] {
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(to, &link).unwrap();
+        let output = fixture.run("ADR-9999", &[]);
+        assert_eq!(output.status.code(), Some(code), "{to}");
+        assert_eq!(fixture.run("ADR-0001", &[]).status.code(), Some(0), "{to}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_to_a_directory_with_a_backslash_affects_only_its_references() {
+    for (source, code) in [("[x](target.md)", 0), ("[x](alias/x.md)", 2)] {
+        let output = run_with_entry(
+            "symlink-backslash",
+            false,
+            ("README.md", source),
+            &[],
+            |root| {
+                std::fs::write(root.join("target.md"), "").unwrap();
+                std::fs::create_dir(root.join("a\\b")).unwrap();
+                std::os::unix::fs::symlink("a\\b", root.join("alias")).unwrap();
+            },
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{source}: {stderr}");
+    }
+}
+
+/// The pattern that the how-to guide documents.
+const PATHS: &str = r"^`(?P<id>(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.py)(?::[0-9]+)?`$";
+
+fn path_type(base: PathBase) -> ReferenceType {
+    ReferenceType {
+        name: "python".into(),
+        references: PATHS.into(),
+        definitions: None,
+        paths_from: Some(base),
+        documents: None,
+        inline_code: true,
+    }
+}
+
+fn path_inventory(reference_type: ReferenceType) -> Inventory {
+    let mut data = inventory();
+    data.targets.extend([
+        target("local", "src/real.py"),
+        target("local", "docs/src/example.py"),
+        target("platform", "src/api.py"),
+    ]);
+    data.reference_types = vec![reference_type];
+    data
+}
+
+/// The messages that checking `source` gives, as findings and then failures.
+fn check_paths(
+    reference_type: ReferenceType,
+    from: &str,
+    source: &str,
+) -> (Vec<String>, Vec<String>) {
+    let index = ReferenceIndex::new(path_inventory(reference_type)).unwrap();
+    let report = check(&index, &Document::parse(source), &target("local", from));
+    (
+        report.findings.into_iter().map(|f| f.message).collect(),
+        report.errors.iter().map(ToString::to_string).collect(),
+    )
+}
+
+fn missing(path: &str) -> (Vec<String>, Vec<String>) {
+    (
+        vec![format!("reference target does not exist: {path}")],
+        vec![],
+    )
+}
+
+#[test]
+fn inline_code_paths_start_from_the_configured_directory() {
+    use PathBase::{Document as FromDocument, Project as FromProject};
+    let clean = (vec![], vec![]);
+    let guide = "docs/guide.md";
+    for (base, from, source, expected) in [
+        (FromProject, guide, "`src/real.py`", clean.clone()),
+        (FromProject, guide, "`./src/real.py`", clean.clone()),
+        (FromProject, guide, "`docs/../src/real.py`", clean.clone()),
+        (
+            FromProject,
+            guide,
+            "`src/gone.py`",
+            missing("local:src/gone.py"),
+        ),
+        (
+            FromProject,
+            guide,
+            "`src/Real.py`",
+            missing("local:src/Real.py"),
+        ),
+        (
+            FromProject,
+            guide,
+            "`src/example.py`",
+            missing("local:src/example.py"),
+        ),
+        (FromDocument, guide, "`src/example.py`", clean.clone()),
+        (FromDocument, guide, "`./src/example.py`", clean.clone()),
+        (FromDocument, guide, "`../src/real.py`", clean.clone()),
+        (
+            FromDocument,
+            guide,
+            "`src/real.py`",
+            missing("local:docs/src/real.py"),
+        ),
+        (FromDocument, "README.md", "`./src/real.py`", clean),
+        (
+            FromDocument,
+            guide,
+            "`../../a/b.py`",
+            missing("path escapes the project root"),
+        ),
+    ] {
+        assert_eq!(
+            check_paths(path_type(base), from, source),
+            expected,
+            "{base:?} {source}"
+        );
+    }
+}
+
+#[test]
+fn documented_path_pattern_ignores_other_inline_code() {
+    let source = "`python src/cmd.py --x` `gone.py` `node.js` `@scope/pkg` `src/*.py` `src/<name>.py` \
+                  `src/{a,b}.py` `src/gone.py#L4` `https://example.com/a/b.py` src/prose.py\n\n\
+                  ```text\n`src/fenced.py`\n```\n\n[`src/label.py`](https://example.com/)";
+    assert_eq!(
+        check_paths(path_type(PathBase::Project), "README.md", source),
+        (vec![], vec![])
+    );
+}
+
+#[test]
+fn a_path_is_literal_and_its_pattern_decides_about_suffixes() {
+    let check = |pattern: &str, source: &str| {
+        let mut config = path_type(PathBase::Project);
+        config.references = pattern.into();
+        check_paths(config, "README.md", source)
+    };
+    let clean = (vec![], vec![]);
+    assert_eq!(check(PATHS, "`src/real.py:42`"), clean);
+    assert_eq!(
+        check(PATHS, "`src/gone.py:42`"),
+        missing("local:src/gone.py")
+    );
+    let all = "^`(?P<id>.+)`$";
+    assert_eq!(check(all, "`/src/real.py`"), clean);
+    assert_eq!(check(all, "`src/`"), clean);
+    for path in [
+        "src/real.py:42",
+        "src/real.py#L4",
+        "src/real.py?raw=1",
+        "src/%72eal.py",
+        "src/*.py",
+    ] {
+        assert_eq!(
+            check(all, &format!("`{path}`")),
+            missing(&format!("local:{path}"))
+        );
+    }
+    let (findings, errors) = check(all, r"`src\real.py`");
+    assert!(findings.is_empty());
+    assert!(errors[0].contains("backslash"), "{errors:?}");
+}
+
+#[test]
+fn a_path_can_name_another_project() {
+    let mut config = path_type(PathBase::Project);
+    config.references = r"`(?:(?P<project>[a-z]+):)?(?P<id>[a-z/]+\.py)`".into();
+    let check = |source| check_paths(config.clone(), "docs/guide.md", source);
+    assert_eq!(check("`platform:src/api.py`"), (vec![], vec![]));
+    assert_eq!(
+        check("`platform:src/real.py`"),
+        missing("platform:src/real.py")
+    );
+    let (findings, errors) = check("`unknown:src/api.py`");
+    assert!(findings.is_empty());
+    assert!(errors[0].contains("absent or incomplete"), "{errors:?}");
+    config.paths_from = Some(PathBase::Document);
+    assert!(ReferenceIndex::new(path_inventory(config)).is_err());
+}
+
+#[test]
+fn a_reference_type_can_apply_to_only_some_documents() {
+    let mut config = path_type(PathBase::Project);
+    config.documents = Some(vec!["CONTRIBUTING.md".into(), "docs/**/*.md".into()]);
+    for (from, count) in [
+        ("CONTRIBUTING.md", 1),
+        ("docs/a/guide.md", 1),
+        ("README.md", 0),
+        ("packages/CONTRIBUTING.md", 0),
+    ] {
+        let (findings, errors) = check_paths(config.clone(), from, "`src/gone.py`");
+        assert_eq!((findings.len(), errors.len()), (count, 0), "{from}");
+    }
+    let (findings, _) = check_paths(config.clone(), "README.md", "[link](gone.md)");
+    assert_eq!(findings.len(), 1);
+    for documents in [
+        vec![],
+        vec!["../README.md".into()],
+        vec!["[".into()],
+        vec!["!docs/**".into()],
+    ] {
+        config.documents = Some(documents);
+        assert!(ReferenceIndex::new(path_inventory(config.clone())).is_err());
+    }
+}
+
+#[test]
+fn a_reference_type_names_either_identifiers_or_paths() {
+    let mut both = adr_type();
+    both.paths_from = Some(PathBase::Project);
+    let mut neither = adr_type();
+    neither.definitions = None;
+    for config in [both, neither] {
+        let error = ReferenceIndex::new(path_inventory(config)).err().unwrap();
+        assert!(
+            error.contains("either definitions or paths_from"),
+            "{error}"
+        );
+    }
+    let index = ReferenceIndex::new(path_inventory(path_type(PathBase::Project))).unwrap();
+    let identifier = ReferenceKind::Symbol {
+        reference_type: "python".into(),
+        id: "src/real.py".into(),
+        project: None,
+    };
+    assert!(matches!(
+        index.resolve(&identifier, &target("local", "README.md")),
+        Resolution::Unavailable(reason) if reason.contains("not identifiers")
+    ));
+}
+
+#[test]
+fn a_document_is_selected_by_any_path_that_reaches_it() {
+    for (glob, count) in [("CLAUDE.md", 1), ("linked/*.md", 1), ("docs/*.md", 0)] {
+        let mut config = path_type(PathBase::Project);
+        config.documents = Some(vec![glob.into()]);
+        let mut data = path_inventory(config);
+        data.targets.push(target("local", "agents/AGENTS.md"));
+        let links = vec![
+            link("CLAUDE.md", "agents/AGENTS.md"),
+            link("linked", "agents"),
+        ];
+        let index = symlink_index(links, data).unwrap();
+        let document = Document::parse("`src/gone.py`");
+        let report = check(&index, &document, &target("local", "agents/AGENTS.md"));
+        assert_eq!(report.findings.len(), count, "{glob}");
+    }
+}
+
+/// Run the rule on `local/README.md` in a project with `options`, beside files
+/// that links can name a fragment in.
+fn run_with_options(name: &str, options: &str, readme: &str) -> std::process::Output {
+    let fixture = Fixture::new(name);
+    let inputs = std::fs::read_to_string(fixture.0.join("references.json"))
+        .unwrap()
+        .replace(
+            r#""root":"local","#,
+            &format!(r#""root":"local",{options},"#),
+        );
+    std::fs::write(fixture.0.join("references.json"), inputs).unwrap();
+    let root = fixture.0.join("local");
+    for (path, text) in [
+        (
+            "target.md",
+            "# Existing heading\n\n## Setup\n\n## Setup\n\n# Café\n\n<a id=\"MixedCase\"></a>\n",
+        ),
+        ("lib.rs", "one\ntwo\nthree\n"),
+        ("data.csv", "a,b\n1,2\n"),
+        ("page.mdx", "# Heading\n"),
+        ("notes.md", "Text[^1]\n\n[^1]: Note\n"),
+        ("bad.md", "---\na: [\n---\n\n# Heading\n"),
+    ] {
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    std::fs::write(root.join("binary.md"), [0xff]).unwrap();
+    fixture.run(readme, &[])
+}
+
+fn run_with_fragments(name: &str, readme: &str) -> std::process::Output {
+    run_with_options(name, r#""heading_anchors":"gfm","line_links":true"#, readme)
+}
+
+/// Each option enables only its own kind of fragment.
+#[test]
+fn fragment_options_are_independent() {
+    for (options, heading, line) in [
+        (r#""heading_anchors":"gfm""#, 0, 2),
+        (r#""line_links":true"#, 2, 0),
+        (r#""line_links":false"#, 2, 2),
+    ] {
+        for (link, code) in [("target.md#setup", heading), ("lib.rs#L1", line)] {
+            let output = run_with_options("fragment-options", options, &format!("[x]({link})"));
+            assert_eq!(output.status.code(), Some(code), "{options} {link}");
+        }
+    }
+}
+
+#[test]
+fn fragments_that_github_resolves_pass() {
+    let readme = "# Here\n\n[](#here) [](#Here) [](#top) [](#readme) [](README.md#here)\n\
+        [](target.md#existing-heading) [](target.md#EXISTING-heading) [](target.md#setup-1)\n\
+        [](target.md#user-content-setup) [](target.md#%63%61%66%C3%A9) [](target.md#café)\n\
+        [](target.md#MixedCase) [](target.md#) [](/target.md?x=1#setup)\n\
+        [](lib.rs#L1) [](lib.rs#L1-L3) [](lib.rs#L1C2-L3C1) [](target.md?plain=1#L9)\n\
+        [](data.csv?plain=1#L2)\n";
+    let output = run_with_fragments("fragments-pass", readme);
+    let text = String::from_utf8_lossy(&output.stdout);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{text}{errors}");
+}
+
+#[test]
+fn fragments_that_name_nothing_are_findings() {
+    for (link, message) in [
+        (
+            "#nope",
+            r#"local:README.md has no heading or anchor "nope""#,
+        ),
+        (
+            "target.md#nope",
+            r#"local:target.md has no heading or anchor "nope""#,
+        ),
+        (
+            "target.md#setup-2",
+            r#"local:target.md has no heading or anchor "setup-2""#,
+        ),
+        // GitHub ignores line fragments where it renders the file.
+        (
+            "target.md#L1",
+            r#"local:target.md has no heading or anchor "L1"; add ?plain=1"#,
+        ),
+        ("lib.rs#L4", "local:lib.rs has no L4; its last line is 3"),
+        (
+            "lib.rs#L2-L4",
+            "local:lib.rs has no L2-L4; its last line is 3",
+        ),
+        ("lib.rs#L0", "local:lib.rs has no L0; its last line is 3"),
+    ] {
+        let output = run_with_fragments("fragments-missing", &format!("[x]({link})"));
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(1), "{link}: {text}");
+        assert!(
+            text.contains(&format!("reference fragment does not exist: {message}")),
+            "{link}: {text}"
+        );
+    }
+    let output = run_with_fragments("fragments-missing", "[x](absent.md#nope)");
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("reference target does not exist: local:absent.md")
+    );
+}
+
+#[test]
+fn fragments_that_cannot_be_checked_are_execution_failures() {
+    for (link, message) in [
+        ("lib.rs#main", "isn't rendered Markdown"),
+        ("lib.rs#l1", "isn't rendered Markdown"),
+        ("page.mdx#heading", "isn't rendered Markdown"),
+        ("data.csv#L1", "GitHub renders local:data.csv"),
+        ("bad.md#heading", "invalid front matter"),
+        ("binary.md#heading", "can't read local:binary.md"),
+        ("target.md#%zz", "invalid percent escape"),
+        ("target.md#:~:text=Setup", "text fragments aren't checked"),
+        ("docs/#heading", "local:docs is a directory"),
+        ("notes.md#fn-1", "footnote fragment"),
+        ("notes.md#USER-CONTENT-Fn-1", "footnote fragment"),
+    ] {
+        let output = run_with_fragments("fragments-unavailable", &format!("[x]({link})"));
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{link}: {text}");
+        assert!(text.contains(message), "{link}: {text}");
+    }
+}
+
+#[test]
+fn fragments_need_content() {
+    let mut data = inventory();
+    data.projects[0].heading_anchors = Some(HeadingAnchors::Gfm);
+    let index = ReferenceIndex::new(data).unwrap();
+    let from = target("local", "README.md");
+    let link = |destination: &str| ReferenceKind::File(destination.into());
+    assert!(matches!(
+        index.resolve(&link("#here"), &from),
+        Resolution::Unavailable(reason) if reason.contains("supplies no content")
+    ));
+    // The document in hand needs no source.
+    let document = index.within(&from, "# Here");
+    assert_eq!(
+        document.resolve(&link("#here"), &from),
+        Resolution::Resolved(from.clone())
+    );
+    assert!(matches!(
+        document.resolve(&link("#there"), &from),
+        Resolution::MissingFragment(_)
+    ));
 }

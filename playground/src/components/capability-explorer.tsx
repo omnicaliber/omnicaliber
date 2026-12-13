@@ -65,9 +65,7 @@ export function CapabilityWalkthrough({
           <p class="hint">Commands use a repository checkout.</p>
           <a href={`${repository}${item.path}`}>Read the example source</a>
           {' · '}
-          <a href={`${documentation}how-to/check-local-files/`}>
-            Local setup guide
-          </a>
+          <a href={`${documentation}how-to/build-cli/`}>Local setup guide</a>
         </div>
       </div>
     </section>

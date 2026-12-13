@@ -1,16 +1,28 @@
 //! Resolve file and symbolic references against an explicit, immutable inventory.
-use std::{collections::BTreeMap, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+};
 
+use globset::GlobSet;
 use regex::Regex;
 use serde::Deserialize;
 
 pub use crate::artifacts::evidence::ArtifactRef;
 use crate::artifacts::markdown::{Document, NodeKind};
 
+mod fragments;
 mod overlay;
+mod symlinks;
+use fragments::{Current, Facts, Fragments, Match};
+pub use fragments::{HeadingAnchors, TargetSource};
 pub use overlay::ReferenceOverlay;
+use symlinks::Symlinks;
+pub use symlinks::{Symlink, SymlinkTarget};
 
-/// A configured reference type for symbolic references and their definitions.
+/// A configured reference type. Its captures are either identifiers that
+/// `definitions` maps to files, or file paths that resolve from `paths_from`.
+/// Exactly one of the two is set.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReferenceType {
@@ -19,10 +31,30 @@ pub struct ReferenceType {
     /// Regex with a named `id` capture and optional `project` capture.
     pub references: String,
     /// Regex over project-relative paths with a named `id` capture.
-    pub definitions: String,
+    #[serde(default)]
+    pub definitions: Option<String>,
+    /// Read each capture as a file path, starting from this directory.
+    #[serde(default)]
+    pub paths_from: Option<PathBase>,
+    /// Globs for the project-relative paths of the documents to search, or every
+    /// document when absent. They have the syntax of a configuration override's
+    /// `files`.
+    #[serde(default)]
+    pub documents: Option<Vec<String>>,
     /// Whether to recognize references in inline code. Blocks are always excluded.
     #[serde(default = "yes")]
     pub inline_code: bool,
+}
+
+/// The directory that a path reference starts from. With either one, a leading
+/// `/` means the project root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathBase {
+    /// The directory of the referring document, as for a Markdown link.
+    Document,
+    /// The project root.
+    Project,
 }
 
 const fn yes() -> bool {
@@ -37,6 +69,14 @@ pub struct Scope {
     pub name: String,
     /// Whether every possible target in this scope has been supplied.
     pub complete: bool,
+    /// How headings become anchors. Without it, fragments in Markdown files are
+    /// unavailable.
+    #[serde(default)]
+    pub heading_anchors: Option<HeadingAnchors>,
+    /// Whether fragments such as `#L10` name lines. Without it, they are
+    /// unavailable.
+    #[serde(default)]
+    pub line_links: bool,
 }
 
 /// Portable inventory. Loading it performs no network or filesystem access.
@@ -47,6 +87,10 @@ pub struct Inventory {
     pub projects: Vec<Scope>,
     /// Targets with revisions; duplicate paths are invalid.
     pub targets: Vec<ArtifactRef>,
+    /// Symlinks inside the projects. Each is another path to its target, not a
+    /// target itself.
+    #[serde(default)]
+    pub symlinks: Vec<Symlink>,
     /// Rule-defined reference types with path-based definition strategies.
     pub reference_types: Vec<ReferenceType>,
 }
@@ -56,6 +100,16 @@ pub struct Inventory {
 pub enum ReferenceKind {
     /// File path relative to the referring file, or project-root relative with `/`.
     File(String),
+    /// Literal file path that a configured reference type captured. Unlike a link
+    /// destination, it has no percent escapes, query, or fragment.
+    Path {
+        /// Path as written.
+        path: String,
+        /// Where a path without a leading `/` starts.
+        base: PathBase,
+        /// Explicit project, or the referring project's namespace.
+        project: Option<String>,
+    },
     /// Identifier in a configured reference type, optionally qualified by project.
     Symbol {
         /// Reference type name.
@@ -74,6 +128,9 @@ pub struct Reference {
     pub kind: ReferenceKind,
     /// Source envelope; for Markdown links this includes the full link syntax.
     pub span: Range<usize>,
+    /// Whether the occurrence shows its target in place, as a Markdown image does.
+    /// A directory can't be shown in place.
+    pub image: bool,
 }
 
 /// Resolution distinguishes invalid references from incomplete execution.
@@ -81,8 +138,19 @@ pub struct Reference {
 pub enum Resolution {
     /// Exactly one target exists in a complete scope.
     Resolved(ArtifactRef),
+    /// The reference names a directory that holds a file or symlink in a complete
+    /// scope. A directory has no content, so it is never an `ArtifactRef`.
+    Directory {
+        /// The project that contains the directory.
+        project: String,
+        /// Project-relative path without a trailing slash. The project root is
+        /// the empty path.
+        path: String,
+    },
     /// No target exists in a complete scope.
     Missing(String),
+    /// The target file exists, but has nothing that the link's fragment names.
+    MissingFragment(String),
     /// Multiple definitions claim the same identifier.
     Ambiguous(Vec<ArtifactRef>),
     /// The required scope or resolution capability is unavailable.
@@ -101,6 +169,8 @@ pub struct ReferencePattern {
     name: String,
     references: Regex,
     inline_code: bool,
+    /// Where captured paths start, or `None` when captures are identifiers.
+    paths_from: Option<PathBase>,
 }
 
 impl ReferencePattern {
@@ -116,6 +186,35 @@ impl ReferencePattern {
             name: name.into(),
             references: capture_regex(pattern)?,
             inline_code,
+            paths_from: None,
+        })
+    }
+
+    /// Compile a named pattern whose `id` capture is a file path.
+    ///
+    /// # Errors
+    /// Rejects what [`Self::new`] rejects, and a `project` capture with
+    /// [`PathBase::Document`], because the document is in only one project.
+    pub fn paths(
+        name: &str,
+        pattern: &str,
+        inline_code: bool,
+        base: PathBase,
+    ) -> Result<Self, String> {
+        let pattern = Self::new(name, pattern, inline_code)?;
+        if base == PathBase::Document
+            && pattern
+                .references
+                .capture_names()
+                .any(|name| name == Some("project"))
+        {
+            return Err(format!(
+                "reference type {name:?} can't capture a project when paths start from the document"
+            ));
+        }
+        Ok(Self {
+            paths_from: Some(base),
+            ..pattern
         })
     }
 
@@ -143,10 +242,14 @@ impl ReferencePattern {
         let mut parent = node.parent();
         while let Some(id) = parent {
             let ancestor = &document.nodes()[id];
-            if matches!(
-                ancestor.kind(),
-                NodeKind::CodeBlock(_) | NodeKind::HtmlBlock
-            ) {
+            if ancestor.kind().excludes_text() {
+                return;
+            }
+            // The destination says which file a link means, and it can be in
+            // another repository.
+            if self.paths_from.is_some()
+                && matches!(ancestor.kind(), NodeKind::Link(_) | NodeKind::Image(_))
+            {
                 return;
             }
             parent = ancestor.parent();
@@ -158,25 +261,101 @@ impl ReferencePattern {
                 if id.is_empty() {
                     continue;
                 }
+                let project = captures.name("project").map(|m| m.as_str().into());
                 result.push(Reference {
-                    kind: ReferenceKind::Symbol {
-                        reference_type: self.name.clone(),
-                        id: id.as_str().into(),
-                        project: captures.name("project").map(|m| m.as_str().into()),
+                    kind: match self.paths_from {
+                        Some(base) => ReferenceKind::Path {
+                            path: id.as_str().into(),
+                            base,
+                            project,
+                        },
+                        None => ReferenceKind::Symbol {
+                            reference_type: self.name.clone(),
+                            id: id.as_str().into(),
+                            project,
+                        },
                     },
                     span: span.start + whole.start()..span.start + whole.end(),
+                    image: false,
                 });
             }
         }
     }
 }
 
+/// A reference type's pattern and the documents that it applies to.
+struct ScopedPattern {
+    pattern: ReferencePattern,
+    /// Every document when absent.
+    documents: Option<GlobSet>,
+    /// Documents that match through a symlink instead of their own path.
+    linked: BTreeSet<ArtifactRef>,
+}
+
+impl ScopedPattern {
+    fn new(config: &ReferenceType) -> Result<Self, String> {
+        let ReferenceType {
+            name,
+            references,
+            inline_code,
+            ..
+        } = config;
+        let pattern = match (&config.definitions, config.paths_from) {
+            (Some(_), None) => ReferencePattern::new(name, references, *inline_code)?,
+            (None, Some(base)) => ReferencePattern::paths(name, references, *inline_code, base)?,
+            _ => {
+                return Err(format!(
+                    "reference type {name:?} requires either definitions or paths_from"
+                ));
+            }
+        };
+        let documents = match config.documents.as_deref() {
+            Some([]) => {
+                return Err(format!(
+                    "reference type {name:?} has an empty documents list"
+                ));
+            }
+            // It would match a literal `!`, and so do nothing.
+            Some(globs) if globs.iter().any(|glob| glob.starts_with('!')) => {
+                return Err(format!(
+                    "reference type {name:?}: documents: negated patterns are not supported"
+                ));
+            }
+            Some(globs) => Some(
+                crate::config::patterns(globs)
+                    .map_err(|error| format!("reference type {name:?}: documents: {error}"))?,
+            ),
+            None => None,
+        };
+        Ok(Self {
+            pattern,
+            documents,
+            linked: BTreeSet::new(),
+        })
+    }
+
+    fn applies_to(&self, document: &ArtifactRef) -> bool {
+        self.documents
+            .as_ref()
+            .is_none_or(|globs| globs.is_match(&document.path) || self.linked.contains(document))
+    }
+}
+
 /// Reusable index built once for a declared inventory snapshot.
 pub struct ReferenceIndex {
-    scopes: BTreeMap<String, bool>,
+    scopes: BTreeMap<String, Scope>,
+    fragments: Fragments,
     paths: BTreeMap<(String, String), ArtifactRef>,
-    symbols: BTreeMap<(String, String, String), Vec<ArtifactRef>>,
-    reference_types: Vec<ReferencePattern>,
+    /// Files that define each identifier. A file that several paths reach, through
+    /// symlinks, counts once.
+    symbols: BTreeMap<(String, String, String), BTreeSet<ArtifactRef>>,
+    symlinks: Symlinks,
+    /// Why an identifier is unavailable, even when another path defines it: the
+    /// path of a symlink that can't be followed also defines it.
+    unfollowed: BTreeMap<(String, String, String), String>,
+    /// Why a project's paths through symlinks weren't all matched, by project.
+    unexpanded: BTreeMap<String, String>,
+    reference_types: Vec<ScopedPattern>,
 }
 
 impl ReferenceIndex {
@@ -184,16 +363,21 @@ impl ReferenceIndex {
     ///
     /// # Errors
     /// Rejects invalid regexes/captures, duplicate project, reference type, and path identities,
-    /// undeclared projects, empty revisions, and noncanonical paths.
+    /// undeclared projects, empty revisions, noncanonical paths, and a symlink
+    /// whose path is also a target or another symlink.
     pub fn new(inventory: Inventory) -> Result<Self, String> {
         let mut index = Self {
             scopes: BTreeMap::new(),
+            fragments: Fragments::default(),
             paths: BTreeMap::new(),
             symbols: BTreeMap::new(),
+            symlinks: Symlinks::default(),
+            unfollowed: BTreeMap::new(),
+            unexpanded: BTreeMap::new(),
             reference_types: Vec::new(),
         };
         for scope in inventory.projects {
-            if scope.name.is_empty() || index.scopes.insert(scope.name, scope.complete).is_some() {
+            if scope.name.is_empty() || index.scopes.insert(scope.name.clone(), scope).is_some() {
                 return Err("project namespaces must be nonempty and unique".into());
             }
         }
@@ -201,10 +385,7 @@ impl ReferenceIndex {
             if !index.scopes.contains_key(&target.project) || target.revision.is_empty() {
                 return Err("targets require a declared project and nonempty revision".into());
             }
-            if target.path.is_empty()
-                || target.path.starts_with('/')
-                || normalize(&target.path).as_deref() != Some(target.path.as_str())
-            {
+            if !canonical(&target.path) {
                 return Err(format!("noncanonical target path: {}", target.path));
             }
             if index
@@ -215,116 +396,357 @@ impl ReferenceIndex {
                 return Err("duplicate target path in project".into());
             }
         }
+        for symlink in inventory.symlinks {
+            if !index.scopes.contains_key(&symlink.project) {
+                return Err("symlinks require a declared project".into());
+            }
+            let key = (symlink.project.clone(), symlink.path.clone());
+            if index.paths.contains_key(&key) {
+                return Err(format!("symlink is also a target: {}", symlink.path));
+            }
+            index.symlinks.insert(symlink)?;
+        }
+        let mut definitions = Vec::new();
         for config in inventory.reference_types {
-            if config.name.is_empty() || index.reference_types.iter().any(|c| c.name == config.name)
-            {
+            if config.name.is_empty() || index.reference_type(&config.name).is_some() {
                 return Err("reference type names must be nonempty and unique".into());
             }
-            let pattern =
-                ReferencePattern::new(&config.name, &config.references, config.inline_code)?;
-            let definitions = capture_regex(&config.definitions)?;
-            for target in index.paths.values() {
-                if let Some(captures) = definitions.captures(&target.path) {
-                    let id = captures
-                        .name("id")
-                        .filter(|m| !m.is_empty())
-                        .ok_or("definition matched without a nonempty id")?;
-                    index
-                        .symbols
-                        .entry((
-                            target.project.clone(),
-                            config.name.clone(),
-                            id.as_str().into(),
-                        ))
-                        .or_default()
-                        .push(target.clone());
-                }
+            index.reference_types.push(ScopedPattern::new(&config)?);
+            if let Some(pattern) = &config.definitions {
+                definitions.push((config.name, capture_regex(pattern)?));
             }
-            index.reference_types.push(pattern);
         }
+        index.define(&definitions)?;
+        index.link_documents()?;
         Ok(index)
     }
 
-    /// Extract occurrences with the configured Markdown reference patterns.
+    /// Find the documents that each `documents` list matches through a symlink.
+    ///
+    /// # Errors
+    /// Rejects a project with too many paths through symlinks, because a document
+    /// that should be checked could be left out.
+    fn link_documents(&mut self) -> Result<(), String> {
+        let mut linked = vec![BTreeSet::new(); self.reference_types.len()];
+        if self.reference_types.iter().all(|t| t.documents.is_none()) {
+            return Ok(());
+        }
+        let incomplete = self.visit_symlink_paths(|target, path| {
+            for (scoped, linked) in self.reference_types.iter().zip(&mut linked) {
+                if scoped.documents.as_ref().is_some_and(|g| g.is_match(path)) {
+                    linked.insert(target.clone());
+                }
+            }
+        });
+        if let Some(reason) = incomplete.into_values().next() {
+            return Err(format!("documents can't be matched: {reason}"));
+        }
+        for (scoped, linked) in self.reference_types.iter_mut().zip(linked) {
+            scoped.linked = linked;
+        }
+        Ok(())
+    }
+
+    /// Read the files that link fragments name from `source`. Without one, only
+    /// fragments in the document that [`Self::within`] names can be checked.
     #[must_use]
-    pub fn extract(&self, document: &Document<'_>) -> Vec<Reference> {
-        extract_references(document, &self.reference_types)
+    pub fn with_source(mut self, source: Box<dyn TargetSource>) -> Self {
+        self.fragments.set_source(source);
+        self
+    }
+
+    /// Resolve references from `from`, whose content is `source`. Fragments in
+    /// that file are checked against this content, which can differ from the
+    /// stored file, as when a fix is validated.
+    #[must_use]
+    pub fn within<'a>(&'a self, from: &'a ArtifactRef, source: &'a str) -> DocumentResolver<'a> {
+        DocumentResolver {
+            index: self,
+            current: Current {
+                from,
+                source,
+                facts: Facts::default(),
+            },
+        }
+    }
+
+    /// Record the identifiers that each path defines, including paths through
+    /// symlinks.
+    fn define(&mut self, definitions: &[(String, Regex)]) -> Result<(), String> {
+        if definitions.is_empty() {
+            return Ok(());
+        }
+        let (symbols, unfollowed) = (&mut self.symbols, &mut self.unfollowed);
+        let mut visit = |project: &str, path: &str, file: Result<&ArtifactRef, String>| {
+            for (name, pattern) in definitions {
+                let Some(id) = defined(pattern, path)? else {
+                    continue;
+                };
+                let key = (project.to_owned(), name.clone(), id);
+                match &file {
+                    Ok(target) => {
+                        symbols.entry(key).or_default().insert((*target).clone());
+                    }
+                    Err(failure) => {
+                        unfollowed.entry(key).or_insert_with(|| failure.clone());
+                    }
+                }
+            }
+            Ok(())
+        };
+        for target in self.paths.values() {
+            visit(&target.project, &target.path, Ok(target))?;
+        }
+        self.unexpanded =
+            self.symlinks
+                .visit_aliases(&self.paths, symlinks::Limit::PROJECT, visit)?;
+        Ok(())
+    }
+
+    /// Visit each path through symlinks to a target, as the target and the other
+    /// project-relative path. Returns why paths are left out, by project, when a
+    /// project has too many.
+    pub fn visit_symlink_paths(
+        &self,
+        mut visit: impl FnMut(&ArtifactRef, &str),
+    ) -> BTreeMap<String, String> {
+        let visited =
+            self.symlinks
+                .visit_aliases(&self.paths, symlinks::Limit::PROJECT, |_, path, file| {
+                    if let Ok(target) = file {
+                        visit(target, path);
+                    }
+                    Ok(())
+                });
+        visited.unwrap_or_default()
+    }
+
+    /// Whether the inventory has a file or symlink below `path`. Git doesn't
+    /// record empty directories, so any other directory is absent from a checkout.
+    fn is_directory(&self, project: &str, path: &str) -> bool {
+        any_below(&self.paths, project, path) || self.symlinks.any_below(project, path)
+    }
+
+    fn reference_type(&self, name: &str) -> Option<&ReferencePattern> {
+        self.reference_types
+            .iter()
+            .map(|scoped| &scoped.pattern)
+            .find(|pattern| pattern.name == name)
+    }
+
+    /// Extract occurrences with the configured reference types that apply to the
+    /// document at `from`.
+    #[must_use]
+    pub fn extract(&self, document: &Document<'_>, from: &ArtifactRef) -> Vec<Reference> {
+        let patterns = self
+            .reference_types
+            .iter()
+            .filter(|scoped| scoped.applies_to(from));
+        extract_references(document, patterns.map(|scoped| &scoped.pattern))
+    }
+
+    /// Find the file or directory at a path from the project root.
+    fn locate(&self, project: &str, path: &str) -> Resolution {
+        let Some(path) = normalize(path) else {
+            return Resolution::Missing("path escapes the project root".into());
+        };
+        let followed = match self.symlinks.follow(project, &path) {
+            Ok(followed) => followed,
+            Err(reason) => return Resolution::Unavailable(reason),
+        };
+        let key = (project.to_owned(), followed);
+        if let Some(target) = self.paths.get(&key) {
+            Resolution::Resolved(target.clone())
+        } else if self.is_directory(&key.0, &key.1) {
+            let (project, path) = key;
+            Resolution::Directory { project, path }
+        } else {
+            Resolution::Missing(format!("{project}:{path}"))
+        }
+    }
+}
+
+/// An index that also holds the content of the document being checked. Use one
+/// for all of the document's references, because it keeps what it learns.
+pub struct DocumentResolver<'a> {
+    index: &'a ReferenceIndex,
+    current: Current<'a>,
+}
+
+impl ReferenceResolver for DocumentResolver<'_> {
+    fn resolve(&self, reference: &ReferenceKind, from: &ArtifactRef) -> Resolution {
+        self.index
+            .resolve_with(reference, from, Some(&self.current))
     }
 }
 
 impl ReferenceResolver for ReferenceIndex {
     fn resolve(&self, reference: &ReferenceKind, from: &ArtifactRef) -> Resolution {
+        self.resolve_with(reference, from, None)
+    }
+}
+
+impl ReferenceIndex {
+    fn resolve_with(
+        &self,
+        reference: &ReferenceKind,
+        from: &ArtifactRef,
+        document: Option<&Current<'_>>,
+    ) -> Resolution {
         let project = match reference {
             ReferenceKind::Symbol {
+                project: Some(project),
+                ..
+            }
+            | ReferenceKind::Path {
                 project: Some(project),
                 ..
             } => project,
             _ => &from.project,
         };
-        if self.scopes.get(project) != Some(&true) {
+        let Some(scope) = self.scopes.get(project).filter(|scope| scope.complete) else {
             return Resolution::Unavailable(format!("project {project:?} is absent or incomplete"));
-        }
+        };
         match reference {
             ReferenceKind::File(destination) => {
                 let (path, fragment) = destination
                     .split_once('#')
                     .map_or((destination.as_str(), None), |(p, f)| (p, Some(f)));
-                let path = path.split_once('?').map_or(path, |(p, _)| p);
-                let decoded = match decode_path(path) {
+                let (path, query) = path.split_once('?').unwrap_or((path, ""));
+                let decoded = match decode(path) {
                     Ok(path) => path,
                     Err(error) => return Resolution::Unavailable(error),
                 };
-                let candidate = if decoded.is_empty() {
-                    from.path.clone()
-                } else if decoded.starts_with('/') {
-                    decoded.trim_start_matches('/').into()
+                let found = if decoded.is_empty() {
+                    self.locate(project, &from.path)
                 } else {
-                    format!(
-                        "{}{decoded}",
-                        from.path
-                            .rsplit_once('/')
-                            .map_or(String::new(), |(parent, _)| format!("{parent}/"))
-                    )
+                    self.locate(project, &from_document(&decoded, from))
                 };
-                let Some(path) = normalize(&candidate) else {
-                    return Resolution::Missing("path escapes the project root".into());
+                let Some(fragment) = fragment.filter(|fragment| !fragment.is_empty()) else {
+                    return found;
                 };
-                match self.paths.get(&(project.clone(), path.clone())) {
-                    None => Resolution::Missing(format!("{project}:{path}")),
-                    Some(_) if fragment.is_some_and(|fragment| !fragment.is_empty()) => {
-                        Resolution::Unavailable(
-                            "fragment validation requires a fragment resolver".into(),
-                        )
+                match found {
+                    Resolution::Resolved(target) => {
+                        let current = document.filter(|document| *document.from == target);
+                        self.fragment(scope, &target, query, fragment, current)
                     }
-                    Some(target) => Resolution::Resolved(target.clone()),
+                    Resolution::Directory { project, path } => Resolution::Unavailable(format!(
+                        "{project}:{path} is a directory, so its fragment can't be checked"
+                    )),
+                    found => found,
+                }
+            }
+            ReferenceKind::Path { path, base, .. } => {
+                // A backslash might be a Windows separator or part of a name.
+                if path.contains('\\') {
+                    return Resolution::Unavailable(format!(
+                        "path {path:?} contains a backslash, which is not supported"
+                    ));
+                }
+                match base {
+                    PathBase::Document => self.locate(project, &from_document(path, from)),
+                    PathBase::Project => self.locate(project, path),
                 }
             }
             ReferenceKind::Symbol {
                 reference_type, id, ..
             } => {
-                if !self
-                    .reference_types
-                    .iter()
-                    .any(|c| &c.name == reference_type)
-                {
-                    return Resolution::Unavailable(format!(
-                        "unknown reference type {reference_type:?}"
-                    ));
-                }
-                match self
-                    .symbols
-                    .get(&(project.clone(), reference_type.clone(), id.clone()))
-                    .map(Vec::as_slice)
-                {
-                    None | Some([]) => {
-                        Resolution::Missing(format!("{project}:{reference_type}:{id}"))
+                match self.reference_type(reference_type) {
+                    None => {
+                        return Resolution::Unavailable(format!(
+                            "unknown reference type {reference_type:?}"
+                        ));
                     }
-                    Some([target]) => Resolution::Resolved(target.clone()),
-                    Some(targets) => Resolution::Ambiguous(targets.to_vec()),
+                    Some(pattern) if pattern.paths_from.is_some() => {
+                        return Resolution::Unavailable(format!(
+                            "reference type {reference_type:?} names file paths, not identifiers"
+                        ));
+                    }
+                    Some(_) => {}
+                }
+                let key = (project.clone(), reference_type.clone(), id.clone());
+                if let Some(reason) = self
+                    .unfollowed
+                    .get(&key)
+                    .or_else(|| self.unexpanded.get(project))
+                {
+                    return Resolution::Unavailable(reason.clone());
+                }
+                let mut targets = self.symbols.get(&key).into_iter().flatten().cloned();
+                match (targets.next(), targets.next()) {
+                    (None, _) => self.symlinks.unseen(project).map_or_else(
+                        || Resolution::Missing(format!("{project}:{reference_type}:{id}")),
+                        |reason| {
+                            Resolution::Unavailable(format!(
+                                "{reference_type} {id} has no definition in the inventory, but {reason}"
+                            ))
+                        },
+                    ),
+                    (Some(target), None) => Resolution::Resolved(target),
+                    (Some(first), Some(second)) => {
+                        Resolution::Ambiguous([first, second].into_iter().chain(targets).collect())
+                    }
                 }
             }
         }
     }
+}
+
+/// A path in the document at `from`, as a path from the project root.
+fn from_document(path: &str, from: &ArtifactRef) -> String {
+    match from.path.rsplit_once('/') {
+        Some((parent, _)) if !path.starts_with('/') => format!("{parent}/{path}"),
+        _ => path.to_owned(),
+    }
+}
+
+impl ReferenceIndex {
+    fn fragment(
+        &self,
+        scope: &Scope,
+        target: &ArtifactRef,
+        query: &str,
+        fragment: &str,
+        current: Option<&Current<'_>>,
+    ) -> Resolution {
+        let found = decode(fragment)
+            .map_err(|error| format!("fragment {fragment:?}: {error}"))
+            .and_then(|fragment| {
+                self.fragments
+                    .find(scope, target, query, &fragment, current)
+            });
+        match found {
+            Ok(Match::Found) => Resolution::Resolved(target.clone()),
+            Ok(Match::Missing(reason)) => Resolution::MissingFragment(reason),
+            Err(reason) => Resolution::Unavailable(reason),
+        }
+    }
+}
+
+/// The identifier that a definition pattern captures from `path`.
+fn defined(definitions: &Regex, path: &str) -> Result<Option<String>, String> {
+    let Some(captures) = definitions.captures(path) else {
+        return Ok(None);
+    };
+    captures
+        .name("id")
+        .filter(|id| !id.is_empty())
+        .map(|id| Some(id.as_str().to_owned()))
+        .ok_or_else(|| "definition matched without a nonempty id".into())
+}
+
+/// Whether a map by project and path has an entry below `directory`.
+fn any_below<T>(entries: &BTreeMap<(String, String), T>, project: &str, directory: &str) -> bool {
+    let start = (project.to_owned(), symlinks::below(directory));
+    entries
+        .range(&start..)
+        .next()
+        .is_some_and(|((other, path), _)| other == project && path.starts_with(&start.1))
+}
+
+/// Whether `path` names something below the project root, in normal form.
+fn canonical(path: &str) -> bool {
+    !path.is_empty() && !path.starts_with('/') && normalize(path).as_deref() == Some(path)
 }
 
 fn capture_regex(pattern: &str) -> Result<Regex, String> {
@@ -362,7 +784,7 @@ fn external(destination: &str) -> bool {
         })
 }
 
-fn decode_path(path: &str) -> Result<String, String> {
+fn decode(path: &str) -> Result<String, String> {
     let bytes = path.as_bytes();
     let mut decoded = Vec::new();
     let mut i = 0;
@@ -377,18 +799,19 @@ fn decode_path(path: &str) -> Result<String, String> {
             i += 1;
         }
     }
-    String::from_utf8(decoded).map_err(|_| "path is not UTF-8".into())
+    String::from_utf8(decoded).map_err(|_| "percent escapes are not UTF-8".into())
 }
 
-/// Extract local Markdown links/images and literal symbolic references.
+/// Extract local Markdown links/images and the literal references that
+/// `patterns` match.
 /// Code blocks and raw HTML are excluded. Symbols use original source spelling.
-/// URL fragments and queries are retained for resolution to reject unsupported
-/// fragment validation explicitly. Remote URL schemes are outside this check.
+/// URL fragments and queries are retained for resolution. Remote URL schemes are outside this check.
 #[must_use]
-pub fn extract_references(
+pub fn extract_references<'a>(
     document: &Document<'_>,
-    patterns: &[ReferencePattern],
+    patterns: impl IntoIterator<Item = &'a ReferencePattern>,
 ) -> Vec<Reference> {
+    let patterns: Vec<_> = patterns.into_iter().collect();
     let mut result = Vec::new();
     for node in document.nodes() {
         match node.kind() {
@@ -398,11 +821,12 @@ pub fn extract_references(
                     result.push(Reference {
                         kind: ReferenceKind::File(destination.into()),
                         span: node.span(),
+                        image: matches!(node.kind(), NodeKind::Image(_)),
                     });
                 }
             }
             NodeKind::Text(_) | NodeKind::Code(_) => {
-                for pattern in patterns {
+                for pattern in &patterns {
                     pattern.extract_node(document, node, &mut result);
                 }
             }

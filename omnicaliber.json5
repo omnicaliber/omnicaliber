@@ -316,6 +316,33 @@
     },
     {
       "files": [
+        "docs-site/src/content/docs/how-to/build-cli.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Build the program",
+                "results": "Make sure that the CLI starts"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
         "docs-site/src/content/docs/how-to/check-local-files.md"
       ],
       "rules": {
@@ -333,8 +360,8 @@
               "structure": true,
               "roles": {
                 "prerequisites": "",
-                "actions": "Build the CLI",
-                "results": "Check the file"
+                "actions": "Check the file",
+                "results": "Read the exit code"
               }
             }
           }
@@ -362,6 +389,60 @@
                 "prerequisites": "",
                 "actions": "Make the configuration file",
                 "results": "Use the configuration"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/how-to/project-links.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Check the links",
+                "results": "Show the rules for a file"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/how-to/spec-driven-development.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Make the configuration",
+                "results": "Check the documents"
               }
             }
           }

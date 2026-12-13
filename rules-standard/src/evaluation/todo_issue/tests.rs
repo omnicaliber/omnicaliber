@@ -70,7 +70,7 @@ async fn run(
     source: &str,
     issues: Option<&IssueStates>,
 ) -> omnicaliber_core::rules::CheckResult {
-    let facts = source_facts(path, source).unwrap();
+    let facts = source_facts(path, source).unwrap().unwrap();
     let file = omnicaliber_core::execution::linked_source::SourceFile {
         path,
         source,

@@ -4,7 +4,8 @@ use crate::{
     config::Config,
     plugins::protocol,
     references::{
-        ArtifactRef, ReferenceIndex, ReferenceKind, ReferenceOverlay, ReferenceResolver, Resolution,
+        ArtifactRef, DocumentResolver, ReferenceIndex, ReferenceKind, ReferenceOverlay,
+        ReferenceResolver, Resolution,
     },
 };
 use std::ops::Range;
@@ -35,6 +36,8 @@ pub struct CommentReferences<'a> {
 }
 
 struct Resolver<'a> {
+    /// The index, with the whole code file as the document.
+    file: &'a DocumentResolver<'a>,
     inputs: &'a CommentReferences<'a>,
     body: &'a str,
     documentation: bool,
@@ -50,7 +53,7 @@ impl ReferenceResolver for Resolver<'_> {
                 |resolver| resolver.resolve(self.body, destination, from),
             );
         }
-        self.inputs.index.resolve(reference, from)
+        self.file.resolve(reference, from)
     }
 }
 
@@ -83,7 +86,7 @@ impl Resolver<'_> {
         &self,
         document: &crate::artifacts::markdown::Document<'_>,
     ) -> Vec<crate::references::Reference> {
-        let mut occurrences = self.inputs.index.extract(document);
+        let mut occurrences = self.inputs.index.extract(document, self.inputs.from);
         if self.documentation {
             for node in document.nodes() {
                 if let crate::artifacts::markdown::NodeKind::Link(link) = node.kind()
@@ -94,6 +97,7 @@ impl Resolver<'_> {
                     occurrences.push(crate::references::Reference {
                         kind: ReferenceKind::File(link.destination.to_string()),
                         span: node.span(),
+                        image: false,
                     });
                 }
             }
@@ -151,19 +155,27 @@ pub(super) async fn lint_rules(
         &mut report,
         extraction.errors.iter().map(|error| error.clone().into()),
     );
-    let rules = runnable(rules, references.is_some(), &mut report);
+    let rules = runnable(rules, references.is_some(), services, &mut report);
     let index = crate::artifacts::text::SourceIndex::default();
+    let file = references
+        .as_ref()
+        .map(|inputs| inputs.index.within(inputs.from, source));
+    let fragments = super::capture::Fragments::new(source);
     for comment in &extraction.comments {
         let (body, mappings) = body(source, comment)?;
         if body.is_empty() {
             continue;
         }
         let document = crate::artifacts::markdown::Document::parse(&body);
-        let resolver = references.as_ref().map(|inputs| Resolver {
-            inputs,
-            body: &body,
-            documentation: comment.documentation,
-        });
+        let resolver = references
+            .as_ref()
+            .zip(file.as_ref())
+            .map(|(inputs, file)| Resolver {
+                file,
+                inputs,
+                body: &body,
+                documentation: comment.documentation,
+            });
         if let Some(resolver) = &resolver
             && let Err(error) = resolver.validate(&document)
         {
@@ -181,23 +193,14 @@ pub(super) async fn lint_rules(
                 resolver,
                 supersession: None,
             });
-        let rules: Vec<_> = match super::rule_executor::other_stage(&rules) {
-            Some(other) => {
-                let other = std::sync::Arc::new(other.within(&mappings));
-                rules
-                    .iter()
-                    .map(|rule| rule.clone().with_other_stage(&other))
-                    .collect()
-            }
-            None => rules.clone(),
-        };
+        let rules = rules_for_body(&rules, &mappings);
         // Each body carries its own overlay, so the body's relationships
         // replace any project the caller passed for the whole file.
         let checked = super::lint_document(
             &document,
             &rules,
             super::Services {
-                project,
+                project: project.map(Ok),
                 ..services
             },
             cancellation,
@@ -228,7 +231,7 @@ pub(super) async fn lint_rules(
             }
             report.extend_unread(map_unread(source, &index, &mappings, captured.unread())?);
             for finding in captured.findings() {
-                match map_finding(source, &mappings, finding.clone()) {
+                match map_finding(&fragments, &mappings, finding.clone()) {
                     Ok(mapped) => report.push_finding(&finding.rule_id, mapped),
                     Err(message) => report.fail(Failure::rule(finding.rule_id.clone(), message)),
                 }
@@ -239,6 +242,21 @@ pub(super) async fn lint_rules(
         report,
         provider.is_some_and(crate::decisions::OpenRouter::planning),
     ))
+}
+
+/// The rules, with the other stage's directives moved to one comment body.
+fn rules_for_body(
+    rules: &[crate::rules::Rule],
+    mappings: &[(Range<usize>, Range<usize>)],
+) -> Vec<crate::rules::Rule> {
+    let Some(other) = super::rule_executor::other_stage(rules) else {
+        return rules.to_vec();
+    };
+    let other = std::sync::Arc::new(other.within(mappings));
+    rules
+        .iter()
+        .map(|rule| rule.clone().with_other_stage(&other))
+        .collect()
 }
 
 /// Ranges of a comment body, each with the source range it came from.
@@ -267,10 +285,13 @@ pub(super) fn body(
 }
 
 /// Without comment references, a project-relationship rule cannot run on any
-/// body, so fail it once for the file instead of once per comment.
+/// body, so fail it once for the file instead of once per comment. The
+/// failure says so when the host could not build the inventory. The rule might
+/// have used any bare directive, so those stay unjudged.
 fn runnable(
     rules: Vec<crate::rules::Rule>,
     references: bool,
+    services: super::Services<'_>,
     report: &mut super::run_results::ArtifactAccumulator,
 ) -> Vec<crate::rules::Rule> {
     let (rules, unavailable): (Vec<_>, Vec<_>) = rules.into_iter().partition(|rule| {
@@ -280,13 +301,30 @@ fn runnable(
                 crate::execution::rule_executor::Executor::ProjectRelationships(_)
             )
     });
+    let reason = services.project.and_then(Result::err).map_or_else(
+        || {
+            "comment bodies have no project relationships: the host supplied no comment references"
+                .into()
+        },
+        super::unavailable_project,
+    );
     for rule in &unavailable {
-        report.fail(Failure::rule(
-            rule.rule_id().clone(),
-            "comment bodies have no project relationships: the host supplied no comment references",
-        ));
+        report.fail(Failure::rule(rule.rule_id().clone(), reason.clone()));
     }
+    if unavailable.is_empty() {
+        return rules;
+    }
+    let mut directives = super::rule_executor::other_stage(&rules)
+        .cloned()
+        .unwrap_or_default();
+    directives
+        .failed
+        .extend(unavailable.iter().map(|rule| rule.id().to_owned()));
+    let directives = std::sync::Arc::new(directives);
     rules
+        .into_iter()
+        .map(|rule| rule.with_other_stage(&directives))
+        .collect()
 }
 
 /// Move text that prose rules didn't read from a comment body to the code file.
@@ -316,12 +354,12 @@ fn map_unread(
 }
 
 fn map_finding(
-    source: &str,
+    source: &super::capture::Fragments<'_>,
     mappings: &[(Range<usize>, Range<usize>)],
     mut finding: super::run_results::Diagnostic,
 ) -> Result<super::run_results::Diagnostic, String> {
     for fragment in finding.fragments_mut() {
-        *fragment = super::capture::fragment(source, map(mappings, fragment.span.clone())?)?;
+        *fragment = source.capture(map(mappings, fragment.span.clone())?)?;
     }
     for related in &mut finding.related {
         if let super::RelatedLocation::SameArtifact(range) = related {

@@ -54,6 +54,8 @@ pub mod pdf_text;
 )]
 pub mod plugins;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod process_groups;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod proposals;
 pub mod references;
 pub mod registry;

@@ -555,8 +555,7 @@ impl Exclusions {
         if self.directories.is_empty() {
             return None;
         }
-        let path = normalized(path).ok()?;
-        path.strip_prefix(&self.root).ok().map(Path::to_path_buf)
+        relative(&self.root, path)
     }
 
     fn covers(&self, directory: &Path) -> bool {
@@ -618,7 +617,7 @@ pub fn compile_pattern(pattern: &str) -> Result<Glob, String> {
         .map_err(|error| error.to_string())
 }
 
-fn patterns(patterns: &[String]) -> Result<GlobSet, String> {
+pub(crate) fn patterns(patterns: &[String]) -> Result<GlobSet, String> {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
         builder.add(compile_pattern(pattern)?);
@@ -651,6 +650,27 @@ fn apply(rules: &mut BTreeMap<String, RuleConfig>, patches: &BTreeMap<String, Ru
             rule.projections = Some(projections.clone());
         }
     }
+}
+
+/// The absolute `path` relative to the normalized `root`, when it's below it. A
+/// path that is below it as written keeps that spelling. Any other path can
+/// reach the same directory through a symlink. The part after the outermost
+/// ancestor that is really the root then keeps its spelling, so that links inside
+/// the root match where they stand. Otherwise only the parent directory is
+/// resolved, for the same reason.
+fn relative(root: &Path, path: &Path) -> Option<PathBuf> {
+    let path = normalized(path).ok()?;
+    if let Ok(relative) = path.strip_prefix(root) {
+        return Some(relative.to_path_buf());
+    }
+    let root = root.canonicalize().ok()?;
+    let is_root = |directory: &&Path| directory.canonicalize().is_ok_and(|real| real == root);
+    if let Some(directory) = path.ancestors().skip(1).filter(is_root).last() {
+        return path.strip_prefix(directory).ok().map(Path::to_path_buf);
+    }
+    let directory = path.parent()?.canonicalize().ok()?;
+    let file = directory.join(path.file_name()?);
+    file.strip_prefix(root).ok().map(Path::to_path_buf)
 }
 
 fn normalized(path: &Path) -> Result<PathBuf, String> {
@@ -1064,13 +1084,19 @@ impl ScopedConfig {
         &self.plugins
     }
 
+    /// `path` relative to the configuration's directory, when it's below it.
+    /// Overrides, exclusions, and type signals all match this path.
+    pub(crate) fn relative(&self, path: &Path) -> Option<PathBuf> {
+        relative(&self.root, path)
+    }
+
     pub(crate) fn effective(&self, path: Option<&Path>) -> Result<Config, String> {
         let mut config = self.base.clone();
         if let Some(path) = path {
             let path = normalized(path)?;
-            if let Ok(relative) = path.strip_prefix(&self.root) {
+            if let Some(relative) = self.relative(&path) {
                 for entry in &self.overrides {
-                    if entry.include.is_match(relative) && !entry.exclude.excludes_file(&path) {
+                    if entry.include.is_match(&relative) && !entry.exclude.excludes_file(&path) {
                         apply(&mut config.rules, &entry.rules);
                         if let Some(selection) = &entry.structured {
                             config.structured = selection.clone();

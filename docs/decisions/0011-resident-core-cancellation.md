@@ -6,6 +6,9 @@ visibility: public
 
 # 0011: Cancel in-flight work through a shared cancellation signal
 
+> [ADR 0061](0061-stop-program-descendants.md) supersedes what this record says
+> about descendants. The cancellation signal still applies.
+
 ## Context
 
 Watch mode ([cli.md](../requirements/cli.md)) re-runs the per-file pipeline on

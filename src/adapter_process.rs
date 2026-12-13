@@ -4,13 +4,16 @@ mod json;
 #[cfg(debug_assertions)]
 mod request_validation;
 
-use crate::cancellation::Cancellation;
+use crate::{cancellation::Cancellation, process_groups::Program};
 pub(crate) use json::UniqueValue;
 use std::{ffi::OsStr, path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     process::Command,
 };
+
+/// Begins the error for a program that the system couldn't launch.
+pub(crate) const CANNOT_START: &str = "cannot start ";
 
 pub(crate) fn serialize_request(request: &serde_json::Value) -> Result<Vec<u8>, String> {
     #[cfg(debug_assertions)]
@@ -22,8 +25,8 @@ pub(crate) fn serialize_request(request: &serde_json::Value) -> Result<Vec<u8>, 
 ///
 /// `cancel` is `None` for one-shot callers, whose behavior is exactly a bounded
 /// `run_async`. When a host supplies a token (a watch cycle), raising it drops the
-/// `run_async` future; the child was spawned `kill_on_drop`, so the subprocess is
-/// killed rather than left to run out its deadline against stale input.
+/// `run_async` future. Dropping a [`Program`] kills it, so the subprocess doesn't
+/// run out its deadline against stale input.
 pub(crate) fn run<S: AsRef<OsStr> + Sync>(
     executable: &Path,
     args: &[S],
@@ -135,28 +138,27 @@ pub(crate) async fn capture_async<S: AsRef<OsStr>>(
     let deadline = tokio::time::Instant::now()
         .checked_add(timeout)
         .ok_or_else(|| format!("{name} timeout is too large"))?;
-    let mut child = Command::new(executable)
-        .args(args)
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| format!("cannot start {name} ({}): {e}", executable.display()))?;
-    let stdin = child.stdin.take();
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
+    let mut program = Program::spawn(
+        Command::new(executable)
+            .args(args)
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|e| format!("{CANNOT_START}{name} ({}): {e}", executable.display()))?;
+    let stdin = program.child.stdin.take();
+    let stdout = program.child.stdout.take();
+    let stderr = program.child.stderr.take();
     let mut output = Vec::new();
     let mut diagnostics = Vec::new();
     // The futures own the pipes: cancellation closes them even if a descendant
     // inherited a handle. No blocking reader/writer threads remain to join.
     let completion = tokio::time::timeout_at(deadline, async {
-        tokio::try_join!(
-            child.wait(),
+        let (written, _, _) = tokio::try_join!(
             async move {
                 let result = async move {
                     if let Some(mut stdin) = stdin {
@@ -184,21 +186,22 @@ pub(crate) async fn capture_async<S: AsRef<OsStr>>(
                 )
                 .await
             },
-        )
+        )?;
+        Ok::<_, std::io::Error>((program.wait().await?, written))
     })
     .await;
     let detail = String::from_utf8_lossy(&diagnostics);
     let (status, written) = match completion {
-        Ok(Ok((status, written, _, _))) => (status, written),
+        Ok(Ok((status, written))) => (status, written),
         Ok(Err(error)) => {
-            let cleanup = child.kill().await;
+            let cleanup = program.kill().await;
             return Err(format!(
                 "{name} pipe I/O failed: {error}; {}; cleanup: {cleanup:?}",
                 detail.trim()
             ));
         }
         Err(_) => {
-            child.kill().await.map_err(|e| {
+            program.kill().await.map_err(|e| {
                 format!(
                     "{name} timed out; cannot terminate/reap child: {e}; {}",
                     detail.trim()
@@ -306,6 +309,62 @@ mod tests {
             "cancel waited out the deadline"
         );
         assert!(error.contains("cancelled"), "{error}");
+    }
+
+    /// Wait for a process to disappear; init reaps an orphan some time after it dies.
+    fn gone(pid: &str) -> bool {
+        (0..200).any(|_| {
+            let alive = std::process::Command::new("/bin/kill")
+                .args(["-0", pid])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success();
+            if alive {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            !alive
+        })
+    }
+
+    #[test]
+    fn stopping_a_contained_program_stops_its_descendants() {
+        crate::process_groups::contain();
+        let directory = tempfile::tempdir().unwrap();
+        for (case, script, timeout, cancelled) in [
+            ("cancelled", "wait", 60, true),
+            ("timed-out", "wait", 2, false),
+            // The program has exited, but its descendant holds the pipes open.
+            ("exited", "exit 0", 2, false),
+        ] {
+            let pid = directory.path().join(case);
+            let started = pid.clone();
+            let cancel = Cancellation::default();
+            let signal = cancel.clone();
+            let canceller = std::thread::spawn(move || {
+                let running = (0..400).any(|_| {
+                    std::thread::sleep(Duration::from_millis(25));
+                    started.metadata().is_ok_and(|file| file.len() > 0)
+                });
+                if cancelled {
+                    signal.cancel();
+                }
+                running
+            });
+            let script = format!("sleep 300 & echo $! > {}; {script}", pid.display());
+            let error = run(
+                Path::new("/bin/sh"),
+                &["-c", &script],
+                None,
+                "fixture",
+                Duration::from_secs(timeout),
+                Some(&cancel),
+            )
+            .unwrap_err();
+            assert!(canceller.join().unwrap(), "{case}: {error}");
+            let pid = std::fs::read_to_string(pid).unwrap();
+            assert!(gone(pid.trim()), "{case}: descendant {pid} is still alive");
+        }
     }
 
     #[test]
@@ -433,17 +492,17 @@ where
     F: FnMut(serde_json::Value) -> Fut,
     Fut: std::future::Future<Output = Result<serde_json::Value, String>>,
 {
-    let mut child = Command::new(executable)
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| format!("cannot start semantic worker: {error}"))?;
-    let stdin = child.stdin.take().ok_or("missing stdin")?;
-    let stdout = child.stdout.take().ok_or("missing stdout")?;
-    let stderr = child.stderr.take().ok_or("missing stderr")?;
+    let mut program = Program::spawn(
+        Command::new(executable)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|error| format!("{CANNOT_START}semantic worker: {error}"))?;
+    let stdin = program.child.stdin.take().ok_or("missing stdin")?;
+    let stdout = program.child.stdout.take().ok_or("missing stdout")?;
+    let stderr = program.child.stderr.take().ok_or("missing stderr")?;
     let mut diagnostic_bytes = Vec::new();
     let mut known_failure = None;
     let work = async {
@@ -452,7 +511,7 @@ where
             let result = conversation.await;
             if let Err(error) = &result {
                 known_failure = Some(error.clone());
-                let _ = child.kill().await;
+                let _ = program.kill().await;
             }
             // Keep draining stderr after a protocol failure, within the deadline.
             Ok::<_, String>(result)
@@ -465,7 +524,7 @@ where
         };
         let (output, ()) = tokio::try_join!(exchange, diagnostics)?;
         let output = output?;
-        let status = child.wait().await.map_err(|e| e.to_string())?;
+        let status = program.wait().await.map_err(|e| e.to_string())?;
         if !status.success() {
             return Err(format!("semantic worker failed ({status})"));
         }
@@ -482,7 +541,7 @@ where
             },
         ),
     };
-    let cleanup = child.kill().await;
+    let cleanup = program.kill().await;
     Err(format!(
         "{error}; stderr: {}; cleanup: {cleanup:?}",
         String::from_utf8_lossy(&diagnostic_bytes)

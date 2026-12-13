@@ -19,8 +19,11 @@ browser. No installation or API key is necessary for this lesson.
 ## How-to guides
 
 - [Install the CLI](/omnicaliber/docs/how-to/install/)
+- [Build the CLI from source](/omnicaliber/docs/how-to/build-cli/)
 - [Check a local file](/omnicaliber/docs/how-to/check-local-files/)
 - [Select rules for a file](/omnicaliber/docs/how-to/configure-rules/)
+- [Check the links in a project](/omnicaliber/docs/how-to/project-links/)
+- [Configure OmniCaliber for spec-driven development](/omnicaliber/docs/how-to/spec-driven-development/)
 - [Keep a value the same in two files](/omnicaliber/docs/how-to/sync-values/)
 - [Find TODO comments that you can do now](/omnicaliber/docs/how-to/todo-conditions/)
 - [Use OmniCaliber in a Python or JavaScript project](/omnicaliber/docs/how-to/python-javascript-projects/)
@@ -31,6 +34,7 @@ browser. No installation or API key is necessary for this lesson.
 
 ## Reference
 
+- [Command line](/omnicaliber/docs/reference/command-line/)
 - [Configuration](/omnicaliber/docs/reference/configuration/)
 - [Integrations](/omnicaliber/docs/reference/integrations/)
 - [Terms](/omnicaliber/docs/reference/terms/)

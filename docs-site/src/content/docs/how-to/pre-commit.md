@@ -53,7 +53,7 @@ the changed files, the hook passes.
 
 ## Change the files that the hook checks
 
-The hook checks Markdown, HTML, JSON, JSONL, YAML, CSV, SVG, and EML files. It
+The hook checks Markdown, MDX, HTML, JSON, JSONL, YAML, CSV, SVG, and EML files. It
 does not check PDF, DOCX, image, and audio files, because these files can
 require more programs.
 

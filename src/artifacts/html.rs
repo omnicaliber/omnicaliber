@@ -29,6 +29,19 @@ pub struct Document<'a> {
     comments: Vec<SourceComment>,
 }
 
+/// Tags and text of `source` in order, without tree repair. Unlike the tree, this
+/// needs no recursion, so deeply nested markup is safe to read. The content of
+/// elements such as `script` is read as markup.
+///
+/// # Errors
+/// Rejects oversized input.
+pub(crate) fn tokens(source: &str) -> Result<impl Iterator<Item = Token> + '_, ProseError> {
+    let end =
+        u32::try_from(source.len()).map_err(|_| ProseError("HTML input is too large".into()))?;
+    let lexer = Lexer::new(StringInput::new(source, BytePos(0), BytePos(end)));
+    Ok(lexer.map(|token| token.token))
+}
+
 impl<'a> Document<'a> {
     /// Recovered HTML structure, separate from the eligible body-prose view.
     #[must_use]
@@ -330,7 +343,7 @@ fn excluded(element: &Element) -> bool {
             .any(|attribute| attribute.name == "hidden")
 }
 
-fn excluded_tag(name: &str) -> bool {
+pub(super) fn excluded_tag(name: &str) -> bool {
     matches!(
         name,
         "head"
@@ -352,7 +365,7 @@ fn excluded_tag(name: &str) -> bool {
     )
 }
 
-fn block(name: &str) -> bool {
+pub(super) fn block(name: &str) -> bool {
     matches!(
         name,
         "address"
@@ -397,7 +410,7 @@ fn block(name: &str) -> bool {
     )
 }
 
-fn inline(name: &str) -> bool {
+pub(super) fn inline(name: &str) -> bool {
     matches!(
         name,
         "a" | "abbr"

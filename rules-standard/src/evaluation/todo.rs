@@ -103,7 +103,13 @@ fn standalone(source: &str, offset: usize) -> bool {
     let start = source[..offset]
         .rfind('\n')
         .map_or(0, |newline| newline + 1);
-    source[start..offset]
+    // A comment in a block quote follows the quote's markers.
+    let before =
+        source[start..offset].trim_start_matches(|ch: char| ch.is_whitespace() || ch == '>');
+    // JSX and MDX wrap a comment in braces.
+    before
+        .strip_prefix("{/*")
+        .unwrap_or(before)
         .chars()
         .all(|ch| ch.is_whitespace() || matches!(ch, '/' | '*' | '#' | '!' | '-' | '<'))
 }
@@ -219,7 +225,7 @@ mod tests {
     use omnicaliber_core::execution::linked_source::source_facts;
 
     fn parse(path: &str, source: &str) -> Vec<(Option<String>, String, String)> {
-        let facts = source_facts(path, source).unwrap();
+        let facts = source_facts(path, source).unwrap().unwrap();
         todos(source, &facts.comments)
             .into_iter()
             .map(|todo| {
@@ -230,6 +236,15 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn todos_continue_in_block_quotes() {
+        for (path, open, close) in [("a.md", "<!--", "-->"), ("a.mdx", "{/*", "*/}")] {
+            let source = format!("> {open} TODO: remove after\n>    the fix {close}\n");
+            let todos = parse(path, &source);
+            assert_eq!(todos[0].1, "remove after the fix", "{path}");
+        }
     }
 
     #[test]
@@ -278,6 +293,24 @@ mod tests {
         );
         assert!(parse("a.py", "x = '# TODO(a/b#1)'\n# todo: lowercase\n").is_empty());
         assert_eq!(parse("a.py", "# TODO\n")[0].1, "");
+    }
+
+    #[test]
+    fn mdx_comments_and_exports() {
+        let source = "{/* TODO(2027-03-01): remove */}\n{/* the notice. */}\n\n<Tab>\n  {/*\n    FIXME(a/b#2): rewrite\n    this tab.\n  */}\n</Tab>\n\nexport const a = 'TODO: text'\n// HACK(a/b#3): drop\n// this.\nexport const b = 1\n";
+        let todos = parse("a.mdx", source);
+        assert_eq!(
+            todos
+                .iter()
+                .map(|(tag, text, _)| (tag.as_deref().unwrap(), text.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("2027-03-01", "remove the notice."),
+                ("a/b#2", "rewrite this tab."),
+                ("a/b#3", "drop this."),
+            ]
+        );
+        assert_eq!(todos[0].2, "TODO(2027-03-01): remove");
     }
 
     #[test]

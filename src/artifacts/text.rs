@@ -1,6 +1,11 @@
 //! Shared inputs for rules that analyze prose across file formats.
 use super::prose::ProseView;
-use std::{ops::Range, sync::OnceLock};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    ops::Range,
+    sync::{Mutex, OnceLock},
+};
 
 /// One-based line and UTF-8 byte column, not display width or UTF-16 units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,8 +150,14 @@ pub trait ProseArtifact: TextSource {
 pub(crate) struct SourceIndex {
     starts: OnceLock<Vec<usize>>,
     representation: OnceLock<super::evidence::Representation>,
+    passages: Passages,
 }
 impl SourceIndex {
+    /// How often `passage` occurs in the source, whatever its line endings.
+    pub(crate) fn occurrences(&self, source: &str, passage: &str) -> usize {
+        self.passages.count(source, passage)
+    }
+
     pub(crate) fn evidence(
         &self,
         source: &str,
@@ -300,19 +311,119 @@ fn replace_ranges<'a>(text: &str, edits: impl Iterator<Item = (Range<usize>, &'a
     output
 }
 
-/// Count the same normalized evidence used by source-baseline anchors.
-pub(crate) fn normalized_occurrences(source: &str, context: &str) -> usize {
-    let normalize = |text: &str| text.replace("\r\n", "\n").replace('\r', "\n");
-    let source = normalize(source);
-    let context = normalize(context);
-    if context.is_empty() {
-        return 0;
+/// Counts how often passages occur in one source, for the anchors that baselines
+/// match. A report can hold a finding on every line, so after a few scans it
+/// looks passages up in an index instead.
+#[derive(Debug, Default)]
+struct Passages {
+    /// The source with every line ending written as `\n`.
+    normalized: OnceLock<String>,
+    counts: Mutex<HashMap<String, usize>>,
+    index: OnceLock<Option<GramIndex>>,
+}
+
+/// How many different passages to scan for before indexing pays off.
+const SCANS: usize = 32;
+
+impl Passages {
+    fn count(&self, source: &str, passage: &str) -> usize {
+        let passage = normalize_lines(passage);
+        if passage.is_empty() {
+            return 0;
+        }
+        let mut counts = self
+            .counts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = counts.get(passage.as_ref()) {
+            return *count;
+        }
+        let source = self
+            .normalized
+            .get_or_init(|| normalize_lines(source).into_owned());
+        let index = if counts.len() < SCANS || passage.len() < GRAM {
+            None
+        } else {
+            self.index.get_or_init(|| GramIndex::new(source)).as_ref()
+        };
+        let count = match index {
+            Some(index) => index.count(source, &passage),
+            None => scan(source, &passage),
+        };
+        counts.insert(passage.into_owned(), count);
+        count
     }
-    // Overlapping passages are distinct candidates too.
-    source
-        .char_indices()
-        .filter(|(start, _)| source[*start..].starts_with(&context))
-        .count()
+}
+
+fn normalize_lines(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Count a passage by searching the whole source. Overlapping passages count
+/// separately.
+fn scan(source: &str, passage: &str) -> usize {
+    let step = passage.chars().next().map_or(1, char::len_utf8);
+    let mut count = 0;
+    let mut from = 0;
+    while let Some(found) = source[from..].find(passage) {
+        count += 1;
+        from += found + step;
+    }
+    count
+}
+
+/// Bytes in each indexed sequence.
+const GRAM: usize = 8;
+
+/// Where each sequence of [`GRAM`] bytes starts in a source, ordered by sequence.
+#[derive(Debug)]
+struct GramIndex(Vec<u32>);
+
+impl GramIndex {
+    /// `None` when the source is too large for the offsets.
+    fn new(source: &str) -> Option<Self> {
+        let sequences = source.len().saturating_sub(GRAM - 1);
+        let mut offsets: Vec<_> = (0..u32::try_from(sequences).ok()?).collect();
+        offsets.sort_unstable_by_key(|offset| gram(source, *offset));
+        Some(Self(offsets))
+    }
+
+    /// Compare the passage only where its rarest sequence occurs.
+    fn count(&self, source: &str, passage: &str) -> usize {
+        let rarest = grams(passage)
+            .enumerate()
+            .step_by(GRAM / 2)
+            .map(|(at, wanted)| {
+                let start = self
+                    .0
+                    .partition_point(|known| gram(source, *known) < wanted);
+                let found = self.0[start..].partition_point(|known| gram(source, *known) == wanted);
+                (at, &self.0[start..start + found])
+            })
+            .min_by_key(|(_, found)| found.len());
+        let Some((at, found)) = rarest else {
+            return 0;
+        };
+        // Valid UTF-8 matches only at character boundaries.
+        found
+            .iter()
+            .filter_map(|offset| (*offset as usize).checked_sub(at))
+            .filter(|start| source.as_bytes()[*start..].starts_with(passage.as_bytes()))
+            .count()
+    }
+}
+
+fn gram(source: &str, offset: u32) -> &[u8] {
+    let start = offset as usize;
+    &source.as_bytes()[start..start + GRAM]
+}
+
+fn grams(text: &str) -> impl Iterator<Item = &[u8]> {
+    text.as_bytes().windows(GRAM)
 }
 
 impl TextSource for str {
@@ -330,7 +441,50 @@ impl TextSource for str {
     reason = "test fixtures require valid locations and an initialized index"
 )]
 mod source_snapshot_tests {
-    use super::SourceSnapshot;
+    use super::{SCANS, SourceIndex, SourceSnapshot};
+
+    #[test]
+    fn indexed_passages_count_like_a_scan() {
+        let mut source = String::from("aaaaaaaaaaaa\r\nünïcödé — ünïcödé\r\n");
+        for line in 0..60 {
+            source.extend(["line ", &line.to_string(), " says the same thing\r"]);
+            source.push_str("a repeated line\n");
+        }
+        let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
+        let naive = |passage: &str| {
+            let passage = passage.replace("\r\n", "\n").replace('\r', "\n");
+            normalized
+                .char_indices()
+                .filter(|(at, _)| normalized[*at..].starts_with(&passage))
+                .count()
+        };
+        let index = SourceIndex::default();
+        let mut passages: Vec<String> = (0..=SCANS).map(|line| format!("line {line} ")).collect();
+        passages.extend(
+            [
+                "aaaaaaaa",
+                "aaaaaaaaaaa",
+                "aa",
+                "ünïcödé",
+                "ünïcödé — ünïcödé",
+                "a repeated line",
+                "says the same thing\ra repeated line\r\nline",
+                "absent from the source",
+                "a repeated line\n\n",
+                "—",
+            ]
+            .map(str::to_owned),
+        );
+        for passage in &passages {
+            assert_eq!(
+                index.occurrences(&source, passage),
+                naive(passage),
+                "{passage:?}"
+            );
+        }
+        assert!(index.passages.index.get().is_some());
+        assert_eq!(index.occurrences(&source, ""), 0);
+    }
 
     #[test]
     fn repeated_locations_retain_source_and_index() {

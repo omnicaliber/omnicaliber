@@ -247,8 +247,14 @@ pub(crate) fn finalize_suppressions(
     }
     // Raw finding APIs need no capture support unless they judge directive usage.
     let mut failures = CheckResult::default();
+    let fragments = super::capture::Fragments::new(document.source());
     result.findings.retain(|finding| {
-        match super::capture::diagnostic_for(document, finding, crate::severity::Severity::Info) {
+        match super::capture::diagnostic_from(
+            &fragments,
+            document,
+            finding,
+            crate::severity::Severity::Info,
+        ) {
             Ok(_) => true,
             Err(message) => {
                 failures.merge(super::rule_executor::attribute(

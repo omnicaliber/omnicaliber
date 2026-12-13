@@ -18,7 +18,7 @@ use omnicaliber_core::{
         Finding, RelatedLocation,
         linked_source::{
             BaseFile, BaseRevision, Declaration, Linked, LinkedFile, LinkedFiles, SourceFacts,
-            SourceFile, Value, has_source_facts, source_facts,
+            SourceFile, Value, has_source_facts,
         },
     },
     finding_management::suppressions::Suppressions,
@@ -110,8 +110,13 @@ pub fn check(
         ));
     }
     for comment in &file.facts.comments {
+        // The text can start on a line below the comment's opening delimiter.
+        let text = file
+            .source
+            .get(comment.start..)
+            .map_or(0, |rest| rest.find(comment.text.trim()).unwrap_or_default());
         if matches!(parse(&comment.text), Some(Ok(Directive::Value(_))))
-            && !attached.contains(&line(file.source, comment.start))
+            && !attached.contains(&line(file.source, comment.start + text))
         {
             report.findings.push(finding(
                 "unattached",
@@ -595,7 +600,10 @@ impl<'a> CoChange<'a> {
             BaseFile::Found {
                 path: earlier,
                 text,
-            } => source_facts(&earlier, &text)
+            } => self
+                .files
+                .base_facts(path, &earlier, &text)
+                .map_err(|error| format!("`{earlier}` at the base: {error}"))?
                 .map(|facts| {
                     Some(Arc::new(Based {
                         path: earlier.clone(),
@@ -1111,7 +1119,10 @@ mod tests {
     }
 
     fn run_with(path: &str, source: &str, files: &Files) -> CheckResult {
-        let facts: SourceFacts = source_facts(path, source).unwrap();
+        let facts: SourceFacts =
+            omnicaliber_core::execution::linked_source::source_facts(path, source)
+                .unwrap()
+                .unwrap();
         let file = SourceFile {
             path,
             source,

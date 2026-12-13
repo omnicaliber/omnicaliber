@@ -141,7 +141,10 @@ Current [third](docs/decisions/0003-third.md), partial [fourth](docs/decisions/0
 #[test]
 fn current_references_and_excluded_records_pass() {
     let fixture = Fixture::new("clean");
-    fixture.write("README.md", "See [third](docs/decisions/0003-third.md).\n");
+    fixture.write(
+        "README.md",
+        "See [third](docs/decisions/0003-third.md) and [all](docs/decisions).\n",
+    );
     fixture.write(
         "docs/decisions/README.md",
         "- [first](0001-first.md)\n- [second](0002-second.md)\n",
@@ -302,9 +305,107 @@ fn gitignore_leaves_ignored_symlinks_out_of_the_inventory() {
         "project.json",
         &PROJECT.replace(r#", "gitignore": true"#, ""),
     );
+    fixture.write("README.md", "See [x](env/bin/x).\n");
     let output = fixture.check(&["README.md"]);
     assert_eq!(output.status.code(), Some(2), "{}", text(&output));
-    assert!(text(&output).contains("symlinks are unsupported"));
+    assert!(text(&output).contains("local:env/bin is a symlink that leads outside"));
+}
+
+/// A symlink is another path to a record, not a second record.
+#[cfg(unix)]
+#[test]
+fn references_through_symlinks_reach_the_record() {
+    let fixture = Fixture::new("symlink");
+    fixture.write(
+        "README.md",
+        "See [first](records/0001-first.md), ADR-0001.\n",
+    );
+    let link = |to, path| std::os::unix::fs::symlink(to, fixture.path().join(path)).unwrap();
+    link("docs/decisions", "records");
+    link("0001-first.md", "docs/decisions/0001-alias.md");
+    let output = fixture.check(&["README.md"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let stale = "reference to superseded docs/decisions/0001-first.md";
+    assert_eq!(
+        stdout(&output).matches(stale).count(),
+        2,
+        "{}",
+        text(&output)
+    );
+}
+
+/// A path through symlinks can define a record's identifier, so it also makes the
+/// file a record.
+#[cfg(unix)]
+#[test]
+fn paths_through_symlinks_declare_records() {
+    let decisions = "docs/decisions";
+    for (name, links) in [
+        ("linked-directory", &[("../records", decisions)][..]),
+        (
+            "linked-files",
+            &[
+                (
+                    "../../records/0001-first.md",
+                    "docs/decisions/0001-first.md",
+                ),
+                (
+                    "../../records/0002-second.txt",
+                    "docs/decisions/0002-second.md",
+                ),
+            ],
+        ),
+    ] {
+        let fixture = Fixture::new(name);
+        fs::remove_dir_all(fixture.path().join(decisions)).unwrap();
+        for file in ["0001-first.md", "0002-second.md", "0002-second.txt"] {
+            let replaced = if file.starts_with("0001") {
+                "superseded_by: \"0002\"\n"
+            } else {
+                ""
+            };
+            fixture.write(
+                &format!("records/{file}"),
+                &format!("---\nstatus: accepted\n{replaced}---\n"),
+            );
+        }
+        if name == "linked-files" {
+            fs::create_dir_all(fixture.path().join(decisions)).unwrap();
+        }
+        for (to, path) in links {
+            std::os::unix::fs::symlink(to, fixture.path().join(path)).unwrap();
+        }
+        fixture.write(
+            "README.md",
+            "See ADR-0001 and [first](docs/decisions/0001-first.md).\n",
+        );
+        let output = fixture.check(&["README.md"]);
+        assert_eq!(output.status.code(), Some(1), "{name}: {}", text(&output));
+        let stale = "reference to superseded records/0001-first.md";
+        assert_eq!(
+            stdout(&output).matches(stale).count(),
+            2,
+            "{}",
+            text(&output)
+        );
+    }
+}
+
+/// An unreadable Markdown file might be a record, so no reference is known to
+/// be current.
+#[test]
+fn a_markdown_file_that_cannot_be_read_leaves_the_rule_incomplete() {
+    let fixture = Fixture::new("unreadable");
+    fixture.write("README.md", "See ADR-0001.\n");
+    fs::write(fixture.path().join("latin1.md"), b"\xe9\n").unwrap();
+    let output = fixture.check(&["README.md"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("local:latin1.md: "),
+        "{}",
+        text(&output)
+    );
+    assert!(!stdout(&output).contains("superseded"), "{}", text(&output));
 }
 
 #[test]
@@ -343,4 +444,45 @@ fn a_superseded_record_may_link_to_itself() {
     );
     let output = fixture.check(&["notes/old.md"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+}
+
+#[test]
+fn records_can_be_mdx() {
+    let fixture = Fixture::new("mdx");
+    fixture.write("omnicaliber.json", &CONFIG.replace("-*.md", "-*.mdx"));
+    fixture.write("project.json", &PROJECT.replace("\\\\.md$", "\\\\.mdx$"));
+    fixture.adr(
+        "0001-first.mdx",
+        "type: adr\nsuperseded_by: \"0002\"\nnote: <Tab> {\n",
+    );
+    fixture.adr("0002-second.mdx", "type: adr\n");
+    fixture.write("README.md", "See ADR-0001.\n");
+    let output = fixture.check(&["README.md"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        stdout(&output).contains("superseded docs/decisions/0001-first.mdx"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn a_path_in_inline_code_refers_to_the_record_that_it_names() {
+    let fixture = Fixture::new("inline-path");
+    fixture.write(
+        "project.json",
+        &PROJECT.replace(
+            r#""reference_types": ["#,
+            r#""reference_types": [{"name": "file", "references": "^`(?P<id>[^`]+\\.md)`$", "paths_from": "project"},"#,
+        ),
+    );
+    fixture.write(
+        "guide.md",
+        "See `docs/decisions/0001-first.md` and `docs/decisions/0003-third.md`.\n",
+    );
+    let output = fixture.check(&["guide.md"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let findings = stdout(&output);
+    assert_eq!(findings.matches("reference to superseded").count(), 1);
+    assert!(findings.contains("current is docs/decisions/0003-third.md"));
 }

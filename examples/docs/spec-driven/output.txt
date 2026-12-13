@@ -1,0 +1,9 @@
+docs/adr/0002-database.md:2:9: error: omnicaliber/front-matter-schema: /status: "approved" is not one of "proposed", "accepted" or "superseded"
+  "approved"
+docs/specs/backup.md:2:1: error: omnicaliber/front-matter-schema: /: "issue" is a required property
+docs/specs/backup.md:8:1: error: omnicaliber/references-exist: reference target does not exist: local:adr:0003
+  "ADR-0003"
+docs/specs/storage.md:8:1: error: omnicaliber/stale-adr-reference: reference to superseded docs/adr/0001-text-file.md; current is docs/adr/0002-database.md
+  "ADR-0001"
+  related file docs/adr/0001-text-file.md
+  related file docs/adr/0002-database.md

@@ -1,0 +1,6 @@
+{
+  "project": "project.json",
+  "rules": {
+    "omnicaliber/references-exist": { "enabled": true }
+  }
+}

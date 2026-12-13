@@ -1,6 +1,7 @@
-//! Borrowed CommonMark snapshots, parsing, prose, and source mappings. No I/O.
+//! Borrowed CommonMark and MDX snapshots, parsing, prose, and source mappings. No I/O.
 mod comments;
 pub(crate) mod front_matter;
+pub(crate) mod mdx;
 pub(crate) mod parser;
 mod prose;
 mod source;
@@ -13,12 +14,13 @@ pub use crate::artifacts::prose::{
     FrequencyPolicy, FrequencyResult, Occurrence, ProseError, ProseView, TextIndex,
 };
 pub use front_matter::{FrontMatter, FrontMatterError, FrontMatterNode, FrontMatterValue};
+pub use mdx::MdxError;
 pub use source::Position;
 
 /// A node's index in one document's preorder node array, valid only in that snapshot.
 pub type NodeId = usize;
 
-/// CommonMark and footnote structure. Text values are decoded; spans preserve original spelling.
+/// CommonMark, footnote, and MDX structure. Text values are decoded; spans preserve original spelling.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeKind<'a> {
     /// The entire input, including otherwise unrepresented whitespace.
@@ -63,6 +65,56 @@ pub enum NodeKind<'a> {
     HardBreak,
     /// A thematic break.
     ThematicBreak,
+    /// An MDX component or element on its own lines; children hold its content.
+    JsxBlock(Jsx<'a>),
+    /// An MDX component or element within a paragraph or heading.
+    InlineJsx(Jsx<'a>),
+    /// JavaScript in braces on its own lines, without the braces (MDX).
+    ExpressionBlock(Cow<'a, str>),
+    /// JavaScript in braces within a paragraph or heading, without the braces (MDX).
+    InlineExpression(Cow<'a, str>),
+    /// JavaScript `import` and `export` statements (MDX).
+    Esm(Cow<'a, str>),
+}
+
+impl NodeKind<'_> {
+    /// Whether text nodes inside this node aren't prose. A JSX element follows
+    /// the same list as the HTML element with its name. A component never
+    /// matches, because its name isn't lowercase.
+    #[must_use]
+    pub fn excludes_text(&self) -> bool {
+        match self {
+            Self::CodeBlock(_) | Self::HtmlBlock => true,
+            Self::JsxBlock(element) | Self::InlineJsx(element) => {
+                super::html::excluded_tag(&element.name)
+                    || (element.hidden
+                        && element.name.starts_with(|c: char| c.is_ascii_lowercase()))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The syntax that a document was read with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Syntax {
+    /// CommonMark with GFM footnotes.
+    CommonMark,
+    /// MDX with GFM footnotes.
+    Mdx,
+}
+
+/// An MDX component or element.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Jsx<'a> {
+    /// Name as written, such as `Tab` or `details`. Empty for a fragment, `<>`.
+    pub name: Cow<'a, str>,
+    /// Whether it has a `hidden` attribute that isn't an expression.
+    pub hidden: bool,
+    /// Whether it has an `href` attribute.
+    pub links: bool,
+    /// Whether an attribute's JavaScript holds JSX with text.
+    pub holds_text: bool,
 }
 
 /// The syntax used to introduce a link or image.
@@ -147,6 +199,7 @@ impl<'a> Node<'a> {
 #[derive(Debug)]
 pub struct Document<'a> {
     source: &'a str,
+    syntax: Syntax,
     front_matter: Option<FrontMatter>,
     nodes: Vec<Node<'a>>,
     definitions: Vec<ReferenceDefinition<'a>>,
@@ -181,6 +234,43 @@ impl<'a> Document<'a> {
         let mut document = parser::parse_body(source, body_start);
         document.front_matter = front_matter;
         Ok(document)
+    }
+
+    /// Parse MDX, with an optional opening YAML front-matter block. MDX has no
+    /// recovery for malformed input, so this never falls back to Markdown.
+    ///
+    /// ```
+    /// use omnicaliber_core::artifacts::markdown::Document;
+    /// let document = Document::parse_mdx("<Tabs>\n  <Tab>\n    Inner text.\n  </Tab>\n</Tabs>\n")?;
+    /// assert_eq!(document.prose().text().trim(), "Inner text.");
+    /// assert!(Document::parse_mdx("<Tab>").is_err());
+    /// # Ok::<(), omnicaliber_core::artifacts::markdown::MdxError>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns an error for malformed JSX, JavaScript, or front matter.
+    pub fn parse_mdx(source: &'a str) -> Result<Self, MdxError> {
+        mdx::parse(source)
+    }
+
+    /// Parse `source` with this document's syntax, and with front matter.
+    ///
+    /// # Errors
+    /// Returns an error for malformed MDX or front matter.
+    pub fn parse_alike<'b>(&self, source: &'b str) -> Result<Document<'b>, ProseError> {
+        match self.syntax {
+            Syntax::CommonMark => {
+                Document::parse_with_front_matter(source).map_err(|error| error.to_string())
+            }
+            Syntax::Mdx => Document::parse_mdx(source).map_err(|error| error.to_string()),
+        }
+        .map_err(ProseError)
+    }
+
+    /// The syntax that this document was read with.
+    #[must_use]
+    pub fn syntax(&self) -> Syntax {
+        self.syntax
     }
 
     /// Structured metadata, present only when parsed with front-matter support.
@@ -304,9 +394,7 @@ impl ProseArtifact for crate::artifacts::markdown::Document<'_> {
             &self.prose(),
             replacements,
             |source, expected| {
-                let Ok(updated) =
-                    crate::artifacts::markdown::Document::parse_with_front_matter(source)
-                else {
+                let Ok(updated) = self.parse_alike(source) else {
                     return false;
                 };
                 updated.prose().text() == expected && syntax(self).eq(syntax(&updated))

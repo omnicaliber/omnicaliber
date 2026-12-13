@@ -16,7 +16,7 @@ Write the long form followed by the acronym in parentheses at its first use, and
 
 Limitations:
 
-- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
@@ -41,6 +41,7 @@ Correct the source or supply a narrowly justified exception. Review omitted chec
 Limitations:
 
 - Doesn't check text inside HTML blocks, such as \`\<details>\`, or an indented admonition body after a blank line, which is code in CommonMark.
+- In MDX, doesn't check component props, or JavaScript in imports, exports, and expressions.
 
 Default severity: `warning`. Required analysis: `markdown-structure`. Locality: `document`.
 
@@ -64,7 +65,7 @@ Reduce em-dash usage below the configured rate, or raise the limit if the densit
 
 Limitations:
 
-- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Default severity: `info`. Required analysis: `prose`. Locality: `document`.
 
@@ -188,7 +189,7 @@ Correct or remove a contradicted claim, or cite a source. Raise salience_floor t
 
 Limitations:
 
-- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Default severity: `info`. Required analysis: `prose`. Locality: `document`.
 
@@ -332,7 +333,7 @@ Replace the em dash with a hyphen, comma, parentheses, or a reworded sentence.
 
 Limitations:
 
-- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Default severity: `warning`. Required analysis: `prose`. Locality: `occurrence`.
 
@@ -396,7 +397,7 @@ Use the configured preferred wording. Exact source replacements require unsafe-f
 
 Limitations:
 
-- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
@@ -410,23 +411,27 @@ Render or remove the placeholder, or target this rule only at the conceptual typ
 
 Limitations:
 
-- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/references-exist`
 
-A local link or symbolic reference names a file or identifier that the project inventory does not contain, or that several of its files define.
+A local link or configured reference names a file or identifier that the project inventory does not contain, or that several of its files define, or a link's fragment names nothing in its file.
 
-A reference to a missing or renamed file or record sends readers nowhere. An identifier that several files define leaves readers to guess which one was meant.
+A reference to a missing or renamed file or record sends readers nowhere. An identifier that several files define leaves readers to guess which one was meant. A link to a renamed heading opens the file at the top.
 
-Point the reference at a file or identifier that exists, or create the target. For an ambiguous identifier, rename one of the definitions so each identifier names one file.
+Point the reference at a file or identifier that exists, or create the target. For an ambiguous identifier, rename one of the definitions so each identifier names one file. For a fragment, use the anchor of an existing heading.
 
 Limitations:
 
 - The rule needs project inputs that contain the checked document: the configuration's project key or --project. Without them it reports an execution failure rather than passing. Editor (LSP) diagnostics skip it, like other rules that need an asynchronous host service.
-- References are what the Markdown parser and configured reference types find in Markdown documents and in code comment bodies: inline, reference-style, and image links, and symbolic references. Links written as raw HTML, and references in other formats, are not extracted.
-- Remote URLs are outside the check; omnicaliber/url-reachability covers them. A link fragment on an existing file is an execution failure, because fragments are not validated.
+- References are what the Markdown parser and configured reference types find in Markdown documents and in code comment bodies: inline, reference-style, and image links, and text or inline code that a reference type matches. Links written as raw HTML, and references in other formats, are not extracted.
+- Remote URLs are outside the check; omnicaliber/url-reachability covers them.
+- A link to a directory passes when the inventory has a file or symlink in it. A directory that is empty is missing, and so is one that holds only ignored files when the project sets gitignore to true. An image that names a directory is a finding. GitHub shows a page for a directory, but a published site might not serve that URL.
+- Link fragments are checked only where the project inputs enable them. heading_anchors checks headings and explicit anchors in .md and .markdown files, in GitHub's style. line_links checks line fragments such as #L10 in files that GitHub shows as source. Other fragments are execution failures.
+- Links follow symlinks to files and directories inside the project root. A link through a symlink that is broken or leaves the root is an execution failure. GitHub doesn't follow directory symlinks, so a link through one passes here and returns 404 there.
+- File paths in inline code are checked only with a reference type that sets paths_from. Its pattern decides which code spans are paths, and whether to leave out a suffix such as :42. For these paths, the rule never checks that a line or an anchor in the file exists. A path in a link label is not checked, because the link destination names the file.
 - A project that the inventory does not declare, or declares incomplete, cannot prove that a target is missing, so such references are execution failures.
 
 Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.
@@ -441,7 +446,7 @@ Remove or reword the duplicate sentence.
 
 Limitations:
 
-- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
@@ -518,7 +523,7 @@ Limitations:
 - Values compare by type and meaning: \`10_000_000\`, \`1e7\`, and \`10000000.0\` are equal, \`'a'\` equals \`"a"\`, and \`1000\` differs from \`"1000"\`. A declaration whose value is an expression or a reference is reported, because the directive can never compare it.
 - A block is the lines between \`omnicaliber-sync-begin: path#label\` and \`omnicaliber-sync-end\`. Its target is the whole file, or the lines between \`omnicaliber-label: label\` and \`omnicaliber-label-end\` in that file. Without a base revision, only the target's existence is checked.
 - With \`omnicaliber check --base \<ref>\`, a block whose lines changed since the merge-base of HEAD and \`\<ref>\` is reported when its target region didn't change. Directive-only edits and blocks or labels added since the base don't fire. A block that can't be paired with the base, such as one in a file that may have moved from a deleted file, leaves co-change incomplete. Without \`--base\`, co-change is recorded as not run.
-- Only files with a first-party provider are read: Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, and Markdown. Markdown holds blocks and labels in HTML comments but no declarations. Directives in other files are not read. A target with another extension is an execution failure, even when a worker adapter supports it. \`omnicaliber check\` expands directories and globs only to document formats, so name code and TOML files explicitly.
+- Only files with a first-party provider are read: Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, Markdown, and MDX. Markdown holds blocks and labels in HTML comments but no declarations. MDX holds directives in \`{/\* \*/}\` comments and in import and export blocks, and its exported constants are declarations. Comments in component props are not read. Directives in other files are not read. A target with another extension is an execution failure, even when a worker adapter supports it. \`omnicaliber check\` expands directories and globs only to document formats, so name code and TOML files explicitly.
 - A link is checked only from the file that holds the directive. Annotate both sides to report the mismatch in both files.
 - Each checked file may link at most 32 other files inside the checkout, each at most 4 MiB. The browser playground resolves targets among the files loaded with the checked file.
 - \`unused-suppression\` doesn't report a stale suppression of this rule yet. Editing a target un-accepts baselined findings that cite it.
@@ -568,7 +573,7 @@ Do the TODO and delete the comment, rethink it when its blocker won't be fixed, 
 Limitations:
 
 - A reference is \`TODO(owner/repo#123)\`, or a \`https://github.com/owner/repo/issues/123\` or \`.../pull/123\` URL anywhere in the TODO's text. Same-repository references such as \`TODO(#N)\` are not checked.
-- Only comments are read: code comments in Rust, JavaScript, TypeScript, TSX, and Python, \`#\` comments in YAML and TOML, and HTML comments in Markdown. A marker must be uppercase and start its comment line. Standalone comment lines directly below a TODO continue it.
+- Only comments are read: code comments in Rust, JavaScript, TypeScript, TSX, and Python, \`#\` comments in YAML and TOML, HTML comments in Markdown, and, in MDX, the comments in expressions and in import and export blocks. In MDX, comments in component props aren't read. A marker must be uppercase and start its comment line. Standalone comment lines directly below a TODO continue it.
 - A closed issue isn't a shipped release; the rule reports that the blocker closed, not that a fix is available to you.
 - Lookups go to the GitHub REST API, authenticated with \`GITHUB_TOKEN\` when it is set, and are cached for 24 hours. A lookup GitHub doesn't answer, including a 404 for an issue that is deleted or private to the token, leaves that TODO not checked and the run incomplete. The browser playground looks issues up without credentials.
 
@@ -601,7 +606,7 @@ Use the glossary's preferred term, or update the glossary if the usage is intend
 
 Limitations:
 
-- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
@@ -625,7 +630,7 @@ Rewrite the flagged sentence. Each sub-check has its own stable ID to target.
 
 Limitations:
 
-- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.
+- In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
 Default severity: `info`. Required analysis: `prose`. Locality: `document`.
 

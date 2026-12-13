@@ -14,11 +14,12 @@
 //! choose its routes.
 use super::{
     ProjectRelationships, Services, WorkerInputs,
+    file_type::{DeferredModel, FileTypes, TypeGate, asks_model, type_gate},
     input::InputDocument,
     run_results::{
         ArtifactAccumulator, Failure, FailureSubject, OutcomeStatus, RunReport, TargetOutcome,
     },
-    worker_stage::{StageResult, share_directives},
+    worker_stage::{StageResult, ViewDirectives, share_directives},
 };
 use crate::{
     artifacts::{
@@ -27,11 +28,11 @@ use crate::{
         html, markdown,
         prose::{ProseBuilder, ProseView},
         structured, svg,
-        text::{ProseArtifact, TextSource},
+        text::{ProseArtifact, SourceIndex, TextSource},
         website,
     },
     cancellation::Cancellation,
-    config::FacetPlan,
+    config::Selected,
     decisions::OpenRouter,
     extractors::Extractors,
     finding_management::unused_suppression::OtherStage,
@@ -51,6 +52,8 @@ use std::collections::BTreeMap;
 pub struct HostServices<'a> {
     /// Optional model provider, including planning and accounting state.
     pub provider: Option<&'a OpenRouter>,
+    /// Connects a model for classification alone, when `provider` is absent.
+    pub classifier: Option<&'a DeferredModel>,
     /// Optional URL retrieval backend and its managed cache.
     pub urls: Option<&'a crate::url_fetch::UrlRetrieval>,
     /// Optional GitHub issue-state lookups and their managed cache.
@@ -62,6 +65,23 @@ pub struct HostServices<'a> {
 }
 
 impl HostServices<'_> {
+    /// The model that classifies content, which reads `bytes`. `None` means that
+    /// the host offers none.
+    pub(super) async fn classifier_client(
+        &self,
+        bytes: Option<&[u8]>,
+    ) -> Option<Result<OpenRouter, String>> {
+        let client = match (self.provider, self.classifier) {
+            (Some(provider), _) => Ok(provider.clone()),
+            (None, Some(deferred)) => deferred.client().await,
+            (None, None) => return None,
+        };
+        Some(client.map(|client| match bytes {
+            Some(bytes) => client.with_source(bytes),
+            None => client,
+        }))
+    }
+
     /// Why a derivation can't run here, if it can't.
     fn unavailable(&self, derivation: &Derivation) -> Option<String> {
         match self.extractors {
@@ -117,11 +137,12 @@ pub struct FileRequest<'a> {
     pub rules: &'a [Rule],
     /// Structured field selection for structured-data documents.
     pub selection: &'a structured::CompiledSelection,
-    /// Builds the conceptual-type plan for derived images. Called only when an
-    /// image route runs, so other files never pay for or fail on it.
-    pub facets: Option<&'a (dyn Fn() -> Result<FacetPlan, String> + Sync)>,
-    /// Project inventory, when the host loaded one.
-    pub project: Option<ProjectInputs<'a>>,
+    /// Decides which rules the conceptual type of the file, and of each image
+    /// inside it, lets run. Without it, `requires` has no effect.
+    pub types: Option<FileTypes<'a>>,
+    /// Project inventory when the host loaded one, or why it could not build it.
+    /// A failure reaches only the rules that read project relationships.
+    pub project: Option<Result<ProjectInputs<'a>, &'a str>>,
     /// Worker rules to run beside the built-in ones.
     pub workers: Option<WorkerInputs<'a>>,
     /// Rules that apply to the file but that the host won't run, so a bare
@@ -282,6 +303,41 @@ fn plan(format: Format, rules: &[Rule]) -> Result<Vec<(Route, Vec<Rule>)>, Strin
     Ok(planned)
 }
 
+/// Whether the rule reads the file itself. Otherwise it reads only images from
+/// inside the file, and each image has its own type.
+pub(super) fn reads_file(format: Format, rule: &Rule) -> bool {
+    plan(format, std::slice::from_ref(rule)).map_or(true, |planned| {
+        planned
+            .iter()
+            .any(|(route, rules)| !rules.is_empty() && !from_images(route))
+    })
+}
+
+/// Whether a route starts from images inside the file.
+fn from_images(route: &Route) -> bool {
+    route.derivations.first().is_some_and(images_from)
+}
+
+/// [`plan`] without the rules that the file's type keeps from reading it. Text
+/// files keep an empty document route, so malformed input is still reported.
+fn admitted(
+    format: Format,
+    rules: &[Rule],
+    gate: &TypeGate,
+) -> Result<Vec<(Route, Vec<Rule>)>, String> {
+    let mut planned = plan(format, rules)?;
+    for (_, rules) in planned.iter_mut().filter(|(route, _)| !from_images(route)) {
+        rules.retain(|rule| gate.admits(rule.rule_id()));
+    }
+    planned.retain(|(route, rules)| {
+        !rules.is_empty() || route.view == View::Document && route.derivations.is_empty()
+    });
+    if planned.is_empty() {
+        return plan(format, &[]);
+    }
+    Ok(planned)
+}
+
 /// The derivation core has no adapter for along `route`, if any. Image
 /// extraction feeds pixels directly or OCR per image; text extraction and OCR
 /// of a whole file feed mapped prose.
@@ -361,6 +417,9 @@ pub fn parse_text<'a>(
             };
             Ok(InputDocument::Markdown(document))
         }
+        Format::Mdx => markdown::Document::parse_mdx(source)
+            .map(InputDocument::Markdown)
+            .map_err(|error| error.to_string()),
         Format::Pdf
         | Format::Docx
         | Format::Image
@@ -395,38 +454,58 @@ pub async fn lint_file(
         provider: attributed.as_ref().or(services.provider),
         ..services
     };
-    let left_out = request.left_out.iter().map(ToString::to_string);
-    let Some(workers) = request
-        .workers
-        .take()
-        .filter(|workers| !workers.rules.is_empty())
-    else {
-        if request.left_out.is_empty() {
-            return lint_views(request, services, cancel).await;
-        }
+    let workers = request.workers.take();
+    let gate = resolve_gate(&request, workers.as_ref(), services).await?;
+    let unjudged: Vec<_> = request
+        .left_out
+        .iter()
+        .chain(gate.failed.iter().map(|(rule, _)| rule))
+        .map(ToString::to_string)
+        .collect();
+    let runnable: Vec<_> = workers
+        .iter()
+        .flat_map(|workers| workers.rules)
+        .filter(|rule| gate.admits(rule.id()))
+        .cloned()
+        .collect();
+    let Some(workers) = workers.filter(|_| !runnable.is_empty()) else {
         let directives = OtherStage {
-            failed: left_out.collect(),
+            failed: unjudged,
             ..OtherStage::default()
         };
-        let rules = share_directives(request.rules, directives);
+        let rules = if directives.failed.is_empty() {
+            request.rules.to_vec()
+        } else {
+            share_directives(request.rules, directives)
+        };
         let request = FileRequest {
             rules: &rules,
             ..request
         };
-        return lint_views(request, services, cancel).await;
+        let report = lint_views(request, &gate, services, cancel).await?;
+        return Ok(gate.record(report));
+    };
+    let workers = WorkerInputs {
+        rules: &runnable,
+        ..workers
+    };
+    let views = if request.rules.iter().any(|rule| gate.admits(rule.rule_id())) {
+        ViewDirectives::Checked
+    } else {
+        ViewDirectives::Unread
     };
     let mut stage = match (services.plugins, request.input) {
         (Some(plugins), FileInput::Bytes(bytes)) => {
             plugins
-                .run_stage(request.format, bytes, workers, services.provider, cancel)
+                .run_stage(request.format, bytes, workers, views, cancel)
                 .await
         }
-        (None, _) => StageResult::failed(workers.rules, "the host runs no plugins"),
+        (None, _) => StageResult::failed(&runnable, "the host runs no plugins"),
         (_, FileInput::Capture(_)) => {
-            StageResult::failed(workers.rules, "worker rules need file bytes")
+            StageResult::failed(&runnable, "worker rules need file bytes")
         }
     };
-    stage.directives.failed.extend(left_out);
+    stage.directives.failed.extend(unjudged);
     let rules = share_directives(request.rules, stage.directives);
     let input = request.input;
     let views = lint_views(
@@ -434,19 +513,41 @@ pub async fn lint_file(
             rules: &rules,
             ..request
         },
+        &gate,
         services,
         cancel,
     )
     .await
-    .unwrap_or_else(|message| unreadable(&input, &rules, &message));
-    let mut report = views.combine(stage.report);
-    report.record_skipped("<input>", stage.skipped);
-    Ok(report)
+    .unwrap_or_else(|message| unreadable(&input, &gate.admitted(&rules), &message));
+    Ok(gate.record(views.combine(stage.report)))
+}
+
+/// Use the gate that the host computed, or decide the file's types now.
+async fn resolve_gate(
+    request: &FileRequest<'_>,
+    workers: Option<&WorkerInputs<'_>>,
+    services: HostServices<'_>,
+) -> Result<TypeGate, String> {
+    let Some(types) = request.types else {
+        return Ok(TypeGate::default());
+    };
+    if let Some(gate) = types.gate {
+        return Ok(gate.clone());
+    }
+    let rules = Selected {
+        builtin: request.rules.to_vec(),
+        workers: workers
+            .map(|workers| workers.rules.to_vec())
+            .unwrap_or_default(),
+        left_out: Vec::new(),
+    };
+    type_gate(types, request.format, request.input, &rules, services).await
 }
 
 /// Run every route that the built-in rules need.
 async fn lint_views(
     request: FileRequest<'_>,
+    gate: &TypeGate,
     services: HostServices<'_>,
     cancel: &Cancellation,
 ) -> Result<RunReport, String> {
@@ -463,10 +564,13 @@ async fn lint_views(
             format.name()
         ));
     }
-    let planned = plan(format, request.rules)?;
+    let planned = admitted(format, request.rules, gate)?;
     if planned.is_empty() {
         // No rule needs a derived view, or the format is TOML, which has none.
-        return Ok(nothing_to_extract(&request.input, request.rules));
+        return Ok(nothing_to_extract(
+            &request.input,
+            &gate.admitted(request.rules),
+        ));
     }
     let mut run = RunReport::new(Vec::new(), false);
     let mut done = vec![false; planned.len()];
@@ -581,6 +685,38 @@ fn extractor_dependencies(
         .collect()
 }
 
+/// Whether only a model can decide the type that `rule` requires.
+fn needs_model(plan: &crate::config::FacetPlan, rule: &Rule) -> bool {
+    plan.requires()
+        .get(rule.id())
+        .and_then(|required| plan.namespaces().get(required.namespace()))
+        .is_some_and(asks_model)
+}
+
+/// Split off the routes whose extractors this host lacks, and report their rules.
+fn available<'a>(
+    group: &[(&'a Route, &'a [Rule])],
+    request: &FileRequest<'_>,
+    services: HostServices<'_>,
+) -> (Vec<(&'a Route, &'a [Rule])>, RunReport) {
+    let mut failures = RunReport::new(Vec::new(), false);
+    let mut runnable = Vec::new();
+    for &(route, rules) in group {
+        match route
+            .derivations
+            .iter()
+            .find_map(|derivation| services.unavailable(derivation))
+        {
+            Some(reason) => {
+                let message = format!("{} unavailable: {reason}", route.describe(request.format));
+                failures = failures.merge(failed_route(&request.input, rules, &message));
+            }
+            None => runnable.push((route, rules)),
+        }
+    }
+    (runnable, failures)
+}
+
 /// Extract images once for every route in `group`, which all start from
 /// `first`, and run pixel rules on the images and prose rules on their OCR
 /// text. A route whose own extractor is missing fails alone.
@@ -592,21 +728,7 @@ async fn images(
     cancel: &Cancellation,
 ) -> RunReport {
     let format = request.format;
-    let mut run = RunReport::new(Vec::new(), false);
-    let mut runnable: Vec<(&Route, &[Rule])> = Vec::new();
-    for &(route, rules) in group {
-        match route
-            .derivations
-            .iter()
-            .find_map(|derivation| services.unavailable(derivation))
-        {
-            Some(reason) => {
-                let message = format!("{} unavailable: {reason}", route.describe(format));
-                run = run.merge(failed_route(&request.input, rules, &message));
-            }
-            None => runnable.push((route, rules)),
-        }
-    }
+    let (mut runnable, mut run) = available(group, request, services);
     if runnable.is_empty() {
         return run;
     }
@@ -661,14 +783,33 @@ async fn images(
         extractor.extract(bytes, container)
     });
     let plan = request
-        .facets
-        .map(|build| build())
+        .types
+        .map(|types| types.config.facet_plan(types.path))
         .transpose()
         .map(|plan| plan.map(|plan| plan.for_rules(&crate::rules::rule_ids(&rules))));
     let (extraction, plan) = match (extraction, plan) {
         (Ok(extraction), Ok(plan)) => (extraction, plan),
         (Err(message), _) | (_, Err(message)) => return fail(run, &runnable, &message),
     };
+    let mut rules = rules;
+    let mut classifier = None;
+    // No signal describes an image inside a document, so the model decides.
+    let asks = |rule: &Rule| plan.as_ref().is_some_and(|plan| needs_model(plan, rule));
+    if !extraction.images.is_empty() && rules.iter().any(asks) {
+        match services.classifier_client(Some(bytes)).await {
+            Some(Ok(client)) => classifier = Some(client),
+            Some(Err(reason)) => {
+                let (failed, kept): (Vec<_>, Vec<_>) = rules.into_iter().partition(asks);
+                let message = format!("classifying an image needs the model: {reason}");
+                run = run.merge(failed_route(&request.input, &failed, &message));
+                rules = kept;
+                if rules.is_empty() {
+                    return run;
+                }
+            }
+            None => {}
+        }
+    }
     let mut report = super::lint_extracted_images(
         extraction,
         &rules,
@@ -679,7 +820,7 @@ async fn images(
                 derivation,
             }),
         plan.as_ref(),
-        services.provider,
+        classifier.as_ref().or(services.provider),
     )
     .await;
     report.record_derivations(&[first.name]);
@@ -746,6 +887,7 @@ async fn run_route(
 /// has no comments, so it holds no suppressions, and it offers no fixes.
 struct AdaptedText<'a> {
     source: &'a str,
+    index: SourceIndex,
     prose: ProseView,
 }
 
@@ -754,7 +896,7 @@ impl TextSource for AdaptedText<'_> {
         self.source
     }
     fn resolve_evidence(&self, span: std::ops::Range<usize>) -> Result<evidence::Evidence, String> {
-        evidence::source(self.source, span)
+        self.index.evidence(self.source, span)
     }
 }
 
@@ -809,7 +951,11 @@ async fn read_source(
     };
     let extraction = match view {
         AdaptedView::Prose(prose) => {
-            let document = AdaptedText { source, prose };
+            let document = AdaptedText {
+                source,
+                index: SourceIndex::default(),
+                prose,
+            };
             return Ok(
                 crate::semantic::lint_prose_async(&document, rules, services.provider).await,
             );
@@ -829,6 +975,7 @@ async fn read_source(
             })
         })
         .and_then(|project| {
+            let project = project.ok()?;
             Some(super::comments::CommentReferences {
                 from: project.target?,
                 index: project.index,
@@ -839,7 +986,7 @@ async fn read_source(
         source,
         &extraction,
         rules.to_vec(),
-        run_services(services, None),
+        run_services(services, request.project.and_then(Result::err).map(Err)),
         references,
         cancel,
     )
@@ -960,23 +1107,28 @@ async fn lint_document(
     cancel: &Cancellation,
 ) -> RunReport {
     let project = match (document, request.project) {
-        (InputDocument::Markdown(markdown), Some(project)) => project.target.map(|from| {
+        (InputDocument::Markdown(markdown), Some(Ok(project))) => project.target.map(|from| {
             (
                 project,
                 from,
-                ReferenceOverlay::new(markdown.source(), project.index.extract(markdown)),
+                ReferenceOverlay::new(markdown.source(), project.index.extract(markdown, from)),
+                project.index.within(from, markdown.source()),
             )
         }),
         _ => None,
     };
     let relationships = project
         .as_ref()
-        .map(|(project, from, references)| ProjectRelationships {
-            from,
-            references,
-            resolver: project.index,
-            supersession: project.supersession,
-        });
+        .map(
+            |(project, from, references, resolver)| ProjectRelationships {
+                from,
+                references,
+                resolver,
+                supersession: project.supersession,
+            },
+        )
+        .map(Ok)
+        .or_else(|| request.project.and_then(Result::err).map(Err));
     document
         .lint(
             rules,
@@ -989,7 +1141,7 @@ async fn lint_document(
 
 fn run_services<'a>(
     services: HostServices<'a>,
-    project: Option<ProjectRelationships<'a>>,
+    project: Option<Result<ProjectRelationships<'a>, &'a str>>,
 ) -> Services<'a> {
     Services {
         provider: services.provider,

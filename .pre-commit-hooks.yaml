@@ -9,7 +9,7 @@
   # The CLI fails on an unknown extension, so list the known ones. Left out: PDF,
   # DOCX, image, and audio files, which need separate extractors, and plain text,
   # TOML, and source code, which directory inputs leave out too.
-  files: '(?i)\.(md|markdown|html|htm|json|jsonld|yaml|yml|jsonl|ndjson|csv|eml|svg)$'
+  files: '(?i)\.(md|markdown|mdx|html|htm|json|jsonld|yaml|yml|jsonl|ndjson|csv|eml|svg)$'
   # Skip hidden files, as directory inputs do. They are mostly tool settings.
   exclude: '(^|/)\.'
   # One process already checks files in parallel.

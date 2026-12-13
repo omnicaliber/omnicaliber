@@ -484,6 +484,9 @@ impl Host {
                     Some(Format::Markdown) => {
                         crate::artifacts::markdown::Document::parse(source).heading_facts()
                     }
+                    Some(Format::Mdx) => crate::artifacts::markdown::Document::parse_mdx(source)
+                        .map_err(|e| e.to_string())?
+                        .heading_facts(),
                     Some(Format::Html) => crate::artifacts::html::Document::parse(source)
                         .map_err(|e| e.to_string())?
                         .heading_facts(),

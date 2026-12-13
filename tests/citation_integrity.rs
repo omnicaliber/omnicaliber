@@ -61,8 +61,11 @@ fn index() -> ReferenceIndex {
         projects: vec![Scope {
             name: "test".into(),
             complete: true,
+            heading_anchors: None,
+            line_links: false,
         }],
         targets: vec![target("proposal.md"), target("source.md")],
+        symlinks: vec![],
         reference_types: vec![],
     })
     .unwrap()
@@ -157,6 +160,39 @@ async fn resolutions_and_incomplete_sources_preserve_sibling_findings() {
         Status::Unresolved(_)
     ));
     assert_eq!(mock.requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_citation_of_a_directory_is_unsupported() {
+    let (provider, mock) = setup();
+    let index = ReferenceIndex::new(Inventory {
+        projects: vec![Scope {
+            name: "test".into(),
+            complete: true,
+            heading_anchors: None,
+            line_links: false,
+        }],
+        targets: vec![target("records/source.md")],
+        symlinks: vec![],
+        reference_types: vec![],
+    })
+    .unwrap();
+    let report = citation::check(
+        &Document::parse("Offline works [a](records/)."),
+        &target("proposal.md"),
+        &index,
+        &[source()],
+        &provider,
+        &policy(),
+    )
+    .await;
+    assert!(matches!(
+        report.evaluations[0].status,
+        Status::Unsupported(_)
+    ));
+    assert!(report.lint.findings.is_empty());
+    assert_eq!(report.lint.errors.len(), 1);
+    assert!(mock.requests.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -493,4 +529,24 @@ async fn url_bindings_cannot_hide_duplicate_capture_identities() {
     .await;
     assert!(matches!(report.evaluations[0].status, Status::Ambiguous(_)));
     assert!(mock.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn mdx_captures_are_judged() {
+    let (provider, _) = setup();
+    let mut capture = source();
+    capture.target = target("source.mdx");
+    let result = citation::check(
+        &Document::parse("The app works [a](https://example.org/source)."),
+        &target("proposal.md"),
+        &index(),
+        &[capture],
+        &provider,
+        &policy(),
+    )
+    .await;
+    assert_eq!(
+        result.evaluations[0].status,
+        Status::Verdict(Verdict::Supported)
+    );
 }

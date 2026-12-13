@@ -92,10 +92,13 @@ pub fn lint_pdf(document: &Document, rules: &[Rule]) -> super::run_results::RunR
             continue;
         };
         let result = super::rule_executor::attribute(check(document), document, rule.id());
+        let fragments =
+            super::capture::Fragments::new(crate::artifacts::text::TextSource::source(document));
         report.record(
             &id,
             result.findings.iter().map(|finding| {
-                super::capture::diagnostic_for(
+                super::capture::diagnostic_from(
+                    &fragments,
                     document,
                     finding,
                     rule.metadata().default_severity(),

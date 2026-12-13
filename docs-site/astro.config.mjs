@@ -32,10 +32,19 @@ export default defineConfig({
           label: 'How-to guides',
           items: [
             { label: 'Install the CLI', slug: 'how-to/install' },
+            { label: 'Build the CLI from source', slug: 'how-to/build-cli' },
             { label: 'Check a local file', slug: 'how-to/check-local-files' },
             {
               label: 'Select rules for a file',
               slug: 'how-to/configure-rules',
+            },
+            {
+              label: 'Check the links in a project',
+              slug: 'how-to/project-links',
+            },
+            {
+              label: 'Configure OmniCaliber for spec-driven development',
+              slug: 'how-to/spec-driven-development',
             },
             {
               label: 'Keep a value the same in two files',
@@ -67,6 +76,7 @@ export default defineConfig({
         {
           label: 'Reference',
           items: [
+            { label: 'Command line', slug: 'reference/command-line' },
             { label: 'Configuration', slug: 'reference/configuration' },
             { label: 'Rules', slug: 'reference/rules' },
             { label: 'Integrations', slug: 'reference/integrations' },

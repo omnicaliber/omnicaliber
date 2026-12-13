@@ -1,6 +1,7 @@
 //! Runs the documentation examples in `examples/docs` the way a separate
 //! project would: from a copy outside the repository, with the packages
-//! linked as `pip install` or `npm install` of a clone would link them. Each
+//! linked as `pip install` or `npm install` of a clone would link them. Examples
+//! with project inputs leave the packages out. Each
 //! output is compared with the output file that the page shows.
 //! `scripts/check-doc-examples.py` keeps the documentation's code blocks equal
 //! to these files.
@@ -25,26 +26,44 @@ fn expected(path: &str) -> String {
     fs::read_to_string(root().join("examples/docs").join(path)).unwrap()
 }
 
+fn copy_files(from: &Path, to: &Path) {
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            fs::create_dir(&target).unwrap();
+            copy_files(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 /// A copy of one example directory in a temporary project.
 struct Project(tempfile::TempDir);
 
 impl Project {
     fn new(example: &str) -> Self {
-        let directory = tempfile::tempdir().unwrap();
-        for entry in fs::read_dir(root().join("examples/docs").join(example)).unwrap() {
-            let entry = entry.unwrap();
-            if entry.file_type().unwrap().is_file() {
-                fs::copy(entry.path(), directory.path().join(entry.file_name())).unwrap();
-            }
-        }
+        let project = Self::without_packages(example);
         // `npm install <clone>/javascript` links the package the same way.
-        let modules = directory.path().join("node_modules");
+        let modules = project.0.path().join("node_modules");
         fs::create_dir_all(&modules).unwrap();
         std::os::unix::fs::symlink(
             root().join("javascript"),
             modules.join("omnicaliber-javascript"),
         )
         .unwrap();
+        project
+    }
+
+    /// The copy alone. The linked JavaScript package is outside the project, so
+    /// with it an unknown identifier is unavailable instead of missing.
+    fn without_packages(example: &str) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        copy_files(
+            &root().join("examples/docs").join(example),
+            directory.path(),
+        );
         Self(directory)
     }
 
@@ -103,4 +122,178 @@ fn python_and_javascript_programs_read_the_cli_json_result() {
         );
         assert_eq!(stdout(&output), expected("run/cli-output.txt"), "{script}");
     }
+}
+
+fn check(project: &Project, file: &str) -> (Option<i32>, String) {
+    let output = project.run("omnicaliber", &[file]);
+    (output.status.code(), stdout(&output))
+}
+
+#[test]
+fn project_links_report_the_documented_findings_until_corrected() {
+    let project = Project::new("project-links");
+    assert_eq!(
+        check(&project, "README.md"),
+        (Some(1), expected("project-links/output.txt"))
+    );
+
+    let directory = project.0.path();
+    fs::rename(
+        directory.join("corrected/install.md"),
+        directory.join("install.md"),
+    )
+    .unwrap();
+    assert_eq!(check(&project, "README.md"), (Some(0), String::new()));
+}
+
+#[test]
+fn path_references_report_the_documented_finding_until_corrected() {
+    let project = Project::without_packages("path-references");
+    assert_eq!(
+        check(&project, "CONTRIBUTING.md"),
+        (Some(1), expected("path-references/output.txt"))
+    );
+
+    fs::write(project.0.path().join("src/start.py"), "").unwrap();
+    assert_eq!(check(&project, "CONTRIBUTING.md"), (Some(0), String::new()));
+}
+
+#[test]
+fn heading_links_report_the_documented_findings_until_corrected() {
+    let project = Project::new("heading-links");
+    assert_eq!(
+        check(&project, "README.md"),
+        (Some(1), expected("heading-links/output.txt"))
+    );
+
+    let install = project.0.path().join("install.md");
+    let mut corrected = fs::read_to_string(&install).unwrap();
+    corrected.push_str("\n## Windows\n");
+    fs::write(install, corrected).unwrap();
+    assert_eq!(check(&project, "README.md"), (Some(0), String::new()));
+}
+
+#[test]
+fn adr_references_report_the_documented_findings_until_corrected() {
+    let project = Project::without_packages("adr-references");
+    assert_eq!(
+        check(&project, "design.md"),
+        (Some(1), expected("adr-references/output.txt"))
+    );
+
+    // The override keeps a record's reference to the one it replaces.
+    assert_eq!(
+        check(&project, "docs/adr/0002-database.md"),
+        (Some(0), String::new())
+    );
+
+    let design = project.0.path().join("design.md");
+    let corrected = fs::read_to_string(&design)
+        .unwrap()
+        .replace("ADR-0001", "ADR-0002")
+        .replace("ADR-0003 gives the backup schedule.\n", "");
+    fs::write(design, corrected).unwrap();
+    assert_eq!(check(&project, "design.md"), (Some(0), String::new()));
+}
+
+/// The corrections that the spec-driven guide tells the reader to make.
+fn correct_spec_driven(project: &Project) {
+    for (file, from, to) in [
+        ("docs/adr/0002-database.md", "approved", "accepted"),
+        (
+            "docs/specs/backup.md",
+            "status: draft\n",
+            "status: draft\nissue: 12\n",
+        ),
+        (
+            "docs/specs/backup.md",
+            "ADR-0003 gives the reason for this schedule.\n",
+            "",
+        ),
+        ("docs/specs/storage.md", "ADR-0001", "ADR-0002"),
+    ] {
+        let path = project.0.path().join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{file}: {from}");
+        fs::write(path, text.replace(from, to)).unwrap();
+    }
+}
+
+#[test]
+fn spec_driven_documents_report_the_documented_findings_until_corrected() {
+    let project = Project::without_packages("spec-driven");
+    assert_eq!(
+        check(&project, "docs"),
+        (Some(1), expected("spec-driven/output.txt"))
+    );
+
+    correct_spec_driven(&project);
+    assert_eq!(check(&project, "docs"), (Some(0), String::new()));
+
+    // An index can name a superseded record, and the status policy skips it.
+    let adr = project.0.path().join("docs/adr");
+    fs::write(adr.join("README.md"), "# Index\n\nADR-0001, ADR-0002\n").unwrap();
+    assert_eq!(check(&project, "docs"), (Some(0), String::new()));
+
+    // A duplicate number is an error finding from a record. From another
+    // document, the superseded-record check also cannot complete.
+    fs::copy(adr.join("0002-database.md"), adr.join("0002-other.md")).unwrap();
+    assert_eq!(check(&project, "docs/adr/README.md").0, Some(1));
+    assert_eq!(check(&project, "docs/specs/storage.md").0, Some(2));
+}
+
+#[test]
+fn spec_driven_text_status_reports_the_documented_finding_until_corrected() {
+    let project = Project::without_packages("spec-driven");
+    correct_spec_driven(&project);
+    let directory = project.0.path();
+    let overlay = root().join("examples/docs/spec-driven-text-status");
+    for file in [
+        "adr_status.py",
+        "adr-status.json",
+        "omnicaliber.json",
+        "docs/adr/0001-text-file.md",
+    ] {
+        fs::copy(overlay.join(file), directory.join(file)).unwrap();
+    }
+    let run = || check(&project, "docs");
+    assert_eq!(run(), (Some(0), String::new()));
+
+    let storage = directory.join("docs/specs/storage.md");
+    let text = fs::read_to_string(&storage).unwrap();
+    fs::write(&storage, text.replace("ADR-0002", "ADR-0001")).unwrap();
+    assert_eq!(
+        run(),
+        (Some(1), expected("spec-driven-text-status/output.txt"))
+    );
+
+    let record = directory.join("docs/adr/0001-text-file.md");
+    let status = fs::read_to_string(&record).unwrap();
+    for (value, code) in [
+        ("Superseded in part by ADR-0002", 0),
+        ("Superseded by ADR-0002 and ADR-0004", 2),
+        ("Superseded by ADR-0009", 2),
+    ] {
+        fs::write(&record, status.replace("Superseded by ADR-0002", value)).unwrap();
+        assert_eq!(run().0, Some(code), "{value}");
+    }
+    fs::write(&record, "# Keep the data in a text file\n").unwrap();
+    assert_eq!(run().0, Some(2), "no status line");
+
+    // The status policy still applies to a record that has front matter.
+    let front_matter = "---\nstatus: superseded\ndate: 2026-01-12\n---\n";
+    fs::write(&record, front_matter).unwrap();
+    assert_eq!(run().0, Some(1), "no superseded_by field");
+    let complete = front_matter.replace("\ndate", "\nsuperseded_by: \"0002\"\ndate");
+    fs::write(&record, complete).unwrap();
+    let (code, findings) = run();
+    assert_eq!(code, Some(1));
+    assert!(
+        findings.contains("omnicaliber/stale-adr-reference"),
+        "{findings}"
+    );
+
+    fs::write(&record, status).unwrap();
+    fs::copy(&record, record.with_file_name("0001-other.md")).unwrap();
+    assert_eq!(run().0, Some(2), "duplicate number");
 }

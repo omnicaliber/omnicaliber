@@ -317,6 +317,22 @@ fn rules_that_need_a_service_are_named_once_and_add_no_diagnostics() {
     client.codes("b.md");
     assert_eq!(client.warnings.len(), 2, "{:?}", client.warnings);
     assert!(client.warnings[1].contains("didn't run omnicaliber/url-reachability,"));
+
+    // Signals decide the type of one buffer. Only a model could decide the other.
+    let config = json!({
+        "facets": {"genre": {
+            "question": "What kind of document is this?",
+            "signals": [{"type": "genre/email@1", "filenames": ["a.md"]}],
+        }},
+        "rules": {"omnicaliber/no-em-dash": {"requires": "genre/email@1"}},
+    });
+    std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
+    client.change("a.md", "a — day");
+    assert_eq!(client.codes("a.md"), ["omnicaliber/no-em-dash"]);
+    assert_eq!(client.warnings.len(), 2, "{:?}", client.warnings);
+    assert!(client.codes("b.md").is_empty());
+    assert_eq!(client.warnings.len(), 3, "{:?}", client.warnings);
+    assert!(client.warnings[2].contains("didn't run omnicaliber/no-em-dash,"));
     client.shut_down();
 }
 

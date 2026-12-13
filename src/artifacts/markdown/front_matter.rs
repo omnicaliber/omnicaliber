@@ -108,6 +108,24 @@ fn line(source: &str, start: usize) -> (&str, usize) {
     (&source[start..end], end + newline)
 }
 
+/// Where the body starts, after any byte order mark and front matter. An opening `---` with no
+/// closing line is a thematic break, as it is to a renderer.
+///
+/// # Errors
+/// Returns an error for a closed block that isn't valid metadata.
+pub(crate) fn body_start(source: &str) -> Result<usize, FrontMatterError> {
+    let unmarked = usize::from(source.starts_with('\u{feff}')) * '\u{feff}'.len_utf8();
+    let (_, mut cursor) = line(source, unmarked);
+    while cursor < source.len() {
+        let (closing, next) = line(source, cursor);
+        if matches!(closing.trim_end_matches([' ', '\t']), "---" | "...") {
+            return Ok(parse(source)?.map_or(unmarked, |front_matter| front_matter.span.end));
+        }
+        cursor = next;
+    }
+    Ok(unmarked)
+}
+
 pub(super) fn parse(source: &str) -> Result<Option<FrontMatter>, FrontMatterError> {
     let start = usize::from(source.starts_with('\u{feff}')) * '\u{feff}'.len_utf8();
     let (opening, yaml_start) = line(source, start);

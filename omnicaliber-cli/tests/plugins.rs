@@ -504,6 +504,12 @@ fn ctrl_c_stops_runs_that_use_only_built_in_rules() {
         for file in &files {
             fs::write(directory.path().join(file), &text).unwrap();
         }
+        // Its error shows when the run has started.
+        fs::write(
+            directory.path().join("first.md"),
+            "<!-- omnicaliber-disable BadId -->\n",
+        )
+        .unwrap();
         fs::write(
             directory.path().join("omnicaliber.json"),
             json!({"rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/repeated-sentence": {}}})
@@ -512,17 +518,15 @@ fn ctrl_c_stops_runs_that_use_only_built_in_rules() {
         .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .current_dir(directory.path())
-            .args(["--jobs", "1", mode])
+            .args(["--jobs", "1", mode, "first.md"])
             .args(&files)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        std::thread::sleep(Duration::from_millis(700));
-        assert!(
-            child.try_wait().unwrap().is_none(),
-            "{mode}: ended too soon"
-        );
+        let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+        let started = lines.next().unwrap().unwrap();
+        assert!(started.contains("BadId"), "{mode}: {started}");
         let interrupted = Command::new("/bin/kill")
             .args(["-INT", &child.id().to_string()])
             .status();
@@ -535,10 +539,7 @@ fn ctrl_c_stops_runs_that_use_only_built_in_rules() {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        let errors: Vec<_> = BufReader::new(child.stderr.take().unwrap())
-            .lines()
-            .map(Result::unwrap)
-            .collect();
+        let errors: Vec<_> = lines.map(Result::unwrap).collect();
         assert_eq!(child.wait().unwrap().code(), Some(2), "{mode}: {errors:?}");
         assert!(
             errors

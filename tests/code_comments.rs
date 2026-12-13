@@ -68,6 +68,8 @@ async fn comments_reuse_adr_and_relative_file_resolution() {
         projects: vec![Scope {
             name: "self".into(),
             complete: true,
+            heading_anchors: None,
+            line_links: false,
         }],
         targets: vec![
             from.clone(),
@@ -82,10 +84,13 @@ async fn comments_reuse_adr_and_relative_file_resolution() {
                 revision: "test".into(),
             },
         ],
+        symlinks: vec![],
         reference_types: vec![ReferenceType {
             name: "adr".into(),
             references: r"ADR (?P<id>[0-9]{4})".into(),
-            definitions: r"docs/decisions/(?P<id>[0-9]{4})-".into(),
+            definitions: Some(r"docs/decisions/(?P<id>[0-9]{4})-".into()),
+            paths_from: None,
+            documents: None,
             inline_code: true,
         }],
     })
@@ -346,8 +351,11 @@ async fn rustdoc_symbols_remain_unavailable_and_code_samples_are_excluded() {
         projects: vec![Scope {
             name: "self".into(),
             complete: true,
+            heading_anchors: None,
+            line_links: false,
         }],
         targets: vec![from.clone()],
+        symlinks: vec![],
         reference_types: vec![],
     })
     .unwrap();
@@ -525,8 +533,11 @@ async fn documentation_resolver_preserves_unavailable_rendered_links() {
         projects: vec![Scope {
             name: "self".into(),
             complete: true,
+            heading_anchors: None,
+            line_links: false,
         }],
         targets: vec![from.clone()],
+        symlinks: vec![],
         reference_types: vec![],
     })
     .unwrap();
@@ -572,8 +583,11 @@ async fn rustdoc_shortcuts_cannot_pass_without_renderer_coverage() {
         projects: vec![Scope {
             name: "self".into(),
             complete: true,
+            heading_anchors: None,
+            line_links: false,
         }],
         targets: vec![from.clone()],
+        symlinks: vec![],
         reference_types: vec![],
     })
     .unwrap();

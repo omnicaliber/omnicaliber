@@ -4,6 +4,9 @@ mod json;
 use crate::cancellation::Cancellation;
 pub(crate) use json::UniqueValue;
 use std::{ffi::OsStr, path::Path, time::Duration};
+/// Matches the native constant. No program starts here, so no error has it.
+pub(crate) const CANNOT_START: &str = "cannot start ";
+
 pub(crate) fn serialize_request(_request: &serde_json::Value) -> Result<Vec<u8>, String> {
     Err("worker plugins are unavailable in the browser".into())
 }

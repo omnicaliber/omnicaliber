@@ -11,7 +11,7 @@ use omnicaliber_core::{
     decisions::{
         Dialect, OpenRouter, OpenRouterConfig, PARALLEL_DECISIONS_ENDPOINT, ProviderConfig,
     },
-    execution::model_calls::ModelService,
+    execution::{file_type::DeferredModel, model_calls::ModelService},
     extractors::ConfiguredPrograms,
     plugins::Host,
 };
@@ -84,15 +84,28 @@ impl Needs {
     }
 }
 
+/// The decision cache, opened once and shared by every client of a run.
+pub(crate) type SharedCache = Arc<tokio::sync::Mutex<Option<DecisionCache>>>;
+
 /// Connected providers; each is absent when no selected rule needs it.
 #[derive(Default)]
 pub(crate) struct ModelServices {
     pub(crate) provider: Option<OpenRouter>,
     /// Serves worker rules that call models.
     pub(crate) workers: Option<ModelService>,
+    /// Classifies files when no selected rule calls the model. It connects only
+    /// when a file's signals leave its type open.
+    pub(crate) classifier: Option<DeferredModel>,
 }
 
 impl ModelServices {
+    fn deferred(classifier: DeferredModel) -> Self {
+        Self {
+            classifier: Some(classifier),
+            ..Self::default()
+        }
+    }
+
     fn new(model: OpenRouter, verifier: Option<OpenRouter>, needs: Needs) -> Result<Self, String> {
         // Worker rules share the ledger and the cache, but not the verifier.
         let workers = needs
@@ -106,6 +119,7 @@ impl ModelServices {
         Ok(Self {
             provider: Some(provider),
             workers,
+            classifier: None,
         })
     }
 }
@@ -159,8 +173,9 @@ impl ModelAccess {
         }
     }
 
-    /// Connect what `needs` names. `cache` is opened once and reused by later
-    /// runs, so its warm in-memory layer survives between them.
+    /// Connect what `needs` names, and defer the model that classification
+    /// might use. `cache` is opened once and reused by later runs, so its warm
+    /// in-memory layer survives between them.
     ///
     /// # Errors
     /// Reports a missing credential, or a model that the budget doesn't price.
@@ -168,13 +183,23 @@ impl ModelAccess {
         &self,
         providers: &Providers,
         needs: Needs,
-        cache: &mut Option<DecisionCache>,
+        cache: &SharedCache,
     ) -> Result<ModelServices, String> {
         if !needs.model {
-            return Ok(ModelServices::default());
+            let (access, providers, cache) = (self.clone(), providers.clone(), Arc::clone(cache));
+            return Ok(ModelServices::deferred(DeferredModel::new(move || {
+                let (access, providers, cache) =
+                    (access.clone(), providers.clone(), Arc::clone(&cache));
+                Box::pin(async move {
+                    let key = access.model_key(&providers)?;
+                    let mut cache = cache.lock().await;
+                    access.model(&providers, &key, &mut cache).await
+                })
+            })));
         }
         let key = self.model_key(providers)?;
-        let model = self.model(providers, &key, cache).await?;
+        let mut cache = cache.lock().await;
+        let model = self.model(providers, &key, &mut cache).await?;
         let verifier = needs
             .verifier
             .then(|| self.verifier(providers, &self.key("PARALLEL_API_KEY")?, cache.as_ref()))
@@ -303,10 +328,16 @@ impl SessionModels {
         rules: impl IntoIterator<Item = &'a Selected>,
     ) -> Result<ModelServices, String> {
         let needs = Needs::of(host, rules, &self.access)?;
-        // A budgeted session is already connected. Offer the model to every call,
-        // because classifying a file's type can need it when no rule does.
+        // A budgeted session is already connected.
         if !needs.model && self.priced.is_none() {
-            return Ok(ModelServices::default());
+            let (session, providers) = (self.clone(), configured.clone());
+            return Ok(ModelServices::deferred(DeferredModel::new(move || {
+                let (session, providers) = (session.clone(), providers.clone());
+                Box::pin(async move {
+                    let mut connections = session.connections.lock().await;
+                    session.model(&providers, &mut connections).await
+                })
+            })));
         }
         let providers = self.priced.as_ref().unwrap_or(configured);
         let mut connections = self.connections.lock().await;

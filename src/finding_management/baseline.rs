@@ -364,6 +364,7 @@ fn source_revision(
     let snapshot = crate::artifacts::evidence::Snapshot::new(document.source().as_bytes())
         .digest()
         .to_owned();
+    let index = crate::artifacts::text::SourceIndex::default();
     let occurrences: Vec<_> = findings
         .iter()
         .enumerate()
@@ -372,9 +373,7 @@ fn source_revision(
             let counts = identity
                 .evidence
                 .iter()
-                .map(|e| {
-                    crate::artifacts::text::normalized_occurrences(document.source(), &e.context)
-                })
+                .map(|e| index.occurrences(document.source(), &e.context))
                 .collect();
             let mut item = occurrence(
                 identity,

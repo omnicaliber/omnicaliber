@@ -5,6 +5,7 @@ pub mod projection;
 mod scalar;
 mod selection;
 mod strings;
+pub(crate) use input::Field;
 pub use input::{Input, Record};
 pub use scalar::{
     Cell, Date, Decimal, FieldSelector, ScalarError, ScalarValue, compare_dates, compare_decimal,

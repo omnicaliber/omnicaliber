@@ -9,8 +9,8 @@ use std::{
 use omnicaliber_core::{
     execution::{
         linked_source::{
-            BaseFile, BaseRevision, Limited, Linked, LinkedFiles, SourceFile, has_source_comments,
-            linked_file, lint_linked_source_async, source_facts,
+            BaseFile, BaseRevision, Formats, Limited, Linked, LinkedFiles, SourceFacts, SourceFile,
+            has_source_comments, linked_facts, lint_linked_source_async,
         },
         run_results::RunReport,
     },
@@ -31,7 +31,9 @@ pub(crate) fn split(rules: &[Rule]) -> (Vec<Rule>, Vec<Rule>) {
 /// `path`. They need a path to resolve links and to pick a comment syntax, so
 /// they never check stdin.
 pub(crate) fn reads(path: &Path, format: Format) -> bool {
-    format.is_text() && path.as_os_str() != "-" && has_source_comments(&path.to_string_lossy())
+    format.is_text()
+        && path.as_os_str() != "-"
+        && has_source_comments(&path.to_string_lossy(), format)
 }
 
 /// The checkout that linked paths resolve against. One value serves one run,
@@ -42,7 +44,11 @@ pub(crate) struct Checkout {
     root: OnceLock<Result<PathBuf, String>>,
     /// Open editor buffers by canonical path, read before the disk.
     buffers: HashMap<PathBuf, String>,
-    cache: Mutex<HashMap<String, Linked>>,
+    /// Linked files by path. A file that links itself is kept apart, because
+    /// `--format` can change how the checked file is read.
+    cache: Mutex<HashMap<(String, bool), Linked>>,
+    /// The format that the user named for every file in the run.
+    named: Option<Format>,
     /// The revision co-change compares with, when the caller supplied one.
     base: Option<String>,
     resolved_base: OnceLock<Result<GitBase, String>>,
@@ -66,6 +72,7 @@ impl Checkout {
             root: OnceLock::new(),
             buffers: HashMap::new(),
             cache: Mutex::default(),
+            named: None,
             base: None,
             resolved_base: OnceLock::new(),
         }
@@ -75,6 +82,12 @@ impl Checkout {
     /// `reference` (co-change).
     pub(crate) fn with_base(mut self, reference: Option<String>) -> Self {
         self.base = reference;
+        self
+    }
+
+    /// Read the run's Markdown and MDX files as the format that `--format` names.
+    pub(crate) fn with_format(mut self, named: Option<&str>) -> Self {
+        self.named = named.and_then(Format::from_name);
         self
     }
 
@@ -178,10 +191,12 @@ impl Checkout {
     /// no first-party declarations provider reads the file.
     ///
     /// # Errors
-    /// Rejects a file outside the checkout or an unresolvable checkout root.
+    /// Rejects malformed MDX, a file outside the checkout, or an unresolvable
+    /// checkout root.
     pub(crate) async fn lint(
         &self,
         path: &Path,
+        format: Format,
         source: &str,
         rules: &[Rule],
         services: omnicaliber_core::execution::Services<'_>,
@@ -191,7 +206,13 @@ impl Checkout {
             return Ok(None);
         }
         // Files no provider reads are outside the rules' scope, wherever they are.
-        let Some(facts) = source_facts(&path.to_string_lossy(), source) else {
+        let shown = path.to_string_lossy();
+        let formats = Formats {
+            checked: &shown,
+            format,
+            named: self.named,
+        };
+        let Some(facts) = formats.facts(&shown, source)? else {
             return Ok(None);
         };
         let root = self.root()?;
@@ -215,6 +236,10 @@ impl Checkout {
         let reader = Reader {
             checkout: self,
             root,
+            formats: Formats {
+                checked: &relative,
+                ..formats
+            },
         };
         Ok(Some(
             lint_linked_source_async(
@@ -237,6 +262,7 @@ impl Checkout {
 struct Reader<'a> {
     checkout: &'a Checkout,
     root: &'a Path,
+    formats: Formats<'a>,
 }
 
 impl LinkedFiles for Reader<'_> {
@@ -245,8 +271,11 @@ impl LinkedFiles for Reader<'_> {
             return Linked::Unreadable("linked-file cache is poisoned".into());
         };
         cache
-            .entry(path.to_owned())
-            .or_insert_with(|| load(self.root, &self.checkout.buffers, path))
+            .entry((path.to_owned(), path == self.formats.checked))
+            .or_insert_with(|| match load(self.root, &self.checkout.buffers, path) {
+                Ok(text) => linked_facts(path, &text, self.formats.facts(path, &text)),
+                Err(linked) => linked,
+            })
             .clone()
     }
 
@@ -271,6 +300,15 @@ impl LinkedFiles for Reader<'_> {
             return Ok(Vec::new());
         };
         Ok(self.checkout.git_base(reference)?.deleted.clone())
+    }
+
+    fn base_facts(
+        &self,
+        path: &str,
+        earlier: &str,
+        text: &str,
+    ) -> Result<Option<SourceFacts>, String> {
+        self.formats.base_facts(path, earlier, text)
     }
 
     fn base(&self, path: &str) -> BaseFile {
@@ -316,17 +354,11 @@ impl LinkedFiles for Reader<'_> {
     }
 }
 
-fn load(root: &Path, buffers: &HashMap<PathBuf, String>, path: &str) -> Linked {
+fn load(root: &Path, buffers: &HashMap<PathBuf, String>, path: &str) -> Result<String, Linked> {
     let absolute = root.join(path);
-    let text = if let Some(text) = buffers.get(&absolute) {
-        text.clone()
-    } else {
-        match read_inside(root, &absolute) {
-            Ok(text) => text,
-            Err(linked) => return linked,
-        }
-    };
-    linked_file(path, &text)
+    buffers
+        .get(&absolute)
+        .map_or_else(|| read_inside(root, &absolute), |text| Ok(text.clone()))
 }
 
 /// Run Git in `root` and return its standard output as text.

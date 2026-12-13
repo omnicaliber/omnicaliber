@@ -4,12 +4,13 @@ title: Keep a value the same in two files
 description: Link a constant to a setting in another file and check that the values agree.
 ---
 
-A CLI build is necessary for this procedure. See
-[Check a local file](/omnicaliber/docs/how-to/check-local-files/) for build
-instructions. Both files must be in one repository.
+The command-line interface, or CLI, is necessary for this procedure.
+[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to put
+the `omnicaliber` program on your `PATH`. Both files must be in one
+repository.
 
 The rule reads links in Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML,
-TOML, and Markdown files. JSON has no comments, so a JSON key can only be a target.
+TOML, Markdown, and MDX files. In MDX, write a directive as `{/* omnicaliber-sync: path#name */}`. JSON has no comments, so a JSON key can only be a target.
 
 ## Link the two values
 
@@ -53,7 +54,7 @@ TOML, and Markdown files. JSON has no comments, so a JSON key can only be a targ
 2. Run this command from the repository root:
 
    ```sh
-   ./target/release/omnicaliber --config sync-rules.json worker/settings.py deploy/worker.toml
+   omnicaliber --config sync-rules.json worker/settings.py deploy/worker.toml
    ```
 
    Write the name of each code file and configuration file. A directory in the

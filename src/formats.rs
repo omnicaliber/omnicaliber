@@ -6,7 +6,7 @@ use std::path::Path;
 /// Input accepted by a library runner, independent of file extensions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputKind {
-    /// CommonMark with optional front matter.
+    /// CommonMark or MDX, with optional front matter.
     Markdown,
     /// A custom adapter exposing mapped prose.
     Prose,
@@ -278,6 +278,8 @@ const MAX_DERIVATIONS: usize = 2;
 pub enum Format {
     /// Markdown input.
     Markdown,
+    /// MDX input.
+    Mdx,
     /// HTML input.
     Html,
     /// JSON input.
@@ -342,6 +344,21 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             kind: InputKind::Markdown,
             capabilities: &["prose", "omnicaliber/headings@1"],
             media_types: &["text/markdown"],
+            views: &[View::Document],
+            worker: true,
+            cli: true,
+        },
+    ),
+    (
+        // Rules see the same document tree as for Markdown, so it shares the
+        // input category.
+        Format::Mdx,
+        Definition {
+            name: "mdx",
+            extensions: &["mdx"],
+            kind: InputKind::Markdown,
+            capabilities: &["prose", "omnicaliber/headings@1"],
+            media_types: &["text/mdx"],
             views: &[View::Document],
             worker: true,
             cli: true,

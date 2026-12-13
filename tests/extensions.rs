@@ -40,12 +40,12 @@ async fn custom_resolution_failure_preserves_local_findings() {
             common::rule("omnicaliber/references-exist", serde_json::json!({})),
         ],
         Services {
-            project: Some(ProjectRelationships {
+            project: Some(Ok(ProjectRelationships {
                 from: &from,
                 references: &references,
                 resolver: &Unavailable,
                 supersession: None,
-            }),
+            })),
             ..Services::new(None)
         },
         &Cancellation::default(),
@@ -74,12 +74,12 @@ async fn project_relationship_rules_reject_an_overlay_from_another_snapshot() {
             serde_json::json!({}),
         )],
         Services {
-            project: Some(ProjectRelationships {
+            project: Some(Ok(ProjectRelationships {
                 from: &from,
                 references: &references,
                 resolver: &Unavailable,
                 supersession: None,
-            }),
+            })),
             ..Services::new(None)
         },
         &Cancellation::default(),

@@ -99,6 +99,9 @@ fn structure(document: &Document<'_>, offsets: &[usize]) -> Value {
             NodeKind::FootnoteDefinition(label) => ("FootnoteDefinition", json!({"label": label})),
             NodeKind::FootnoteReference(label) => ("FootnoteReference", json!({"label": label})),
             NodeKind::Html(_) | NodeKind::InlineHtml(_) => ("Html", json!({})),
+            NodeKind::JsxBlock(element) | NodeKind::InlineJsx(element) => ("Jsx", json!({"name": element.name})),
+            NodeKind::ExpressionBlock(_) | NodeKind::InlineExpression(_) => ("Expression", json!({})),
+            NodeKind::Esm(_) => ("Esm", json!({})),
         };
         let span = node.span();
         let evidence = document.resolve_evidence(span.clone());

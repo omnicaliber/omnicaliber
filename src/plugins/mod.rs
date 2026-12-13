@@ -161,13 +161,6 @@ impl Host {
         self.config.effective(absolute.as_deref())
     }
 
-    /// `path` relative to the configuration's directory, when it's below it.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn relative(&self, path: &Path) -> Option<PathBuf> {
-        let absolute = std::path::absolute(path).ok()?;
-        absolute.strip_prefix(&self.root).ok().map(PathBuf::from)
-    }
-
     /// The configuration that selects this host's rules.
     #[must_use]
     pub const fn configuration(&self) -> &ScopedConfig {

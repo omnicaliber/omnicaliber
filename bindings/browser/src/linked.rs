@@ -55,21 +55,24 @@ pub(super) fn without(config: &Config, linked: &[Rule]) -> Config {
 /// results into the format runner's `report`. Rules join `evaluated` only when
 /// a first-party provider reads the file's comments; other files are outside
 /// their scope.
+///
+/// # Errors
+/// Reports malformed MDX, which no rule can check.
 pub(super) fn combine(
     report: RunReport,
     source: &str,
     linked: Vec<Rule>,
     evaluated: &mut Vec<Rule>,
     options: &super::RunOptions,
-) -> RunReport {
+) -> Result<RunReport, String> {
     if linked.is_empty() {
-        return report;
+        return Ok(report);
     }
     let path = checked_path(options);
     // Like the CLI's `Checkout::lint`, a file no first-party provider reads is
     // outside the rules' scope, so they stay out of its coverage.
-    let Some(facts) = source_facts(path, source) else {
-        return report;
+    let Some(facts) = source_facts(path, source)? else {
+        return Ok(report);
     };
     let files = Loaded(&options.files);
     let stage = lint_linked_source(
@@ -81,11 +84,14 @@ pub(super) fn combine(
         &linked,
         &Limited::new(&files),
     );
-    merge(report, stage, linked, evaluated)
+    Ok(merge(report, stage, linked, evaluated))
 }
 
 /// [`combine`] for a run whose linked rules may await `services`, such as a
 /// decision provider or issue lookups.
+///
+/// # Errors
+/// Reports malformed MDX, which no rule can check.
 pub(super) async fn combine_with(
     report: RunReport,
     source: &str,
@@ -94,13 +100,13 @@ pub(super) async fn combine_with(
     options: &super::RunOptions,
     services: omnicaliber_core::execution::Services<'_>,
     cancel: &omnicaliber_core::cancellation::Cancellation,
-) -> RunReport {
+) -> Result<RunReport, String> {
     let path = checked_path(options);
     if linked.is_empty() {
-        return report;
+        return Ok(report);
     }
-    let Some(facts) = source_facts(path, source) else {
-        return report;
+    let Some(facts) = source_facts(path, source)? else {
+        return Ok(report);
     };
     let files = Loaded(&options.files);
     let stage = lint_linked_source_async(
@@ -115,7 +121,7 @@ pub(super) async fn combine_with(
         cancel,
     )
     .await;
-    merge(report, stage, linked, evaluated)
+    Ok(merge(report, stage, linked, evaluated))
 }
 
 fn checked_path(options: &super::RunOptions) -> &str {

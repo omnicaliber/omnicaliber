@@ -744,3 +744,201 @@ fn consistency_reuses_cached_judgments_only_for_unchanged_regions() {
         "{report}"
     );
 }
+
+/// Each finding's rule and the source line that it starts on, in order.
+fn lines(report: &serde_json::Value, source: &str) -> Vec<(String, usize)> {
+    report["artifacts"][0]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| {
+            let start = finding["fragments"][0]["span"]["start"].as_u64().unwrap();
+            let start = usize::try_from(start).unwrap();
+            (
+                finding["rule_id"].as_str().unwrap().to_owned(),
+                source[..start].matches('\n').count() + 1,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn mdx_links_values_and_blocks_and_holds_todos() {
+    let fixture = Fixture::new(
+        "mdx",
+        &format!(r#"{SYNC}, "omnicaliber/todo-date": {{"enabled": true}}"#),
+    );
+    fixture.write(
+        "limits.ts",
+        "export const A = 1;\nexport const B = 2;\n// omnicaliber-label: list\nexport const C = 3;\n// omnicaliber-label-end\n",
+    );
+    let source = "{/* omnicaliber-sync: limits.ts#A */}
+export const A = 1
+// omnicaliber-sync: limits.ts
+export const B = 3
+
+{/* omnicaliber-sync-begin: limits.ts#list */}
+
+Text.
+
+{/* omnicaliber-sync-end */}
+
+<Tab>
+  {/* omnicaliber-sync-begin: limits.ts#none */}
+  Text.
+  {/* omnicaliber-sync-end */}
+</Tab>
+
+{/* TODO(2020-01-01): due */}
+
+{/* omnicaliber-disable-next-line omnicaliber/todo-date */}
+{/* TODO(2020-01-01): suppressed */}
+
+{/* omnicaliber-sync: limits.ts#A */}
+
+Text.
+";
+    fixture.write("page.mdx", source);
+    let report = fixture.json(&["page.mdx"]);
+    let mut found = lines(&report, source);
+    found.sort_by_key(|(_, line)| *line);
+    let expected = [
+        ("omnicaliber/sync", 3),
+        ("omnicaliber/sync", 13),
+        ("omnicaliber/todo-date", 18),
+        ("omnicaliber/sync", 23),
+    ]
+    .map(|(rule, line)| (rule.to_owned(), line));
+    assert_eq!(found, expected, "{report}");
+    assert!(report["artifacts"][0]["skipped"].is_null(), "{report}");
+}
+
+#[test]
+fn code_links_to_mdx_exports_and_labels() {
+    let fixture = Fixture::new("mdx-target", SYNC);
+    fixture.write(
+        "page.mdx",
+        "export const A = 2\n\n{/* omnicaliber-label: list */}\n\n- one\n\n{/* omnicaliber-label-end */}\n",
+    );
+    let source = "// omnicaliber-sync: page.mdx\nconst A = 1;\n// omnicaliber-sync-begin: page.mdx#list\nconst LIST = ['one'];\n// omnicaliber-sync-end\n";
+    fixture.write("a.ts", source);
+    let report = fixture.json(&["a.ts"]);
+    assert_eq!(
+        lines(&report, source),
+        [("omnicaliber/sync".to_owned(), 1)],
+        "{report}"
+    );
+
+    fixture.write("page.mdx", "export const A = 1\n\n<Tab>\n");
+    let output = fixture.check(&[], &["a.ts"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(text(&output).contains("invalid MDX"), "{}", text(&output));
+}
+
+#[test]
+fn malformed_mdx_is_never_reported_as_checked() {
+    let fixture = Fixture::new("mdx-unread", SYNC);
+    fixture.write("page.mdx", "{/* omnicaliber-sync-end */}\n\n<Tab>\n");
+    let report = fixture.json(&["page.mdx"]);
+    let artifact = &report["artifacts"][0];
+    assert!(
+        artifact["failures"].to_string().contains("invalid MDX"),
+        "{report}"
+    );
+    assert_eq!(artifact["completed"], serde_json::json!([]), "{report}");
+}
+
+#[test]
+fn a_named_format_decides_the_comment_syntax_of_checked_linked_and_base_files() {
+    let fixture = Fixture::new("named-format", SYNC);
+    let sync = "omnicaliber/sync".to_owned();
+    for (format, open, close, file, target) in [
+        ("markdown", "<!--", "-->", "page.mdx", "list.mdx"),
+        ("mdx", "{/*", "*/}", "page.md", "list.md"),
+    ] {
+        let source = format!(
+            "{open} omnicaliber-sync-begin: {target}#list {close}\n\nOne.\n\n{open} omnicaliber-sync-end {close}\n"
+        );
+        let label = format!(
+            "{open} omnicaliber-label: list {close}\n\nOne.\n\n{open} omnicaliber-label-end {close}\n"
+        );
+        fixture.write(file, &source);
+        fixture.write(target, &label);
+        let named = ["--format", format];
+        let report = fixture.json_with(&named, &[file]);
+        assert!(lines(&report, &source).is_empty(), "{report}");
+        assert!(report["artifacts"][0]["skipped"].is_null(), "{report}");
+
+        fixture.write(target, "One.\n");
+        let report = fixture.json_with(&named, &[file]);
+        assert_eq!(lines(&report, &source), [(sync.clone(), 1)], "{report}");
+        fixture.write(target, &label);
+    }
+
+    // The base is read as the same format, so the edited block is paired.
+    fixture.git(&["init", "-q", "-b", "main"]);
+    fixture.commit("base");
+    let source = std::fs::read_to_string(fixture.0.join("page.mdx"))
+        .unwrap()
+        .replace("One", "Two");
+    fixture.write("page.mdx", &source);
+    let report = fixture.json_with(&["--format", "markdown", "--base", "HEAD"], &["page.mdx"]);
+    assert_eq!(lines(&report, &source), [(sync, 1)], "{report}");
+
+    // A rename keeps the named format, whatever the extensions.
+    let source =
+        "{/* omnicaliber-sync-begin: list.md */}\n\nOne.\n\n{/* omnicaliber-sync-end */}\n";
+    fixture.write("old.txt", source);
+    fixture.commit("text");
+    fixture.git(&["mv", "old.txt", "new.txt"]);
+    let source = source.replace("One", "Two");
+    fixture.write("new.txt", &source);
+    let report = fixture.json_with(&["--format", "mdx", "--base", "HEAD"], &["new.txt"]);
+    assert_eq!(
+        lines(&report, &source),
+        [("omnicaliber/sync".to_owned(), 1)],
+        "{report}"
+    );
+
+    // Plain text has no comments, whatever the extension.
+    fixture.write("page.md", "<!-- omnicaliber-sync-end -->\n");
+    let report = fixture.json_with(&["--format", "text"], &["page.md"]);
+    assert_eq!(
+        report["artifacts"][0]["skipped"][0]["rule"], "omnicaliber/sync",
+        "{report}"
+    );
+}
+
+#[test]
+fn mdx_blocks_are_compared_with_the_base() {
+    let fixture = Fixture::new("mdx-base", SYNC);
+    let page = |text: &str| {
+        format!(
+            "{{/* omnicaliber-sync-begin: a.ts */}}\n\n{text}\n\n{{/* omnicaliber-sync-end */}}\n"
+        )
+    };
+    fixture.git(&["init", "-q", "-b", "main"]);
+    fixture.write("a.ts", "const A = 1;\n");
+    fixture.write("page.mdx", &page("Before."));
+    fixture.commit("base");
+    let source = page("After.");
+    fixture.write("page.mdx", &source);
+    let report = fixture.json_with(&["--base", "HEAD"], &["page.mdx"]);
+    assert_eq!(
+        lines(&report, &source),
+        [("omnicaliber/sync".to_owned(), 1)],
+        "{report}"
+    );
+
+    // Comments in a malformed base can't be read, so nothing is compared.
+    fixture.write("page.mdx", "<Tab>\n");
+    fixture.commit("malformed");
+    fixture.write("page.mdx", &source);
+    let output = fixture.check(&["--base", "HEAD"], &["page.mdx"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("at the base: invalid MDX"),
+        "{}",
+        text(&output)
+    );
+}

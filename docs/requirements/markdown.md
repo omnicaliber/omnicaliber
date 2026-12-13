@@ -50,6 +50,136 @@ length. A caller must use the original span to quote the input.
 [CommonMark tests](../../tests/commonmark.rs) cover these contracts, including
 CommonMark specification examples, deep nesting, references, and line endings.
 
+## MDX
+
+`Document::parse_mdx` shall read [MDX 3](https://mdxjs.com/docs/what-is-mdx/) into
+the same tree as Markdown, so prose, heading, link, front matter, and
+documentation rules read both. `syntax()` shall say which language a document
+used. `.mdx` files and `--format mdx` shall select it.
+
+- MDX has no indented code, autolinks such as `<https://example.com>`, HTML, or
+  HTML comments. A `<` or `{` in text needs a backslash.
+- JSX elements, expressions, and import or export blocks shall have their own
+  node kinds. A JSX node shall give its element name, and the element's children
+  shall be its child nodes.
+- GFM footnotes shall be on, as in Markdown.
+- A leading YAML block shall always be front matter. MDX would otherwise read its
+  `{` and `<` as JavaScript and JSX.
+- Every span shall hold original bytes, including after entities, escapes, tabs,
+  CRLF, and quote or list prefixes.
+
+Malformed MDX shall fail the file, with a message that gives a line and column.
+Other files shall still report. The file shall not be read as Markdown instead,
+because Markdown would treat nested text as code and leave it out. Where the cause
+is a common Markdown habit, such as an HTML comment or an autolink, the message
+shall say what to write in MDX.
+
+JavaScript is checked for syntax, only to find where each block or expression
+ends. When it is invalid, the message shall point at the block or expression where
+the error starts. If the same text appears more than once, the message can point
+at the end of the file instead. A file shall also fail when finding the end of its
+JavaScript takes too many tries. That limits the time spent on malformed input. A
+valid file can reach the limit only if it has very long JavaScript with an
+unmatched bracket in a comment, template, regular expression, or JSX text.
+
+Some frameworks add syntax that MDX itself rejects, such as a `{#id}` after a
+heading or `$\frac{a}{b}$` math. Those files fail here too, as they do in the
+official parser without the framework.
+
+Rules that read comments, such as `omnicaliber/sync` and `omnicaliber/todo-date`, shall
+read the JavaScript comments in an MDX file's expressions and in its import and
+export blocks. Exported constants shall be declarations that a
+[sync directive](rules.md#synced-values) can compare. Comments inside component props
+aren't read.
+
+Some malformed input makes the parser panic. Native builds shall report that as a
+failure of the file. WebAssembly can't catch a panic, so in the browser it stops the
+module.
+
+### Comments in comparable tools
+
+These were checked on 2026-12-12 by running the tools on small test files, and by reading
+the source or documentation that each row links. The versions are eslint-mdx 3.10.2 with ESLint 9.39.5, remark-lint
+10.0.1 with remark-mdx 3.1.1, textlint 16.1.4 with textlint-plugin-mdx 1.1.0, Vale
+3.31.0, Prettier 3.10.2, CSpell 10.7.0, Oxlint 1.97.0, eslint-plugin-import 2.32.0,
+and Buf 1.76.0.
+
+**Which comments a rule reads.** ESLint's `no-warning-comments` is the closest match to
+our TODO rules.
+
+| Tool                                                                                                          | What we follow                                                                                                                                         | What we reject, and why                                                                                                |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| [eslint-mdx](https://github.com/mdx-js/eslint-mdx/blob/eslint-mdx%403.10.2/packages/eslint-mdx/src/worker.ts) | It reads comments in import and export blocks, in comment-only expressions, and beside other code in an expression. It doesn't read comments in props. | Nothing. Like us, it says nothing about the comments that it leaves out, so our rule reference names them.             |
+| ESLint and Oxlint on `.jsx`                                                                                   | Nothing yet.                                                                                                                                           | They also read comments in props. Our MDX tree gives a component's name but not the positions of its props.            |
+| [CSpell](https://github.com/streetsidesoftware/cspell)                                                        | Nothing.                                                                                                                                               | It checks the whole file as plain text, so it reads every comment, but it can't tell a comment from prose or a string. |
+
+**What a suppression in JavaScript affects.** Every tool below accepts a suppression in
+a comment-only expression. They differ on `/* tool-disable */` in an import or export
+block, and on `{value /* tool-disable */}`.
+
+| Tool                                                                                                                                                                                                                                                             | What we follow                               | What we reject, and why                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [Vale](https://github.com/vale-cli/vale/blob/v3.31.0/internal/lint/mdx.go), [remark-lint](https://github.com/syntax-tree/mdast-comment-marker/blob/3.0.0/lib/index.js), and [textlint](https://github.com/textlint/textlint-plugin-mdx/blob/v1.1.0/src/parse.ts) | Neither place affects prose rules.           | Nothing. These tools have no rules that read JavaScript comments.                                                                       |
+| [eslint-mdx](https://github.com/mdx-js/eslint-mdx/blob/eslint-mdx%403.10.2/packages/eslint-mdx/src/worker.ts)                                                                                                                                                    | Both places affect rules that read comments. | Both places also turn off its Markdown rules. A comment about code at the top of a page would then hide findings in the prose below it. |
+
+**A `--format` that disagrees with the extension.** The named format decides a file's
+comment syntax as well as its prose, so `--format markdown page.mdx` reads `<!-- -->`
+comments and treats `{/* */}` as text.
+
+| Tool                                                | What we follow                                                                                                                                                                                 | What we reject, and why                                                                                                                                      |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Prettier](https://prettier.io/docs/options#parser) | `--parser` overrides the extension for prose and comments. With `--parser markdown`, `<!-- prettier-ignore -->` works and `{/* prettier-ignore */}` is text.                                   | With `--parser mdx`, it also obeys HTML comments. MDX has none, so we [fail the file](#mdx) and say what to write.                                           |
+| [Vale](https://docs.vale.sh/topics/.vale.ini)       | `[formats]` does the same. With `mdx = md`, it obeys `<!-- vale off -->` and ignores `{/* vale off */}`. The mapping covers every file with the extension, so one file is never read two ways. | It also obeys HTML comments in MDX, as above. We have no setting for this yet, only [a Someday entry](cli.md#someday-map-an-extension-to-a-built-in-format). |
+| ESLint `--parser` and remark `--use`                | The parser or plugin that the user picks decides prose and comments together. Without remark-mdx, remark reads `{/* lint disable */}` as text.                                                 | The user names a package. Our formats are built in, so a format name is enough.                                                                              |
+
+Neither Prettier nor Vale reads linked files or base revisions, so the rule for those is
+ours. `--format markdown` or `--format mdx` shall also apply to the Markdown and MDX
+files that a checked file links, and to base revisions. Linked code and data files shall
+keep their own syntax, because the user named a format for documents.
+
+We first planned to skip the comment rules on a conflict and report them as skipped. We
+rejected that. It left directives unchecked in a file whose format the user had already
+named.
+
+**Malformed MDX.**
+
+| Tool                                                                                                          | What we follow                                                          | What we reject, and why                                                                                        |
+| ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| eslint-mdx, remark-lint, and textlint                                                                         | A file with an unclosed component fails.                                | Nothing. textlint gives no position or cause, and we give both.                                                |
+| Vale, Prettier, and CSpell                                                                                    | Nothing.                                                                | They accept an unclosed `<Note>`. Prettier reports that the file passes. Vale and CSpell still check the text. |
+| [eslint-plugin-import](https://github.com/import-js/eslint-plugin-import/blob/v2.32.0/src/rules/namespace.js) | When a linked file doesn't parse, the file that links it gets an error. | Nothing.                                                                                                       |
+| [Buf](https://buf.build/docs/breaking/)                                                                       | `buf breaking` fails when the revision it compares with doesn't parse.  | Nothing.                                                                                                       |
+
+**One reader for each file.** eslint-mdx, remark-lint, textlint, and Vale read both the
+prose and the comments of a file as MDX. The browser engine shall do the same.
+
+### Choice of MDX parser
+
+These were checked on 2026-12-12 from each project's source and registry page.
+
+| Parser                                                                                                                          | What we follow                                                                                                                                                                           | What we reject, and why                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`markdown` 1.0.0](https://docs.rs/crate/markdown/1.0.0) (2025-04-23)                                                           | We use it. It is a Rust port of micromark, the parser in the official MDX compiler. It gives byte offsets for each node, has one small dependency, and lets the caller check JavaScript. | It stops at the first error, so a malformed file has no partial result. Some malformed input [makes it panic](https://github.com/wooorm/markdown-rs/issues/225). We report that as a failure of the file. It has had no release since April 2025. |
+| [`mdxjs` 1.0.4](https://docs.rs/crate/mdxjs/1.0.4) (2025-06-12)                                                                 | Nothing.                                                                                                                                                                                 | It compiles MDX to JavaScript with the same parser, and adds the SWC compiler, which we don't need.                                                                                                                                               |
+| [`satteri-pulldown-cmark` 0.6.7](https://docs.rs/crate/satteri-pulldown-cmark/0.6.7) (2026-11-07)                               | Nothing.                                                                                                                                                                                 | It discards MDX errors from its first pass, so a malformed file could look clean.                                                                                                                                                                 |
+| [`biome_markdown_parser` 0.7.3](https://docs.rs/crate/biome_markdown_parser/0.7.3) (2026-11-18)                                 | It recovers from errors and keeps a full tree. That makes it the one to check again later.                                                                                               | Biome keeps its MDX support [out of release builds](https://github.com/biomejs/biome/blob/main/crates/biome_markdown_parser/Cargo.toml).                                                                                                          |
+| [`pulldown-cmark` 0.13.6](https://docs.rs/crate/pulldown-cmark/0.13.6) and [`comrak` 1.4.0](https://docs.rs/crate/comrak/1.4.0) | We keep `pulldown-cmark` for Markdown.                                                                                                                                                   | Neither reads MDX.                                                                                                                                                                                                                                |
+
+The `markdown` crate needs a JavaScript parser from its caller. We use the
+tree-sitter grammar that already reads JavaScript comments. The official compiler
+uses [acorn](https://github.com/micromark/micromark-extension-mdxjs-esm/blob/main/dev/lib/syntax.js),
+which also rejects some errors that the grammar accepts, so a file that we read
+can still fail to compile.
+
+We compared the tree with remark-mdx 3.1.1 on 5,602 MDX files from the
+documentation of Astro, Docusaurus, MDX, Next.js, shadcn/ui, and Tailwind CSS. All
+but three files gave the same result, and one of the others failed in both. Two translated Astro pages failed here
+because a list item overlaps a component, which remark-mdx accepts. One Docusaurus
+page that acorn rejects passed.
+
+Evidence: [MDX reader](../../src/artifacts/markdown/mdx.rs),
+[JavaScript checks](../../syntax/src/embedded.rs), and [tests](../../tests/mdx.rs).
+
 ## YAML front matter
 
 Rust callers may opt into `Document::parse_with_front_matter`. `Document::parse`

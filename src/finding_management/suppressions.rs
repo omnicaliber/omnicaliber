@@ -58,7 +58,7 @@ pub struct Suppressions {
 
 impl Suppressions {
     /// Read `omnicaliber-disable`, `enable`, `disable-line`, and
-    /// `disable-next-line` HTML comments, with optional whitespace-separated rule IDs.
+    /// `disable-next-line` comments, with optional whitespace-separated rule IDs.
     #[must_use]
     pub fn new(document: &(impl ProseArtifact + ?Sized)) -> Self {
         Self::from_comments(document, document.comments())
@@ -271,10 +271,22 @@ impl Suppressions {
     }
 }
 
-/// Full source span of the comment opening at `start`, through its closing `-->`.
+/// Full source span of the comment opening at `start`, through its closing
+/// delimiter. An MDX comment that is alone in its braces includes them, because
+/// the braces are part of how MDX spells a comment. Only MDX documents hold
+/// directives that start with `/*`: code comments are checked as separate text,
+/// without their delimiters.
 fn comment_span(source: &str, start: usize) -> Range<usize> {
+    let code = source[start..].starts_with("/*");
+    let closing = if code { "*/" } else { "-->" };
     let end = source[start..]
-        .find("-->")
-        .map_or(source.len(), |offset| start + offset + "-->".len());
+        .find(closing)
+        .map_or(source.len(), |offset| start + offset + closing.len());
+    if code
+        && let Some(before) = source[..start].trim_end().strip_suffix('{')
+        && let Some(after) = source[end..].trim_start().strip_prefix('}')
+    {
+        return before.len()..source.len() - after.len();
+    }
     start..end
 }

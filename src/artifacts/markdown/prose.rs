@@ -3,9 +3,11 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use omnicaliber_syntax::{Embedded, holds_text};
+
 use super::ProseView;
-use crate::artifacts::html::fragment;
-use crate::artifacts::markdown::{Document, NodeId, NodeKind};
+use crate::artifacts::html::{self, fragment};
+use crate::artifacts::markdown::{Document, Jsx, NodeId, NodeKind};
 use crate::artifacts::prose::{ProseBuilder, ProseError};
 
 /// The first line of a Python-Markdown admonition, collapsible block, or tab.
@@ -23,11 +25,16 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
     let mut excluded = Vec::with_capacity(document.nodes().len());
     // Each node's latest child so far, to find the block before a code block.
     let mut latest: Vec<Option<NodeId>> = vec![None; document.nodes().len()];
+    // Open JSX elements: the node that follows each one, and how its end
+    // separates text.
+    let mut elements: Vec<(NodeId, Boundary)> = Vec::new();
     for (id, node) in document.nodes().iter().enumerate() {
+        while let Some((_, boundary)) = elements.pop_if(|(end, _)| *end <= id) {
+            boundary.mark(&mut view);
+        }
         let inside = node.parent().is_some_and(|parent| excluded[parent]);
         let before = node.parent().and_then(|parent| latest[parent].replace(id));
-        excluded
-            .push(inside || matches!(node.kind(), NodeKind::CodeBlock(_) | NodeKind::HtmlBlock));
+        excluded.push(inside || node.kind().excludes_text());
         if inside {
             continue;
         }
@@ -59,6 +66,40 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
                     );
                 }
             }
+            NodeKind::JsxBlock(element) => {
+                view.block_break();
+                unread_attributes(element, node.span(), &mut view);
+                elements.push((node.subtree_end, Boundary::Block));
+            }
+            NodeKind::InlineJsx(element) => {
+                let boundary = Boundary::of(element);
+                boundary.mark(&mut view);
+                unread_attributes(element, node.span(), &mut view);
+                elements.push((node.subtree_end, boundary));
+            }
+            NodeKind::Esm(code)
+            | NodeKind::ExpressionBlock(code)
+            | NodeKind::InlineExpression(code) => {
+                let (embedded, name) = if matches!(node.kind(), NodeKind::Esm(_)) {
+                    (Embedded::Module, "`import` or `export`")
+                } else {
+                    (Embedded::Expression, "expression")
+                };
+                if matches!(node.kind(), NodeKind::InlineExpression(_)) {
+                    view.separator();
+                } else {
+                    view.block_break();
+                }
+                if holds_text(code, embedded) {
+                    view.unread(
+                        node.span(),
+                        format!(
+                            "this MDX {name} holds text in JavaScript, but only running it shows \
+                             what a reader sees"
+                        ),
+                    );
+                }
+            }
             NodeKind::Emphasis
             | NodeKind::Strong
             | NodeKind::Link(_)
@@ -81,6 +122,49 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
         }
     }
     view.finish()
+}
+
+fn unread_attributes(element: &Jsx<'_>, span: Range<usize>, view: &mut ProseBuilder<'_>) {
+    if element.holds_text {
+        let name = &element.name;
+        view.unread(
+            span,
+            format!(
+                "a prop of `<{name}>` holds JSX with text, but only running its JavaScript shows \
+                 what a reader sees"
+            ),
+        );
+    }
+}
+
+/// How an inline JSX element separates the text around and inside it.
+#[derive(Clone, Copy)]
+enum Boundary {
+    Joined,
+    Separate,
+    Block,
+}
+
+impl Boundary {
+    /// A component is treated like an HTML element that HTML doesn't define.
+    fn of(element: &Jsx<'_>) -> Self {
+        let name = element.name.as_ref();
+        if html::block(name) {
+            Self::Block
+        } else if name.is_empty() || (html::inline(name) && !html::excluded_tag(name)) {
+            Self::Joined
+        } else {
+            Self::Separate
+        }
+    }
+
+    fn mark(self, view: &mut ProseBuilder<'_>) {
+        match self {
+            Self::Joined => {}
+            Self::Separate => view.separator(),
+            Self::Block => view.block_break(),
+        }
+    }
 }
 
 /// Read an HTML block. Its events omit quote and list prefixes, so join them

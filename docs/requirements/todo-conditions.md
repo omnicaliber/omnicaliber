@@ -16,7 +16,8 @@ world-claim rule reports info, like fact-checking.
 
 The rules run in the [source stage](rules.md#stage) and read only the comments
 it extracts: code comments in Rust, JavaScript, TypeScript, TSX, and Python,
-`#` comments in YAML and TOML, and HTML comments in Markdown. Strings, data
+`#` comments in YAML and TOML, HTML comments in Markdown, and
+[MDX comments](markdown.md#mdx). Strings, data
 values, and Markdown prose never match.
 
 A TODO starts at a comment line whose text begins with an uppercase `TODO`,

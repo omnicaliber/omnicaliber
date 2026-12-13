@@ -76,7 +76,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.tag.outputs.version }}
         run: |
-          # A maintainer can move an unpublished tag while this run builds.
+          # An admin can delete and recreate an unpublished tag while this run builds.
           current="$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)"
           if [ "$current" != "$COMMIT" ]; then
             echo "::error::$GITHUB_REF_NAME now points to $current, but this run built $COMMIT."

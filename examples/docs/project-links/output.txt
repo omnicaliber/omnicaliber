@@ -1,0 +1,2 @@
+README.md:3:10: error: omnicaliber/references-exist: reference target does not exist: local:install.md
+  "[installation guide](install.md)"

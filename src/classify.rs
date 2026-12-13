@@ -104,7 +104,7 @@ pub async fn classify(
     (facets, errors)
 }
 
-async fn classify_namespace(
+pub(crate) async fn classify_namespace(
     namespace: &str,
     plan: &NamespacePlan,
     signals: &ArtifactSignals<'_>,

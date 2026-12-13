@@ -1,8 +1,15 @@
-use crate::artifacts::markdown::{Document, NodeKind};
+use crate::artifacts::markdown::{Document, Node, NodeKind, Syntax};
 use crate::artifacts::text::SourceComment;
 
 pub(crate) fn extract(document: &Document<'_>) -> Vec<SourceComment> {
     let mut groups: Vec<HtmlGroup> = Vec::new();
+    if document.syntax() == Syntax::Mdx {
+        return document
+            .nodes()
+            .iter()
+            .flat_map(|node| expression(document, node))
+            .collect();
+    }
     for node in document.nodes() {
         let (NodeKind::Html(text) | NodeKind::InlineHtml(text)) = node.kind() else {
             continue;
@@ -37,6 +44,51 @@ pub(crate) fn extract(document: &Document<'_>) -> Vec<SourceComment> {
         }
     }
     result
+}
+
+/// The block comments of an MDX expression that holds nothing else. That is how
+/// MDX spells a comment. One inside other code belongs to that code.
+pub(super) fn expression(document: &Document<'_>, node: &Node<'_>) -> Vec<SourceComment> {
+    let mut comments = Vec::new();
+    if !matches!(
+        node.kind(),
+        NodeKind::ExpressionBlock(_) | NodeKind::InlineExpression(_)
+    ) {
+        return comments;
+    }
+    let mut rest = document
+        .source_text(node.span())
+        .and_then(|text| text.strip_prefix('{')?.strip_suffix('}'))
+        .unwrap_or_default();
+    let end = node.span().end - 1;
+    // Later lines can start with the quote markers of a block quote.
+    let gap = |text: &str| {
+        text.find(|c: char| !c.is_whitespace() && c != '>')
+            .unwrap_or(text.len())
+    };
+    loop {
+        rest = &rest[gap(rest)..];
+        if rest.is_empty() {
+            return comments;
+        }
+        let Some((body, after)) = rest
+            .strip_prefix("/*")
+            .and_then(|body| body.split_once("*/"))
+        else {
+            return Vec::new();
+        };
+        let mut lines = body.split('\n');
+        let mut text = lines.next().unwrap_or_default().to_owned();
+        for line in lines {
+            text.push('\n');
+            text.push_str(&line[gap(line)..]);
+        }
+        comments.push(SourceComment {
+            start: end - rest.len(),
+            text,
+        });
+        rest = after;
+    }
 }
 
 // HTML block events omit Markdown container prefixes. Keep an offset per event

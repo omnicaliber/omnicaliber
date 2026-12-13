@@ -151,3 +151,26 @@ async fn record_files_run_the_source_stage() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn mdx_files_are_read_as_mdx() -> Result<(), String> {
+    let end = "{/* omnicaliber-sync-end */}\n";
+    let result = lint_json(end, SYNC, &options("page.mdx", &[]))?;
+    assert_eq!(checks(&result), ["malformed"], "{result}");
+    let unclosed = lint_json(&format!("{end}\n<Tab>\n"), SYNC, &options("page.mdx", &[]));
+    assert!(
+        matches!(&unclosed, Err(error) if error.contains("invalid MDX")),
+        "{unclosed:?}"
+    );
+
+    // Markdown would read the indented dash as code.
+    let nested = "<Tabs>\n  <Tab>\n\n    One \u{2014} two.\n\n  </Tab>\n</Tabs>\n";
+    let config = r#"{"rules":{"omnicaliber/no-em-dash":{}}}"#;
+    let result = lint_json(nested, config, &options("page.mdx", &[]))?;
+    assert_eq!(
+        result["findings"].as_array().map(Vec::len),
+        Some(1),
+        "{result}"
+    );
+    Ok(())
+}

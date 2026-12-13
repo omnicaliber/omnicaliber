@@ -4,13 +4,14 @@ title: Find TODO comments that you can do now
 description: Find TODO comments with a date that is past or a GitHub issue that is closed.
 ---
 
-A CLI build is necessary for this procedure. See
-[Check a local file](/omnicaliber/docs/how-to/check-local-files/) for build
-instructions. The issue check sends requests to the GitHub API.
+The command-line interface, or CLI, is necessary for this procedure.
+[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to put
+the `omnicaliber` program on your `PATH`. The issue check sends
+requests to the GitHub API.
 
 The rules read `TODO`, `FIXME`, and `HACK` comments in Rust, JavaScript,
 TypeScript, TSX, Python, YAML, and TOML files.
-They also read HTML comments in Markdown files. They do not read strings or
+They also read HTML comments in Markdown files and `{/* */}` comments in MDX files. They do not read strings or
 Markdown text outside comments.
 
 ## Write the condition in the comment
@@ -51,7 +52,7 @@ Markdown text outside comments.
    document files.
 
    ```sh
-   ./target/release/omnicaliber --config todo-rules.json notes.md
+   omnicaliber --config todo-rules.json notes.md
    ```
 
 4. Read the warnings. A past date and a completed issue each give a warning.

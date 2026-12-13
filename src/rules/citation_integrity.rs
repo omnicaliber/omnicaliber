@@ -247,6 +247,9 @@ fn candidates(document: &Document<'_>) -> Vec<Evaluation> {
                 {
                     (text.to_string(), false)
                 }
+                NodeKind::JsxBlock(element) | NodeKind::InlineJsx(element) if element.links => {
+                    (format!("<{} href>", element.name), false)
+                }
                 _ => return None,
             };
             let mut parent = node.parent();
@@ -276,36 +279,88 @@ fn candidates(document: &Document<'_>) -> Vec<Evaluation> {
             })
         })
         .collect();
-    // CommonMark otherwise renders undefined reference syntax as ordinary text.
-    let body_start = document.front_matter().map_or(0, |front| front.span.end);
-    let mut broken = |link: pulldown_cmark::BrokenLink<'_>| {
-        results.push(Evaluation {
-            citation: link.span.start + body_start..link.span.end + body_start,
-            passage: link.span.start + body_start..link.span.end + body_start,
-            destination: link.reference.to_string(),
-            selection: None,
-            scores: BTreeMap::new(),
-            status: Status::Unsupported(
-                "undefined reference or unsupported bracket citation".into(),
-            ),
-        });
-        None
-    };
-    // With footnotes on, an undefined `[^1]` is not a broken link. With them off,
-    // an indented footnote paragraph is code. Each pass finds what the other misses.
-    for options in [
-        pulldown_cmark::Options::empty(),
-        crate::artifacts::markdown::parser::OPTIONS,
-    ] {
-        for _ in pulldown_cmark::Parser::new_with_broken_link_callback(
-            &document.source()[body_start..],
-            options,
-            Some(&mut broken),
-        ) {}
-    }
+    results.extend(
+        undefined_references(document)
+            .into_iter()
+            .map(|(span, destination)| Evaluation {
+                citation: span.clone(),
+                passage: span,
+                destination,
+                selection: None,
+                scores: BTreeMap::new(),
+                status: Status::Unsupported(
+                    "undefined reference or unsupported bracket citation".into(),
+                ),
+            }),
+    );
     results.sort_by_key(|evaluation| evaluation.citation.start);
     results.dedup_by_key(|evaluation| evaluation.citation.start);
     results
+}
+
+/// References without a definition, which both syntaxes otherwise read as text.
+fn undefined_references(document: &Document<'_>) -> Vec<(std::ops::Range<usize>, String)> {
+    use crate::artifacts::markdown::Syntax;
+    use pulldown_cmark::{BrokenLink, Options, Parser};
+    let source = document.source();
+    let mut found = Vec::new();
+    let mut read = |region: std::ops::Range<usize>, options| {
+        let start = region.start;
+        let mut broken = |link: BrokenLink<'_>| {
+            found.push((
+                link.span.start + start..link.span.end + start,
+                link.reference.to_string(),
+            ));
+            None
+        };
+        for _ in Parser::new_with_broken_link_callback(&source[region], options, Some(&mut broken))
+        {
+        }
+    };
+    match document.syntax() {
+        // With footnotes on, an undefined `[^1]` is not a broken link. With them off,
+        // an indented footnote paragraph is code. Each pass finds what the other misses.
+        Syntax::CommonMark => {
+            let start = document.front_matter().map_or(0, |front| front.span.end);
+            for options in [
+                Options::empty(),
+                crate::artifacts::markdown::parser::OPTIONS,
+            ] {
+                read(start..source.len(), options);
+            }
+        }
+        // CommonMark would misread JSX and JavaScript, so read only the text.
+        Syntax::Mdx => {
+            let mut run: Option<(Option<usize>, std::ops::Range<usize>)> = None;
+            for node in document.nodes() {
+                let text = matches!(node.kind(), NodeKind::Text(_) | NodeKind::SoftBreak)
+                    && !node.parent().is_some_and(|parent| {
+                        matches!(
+                            document.nodes()[parent].kind(),
+                            NodeKind::CodeBlock(_) | NodeKind::Image(_)
+                        )
+                    });
+                match &mut run {
+                    Some((parent, span)) if text && *parent == node.parent() => {
+                        span.end = node.span().end;
+                    }
+                    _ => {
+                        if let Some((_, span)) = run.take() {
+                            read(span, Options::empty());
+                        }
+                        // An escaped bracket starts after its backslash.
+                        let start = node.span().start;
+                        let start = start - usize::from(source[..start].ends_with('\\'));
+                        run = text.then(|| (node.parent(), start..node.span().end));
+                    }
+                }
+            }
+            if let Some((_, span)) = run {
+                read(span, Options::empty());
+            }
+        }
+    }
+    found
 }
 
 fn questions() -> BTreeMap<String, Question> {

@@ -4,13 +4,13 @@ title: Select rules for a file
 description: Make a configuration file and use it to check a file.
 ---
 
-A CLI build is necessary for this procedure. See
-[Check a local file](/omnicaliber/docs/how-to/check-local-files/) for build
-instructions.
+The command-line interface, or CLI, is necessary for this procedure.
+[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to put
+the `omnicaliber` program on your `PATH`.
 
 ## Make the configuration file
 
-1. Make `my-rules.json` in the repository directory.
+1. Make `my-rules.json` in the directory that contains your file.
 
 2. Put this configuration in the file:
 
@@ -26,10 +26,11 @@ This configuration selects only `omnicaliber/no-em-dash`. It replaces the defaul
 
 ## Use the configuration
 
-1. Replace `document.md` with the path to your file. Then run this command.
+1. Replace `document.md` with the path to your file. Then run this command
+   in the same directory.
 
    ```sh
-   ./target/release/omnicaliber --config my-rules.json document.md
+   omnicaliber --config my-rules.json document.md
    ```
 
 2. Read the findings and errors.

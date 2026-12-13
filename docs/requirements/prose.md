@@ -31,6 +31,23 @@ or `<li>`. Nesting depth shall not affect the result.
 Findings shall point at the original bytes, including for entities, multibyte
 characters, and lines with quote or list prefixes.
 
+### MDX
+
+Text inside a component, such as `<Tab>` or `<Note>`, shall be eligible at any
+depth. A component shall separate the text around it, because the source doesn't
+say how the component displays. Lowercase elements, such as `<b>` and `<pre>`,
+shall follow the same lists as HTML.
+
+- Props and attributes shall contribute no words. `<Tab title="Install">` shows its
+  title to readers, but `<Tab id="install">` doesn't, and the source can't say
+  which props a component displays. HTML attributes are left out too.
+- Imports, exports, and expressions shall contribute no words. One that holds JSX
+  with text, such as `{beta && <p>New</p>}`, shall be reported as unread. So shall a
+  prop that holds JSX with text, and an expression that is only a string or
+  template with words.
+- A comment is an expression that holds only a JavaScript comment,
+  `{/* like this */}`.
+
 ### Text that isn't read
 
 CommonMark reads an indented block after a blank line as code. In Python-Markdown
@@ -79,6 +96,21 @@ Three other projects shaped these choices:
   removed processors that pulled CSS out of other files, partly because they
   didn't work with `--fix`. Fixes inside HTML blocks use exact source ranges and
   the same [approval](#replacement-encoding) as other Markdown text.
+
+#### MDX tools
+
+These were also checked on 2026-12-12, from each tool's source and release notes.
+
+| Tool                                                                                                                                              | What we follow                                                                                                                                                                                                                                                                                                                                     | What we reject, and why                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Vale 3.31.0](https://docs.vale.sh/formats/mdx)                                                                                                   | Text inside components is read. Attributes, expressions, imports, and exports aren't. Vale 3.18.0 skipped component children, which [3.19.0](https://github.com/vale-cli/vale/releases/tag/v3.19.0) fixed because they can be "a quarter of your prose". A block that is still open at the end of the file is an error, and other files still run. | Its own [bracket scanner](https://github.com/vale-cli/vale/blob/v3.31.0/internal/lint/mdx.go) approximates JavaScript and can misread a regular expression. We check the syntax with a JavaScript grammar. It finds positions by searching the source. We keep exact spans. |
+| [eslint-mdx 3.10.2](https://github.com/mdx-js/eslint-mdx/blob/master/packages/eslint-mdx/src/parser.ts)                                           | A malformed file fails with a line and column.                                                                                                                                                                                                                                                                                                     | It lints the JavaScript. We check prose, so we only find where the JavaScript ends.                                                                                                                                                                                         |
+| [textlint-plugin-mdx 1.1.0](https://github.com/textlint/textlint-plugin-mdx/blob/main/src/parse.ts)                                               | Comment-only expressions are comments, and attributes aren't text.                                                                                                                                                                                                                                                                                 | It treats other JavaScript as code and says nothing about text inside it. We report that text as unread.                                                                                                                                                                    |
+| [remark-lint 10.0.1](https://github.com/syntax-tree/mdast-comment-marker/blob/main/lib/index.js) with remark-mdx 3.1.1                            | Suppressions are comment-only expressions.                                                                                                                                                                                                                                                                                                         | Nothing.                                                                                                                                                                                                                                                                    |
+| [Biome 2.6.11](https://github.com/biomejs/biome/issues/13137)                                                                                     | Nothing.                                                                                                                                                                                                                                                                                                                                           | Its MDX support isn't in release builds, and it doesn't check prose.                                                                                                                                                                                                        |
+| [markdownlint 0.42.2](https://github.com/DavidAnson/markdownlint/issues/985) and [Oxlint 1.97.0](https://github.com/oxc-project/oxc/issues/14278) | Nothing.                                                                                                                                                                                                                                                                                                                                           | Neither reads MDX.                                                                                                                                                                                                                                                          |
+
+No tool here checks the text of props.
 
 ### Someday: Markdown dialects
 
@@ -152,6 +184,7 @@ words. A rate equal to the configured maximum passes.
 [Shared prose implementation](../../src/artifacts/prose.rs), [Markdown extraction](../../src/artifacts/markdown/prose.rs),
 [embedded HTML](../../src/artifacts/html/fragment.rs), [Rust tests](../../tests/prose.rs),
 [Markdown region tests](../../tests/markdown_regions.rs),
+[MDX tests](../../tests/mdx.rs),
 [Python tests](../../python/tests/test_prose.py),
 [JavaScript tests](../../javascript/tests/prose.test.ts), and
 [shared cases](../../examples/frequency-cases.json).
@@ -270,9 +303,8 @@ Worker inputs and their protocol do not expose this selection API. Other formats
 return unsupported when a structural scope is requested. An HTML
 `<blockquote>` or heading inside Markdown doesn't establish a region.
 
-Whole-artifact facets remain a separate routing decision. A host that gates a
-rule by facet must gate before passage selection; this feature does not complete
-ordinary CLI facet gating. There is no persistent scope cache. Extraction and
+Whole-artifact facets remain a separate routing decision, which hosts make
+[before any rule reads the file](rules.md#conceptual-types). There is no persistent scope cache. Extraction and
 selection repeat against each immutable snapshot and current policy, including
 after fixes or editor changes. Native terminology checks already depend on the
 whole document, so edits to headings or quotes invalidate their results. Existing

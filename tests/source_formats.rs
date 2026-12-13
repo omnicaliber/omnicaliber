@@ -32,7 +32,8 @@ fn input_kinds_have_exactly_the_declared_formats() {
         (
             InputKind::Markdown,
             // Each comment body is read as Markdown.
-            std::iter::once(Format::Markdown)
+            [Format::Markdown, Format::Mdx]
+                .into_iter()
                 .chain(Language::ALL.into_iter().map(Format::Code))
                 .collect(),
         ),
@@ -65,7 +66,7 @@ fn input_kinds_have_exactly_the_declared_formats() {
 
 #[test]
 fn worker_capabilities_do_not_overstate_runner_support() {
-    for format in [Format::Markdown, Format::Html] {
+    for format in [Format::Markdown, Format::Mdx, Format::Html] {
         assert!(format.capabilities().contains(&"omnicaliber/headings@1"));
     }
     for format in [Format::Json, Format::Yaml] {

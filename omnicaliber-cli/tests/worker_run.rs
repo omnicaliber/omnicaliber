@@ -290,10 +290,7 @@ fn every_unreadable_source_is_named_once() {
     let run = project.run(&["a.md"]);
     assert_eq!(run.code, Some(2));
     assert_eq!(
-        run.stderr
-            .lines()
-            .filter(|line| line.contains("missing.md"))
-            .count(),
+        run.stderr.matches("missing.md").count(),
         1,
         "{}",
         run.stderr
@@ -517,11 +514,11 @@ fn workers_read_stdin_and_named_formats() {
     let run = project.json(&["--format", "markdown", "README"]);
     assert_eq!(run.rules(), ["team/check"], "{}", run.stderr);
     // An unknown type fails its own file, as it does for the built-in rules.
-    project.write("page.mdx", "A bad word.\n");
+    project.write("page.rst", "A bad word.\n");
     project.write("page.md", "A bad word.\n");
-    let run = project.json(&["README", "page.mdx", "page.md"]);
+    let run = project.json(&["README", "page.rst", "page.md"]);
     assert_eq!(run.rules(), ["team/check"], "{}", run.stderr);
-    for message in ["no file extension", "unknown file extension `.mdx`"] {
+    for message in ["no file extension", "unknown file extension `.rst`"] {
         assert!(run.stderr.contains(message), "{}", run.stderr);
     }
 
@@ -603,4 +600,288 @@ fn describe_reports_worker_rules_and_run_settings_without_starting_them() {
         explained.stderr
     );
     assert_eq!(project.read("started"), "");
+}
+
+#[test]
+fn a_worker_program_that_cannot_start_is_reported_once() {
+    for (program, expected) in [
+        ("./missing.py", "cannot start team"),
+        ("no-such-program-here", "not found on PATH"),
+    ] {
+        let project = Project::new(&both_rules(), FIND_NOTHING);
+        let manifest = project.read("plugin.json").replace("python3", program);
+        project.write("plugin.json", &manifest);
+        project.write("a.md", "One \u{2014} two.\n");
+        let run = project.json(&["a.md"]);
+        assert_eq!(run.code, Some(2));
+        assert_eq!(run.rules(), ["omnicaliber/no-em-dash"]);
+        let lines: Vec<_> = run
+            .stderr
+            .lines()
+            .filter(|line| line.contains("team/check"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{}", run.stderr);
+        assert!(lines[0].contains(expected), "{}", run.stderr);
+    }
+}
+
+/// Markdown reports an invalid directive whatever rules run, and so does code.
+#[test]
+fn invalid_directives_in_code_fail_a_run_with_only_worker_rules() {
+    let types = json!({"genre": {"signals": [{"type": "genre/test@1", "paths": ["test.py"]}]}});
+    for rules in [
+        json!({"team/comments": {}}),
+        json!({"team/comments": {}, "omnicaliber/no-em-dash": {}}),
+        // The file's type leaves only the worker rule.
+        json!({"team/comments": {}, "omnicaliber/no-em-dash": {"requires": "genre/test@1"}}),
+    ] {
+        let config = json!({"rules": rules, "facets": types});
+        let project = Project::new(&config, FIND_NOTHING);
+        project.write("a.py", "# <!-- omnicaliber-disable BadId -->\nx = 1\n");
+        let run = project.run(&["a.py"]);
+        assert_eq!(run.code, Some(2), "{rules}: {}", run.stderr);
+        assert_eq!(
+            run.stderr.matches("invalid suppression directive").count(),
+            1,
+            "{rules}: {}",
+            run.stderr
+        );
+    }
+}
+
+fn typed_rules() -> Value {
+    json!({
+        "facets": {"genre": {
+            "question": "What kind of document is this?",
+            "signals": [
+                {"type": "genre/email@1", "paths": ["mail/**"], "front_matter": ["email"]},
+                {"type": "genre/guide@1", "filenames": ["guide.md"]},
+            ],
+        }},
+        "rules": {
+            "team/check": {"requires": "genre/email@1"},
+            "omnicaliber/no-em-dash": {"requires": "genre/email@1"},
+        },
+    })
+}
+
+#[test]
+fn a_conceptual_type_gates_built_in_and_worker_rules_alike() {
+    let project = Project::new(&typed_rules(), FLAG_BAD);
+    fs::create_dir(project.path().join("mail")).unwrap();
+    let text = "A bad word \u{2014} here.\n";
+    project.write("mail/a.md", text);
+    project.write("typed.md", &format!("---\ntype: email\n---\n\n{text}"));
+    project.write("guide.md", text);
+    // Signals decide every type, so the run needs no credential.
+    let run = project.json(&["mail/a.md", "typed.md"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert_eq!(run.rules().len(), 4, "{}", run.stdout);
+
+    let run = project.json(&["guide.md"]);
+    assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+    for rule in ["team/check", "omnicaliber/no-em-dash"] {
+        let line = format!("guide.md: skipped {rule}: applies only to files of type genre/email@1");
+        assert!(run.stderr.contains(&line), "{}", run.stderr);
+    }
+}
+
+#[test]
+fn an_undecided_type_fails_only_the_rules_that_need_it() {
+    let mut config = typed_rules();
+    config["rules"]["omnicaliber/no-em-dash"] = json!({});
+    let project = Project::new(&config, FLAG_BAD);
+    project.write("a.md", "A bad word \u{2014} here.\n");
+    let run = project.json(&["--no-env-file", "a.md"]);
+    assert_eq!(run.code, Some(2));
+    assert_eq!(run.rules(), ["omnicaliber/no-em-dash"]);
+    assert_eq!(project.read("started"), "");
+    assert!(
+        run.stderr
+            .contains("a.md: team/check: conceptual type 'genre'")
+            && run.stderr.contains("OPENROUTER_API_KEY"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn a_rule_with_an_undecided_type_does_not_stop_other_fixes() {
+    let mut config = typed_rules();
+    config["rules"] = json!({
+        "team/check": {"requires": "genre/email@1"},
+        "omnicaliber/no-em-dash": {},
+        "omnicaliber/unused-suppression": {},
+    });
+    let project = Project::new(&config, FLAG_BAD);
+    let dead = "<!-- omnicaliber-disable omnicaliber/no-em-dash -->";
+    // The undecided rule might use a bare directive, so that one stays.
+    let bare = "<!-- omnicaliber-disable -->";
+    project.write("a.md", &format!("{dead}\n{bare}\n\nPlain text.\n"));
+    let run = project.run(&["--no-env-file", "--fix", "a.md"]);
+    assert_eq!(run.code, Some(2), "{}{}", run.stdout, run.stderr);
+    assert_eq!(project.read("a.md"), format!("{bare}\n\nPlain text.\n"));
+    assert!(
+        run.stderr.contains("a.md: team/check: conceptual type"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// A file that can't be read might declare the type, so no rule is skipped.
+#[test]
+fn front_matter_that_does_not_parse_leaves_the_type_undecided() {
+    let mut config = typed_rules();
+    config["facets"]["genre"]["question"] = json!("");
+    let project = Project::new(&config, FLAG_BAD);
+    fs::create_dir(project.path().join("mail")).unwrap();
+    let text = "---\ntype: email\nfoo: [a\n---\n\nA bad word \u{2014} here.\n";
+    project.write("a.md", text);
+    let run = project.json(&["a.md"]);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    for rule in ["team/check", "omnicaliber/no-em-dash"] {
+        let line = format!("a.md: {rule}: conceptual type 'genre' is unknown");
+        assert!(run.stderr.contains(&line), "{}", run.stderr);
+    }
+    assert!(!run.stderr.contains("skipped"), "{}", run.stderr);
+
+    // The path decides without the front matter.
+    project.write("mail/a.md", text);
+    let run = project.json(&["mail/a.md"]);
+    assert!(!run.stderr.contains("conceptual type"), "{}", run.stderr);
+    assert!(!run.rules().is_empty(), "{}{}", run.stdout, run.stderr);
+}
+
+#[test]
+fn a_rule_skipped_for_its_type_is_not_complete() {
+    let mut config = typed_rules();
+    config["rules"] = json!({"omnicaliber/no-em-dash": {"requires": "genre/email@1"}});
+    config["facets"]["genre"]["question"] = json!("");
+    let project = Project::new(&config, FIND_NOTHING);
+    for file in ["a.docx", "a.md"] {
+        project.write(file, "PK");
+        let run = project.json(&[file]);
+        let report: Value = serde_json::from_str(&run.stdout).unwrap();
+        let artifact = &report["artifacts"][0];
+        assert_eq!(artifact["completed"], json!([]), "{file}: {artifact}");
+        assert!(run.stderr.contains("skipped"), "{file}: {}", run.stderr);
+    }
+}
+
+/// The configuration and the file can reach one directory by different routes.
+#[cfg(unix)]
+#[test]
+fn path_settings_apply_through_a_symlink_to_the_project() {
+    let outside = tempfile::tempdir().unwrap();
+    let config = json!({
+        "rules": {"omnicaliber/no-em-dash": {}},
+        "exclude": ["vendor"],
+        "overrides": [{
+            "files": ["docs/**"],
+            "rules": {"omnicaliber/no-em-dash": {"enabled": false}},
+        }],
+    });
+    let project = Project::new(&config, FIND_NOTHING);
+    for directory in ["docs", "vendor"] {
+        fs::create_dir(project.path().join(directory)).unwrap();
+        project.write(&format!("{directory}/a.md"), "One \u{2014} two.\n");
+    }
+    project.write("a.md", "One \u{2014} two.\n");
+    // A link is matched where it stands, not where it points.
+    std::os::unix::fs::symlink("docs/a.md", project.path().join("linked.md")).unwrap();
+    // So is a linked directory.
+    let shared = outside.path().join("shared");
+    fs::create_dir(&shared).unwrap();
+    fs::write(shared.join("a.md"), "One \u{2014} two.\n").unwrap();
+    std::os::unix::fs::symlink(&shared, project.path().join("docs/shared")).unwrap();
+    let link = outside.path().join("link");
+    std::os::unix::fs::symlink(project.path(), &link).unwrap();
+    for (from, files) in [
+        (project.path(), link.as_path()),
+        (link.as_path(), project.path()),
+        (link.as_path(), link.as_path()),
+    ] {
+        let run = |file: &str| {
+            let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(outside.path())
+                .arg("--config")
+                .arg(from.join("omnicaliber.json"))
+                .arg("--force-exclude")
+                .arg(files.join(file))
+                .output()
+                .unwrap();
+            String::from_utf8(output.stdout).unwrap()
+        };
+        assert_eq!(run("docs/a.md"), "", "{from:?}");
+        assert_eq!(run("docs/shared/a.md"), "", "{from:?}");
+        assert_eq!(run("vendor/a.md"), "", "{from:?}");
+        assert!(run("a.md").contains("no-em-dash"), "{from:?}");
+        assert!(run("linked.md").contains("no-em-dash"), "{from:?}");
+    }
+}
+
+/// Wait for a process to disappear; init reaps an orphan some time after it dies.
+#[cfg(unix)]
+fn gone(pid: &str) -> bool {
+    (0..200).any(|_| {
+        let alive = Command::new("/bin/kill")
+            .args(["-0", pid])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        if alive {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        !alive
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_stops_what_a_worker_started() {
+    use std::time::{Duration, Instant};
+    for (signal, repeated, expected) in [
+        ("-INT", false, 2),
+        ("-INT", true, 2),
+        ("-TERM", false, 128 + 15),
+        ("-QUIT", false, 128 + 3),
+    ] {
+        let project = Project::new(
+            &json!({}),
+            "import os, subprocess, time\n\
+             child = subprocess.Popen(['sleep', '300'])\n\
+             pathlib.Path('pid.tmp').write_text(str(child.pid))\n\
+             os.rename('pid.tmp', 'pid')\n\
+             time.sleep(300)",
+        );
+        project.write("a.md", "Text.\n");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(project.path())
+            .arg("a.md")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() > deadline {
+                child.kill().unwrap();
+                panic!("{signal}: still running after a minute");
+            }
+            if !project.read("pid").is_empty() {
+                for _ in 0..=usize::from(repeated) {
+                    Command::new("/bin/kill")
+                        .args([signal, &child.id().to_string()])
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .unwrap();
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(child.wait().unwrap().code(), Some(expected), "{signal}");
+        let descendant = project.read("pid");
+        assert!(gone(&descendant), "{signal}: {descendant} is still alive");
+    }
 }

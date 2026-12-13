@@ -286,10 +286,7 @@ const UNKNOWN: [(&str, &str); 3] = [
         "b.rst",
         "Intro.\n\n.. versionadded:: 1.0\n\n    body \u{2014} text\n",
     ),
-    (
-        "c.mdx",
-        "<Tabs>\n  <Tab>\n\n    tab \u{2014} text\n\n  </Tab>\n</Tabs>\n",
-    ),
+    ("c.mkdn", "Intro.\n\n    indented \u{2014} line\n"),
 ];
 
 fn em_dash_project() -> Project {
@@ -304,7 +301,7 @@ fn unknown_extensions_fail_and_other_files_still_report() {
     }
     project.write("README", "a\n");
     project.write("d.md", "a \u{2014} b\n");
-    let (status, report) = project.report(&["a.tex", "b.rst", "c.mdx", "README", "d.md"], "");
+    let (status, report) = project.report(&["a.tex", "b.rst", "c.mkdn", "README", "d.md"], "");
     assert_eq!(status, Some(2), "{report}");
     assert_eq!(report["gate"], "error");
     assert_eq!(report["completion"], "partial");
@@ -313,7 +310,7 @@ fn unknown_extensions_fail_and_other_files_still_report() {
     for (path, message) in [
         ("a.tex", "`.tex`"),
         ("b.rst", "`.rst`"),
-        ("c.mdx", "`.mdx`"),
+        ("c.mkdn", "`.mkdn`"),
         ("README", "no file extension"),
     ] {
         let artifact = artifacts
@@ -398,4 +395,81 @@ fn toml_reports_the_rules_that_cannot_read_it() {
     fs::write(project.path().join("a.toml"), [0xff]).unwrap();
     let (status, report) = project.report(&["a.toml"], "");
     assert_eq!(status, Some(2), "{report}");
+}
+
+const MDX: &str = "import { Tabs, Tab } from './tabs'\n\n<Note>inline \u{2014} note</Note>\n\n<Tabs>\n  <Tab title=\"prop \u{2014} text\">\n\n    nested \u{2014} tab\n\n  </Tab>\n</Tabs>\n";
+
+#[test]
+fn mdx_checks_text_in_nested_components() {
+    let project = em_dash_project();
+    fs::create_dir(project.path().join("docs")).unwrap();
+    project.write("docs/page.mdx", MDX);
+    // Discovery finds the file, so the directory is enough.
+    let (status, report) = project.report(&["docs"], "");
+    assert_eq!(status, Some(1), "{report}");
+    let starts: Vec<_> = report["artifacts"][0]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| finding["fragments"][0]["span"]["start"].clone())
+        .collect();
+    let expected = ["\u{2014} note", "\u{2014} tab"].map(|text| json!(MDX.find(text).unwrap()));
+    assert_eq!(starts, expected, "{report}");
+
+    let (status, report) = project.report(&["--format", "mdx", "-"], MDX);
+    assert_eq!(status, Some(1), "{report}");
+}
+
+#[test]
+fn malformed_mdx_fails_its_own_file() {
+    let project = em_dash_project();
+    project.write("a.mdx", "One \u{2014} two\n\n<Tab>\n");
+    project.write("b.mdx", "One \u{2014} two\n");
+    let (status, report) = project.report(&["a.mdx", "b.mdx"], "");
+    assert_eq!(status, Some(2), "{report}");
+    assert_eq!(
+        cited(&report),
+        [("b.mdx".to_owned(), "\u{2014}".to_owned())]
+    );
+    let (_, _, error) = project.run(&["a.mdx"], "");
+    assert!(
+        error.contains("invalid MDX at line 4") && error.contains("closing tag for `<Tab>`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn mdx_comments_suppress_findings_and_can_be_fixed() {
+    let project = Project::new(&json!({"rules": {
+        "omnicaliber/no-em-dash": {"severity": "error"},
+        "omnicaliber/unused-suppression": {"severity": "error"},
+    }}));
+    let used = "{/* omnicaliber-disable-next-line omnicaliber/no-em-dash */}\none \u{2014} two\n";
+    project.write("a.mdx", used);
+    let (status, report) = project.report(&["a.mdx"], "");
+    assert_eq!(status, Some(0), "{report}");
+
+    project.write("b.mdx", "One two {/* omnicaliber-disable-line */}\n");
+    let (status, _, error) = project.run(&["--fix", "b.mdx"], "");
+    assert_eq!(status, Some(0), "{error}");
+    let fixed = fs::read_to_string(project.path().join("b.mdx")).unwrap();
+    assert_eq!(fixed, "One two\n");
+}
+
+#[test]
+fn mdx_supports_heading_and_front_matter_rules() {
+    let project = Project::new(&json!({"rules": {
+        "omnicaliber/heading-increment": {"severity": "error"},
+        "omnicaliber/front-matter-schema": {
+            "severity": "error",
+            "options": {"schema": {"required": ["title"]}},
+        },
+    }}));
+    let source =
+        "---\ndescription: Uses <Tab> and {braces\n---\n\n# One\n\n<Tab>\n  ### Three\n</Tab>\n";
+    project.write("a.mdx", source);
+    let (status, report) = project.report(&["a.mdx"], "");
+    assert_eq!(status, Some(1), "{report}");
+    let found = report["artifacts"][0]["findings"].as_array().unwrap();
+    assert_eq!(found.len(), 2, "{report}");
 }

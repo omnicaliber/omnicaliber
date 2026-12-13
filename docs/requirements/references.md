@@ -27,8 +27,10 @@ outside the files selected for linting.
   and invalid reference type regexes. Each regex shall contain a named `id` capture.
 - Definitions shall map identifiers to targets. Duplicate identifiers shall
   remain visible as multiple candidates, in project-relative path order.
-- Resolution shall distinguish `Resolved`, `Missing`, `Ambiguous`, and
-  `Unavailable`. Only a complete scope can establish absence or uniqueness.
+- Resolution shall distinguish `Resolved`, `Directory`, `Missing`,
+  `MissingFragment`, `Ambiguous`, and `Unavailable`. `Resolved` carries a file's
+  target. `Directory` carries a project and path, because a directory has no content
+  or revision of its own. Only a complete scope can establish absence or uniqueness.
   Missing or incomplete projects shall produce `Unavailable`, even when an
   indexed candidate exists.
 - Bare symbolic references shall use the referring target's project. An
@@ -37,12 +39,20 @@ outside the files selected for linting.
 - The index shall perform no filesystem or network access. Callers shall build
   a new index when their inventory changes. It shall not silently refresh
   targets while checks run.
+- A host may supply a `TargetSource`, which the index asks for the content of a
+  file only when a link names a fragment in it. The index shall keep what it
+  learns from that content for its lifetime.
 
 ## Rule-defined reference types
 
-A path-based reference type shall contain a unique name, a regex for reference occurrences,
-a regex over target paths for definitions, and an `inline_code` flag. Both
-patterns shall capture `id`; the reference pattern may capture `project`.
+A reference type shall contain a unique name, a regex for reference occurrences, and
+an `inline_code` flag. It shall also set exactly one of two fields, which says what
+its captures mean:
+
+- `definitions`, a regex over target paths, makes each capture an identifier.
+- `paths_from` makes each capture a [file path](#file-paths-in-inline-code).
+
+Every pattern shall capture `id`; the reference pattern may capture `project`.
 Identifiers shall compare exactly, including case and leading zeros.
 Occurrences or definitions with no nonempty identifier are not usable;
 index construction shall reject such matched definitions, and extraction shall
@@ -58,8 +68,20 @@ layout shall be embedded in production Rust code.
 reference type independently of any inventory or definition strategy. Its
 `extract` method shall return typed occurrences with original source spans.
 Rules may resolve those occurrences using any `ReferenceResolver`, including
-resolvers that do not use file paths. `ReferenceType` shall configure the
-built-in path-based strategy by pairing a pattern with a definition regex.
+resolvers that do not use file paths. `ReferencePattern::paths` shall do the same
+for a pattern that captures file paths. `ReferenceType` shall configure the two
+strategies that `ReferenceIndex` resolves.
+
+An optional `documents` array shall limit a reference type to the referring
+documents whose project-relative path matches one of its globs. The globs have the
+[syntax of `overrides`](rules.md#path-scoped-overrides). An empty array, an invalid
+glob, or a glob that starts with `!` shall fail index construction. A glob that
+matches no file is not an error. A document's paths through [symlinks](#symlinks)
+shall count like its own path, so `CLAUDE.md` selects the file that it links to. A
+project past the symlink path limit shall fail index construction when a reference
+type sets `documents`. The array limits only its own reference type. Links and other
+reference types in the document are still checked, which disabling the rule with an
+override would not allow.
 
 Extraction shall inspect literal source spelling in Markdown text nodes and,
 when configured, inline code. It shall exclude fenced and indented code blocks,
@@ -76,14 +98,124 @@ labels may contain symbolic references independently of their destinations.
 - Paths shall resolve relative to the referring file. A leading `/` shall mean
   the project root. `.` and `..` shall normalize lexically; escaping the root
   shall produce a missing-target finding. Backslashes are unsupported.
+- A path that names no file shall resolve to a directory when the inventory holds a
+  file or symlink below it. The project root is such a directory. The directory
+  needs no README or index file. Any other directory shall be missing, because
+  Git records no empty directories. That covers a directory that holds only ignored
+  files when the project sets `"gitignore": true`, and a submodule that isn't
+  checked out.
+- An image that resolves to a directory shall produce a finding with the code
+  `missing`, because a directory has no image to show.
+- A trailing slash shall not change the result, so `target.md/` resolves to the
+  file `target.md`.
+- Directory and trailing-slash results follow repository browsing. They don't show
+  that a published site serves the same URL.
 - Percent escapes shall decode as UTF-8. Invalid escapes or invalid UTF-8 shall
   produce `Unavailable`. Queries shall not change the target file.
 - External URL schemes and protocol-relative URLs shall be outside extraction.
   There shall be no network request or external URL availability claim.
-- A nonempty fragment on an existing file shall produce `Unavailable` because
-  the built-in resolver does not validate fragment identifiers. A missing file
-  shall still produce `Missing`. Empty destinations shall refer to the source
-  file, and an empty fragment shall require only file existence.
+- A missing target shall produce `Missing`, also when the link has a fragment.
+  Empty destinations shall refer to the source file, and an empty fragment shall
+  require only file existence. Other fragments follow
+  [the target project's options](#link-fragments).
+
+### Link fragments
+
+Two options of the target's project enable fragment checks. Each describes one
+behavior of the site where people read the files, and not the site itself, because
+sites can share one behavior and differ in the other.
+
+- `heading_anchors` names the style that turns headings into anchors. `gfm`, the
+  style of GitHub's file view, is the only value.
+- `line_links` says whether fragments such as `#L10` name lines. It defaults to
+  false.
+
+A nonempty fragment that needs an option which the project doesn't set shall
+produce `Unavailable`.
+
+#### Headings
+
+With `heading_anchors`, a fragment in a `.md` or `.markdown` file shall resolve when
+it names one of these:
+
+- A heading's anchor. The `gfm` style takes the heading's text, lowercases it,
+  removes everything except letters, marks, digits, connectors, joiners, hyphens,
+  and spaces, and replaces each space with a hyphen. A repeated anchor gets the first
+  free suffix, as in `#setup-1`. Inline markup doesn't count, image descriptions
+  are left out, and raw HTML headings count.
+- An explicit `id` or `name` attribute in raw HTML, outside code and comments, on an
+  element where GitHub keeps it. GitHub removes these attributes from some elements,
+  such as `button` and `form`.
+- The top of the page: `#top`, or `#readme` in a README.
+
+Fragments shall be percent-decoded. They shall match an anchor exactly or after
+lowercasing, with or without the `user-content-` prefix, because GitHub's page
+accepts all of these. Front matter isn't part of the body. A document's links to
+itself shall use the content being checked, not the stored file.
+
+#### Lines
+
+With `line_links`, a line fragment, such as `#L10`, `#L10-L20`, or `#L10C5-L12C3`,
+shall resolve in a file that GitHub shows as source when the file has those lines.
+Columns are not checked. GitHub ignores line fragments in rendered Markdown. When
+`heading_anchors` is also set, they are missing anchors there, and the message
+suggests `?plain=1`. With
+`?plain=1`, GitHub shows any file as source, and line fragments are checked.
+
+#### Results
+
+A fragment that names nothing shall produce `MissingFragment`. These shall
+produce `Unavailable`:
+
+- a fragment on a directory;
+- any fragment other than a line fragment in a file that isn't rendered Markdown.
+  MDX counts as such a file;
+- a line fragment in another format that GitHub renders, such as CSV, SVG,
+  reStructuredText, or a notebook, without `?plain=1`;
+- a text fragment, such as `#:~:text=word`;
+- a footnote fragment, such as `#fn-1`, in a file with footnotes, because GitHub
+  adds a suffix to these anchors in some views; and
+- a fragment in a file whose content is unavailable, isn't UTF-8, or has invalid
+  front matter.
+
+We took the anchor rules from the output of GitHub's Markdown API, and the
+matching rules from github.com in a browser, on 2026-12-13. Three differences remain.
+A link to an explicit anchor with capital letters may pass although it doesn't
+work: GitHub's page did not scroll to the one example that we tried. A heading that
+contains a bare URL with emphasis characters, such as `https://example.com/_a_/b`,
+gets a different anchor, because GitHub reads the URL as a link. So does a heading
+that contains an unescaped block tag, such as `## The <p> tag`, because GitHub ends
+the heading there.
+
+## File paths in inline code
+
+A path in inline code, such as `` `src/config.py` ``, shall be a reference only when a
+reference type with `paths_from` matches it. There shall be no built-in path pattern.
+The pattern matches source text including the backticks, so `^` and `$` can require
+that the whole code span is a path. With such a pattern, commands, package names,
+placeholders, and globs aren't references.
+
+- `"paths_from": "project"` shall resolve a path from the project root.
+  `"paths_from": "document"` shall resolve it from the referring document's
+  directory, as for a link. With either value, a leading `/` means the project root.
+- `.`, `..`, directories, symlinks, and a path that escapes the root shall have the
+  same results as in [file references](#file-references). Names compare exactly,
+  including case, on every operating system.
+- The captured text is a literal path, not a URL. `%20`, `?`, `#`, and `:42` in the
+  capture are part of the file name. A pattern can match a suffix outside the `id`
+  capture, as `(?::[0-9]+)?` does for `:42`. Then the file is checked and the line is
+  not. A pattern that matches neither form leaves the code span unchecked.
+- A captured path that contains a backslash shall be `Unavailable`.
+- A `project` capture shall select that project with `"paths_from": "project"`. With
+  `document`, index construction shall reject it.
+- A path in a link label or image description shall not be a reference. The
+  destination says which file is meant, and it can be in another repository.
+
+`omnicaliber/stale-adr-reference` shall treat a path that resolves to a record like
+a link to that record.
+
+The [path example](../../examples/docs/path-references/project.json) has a pattern
+for Python files. The how-to guide documents it, and CLI tests run it.
 
 ## Findings and completeness
 
@@ -92,8 +224,10 @@ occurrences, and any `ReferenceResolver`. Findings and suppressions shall use
 that rule ID. `omnicaliber/references-exist`, defined in `rules-standard`, shall
 apply it to the [reference overlay](#reference-overlay) with the host's
 resolver. Missing and ambiguous references shall produce findings,
-with finding codes `missing` and `ambiguous`. Ambiguous diagnostics shall list all
-candidate paths and revisions. Passing references shall produce no finding.
+with finding codes `missing` and `ambiguous`. A fragment that names nothing in an
+existing file shall produce a finding with the code `missing-fragment`. Ambiguous
+diagnostics shall list all candidate paths and revisions. References to a file, and
+links to a directory, shall produce no finding.
 
 Unavailable resolution and invalid source spans shall produce execution failures.
 Other completed findings shall remain reportable. Inline suppressions shall
@@ -117,6 +251,10 @@ enabled rules. The project input file shall reject unknown fields. Example:
 }
 ```
 
+A project may set [`heading_anchors` and `line_links`](#link-fragments) to check
+link fragments. The CLI and the MCP server read a target file when a link names a
+fragment in it.
+
 Roots shall resolve relative to the project input file. The caller supplies
 revision labels and is responsible for their accuracy. Each root shall be a
 directory. The loader shall inventory all regular files recursively, except
@@ -124,16 +262,35 @@ entries named `.git`. Git ignore rules shall not filter targets unless the
 project sets `"gitignore": true`. Then paths ignored by `.gitignore` files inside
 the root are left out of the inventory. Ignore files in parent directories, global
 excludes, and `.git/info/exclude` shall not apply, so every checkout of the same
-tree has the same inventory. Unreadable roots or entries, symlinks, other
-nonregular files, and overlapping roots that remain in the inventory shall
-fail the run with exit code 2. These failures shall not yield a partial inventory
-marked complete. The loader records observed filesystem membership; it does
+tree has the same inventory.
+
+The loader shall continue past an entry that it can't inventory: an unreadable
+directory or entry, a nonregular file other than a symlink, or a path that is not
+UTF-8 or contains a backslash. With `"gitignore": true`, a `.gitignore` file that
+can't be read as UTF-8 is also such an entry, because its rules are unknown. So is
+one that is a symlink to a file, because Git doesn't apply its rules. With
+a [supersession declaration](#project-relationships),
+a Markdown file that can't be read as UTF-8 is also such an entry. A single one
+leaves the inventory unable to support a conclusion, so each selected rule that
+reads project relationships shall report an execution failure and no finding. The
+failure names the first entry in path order and counts the others. Other rules
+shall run and report their findings. The exit code is 2 when a rule failed this
+way, and the report in every output format shall contain the failure. The MCP
+server behaves the same.
+
+An invalid project inputs file shall fail the whole run with exit code 2. That
+covers malformed JSON, unknown fields, an invalid reference type or supersession
+declaration, overlapping roots, and a root that is missing or not a directory.
+
+A symlink is not such an entry. It follows the [symlink policy](#symlinks).
+
+The loader records observed filesystem membership; it does
 not provide an atomic filesystem snapshot or prevent concurrent file changes.
 
-An optional `reference_types` array shall register explicit symbolic types.
+An optional `reference_types` array shall register explicit reference types.
 An omitted or empty array shall retain only file-reference checking. Each type shall
-use the fields `name`, `references`, `definitions`, and optional `inline_code`,
-which defaults to true.
+use the fields `name` and `references`, one of `definitions` and `paths_from`, and the
+optional fields `documents` and `inline_code`. `inline_code` defaults to true.
 
 Named input files shall belong to one declared project. `--project` shall
 reject stdin. A selected `omnicaliber/references-exist` shall report an
@@ -143,6 +300,54 @@ reference findings with other findings in source-offset and rule-ID order.
 Exit codes shall remain 0 for clean checks, 1 for findings, and 2 for incomplete
 execution or invalid inputs. Baseline generation shall not succeed when a
 reference check is incomplete.
+
+### Symlinks
+
+The loader shall record each symlink as another path to its target, with the same
+policy whether or not the project sets `gitignore`. It shall not walk through a
+directory symlink, so every file is in the inventory once, under its real path.
+A symlink that `.gitignore` leaves out is not recorded.
+
+- A file reference shall follow symlinks in every part of its path, after `.` and
+  `..` normalize. Links to `alias.md` and to `linked-dir/file.md` resolve to the real
+  file. A path that is absent below a followed directory symlink is missing.
+- A symlink shall be followed only to a path that the inventory contains. A
+  reference to any other symlink, or to a path below it, shall be `Unavailable`
+  and never `Missing`. The reason names the symlink and says whether it leads to
+  a missing path, can't be followed (as in a cycle), leads outside the project
+  root, or leads to a path that the inventory leaves out.
+- Such a symlink shall not affect file references that don't use it.
+
+Definition patterns shall match every path to a file, including paths through one
+or more symlinks. An identifier defined by several paths to one file has one
+definition. A path that enters the same directory symlink target twice shall not
+be matched, so a symlink to a parent directory doesn't make the paths endless. A
+pattern that matches only such a path defines nothing. An identifier shall be `Unavailable`, not `Missing` or
+`Resolved`, when:
+
+- the path of an unfollowed symlink defines it;
+- it has no known definition, and the project has a symlink to a directory that is
+  outside its root or that the inventory leaves out, to a path that permissions
+  block, or to a path that is missing or cyclic outside its root. Files there might
+  define the identifier. An identifier with a known definition still resolves; or
+- the project has more than 1,000,000 paths through symlinks, or their total length
+  is more than 100 MB. This can happen when directories link to each other. Setting
+  `gitignore` usually removes them.
+
+A symlink to a path that is missing inside the root doesn't make an identifier
+unavailable, because the inventory covers the root.
+
+An absolute symlink into the root is followed, although it would dangle in a
+checkout elsewhere. Where Git writes symlinks as text files, as on Windows with
+`core.symlinks=false`, the loader sees a regular file, so a path below a directory
+symlink is missing.
+
+`Inventory::symlinks` shall carry these facts, so the index still performs no
+filesystem access.
+
+A link through a directory symlink works in a checkout and with the local tools
+below, but not on GitHub, which shows the symlink itself and returns 404 for paths
+below it. The check does not report that difference.
 
 ## Relationship overlay
 
@@ -216,10 +421,13 @@ type ([ADR 0050](../decisions/0050-host-assembled-project-relationships.md)):
 }
 ```
 
-The host shall assign the type to inventoried Markdown files (`.md` or
-`.markdown`) only with the configuration's deterministic facet signals:
+The host shall assign the type to inventoried Markdown files (`.md`,
+`.markdown`, or `.mdx`) only with the configuration's deterministic facet signals:
 front-matter `type:`, then path globs relative to the configuration directory,
-then filenames. A model shall not decide membership. Loading shall fail with
+then filenames. A file's paths through [symlinks](#symlinks) shall count like its
+own path, so a record stays a record when its directory is a symlink. A project
+past the symlink path limit is an entry that can't be inventoried. A model shall
+not decide membership. Loading shall fail with
 exit code 2 for a reserved or wildcard type, or when no configured signal in the
 type's namespace assigns the type.
 
@@ -253,8 +461,8 @@ selected rule.
 supersession edges and one reference edge per reference that resolves to a
 record, anchored at the reference. A file reference resolves without its
 fragment. A reference that resolves to the referring document itself, such as a
-same-page anchor, adds no edge. It shall then run `stale_references`. A
-reference shall be an execution failure instead of a finding when its chain head
+same-page anchor, adds no edge. Neither does a reference to a directory. The
+rule shall then run `stale_references`. A reference shall be an execution failure instead of a finding when its chain head
 carries a record error, when its resolution is unavailable, or when it is
 ambiguous among candidates that include a record. A record error surfaces only
 through references that reach the record. Without a supersession declaration
@@ -292,7 +500,136 @@ cycles, missing context, configured inputs, and `gitignore`.
 - [remark-validate-links](https://github.com/remarkjs/remark-validate-links)
   checks local files and headings and leaves external URLs and undefined
   Markdown references to other checks. We similarly state the scope of file
-  checking. Fragment validation remains explicitly unavailable here.
+  checking.
+- For [link fragments](#link-fragments), we follow these choices:
+  - GitHub's heading anchors, as remark-validate-links,
+    [lychee](https://github.com/lycheeverse/lychee/blob/master/lychee-lib/src/utils/fragment_checker/mod.rs),
+    and
+    [markdownlint's MD051](https://github.com/DavidAnson/markdownlint/blob/main/doc/md051.md)
+    build them.
+  - The name `gfm`. GitHub's style has no official name, and the GitHub Flavored
+    Markdown spec doesn't define anchors. Pandoc calls it
+    [`gfm_auto_identifiers`](https://pandoc.org/MANUAL.html#extension-gfm_auto_identifiers).
+  - A separate switch for line links, as in remark-validate-links'
+    [`lines`](https://github.com/remarkjs/remark-validate-links#urlconfig).
+  - Ignoring a fragment's case, as lychee and remark-validate-links do.
+  - Leaving fragment checks off until a project enables them, as lychee does with
+    `include_fragments`.
+- For link fragments, we reject these choices:
+  - Always using GitHub's anchors, as all three tools do. The result is
+    wrong for a site that builds other anchors, and a reader of the configuration
+    can't see the assumption.
+  - Detecting the site from the Git remote, as remark-validate-links does for line
+    links. The result would depend on the checkout, and a repository's files can be
+    published elsewhere.
+  - Naming the style `github`, as
+    [Hugo](https://github.com/gohugoio/hugo/blob/master/markup/goldmark/goldmark_config/config.go)
+    does. That name fits a future preset that sets several options.
+  - Only a severity setting, as in MkDocs' `validation.links.anchors` and Docusaurus'
+    `onBrokenAnchors`. Those tools build the site, so they know its anchors.
+  - Reporting a fragment whose case differs, as MD051 does by default for
+    consistency. The link works on GitHub.
+  - Accepting any line fragment, as remark-validate-links and MD051 do. A line past
+    the end of the file, or a line in rendered Markdown without `?plain=1`, goes
+    nowhere.
+  - Passing fragments in file types that the checker doesn't read, as lychee does.
+    We report them as unavailable, so that the gap is visible.
+- GitHub shows a page for a directory. In Kubernetes,
+  [`blob/master/docs/`](https://github.com/kubernetes/kubernetes/blob/master/docs/)
+  redirects to the directory,
+  [`blob/master/README.md/`](https://github.com/kubernetes/kubernetes/blob/master/README.md/)
+  opens the file, and a directory that doesn't exist returns 404 (checked
+  2026-12-13).
+- Link checkers accept links to directories, and so do we. We ran
+  remark-validate-links 13.1.0, lychee 0.24.2, and markdown-link-check 3.15.0 on one
+  project (checked 2026-12-13). All three pass `docs`, `docs/`, and `.` without an
+  index file, and report an absent directory. lychee can require one with
+  [`index_files`](https://github.com/lycheeverse/lychee/blob/master/lychee-lib/src/checker/file.rs),
+  which is off by default. We have no such option. remark-validate-links and lychee
+  also pass `target.md/`, as we do. markdown-link-check reports it, because it asks
+  the filesystem.
+- We depart from those three tools in two cases:
+  - They pass a link to an empty directory, or to one that holds only ignored files,
+    because the directory is on disk. We report it as missing when the inventory has
+    nothing below it. Git doesn't record such a directory, so the link would pass for
+    its author and fail in a new clone.
+  - They pass an image whose target is a directory, because they check only that the
+    path exists. We report it, because the image can't be shown. The usual cause is a
+    missing file name.
+- Two open-source linters for agent instruction files check paths in prose, and are
+  the closest tools to [file paths in inline code](#file-paths-in-inline-code). We
+  read ctxlint's [extraction](https://github.com/YawLabs/ctxlint/blob/d638c95da6c678c46bf44410425889871d56452f/src/core/parser.ts) and
+  [check](https://github.com/YawLabs/ctxlint/blob/d638c95da6c678c46bf44410425889871d56452f/src/core/checks/paths.ts), and
+  driftwatch's [extraction](https://github.com/abr4xas/driftwatch/blob/20f3515a77513fbadda82b4548207455796c915c/src/extract/discard.ts) and
+  [check](https://github.com/abr4xas/driftwatch/blob/20f3515a77513fbadda82b4548207455796c915c/src/verify/path-claim.ts) on 2026-12-13.
+  - We follow ctxlint in comparing case exactly on every operating system. A path
+    with the wrong case would otherwise pass on macOS and fail on Linux.
+  - We follow driftwatch in treating globs and placeholders as text that names no
+    file. Our documented pattern also follows its rule that
+    [a path needs a slash](https://github.com/abr4xas/driftwatch/blob/20f3515a77513fbadda82b4548207455796c915c/docs/adr/0003-a-path-needs-a-slash.md),
+    because a bare `config.py` often names a kind of file. ctxlint instead reports
+    many globs that match nothing. We don't, because a glob isn't a reference to one
+    target.
+  - We follow both in checking the file in `src/a.py:42` and not the line. They remove
+    the suffix themselves. Here the pattern does, because `:` and `#` are legal in
+    file names.
+  - We reject their built-in path detection. Both need long lists of special cases:
+    ctxlint has directory names, and driftwatch has file extensions and host names. A project knows its own
+    layout, and its pattern shows what is checked.
+  - We reject trying several base directories. ctxlint tries the project root and then
+    the document's directory for a path without `./`. driftwatch tries both and then
+    accepts a path that [ends any path in the repository](https://github.com/abr4xas/driftwatch/blob/20f3515a77513fbadda82b4548207455796c915c/docs/adr/0005-a-path-that-exists-somewhere-is-not-drift.md).
+    Its authors measured many false positives without this, and record that it hides
+    a file that moved between packages. We require one base, so a pass means that the
+    named file exists. A project that mixes both styles can use two reference types
+    with different patterns or `documents`. The two must not match the same code
+    span, because each type reports its own result.
+  - Both skip a path that escapes the root, and driftwatch also skips one that Git
+    ignores. We reject this and report such a path as missing. Links already report
+    these cases, and one path should not pass in code and fail in a link. A project
+    can leave such paths out of its pattern.
+- Flutter's [skill linter rule](https://github.com/flutter/flutter/blob/master/dev/tools/test/check_backticks_relative_paths_rule.dart)
+  reports a path in backticks that starts from the repository root, and asks for a
+  relative link. It shows that projects disagree about the base. We support both
+  bases and don't enforce a style.
+- Swimm, a commercial documentation product, [monitors paths](https://swimm.io/blog/how-does-swimm-s-auto-sync-feature-work/)
+  through Git history and asks the author to select a new path after a file is
+  renamed or deleted. We follow the aim and reject the method. It needs the full
+  history, so it doesn't work in a shallow clone, which is common in CI. We compare
+  the document with the current files.
+- JetBrains IDEs [report unresolved file references](https://www.jetbrains.com/help/inspectopedia/MarkdownUnresolvedFileReference.html)
+  in Markdown, but the documentation doesn't say whether that includes inline code.
+  VS Code [validates links](https://code.visualstudio.com/docs/languages/markdown#_link-validation)
+  and documents no check of inline code. We follow its rule for path completions: a
+  leading `/` means the root, and other paths start from the document.
+- Sphinx's [`:file:` role](https://www.sphinx-doc.org/en/master/usage/restructuredtext/roles.html#role-file)
+  only formats a file name. A path that should be a reference uses another role, such
+  as [`:download:`](https://www.sphinx-doc.org/en/master/usage/referencing.html#role-download).
+  We follow the principle that code formatting alone makes no reference. Markdown has
+  no roles, so the project's pattern marks the paths.
+- MkDocs [checks links against its documentation files](https://github.com/mkdocs/mkdocs/blob/master/mkdocs/structure/pages.py),
+  so it calls a relative link to a directory unrecognized and leaves it as written.
+  It checks the links of a site that it builds. We check a repository and don't know
+  the site's URLs.
+- Ruff and ESLint's [Markdown plugin](https://github.com/eslint/markdown#rules) have no
+  rule for whether a local link's target exists. Clippy's
+  [`doc_broken_link`](https://rust-lang.github.io/rust-clippy/master/index.html#doc_broken_link)
+  reports malformed link syntax, not missing targets. They give no precedent here.
+- Local tools follow symlinks. remark-validate-links
+  [tests a path with `fs.access`](https://github.com/remarkjs/remark-validate-links/blob/main/lib/check-files.node.js),
+  and lychee [reads its metadata](https://github.com/lycheeverse/lychee/blob/master/lychee-lib/src/checker/file.rs),
+  so both accept links through file and directory symlinks, including those that
+  leave the repository. A dangling symlink is a broken link to both. MkDocs
+  [walks its docs directory](https://github.com/mkdocs/mkdocs/blob/master/mkdocs/structure/files.py)
+  through symlinks. lychee's
+  [wikilink index](https://github.com/lycheeverse/lychee/blob/master/lychee-lib/src/checker/wikilink/index.rs)
+  skips symlinks to avoid cycles. We follow them too, but report a symlink that
+  leaves the root as unavailable, because another checkout might not have its
+  target.
+- GitHub does not follow directory symlinks. In Kubernetes v1.25.0,
+  [`vendor/k8s.io/api`](https://github.com/kubernetes/kubernetes/blob/v1.25.0/vendor/k8s.io/api)
+  is a symlink that GitHub shows as a file, and the `README.md` below it returns
+  404 (checked 2026-12-12).
 
 Pattern extraction and resolver selection belong to the calling rule. The
 engine supplies reusable matching, indexing, and diagnostic machinery.
@@ -310,7 +647,7 @@ running a rule when the overlay's snapshot differs from the evaluated document.
 
 Two adapters shall produce overlays:
 
-- A Markdown view: links, images, and the configured symbolic reference types,
+- A Markdown view: links, images, and the configured reference types,
   extracted with `ReferenceIndex::extract`.
 - Code comment bodies: `execution::comments::lint` with `CommentReferences`
   extracts each comment body as Markdown, plus Rustdoc-style intra-doc links in
@@ -330,7 +667,7 @@ fails the check. A Unicode prefix shall not corrupt the occurrence's byte span.
 Code-block examples shall not create references. Removing a target shall
 produce a missing finding on the next run with a rebuilt inventory.
 
-[Resolver](../../src/references.rs), [overlay](../../src/references/overlay.rs),
+[Resolver](../../src/references.rs), [symlinks](../../src/references/symlinks.rs), [overlay](../../src/references/overlay.rs),
 [rule](../../rules-standard/src/references_exist.rs), [CLI inventory loader](../../omnicaliber-cli/src/reference_inputs.rs),
 [CLI integration](../../omnicaliber-cli/src/main.rs), and [tests](../../omnicaliber-cli/tests/references.rs).
 
@@ -343,10 +680,11 @@ these implementations.
 
 ## Composition boundaries
 
-`extract_references` shall extract Markdown links and caller-supplied symbolic
+`extract_references` shall extract Markdown links and caller-supplied
 patterns without requiring an inventory index. Reference policy shall be
 available through `rules::references::check_references`.
-`ReferenceIndex::extract` shall apply the configured patterns. Extraction and
+`ReferenceIndex::extract` shall apply the configured patterns whose `documents` match
+the referring document. Extraction and
 policy shall preserve the resolution and suppression semantics above.
 
 ## Explicit inventory coverage
@@ -471,12 +809,13 @@ Draft for internal/350.
 ### Resolution and source selection
 
 Local paths shall use the existing resolver after separating the fragment. Missing,
-ambiguous, and unavailable outcomes shall remain distinct. HTTP and HTTPS URLs
+ambiguous, and unavailable outcomes shall remain distinct. A citation that resolves
+to a directory shall be unsupported, because a directory has no text to judge. HTTP and HTTPS URLs
 shall require an exact binding to a supplied capture; absent bindings shall be
 unavailable. Duplicate capture identities or URL bindings shall be ambiguous.
 No network fetch or alternative source search shall occur.
 
-Captures shall contain Markdown or text and retain their logical target, actual
+Captures shall contain Markdown, MDX, or text and retain their logical target, actual
 content digest, and completeness. Locators shall use a host-supplied map from
 decoded names to captured byte spans. A complete locator inventory and complete
 capture shall establish an invalid locator when the name is absent. Incomplete

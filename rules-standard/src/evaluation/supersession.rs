@@ -72,7 +72,11 @@ pub fn check(
             Resolution::Unavailable(reason) => report
                 .errors
                 .push(format!("reference at byte {at}: {reason}").into()),
-            Resolution::Resolved(_) | Resolution::Missing(_) | Resolution::Ambiguous(_) => {}
+            Resolution::Resolved(_)
+            | Resolution::Directory { .. }
+            | Resolution::Missing(_)
+            | Resolution::MissingFragment(_)
+            | Resolution::Ambiguous(_) => {}
         }
     }
     let graph = builder.build();
@@ -242,7 +246,7 @@ fn without_fragment(kind: &ReferenceKind) -> ReferenceKind {
             let end = destination.find('#').unwrap_or(destination.len());
             ReferenceKind::File(destination[..end].to_owned())
         }
-        ReferenceKind::Symbol { .. } => kind.clone(),
+        ReferenceKind::Path { .. } | ReferenceKind::Symbol { .. } => kind.clone(),
     }
 }
 

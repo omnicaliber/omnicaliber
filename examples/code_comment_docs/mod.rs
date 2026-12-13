@@ -256,6 +256,8 @@ mod tests {
             projects: vec![omnicaliber_core::references::Scope {
                 name: "self".into(),
                 complete: true,
+                heading_anchors: None,
+                line_links: false,
             }],
             targets: vec![
                 from(),
@@ -265,6 +267,7 @@ mod tests {
                     revision: "checkout".into(),
                 },
             ],
+            symlinks: vec![],
             reference_types: vec![],
         })
         .unwrap()

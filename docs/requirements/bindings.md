@@ -225,7 +225,9 @@ The page shall preload an example and offer one example dropdown labeled by
 format and purpose, one file uploader with drag-and-drop, and a shared file queue.
 It shall accept at most 10 files. UTF-8 text and structured records shall be limited
 to 256 KiB per file; binary inputs shall be limited to 10 MiB. Text files shall use
-the CLI's Markdown interpretation. Rust, JavaScript, TypeScript, TSX, and Python files shall
+the CLI's Markdown interpretation. The uploader doesn't accept `.mdx`. A host that
+passes the engine an `.mdx` path shall get [MDX](markdown.md#mdx) for every rule, and an
+error when the file is malformed. Rust, JavaScript, TypeScript, TSX, and Python files shall
 use the same linked grammars as the CLI's worker host: checks run on comment bodies with
 findings mapped to the source file, and checks that do not support comment bodies
 shall show as inapplicable. An example loads a Rust file whose comments and string

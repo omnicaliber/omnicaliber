@@ -5,8 +5,8 @@ description: Write a project rule as a JavaScript worker and run it with the CLI
 ---
 
 The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
-[Use OmniCaliber in a Python or JavaScript project](/omnicaliber/docs/how-to/python-javascript-projects/)
-shows how to install the CLI.
+[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to
+install it.
 Rust and Node 24.12 or later are also necessary.
 
 A worker is a program that the CLI starts to check a document. The CLI sends

@@ -88,7 +88,12 @@ impl SupersessionOverlay {
                         other.path
                     )
                 }
-                Resolution::Missing(_) => format!("supersession value {id:?} names no record"),
+                Resolution::Directory { path, .. } => {
+                    format!("supersession value {id:?} names the directory {path:?}, not a record")
+                }
+                Resolution::Missing(_) | Resolution::MissingFragment(_) => {
+                    format!("supersession value {id:?} names no record")
+                }
                 Resolution::Ambiguous(targets) => {
                     format!("supersession value {id:?} names {} records", targets.len())
                 }

@@ -14,9 +14,11 @@ use crate::{
     artifacts::{
         declarations::{ConfigFormat, extract_config_declarations},
         evidence::Snapshot,
-        text::SourceComment,
+        markdown::{self, NodeKind},
+        text::{ProseArtifact, SourceComment},
     },
     finding_management::suppressions::Suppressions,
+    formats::Format,
     rules::Rule,
 };
 pub use omnicaliber_syntax::{Declaration, Declarations, Kind, Value};
@@ -69,7 +71,7 @@ pub enum Linked {
     OutsideRoot,
     /// No first-party declarations provider reads the file's extension.
     Unsupported(String),
-    /// The file exists but couldn't be read as UTF-8 text.
+    /// The file exists but isn't UTF-8 text, or is malformed MDX.
     Unreadable(String),
     /// The checked file already linked [`MAX_LINKED_FILES`] other files.
     LimitReached,
@@ -132,6 +134,21 @@ pub trait LinkedFiles {
         BaseFile::Unreadable("this host reads no base revision".into())
     }
 
+    /// The comments and declarations of `path`'s `text` at the base, where the
+    /// file was at `earlier`.
+    ///
+    /// # Errors
+    /// Reports malformed MDX, as [`source_facts`] does.
+    fn base_facts(
+        &self,
+        path: &str,
+        earlier: &str,
+        text: &str,
+    ) -> Result<Option<SourceFacts>, String> {
+        let _ = path;
+        source_facts(earlier, text)
+    }
+
     /// Paths that existed at the base and have since been deleted without a
     /// detected rename. A file renamed and heavily edited appears here, so a
     /// rule can tell an ambiguous move from a new file.
@@ -148,14 +165,22 @@ pub trait LinkedFiles {
 /// reads.
 #[must_use]
 pub fn linked_file(path: &str, text: &str) -> Linked {
-    match source_facts(path, text) {
-        Some(facts) => Linked::Found(Arc::new(LinkedFile {
+    linked_facts(path, text, source_facts(path, text))
+}
+
+/// [`linked_file`], with facts that the host already extracted, for example
+/// through [`Formats::facts`].
+#[must_use]
+pub fn linked_facts(path: &str, text: &str, facts: Result<Option<SourceFacts>, String>) -> Linked {
+    match facts {
+        Ok(Some(facts)) => Linked::Found(Arc::new(LinkedFile {
             path: path.to_owned(),
             snapshot: Snapshot::new(text.as_bytes()),
             text: text.into(),
             facts,
         })),
-        None => Linked::Unsupported(
+        Err(error) => Linked::Unreadable(error),
+        Ok(None) => Linked::Unsupported(
             path.rsplit_once('/')
                 .map_or(path, |(_, name)| name)
                 .rsplit_once('.')
@@ -205,6 +230,15 @@ impl LinkedFiles for Limited<'_> {
         self.files.base(path)
     }
 
+    fn base_facts(
+        &self,
+        path: &str,
+        earlier: &str,
+        text: &str,
+    ) -> Result<Option<SourceFacts>, String> {
+        self.files.base_facts(path, earlier, text)
+    }
+
     fn deleted(&self) -> Result<Vec<String>, String> {
         self.files.deleted()
     }
@@ -217,59 +251,174 @@ pub fn has_source_facts(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, extension)| {
         omnicaliber_syntax::Language::from_extension(extension).is_some()
             || ConfigFormat::from_extension(extension).is_some()
-            || is_markdown(extension)
+            || matches!(
+                Format::from_extension(extension),
+                Some(Format::Markdown | Format::Mdx)
+            )
     })
 }
 
-/// Whether `path`'s file type can hold comments that [`source_facts`] reads.
-/// JSON has declarations but no comment syntax, so a comment rule has nothing
-/// to check in it.
+/// Whether a file that the host reads as `format` can hold comments that
+/// [`Formats::facts`] reads. JSON has declarations but no comment syntax, so a
+/// comment rule has nothing to check in it.
 #[must_use]
-pub fn has_source_comments(path: &str) -> bool {
-    has_source_facts(path)
-        && path.rsplit_once('.').is_some_and(|(_, extension)| {
-            ConfigFormat::from_extension(extension) != Some(ConfigFormat::Json)
-        })
+pub fn has_source_comments(path: &str, format: Format) -> bool {
+    let extension = match format {
+        Format::Markdown | Format::Mdx => return true,
+        Format::Configured(_) => path.rsplit_once('.').map(|(_, extension)| extension),
+        _ => format.extensions().first().copied(),
+    };
+    extension.is_some_and(|extension| {
+        has_source_facts(&format!(".{extension}"))
+            && ConfigFormat::from_extension(extension) != Some(ConfigFormat::Json)
+    })
 }
 
-fn is_markdown(extension: &str) -> bool {
-    matches!(extension, "md" | "markdown")
+/// The formats that one checked file, the files that it links, and their base
+/// revisions are read as. A named format decides a file's comment syntax as well
+/// as its prose, as in Prettier and Vale.
+#[derive(Clone, Debug)]
+pub struct Formats<'a> {
+    /// The checked file's slash-separated path relative to the checkout root.
+    pub checked: &'a str,
+    /// The format that the host reads the checked file as.
+    pub format: Format,
+    /// The format that the user named for the whole run. Markdown or MDX also
+    /// applies to every other file whose extension names either one. Code and
+    /// data files that the checked file links keep their own syntax.
+    pub named: Option<Format>,
+}
+
+impl Formats<'_> {
+    /// `path`'s comments and declarations, or `None` when no first-party
+    /// provider reads them.
+    ///
+    /// # Errors
+    /// Reports malformed MDX, as [`source_facts`] does.
+    pub fn facts(&self, path: &str, source: &str) -> Result<Option<SourceFacts>, String> {
+        let document = |format: &Format| matches!(format, Format::Markdown | Format::Mdx);
+        let format = if path == self.checked {
+            Some(self.format)
+        } else {
+            self.named
+                .filter(document)
+                .filter(|_| Format::from_path(path).as_ref().is_some_and(document))
+        };
+        match format {
+            // An adapter reads the file's prose, and its extension its comments.
+            None | Some(Format::Configured(_)) => source_facts(path, source),
+            Some(format) => format_facts(format, source),
+        }
+    }
+
+    /// [`Self::facts`] for the base revision of `path`, which was at `earlier`.
+    /// A named format outlives a rename. Otherwise the earlier extension
+    /// decides, because a file can move from Markdown to MDX.
+    ///
+    /// # Errors
+    /// Reports malformed MDX, as [`source_facts`] does.
+    pub fn base_facts(
+        &self,
+        path: &str,
+        earlier: &str,
+        source: &str,
+    ) -> Result<Option<SourceFacts>, String> {
+        let named = path == self.checked && self.named.is_some();
+        self.facts(if named { path } else { earlier }, source)
+    }
 }
 
 /// The first-party declarations and comments of `path`'s file type, or `None`
 /// when no first-party provider reads its extension. Markdown has HTML
-/// comments but no declarations.
-#[must_use]
-pub fn source_facts(path: &str, source: &str) -> Option<SourceFacts> {
-    let extension = path.rsplit_once('.').map(|(_, extension)| extension)?;
-    if is_markdown(extension) {
-        let document = crate::artifacts::markdown::Document::parse(source);
-        let comments = crate::artifacts::text::ProseArtifact::comments(&document)
-            .into_iter()
-            .map(|comment| SourceComment {
-                start: comment.start,
-                text: comment.text.trim().to_owned(),
-            })
-            .collect();
-        return Some(SourceFacts {
+/// comments but no declarations. MDX has both. Its declarations are in its
+/// import and export blocks.
+///
+/// # Errors
+/// Reports malformed MDX, which has no recoverable comments. Other languages
+/// keep their parse errors in the declarations.
+pub fn source_facts(path: &str, source: &str) -> Result<Option<SourceFacts>, String> {
+    let Some((_, extension)) = path.rsplit_once('.') else {
+        return Ok(None);
+    };
+    Format::from_extension(extension).map_or(Ok(None), |format| format_facts(format, source))
+}
+
+fn format_facts(format: Format, source: &str) -> Result<Option<SourceFacts>, String> {
+    match format {
+        Format::Mdx => mdx_facts(source).map(Some),
+        Format::Markdown => Ok(Some(SourceFacts {
             declarations: None,
-            comments,
-        });
+            comments: document_comments(&markdown::Document::parse(source)),
+        })),
+        _ => Ok(format
+            .extensions()
+            .first()
+            .and_then(|extension| code_facts(extension, source))),
     }
-    if let Some(language) = omnicaliber_syntax::Language::from_extension(extension) {
-        let declarations = omnicaliber_syntax::extract_declarations(source, language);
-        let comments = omnicaliber_syntax::extract_comments(source, language, 0)
-            .comments
+}
+
+fn document_comments(document: &markdown::Document<'_>) -> Vec<SourceComment> {
+    document
+        .comments()
+        .into_iter()
+        .map(|comment| SourceComment {
+            start: comment.start,
+            text: comment.text.trim().to_owned(),
+        })
+        .collect()
+}
+
+fn mdx_facts(source: &str) -> Result<SourceFacts, String> {
+    let document = markdown::Document::parse_mdx(source).map_err(|error| error.to_string())?;
+    let code = markdown::mdx::module_code(&document);
+    let language = omnicaliber_syntax::Language::JavaScript;
+    let modules: Vec<_> = document
+        .nodes()
+        .iter()
+        .filter(|node| matches!(node.kind(), NodeKind::Esm(_)))
+        .map(markdown::Node::span)
+        .collect();
+    let mut comments = document_comments(&document);
+    // The module code repeats the comments that the document already gave.
+    comments.extend(
+        code_comments(&code, language)
             .into_iter()
-            .flat_map(|comment| comment.fragments)
-            .map(|fragment| SourceComment {
-                start: fragment.span.start,
-                text: fragment.text,
-            })
-            .collect();
+            .filter(|comment| modules.iter().any(|module| module.contains(&comment.start))),
+    );
+    for (offset, code) in markdown::mdx::expression_code(&document) {
+        comments.extend(
+            code_comments(&code, language)
+                .into_iter()
+                .map(|comment| SourceComment {
+                    start: offset + comment.start,
+                    text: comment.text,
+                }),
+        );
+    }
+    comments.sort_by_key(|comment| comment.start);
+    Ok(SourceFacts {
+        declarations: Some(omnicaliber_syntax::extract_declarations(&code, language)),
+        comments,
+    })
+}
+
+fn code_comments(source: &str, language: omnicaliber_syntax::Language) -> Vec<SourceComment> {
+    omnicaliber_syntax::extract_comments(source, language, 0)
+        .comments
+        .into_iter()
+        .flat_map(|comment| comment.fragments)
+        .map(|fragment| SourceComment {
+            start: fragment.span.start,
+            text: fragment.text,
+        })
+        .collect()
+}
+
+fn code_facts(extension: &str, source: &str) -> Option<SourceFacts> {
+    if let Some(language) = omnicaliber_syntax::Language::from_extension(extension) {
         return Some(SourceFacts {
-            declarations: Some(declarations),
-            comments,
+            declarations: Some(omnicaliber_syntax::extract_declarations(source, language)),
+            comments: code_comments(source, language),
         });
     }
     let format = ConfigFormat::from_extension(extension)?;
@@ -391,6 +540,15 @@ impl LinkedFiles for Recording<'_> {
             },
         );
         revision
+    }
+
+    fn base_facts(
+        &self,
+        path: &str,
+        earlier: &str,
+        text: &str,
+    ) -> Result<Option<SourceFacts>, String> {
+        self.files.base_facts(path, earlier, text)
     }
 
     fn base(&self, path: &str) -> BaseFile {
@@ -562,6 +720,7 @@ mod tests {
             "limits.rs",
             "// omnicaliber-disable-next-line omnicaliber/sync\n// omnicaliber-sync: a.ts\nconst A: u8 = 1;\n",
         )
+        .unwrap()
         .unwrap();
         let texts: Vec<_> = facts.comments.iter().map(|c| c.text.as_str()).collect();
         assert_eq!(
@@ -577,14 +736,72 @@ mod tests {
     #[test]
     fn hash_lines_inside_values_are_not_comments() {
         let source = "# lead\nkey: |\n  # text\nnext: 1 # trailing\n";
-        let facts = source_facts("c.yaml", source).unwrap();
+        let facts = source_facts("c.yaml", source).unwrap().unwrap();
         let texts: Vec<_> = facts.comments.iter().map(|c| c.text.as_str()).collect();
         assert_eq!(texts, ["lead"]);
-        assert!(source_facts("notes.txt", "x").is_none());
-        let notes = source_facts("notes.md", "<!-- omnicaliber-label: a -->\ntext\n").unwrap();
+        assert!(source_facts("notes.txt", "x").unwrap().is_none());
+        let notes = source_facts("notes.md", "<!-- omnicaliber-label: a -->\ntext\n")
+            .unwrap()
+            .unwrap();
         assert!(notes.declarations.is_none());
         assert_eq!(notes.comments[0].text, "omnicaliber-label: a");
         assert_eq!(notes.comments[0].start, 0);
-        assert!(source_facts("data.json", "{}").unwrap().comments.is_empty());
+        let data = source_facts("data.json", "{}").unwrap().unwrap();
+        assert!(data.comments.is_empty());
+    }
+
+    #[test]
+    fn mdx_comments_and_exports_keep_their_source_offsets() {
+        let source = "---\ntitle: \u{e9}t\u{e9}\n---\n\n{/* first */}\nexport const A = 1\n// second\nexport const B = 'b' /* third */\n\n\u{c9}t\u{e9} {/* fourth */} and {x /* fifth */}.\n\n<Tab a={{/* prop */}}>\n\n{{b: 1, // sixth\n}}\n\n{x && <b>{/* seventh */}</b>}\n\n</Tab>\n\n```js\n// code\n```\n";
+        let facts = source_facts("a.MDX", source).unwrap().unwrap();
+        let comments: Vec<_> = facts
+            .comments
+            .iter()
+            .map(|comment| comment.text.trim())
+            .collect();
+        assert_eq!(
+            comments,
+            [
+                "first", "second", "third", "fourth", "fifth", "sixth", "seventh"
+            ]
+        );
+        for comment in &facts.comments {
+            let rest = source[comment.start..]
+                .trim_start_matches(['/', '*'])
+                .trim_start();
+            assert!(rest.starts_with(comment.text.trim()), "{comment:?}");
+        }
+        let declarations = facts.declarations.unwrap();
+        assert!(declarations.errors.is_empty(), "{declarations:?}");
+        let found: Vec<_> = declarations
+            .declarations
+            .iter()
+            .map(|found| {
+                (
+                    &source[found.name_span.clone()],
+                    &source[found.value_span.clone().unwrap()],
+                    found.leading_comments[0].text.trim(),
+                )
+            })
+            .collect();
+        assert_eq!(found, [("A", "1", "first"), ("B", "'b'", "second")]);
+
+        // Quote markers aren't part of a comment, but `>` in code is kept.
+        let quoted = "> > {a /*\n> > eighth\n> > */}\n\n{a\n> b /* ninth */}\n";
+        let comments = source_facts("a.mdx", quoted).unwrap().unwrap().comments;
+        let found: Vec<_> = comments
+            .iter()
+            .map(|comment| comment.text.trim())
+            .filter(|text| !text.is_empty())
+            .collect();
+        assert_eq!(found, ["eighth", "ninth"]);
+        assert!(quoted[comments[1].start..].starts_with(" > eighth"));
+
+        let error = source_facts("a.mdx", "One\n\n<Tab>\n").unwrap_err();
+        assert!(error.contains("invalid MDX at line"), "{error}");
+        assert!(matches!(
+            linked_file("a.mdx", "<Tab>"),
+            Linked::Unreadable(_)
+        ));
     }
 }

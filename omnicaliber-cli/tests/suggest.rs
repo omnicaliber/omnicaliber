@@ -316,3 +316,32 @@ fn aggregate_findings_retain_supporting_evidence_when_generation_is_refused() {
     assert!(frequency["words"].as_u64().unwrap() > 0);
     assert_eq!(frequency["exceeded"], true);
 }
+
+#[test]
+fn mdx_suggestions_keep_components_and_javascript() {
+    let source = "import { Note } from './note'\n\n<Note>\n  Café opens at <b>eight</b>—not {hour}.\n</Note>\n";
+    for (replacement, status) in [
+        ("Café opens at <b>eight</b>, not {hour}.", 0),
+        ("Café opens at <b>eight</b>, not {fetch('/')}.", 2),
+        ("Café opens at <b>eight, not {hour}.", 2),
+    ] {
+        let (endpoint, server) = server(replacement);
+        let fixture = Fixture::new(&endpoint);
+        fs::create_dir(fixture.0.join("docs")).unwrap();
+        fixture.write("docs/page.mdx", source);
+        let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(&fixture.0)
+            .env("OPENROUTER_API_KEY", "test-key")
+            .args(["suggest", "docs", "--config", "rules.json"])
+            .args(["--generation-config", "generation.json"])
+            .args(["--budget", "budget.json", "--no-env-file"])
+            .args(["--output-format", "json"])
+            .output()
+            .unwrap();
+        let report = result(&output, status);
+        let edit = &report["files"][0]["suggestions"][0]["fix"]["edits"][0];
+        let start = source.find("Café").unwrap();
+        assert_eq!(edit["span"]["start"], start, "{report}");
+        server.join().unwrap();
+    }
+}

@@ -451,7 +451,7 @@ mod tests {
     use omnicaliber_core::execution::linked_source::source_facts;
 
     fn conditions(source: &str) -> Vec<Option<String>> {
-        let facts = source_facts("a.ts", source).unwrap();
+        let facts = source_facts("a.ts", source).unwrap().unwrap();
         todos(source, &facts.comments)
             .iter()
             .map(condition)

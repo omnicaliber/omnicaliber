@@ -63,7 +63,7 @@ pub async fn lint_records_json(
     };
     let report =
         omnicaliber_core::execution::lint_structured(&input, &selection, &rules, None).await;
-    let report = super::linked::combine(report, source, linked, &mut rules, options);
+    let report = super::linked::combine(report, source, linked, &mut rules, options)?;
     super::output::serialize(
         source,
         report,

@@ -69,13 +69,17 @@ pub(crate) async fn evaluate_markdown(
                 .await
             }
             Executor::ProjectRelationships(check) => match services.project {
-                Some(project) if !project.references.describes(document.source()) => {
+                Some(Err(reason)) => crate::rules::CheckResult {
+                    errors: vec![crate::execution::unavailable_project(reason).into()],
+                    ..crate::rules::CheckResult::default()
+                },
+                Some(Ok(project)) if !project.references.describes(document.source()) => {
                     crate::rules::CheckResult {
                         errors: vec!["the reference overlay describes a different snapshot".into()],
                         ..crate::rules::CheckResult::default()
                     }
                 }
-                Some(project) => check(document, project, &suppressions),
+                Some(Ok(project)) => check(document, project, &suppressions),
                 None => crate::rules::CheckResult {
                     errors: vec![
                         "project relationships are unavailable: the host supplied no project inputs, or none of their projects contains this document"

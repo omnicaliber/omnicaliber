@@ -5,8 +5,8 @@ description: Run the CLI from a program and read its JSON result, or check text 
 ---
 
 The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
-[Use OmniCaliber in a Python or JavaScript project](/omnicaliber/docs/how-to/python-javascript-projects/)
-shows how to install the CLI.
+[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to
+install it.
 
 There are two methods:
 
@@ -22,12 +22,9 @@ There are two methods:
 1. Run the CLI with `--output-format json`. Read the JSON document on standard
    output.
 
-2. Examine the exit code before you read the findings:
-
-   - 0: There are no findings, or only warning and info findings.
-   - 1: There is one or more error findings.
-   - 2: An input, configuration, rule, or provider failed. Do not use the
-     result as a complete check.
+2. Examine the [exit code](/omnicaliber/docs/reference/command-line/#exit-codes)
+   before you read the findings. If it is 2, do not use the result as a complete
+   check.
 
 3. Make sure that `completion` is `complete`. Each artifact gives its path and
    its findings. Each finding gives its rule, its message, and its locations.

@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, ops::Range};
 pub struct CapturedSource {
     /// Exact target identity returned by the local resolver.
     pub target: ArtifactRef,
-    /// Markdown or plain text, supplied by the host under its sharing policy.
+    /// Markdown, MDX, or plain text, supplied by the host under its sharing policy.
     pub text: String,
     /// Whether the capture covers the entire source, including qualifications.
     pub complete: bool,
@@ -47,7 +47,12 @@ pub(super) fn resolve<'a>(
         }
         let target = match resolver.resolve(&ReferenceKind::File(path.into()), from) {
             Resolution::Resolved(target) => target,
-            Resolution::Missing(reason) => return Err(Status::Missing(reason)),
+            Resolution::Directory { .. } => {
+                return Err(Status::Unsupported("citation names a directory".into()));
+            }
+            Resolution::Missing(reason) | Resolution::MissingFragment(reason) => {
+                return Err(Status::Missing(reason));
+            }
             Resolution::Ambiguous(targets) => return Err(Status::Ambiguous(targets)),
             Resolution::Unavailable(reason) => return Err(Status::Unavailable(reason)),
         };
@@ -73,10 +78,14 @@ pub(super) fn resolve<'a>(
     }
     if !matches!(
         crate::formats::Format::from_path(&source.target.path),
-        Some(crate::formats::Format::Markdown | crate::formats::Format::Text)
+        Some(
+            crate::formats::Format::Markdown
+                | crate::formats::Format::Mdx
+                | crate::formats::Format::Text
+        )
     ) {
         return Err(Status::Unsupported(
-            "capture must be Markdown or text".into(),
+            "capture must be Markdown, MDX, or text".into(),
         ));
     }
     let span = if fragment.is_empty() {

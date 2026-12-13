@@ -1,0 +1,18 @@
+{
+  "projects": [
+    {
+      "name": "local",
+      "root": ".",
+      "revision": "working-tree",
+      "gitignore": true
+    }
+  ],
+  "reference_types": [
+    {
+      "name": "python-file",
+      "references": "^`(?P<id>(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\\.py)(?::[0-9]+)?`$",
+      "paths_from": "project",
+      "documents": ["CONTRIBUTING.md", "docs/**/*.md"]
+    }
+  ]
+}

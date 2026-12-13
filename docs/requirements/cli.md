@@ -53,9 +53,9 @@ independently of input discovery and lint configuration.
     shall disable all of these; it shall not change any other default.
   - Discovery shall skip hidden files and directories (a dotfile name, including
     `.git`) and shall not follow symbolic links, independently of `--no-ignore`.
-    This reconciles with the reference-inventory walker, which also skips `.git`
-    and refuses to follow symlinks; discovery skips what that walker rejects
-    because selection is best-effort where inventory completeness is not.
+    The reference-inventory walker also skips `.git` and doesn't walk through
+    symlinks, but it [records them](references.md#symlinks). Discovery leaves them
+    out because selection is best-effort where inventory completeness is not.
   - **Discovery shall skip paths that match the configuration's `exclude`**, an
     array of globs relative to the configuration directory. The glob syntax is
     the one above. A pattern that matches a directory shall exclude everything
@@ -65,8 +65,8 @@ independently of input discovery and lint configuration.
     otherwise treat `!` as a literal character. An invalid pattern shall fail
     the run even when no input needs discovery. `--no-ignore`
     shall not disable `exclude`, and paths outside the configuration directory
-    are never excluded. As with overrides, symlinks are not resolved when paths
-    are compared with that directory. `check`, `describe`, and `suggest` share this behavior.
+    are never excluded. Paths match [as they do for
+    overrides](rules.md#paths-through-symlinks). `check`, `describe`, and `suggest` share this behavior.
     MCP paths and editor buffers name one file each, so they are literal paths.
     [Exclusion format](#exclusion-format) compares this with other tools.
   - Discovery shall skip the files given to `--baseline` and `--write-baseline`,
@@ -74,7 +74,7 @@ independently of input discovery and lint configuration.
     resolving symlinks. [Baseline files](#baseline-files-in-discovery) compares
     this with other tools.
   - Discovery shall keep only files whose extension the engine can lint
-    (Markdown, JSON, JSONL, CSV, YAML, HTML, SVG, EML, PDF, DOCX, PNG, JPEG,
+    (Markdown, MDX, JSON, JSONL, CSV, YAML, HTML, SVG, EML, PDF, DOCX, PNG, JPEG,
     WAV, MP3, M4A, FLAC, OGG). An
     explicit `--format` shall disable this filter and apply that format to every
     discovered file.
@@ -414,7 +414,8 @@ and the [reference checks](references.md). Its inventory traversal is separate
 from the literal file arguments that select documents to lint. It enables no
 rule. The configuration enables rules such as `omnicaliber/references-exist`
 and `omnicaliber/stale-adr-reference`, and each reports an execution failure
-without the inventory. `--project` does not accept stdin. It replaces the configuration's
+without the inventory or when the inventory
+[can't be built](references.md#cli-project-inputs). Other rules still run. `--project` does not accept stdin. It replaces the configuration's
 `project` file, which the CLI loads otherwise. It does not restrict input
 formats; a document outside the declared projects receives no project
 relationships.
@@ -423,7 +424,9 @@ relationships.
 
 Only a rule selected for at least one input after path overrides shall trigger
 credential loading. An unmatched override enabling `omnicaliber/unslop-jev` shall not load
-credentials.
+credentials. A rule that only
+[requires a conceptual type](rules.md#when-classification-needs-a-model) shall
+load them when the first file has a type that no signal decides.
 The CLI shall read `OPENROUTER_API_KEY` from the process environment before the
 dotenv values, including when the shell value is empty.
 
@@ -545,8 +548,8 @@ for resolution and source comparisons.
 ## Input formats
 
 Files ending in `.html` or `.htm`, case-insensitively, shall select the HTML
-adapter. Stdin shall read as Markdown. `--format html`
-or `--format markdown` shall override detection for all supplied inputs,
+adapter, and `.mdx` files the [MDX reader](markdown.md#mdx). Stdin shall read as
+Markdown. `--format html`, `--format mdx`, or `--format markdown` shall override detection for all supplied inputs,
 including stdin. One invocation may mix Markdown and HTML files.
 
 Per-file rule overrides shall resolve before capability checks. Rules that HTML
@@ -625,7 +628,7 @@ we don't guess a format for `.rst`.
 [Ruff](https://docs.astral.sh/ruff/settings/#extension), and
 [Prettier](https://prettier.io/docs/configuration#setting-the-parser-option) can
 map an extension to a built-in parser in configuration. Our `formats` setting
-accepts only adapters, so a project that reads `.mdx` as Markdown needs a separate
+accepts only adapters, so a project that reads `.mkdn` as Markdown needs a separate
 run with `--format markdown`. A `formats` entry that names a built-in format would
 remove that step.
 
@@ -633,10 +636,15 @@ remove that step.
 
 `omnicaliber check`, the MCP server, and the language server run
 [`omnicaliber/sync`](rules.md#synced-values) in a source stage. The stage runs for
-each checked file with a first-party provider (code, JSON, YAML, TOML, and
-Markdown), whichever reader handles the file's other rules, and its results join
+each checked file with a first-party provider (code, JSON, YAML, TOML,
+Markdown, and MDX), whichever reader handles the file's other rules, and its results join
 the same artifact report. Other rules read a code file through
-[its comments](rules.md#code-comment-extraction). No other rule reads TOML, so each
+[its comments](rules.md#code-comment-extraction). Malformed MDX
+[fails the file](markdown.md#mdx) instead. An explicit
+`--format` decides the comment syntax too, whatever the extension, and also applies to
+linked Markdown and MDX files and to base revisions. A format without comments, such as
+`text`, skips the rules. This [follows Prettier and Vale](markdown.md#comments-in-comparable-tools).
+No other rule reads TOML, so each
 one is [skipped and reported](rules.md#rules-that-cant-check-a-file).
 
 Directory and glob inputs expand only to document formats and the extensions in
@@ -798,12 +806,12 @@ because a check that passes under the wrong policy looks the same as a clean one
 These comparisons were reviewed on 2026-12-01. The linked sources describe
 other tools; the requirements above define this CLI's behavior.
 
-| Comparable implementation                                                                                  | Where we match                                                                                                                                                                                             | Where we differ and why                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [ESLint multithread linting](https://eslint.org/blog/2025/08/multithread-linting/)                         | Complete files are worker jobs, with an explicit concurrency setting capped by file count.                                                                                                                 | ESLint defaults to concurrency off; its automatic mode uses half the available CPUs for sufficiently large projects. We enable file workers by default, capped at eight CPUs and the input count, and provide `--jobs 1`. Eight is an initial resource limit, not a measured optimum.                                                                                                                                                                                                 |
-| [Ruff check implementation](https://github.com/astral-sh/ruff/blob/main/crates/ruff/src/commands/check.rs) | Resolve inputs and configuration before parallel file checks; combine diagnostics deterministically.                                                                                                       | Ruff uses Rayon and sorts combined diagnostics. We use Tokio blocking workers and preserve argument order with bounded buffering. A slow early file can delay later scheduling, which bounds the backlog of completed results. Ruff also persists caches; we cache remote decisions but not complete CLI file results.                                                                                                                                                                |
-| [ripgrep traversal and filtering](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md)              | Keep file selection separate from checking; recurse directories, respect `.gitignore`/`.ignore` by default, skip hidden paths, and do not follow symlinks. Discovery runs on ripgrep's own `ignore` crate. | ripgrep applies this filtering only to recursive traversal and searches a path named explicitly even if ignored; we take the same rule, so a literal input is always checked and only directory/glob discovery is filtered. We additionally keep only lintable extensions, and an unmatched glob is an error. Reference inventories still walk declared roots and reject symlinks outright; discovery skips them, since selection is best-effort where inventory completeness is not. |
-| [Ruff `force-exclude`](https://docs.astral.sh/ruff/settings/#force-exclude)                                | Explicitly passed paths are analyzed even when an exclude rule would drop them.                                                                                                                            | Ruff defaults to analyzing paths passed directly and added `force-exclude` so pre-commit (which passes explicit paths) can re-apply excludes. We match both behaviors. Ruff also accepts `force-exclude` in its configuration file; ours is only a flag, for the reason in [Exclusion format](#exclusion-format).                                                                                                                                                                     |
+| Comparable implementation                                                                                  | Where we match                                                                                                                                                                                             | Where we differ and why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ESLint multithread linting](https://eslint.org/blog/2025/08/multithread-linting/)                         | Complete files are worker jobs, with an explicit concurrency setting capped by file count.                                                                                                                 | ESLint defaults to concurrency off; its automatic mode uses half the available CPUs for sufficiently large projects. We enable file workers by default, capped at eight CPUs and the input count, and provide `--jobs 1`. Eight is an initial resource limit, not a measured optimum.                                                                                                                                                                                                                                                 |
+| [Ruff check implementation](https://github.com/astral-sh/ruff/blob/main/crates/ruff/src/commands/check.rs) | Resolve inputs and configuration before parallel file checks; combine diagnostics deterministically.                                                                                                       | Ruff uses Rayon and sorts combined diagnostics. We use Tokio blocking workers and preserve argument order with bounded buffering. A slow early file can delay later scheduling, which bounds the backlog of completed results. Ruff also persists caches; we cache remote decisions but not complete CLI file results.                                                                                                                                                                                                                |
+| [ripgrep traversal and filtering](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md)              | Keep file selection separate from checking; recurse directories, respect `.gitignore`/`.ignore` by default, skip hidden paths, and do not follow symlinks. Discovery runs on ripgrep's own `ignore` crate. | ripgrep applies this filtering only to recursive traversal and searches a path named explicitly even if ignored; we take the same rule, so a literal input is always checked and only directory/glob discovery is filtered. We additionally keep only lintable extensions, and an unmatched glob is an error. Reference inventories record symlinks as [other paths to their targets](references.md#symlinks) without walking through them; discovery skips them, since selection is best-effort where inventory completeness is not. |
+| [Ruff `force-exclude`](https://docs.astral.sh/ruff/settings/#force-exclude)                                | Explicitly passed paths are analyzed even when an exclude rule would drop them.                                                                                                                            | Ruff defaults to analyzing paths passed directly and added `force-exclude` so pre-commit (which passes explicit paths) can re-apply excludes. We match both behaviors. Ruff also accepts `force-exclude` in its configuration file; ours is only a flag, for the reason in [Exclusion format](#exclusion-format).                                                                                                                                                                                                                     |
 
 Our additional remote workload requires a separate provider request limit.
 File-worker count controls local work and OCR processes; the shared provider
@@ -1329,12 +1337,20 @@ Reporters shall not choose the gate.
 Ctrl-C shall cancel the run, report the results that finished, and return 2, even
 if every check finished. It shall write no baseline, and `--fix` shall rewrite no
 more files. A
-worker or subprocess-backed extractor that is running shall be killed. A file
+worker or subprocess-backed extractor that is running shall be killed, with the
+[processes that it started](images.md#process-deadlines). A file
 that hadn't started shall fail with `cancelled`. Ctrl-C during a worker reporter
 shall stop the reporter and fall back to text. A second Ctrl-C shall end the
 process at once, because in-process PDF parsing has no cancellation point.
-Library hosts shall use a cancellation token. Neither kind contains processes
-that a worker starts.
+Library hosts shall use a cancellation token.
+
+`SIGTERM` and `SIGQUIT` shall end any `omnicaliber` command at once, as shall
+`SIGHUP` in a process that writes to a terminal. Under `nohup`, hangups shall stay ignored.
+Ctrl-C shall do the same for commands that have no partial results to report, such
+as the servers. Each shall first kill the programs that are running. The exit
+status shall be 128 plus the signal's number.
+[ADR 0061](../decisions/0061-stop-program-descendants.md) compares this with other
+tools.
 
 [Report contract](../../src/execution/run_results.rs),
 [text renderer](../../src/reporting.rs), and

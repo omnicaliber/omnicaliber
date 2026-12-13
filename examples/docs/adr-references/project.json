@@ -1,0 +1,22 @@
+{
+  "projects": [
+    {
+      "name": "local",
+      "root": ".",
+      "revision": "working-tree",
+      "gitignore": true
+    }
+  ],
+  "reference_types": [
+    {
+      "name": "adr",
+      "references": "\\bADR-(?P<id>[0-9]{4})\\b",
+      "definitions": "^docs/adr/(?P<id>[0-9]{4})-[^/]+\\.md$"
+    }
+  ],
+  "supersession": {
+    "type": "genre/adr@1",
+    "field": "superseded_by",
+    "reference_type": "adr"
+  }
+}

@@ -1,9 +1,12 @@
 //! Convert source-backed findings once, before baseline policy or reporting.
 use super::run_results::{Diagnostic, Fragment};
-use crate::artifacts::{evidence, text::TextSource};
+use crate::artifacts::{
+    evidence,
+    text::{SourceIndex, TextSource},
+};
 use crate::execution::{Finding, RelatedLocation};
 use crate::severity::Severity;
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 struct Source<'a>(&'a str);
 impl TextSource for Source<'_> {
@@ -15,43 +18,76 @@ impl TextSource for Source<'_> {
     }
 }
 
-/// Capture original evidence and its line-relative baseline context.
+/// Captures fragments of one source. It reads the whole source at most once,
+/// however many fragments a check reports.
+pub(crate) struct Fragments<'a> {
+    source: &'a str,
+    index: SourceIndex,
+}
+
+impl<'a> Fragments<'a> {
+    pub(crate) fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            index: SourceIndex::default(),
+        }
+    }
+
+    /// Capture original evidence and its line-relative baseline context.
+    ///
+    /// # Errors
+    /// Rejects invalid source spans and UTF-8 boundaries.
+    pub(crate) fn capture(&self, span: Range<usize>) -> Result<Fragment, String> {
+        let evidence = self.index.evidence(self.source, span.clone())?;
+        self.with_evidence(span, evidence)
+    }
+
+    fn with_evidence(
+        &self,
+        span: Range<usize>,
+        evidence: evidence::Evidence,
+    ) -> Result<Fragment, String> {
+        let source = self.source;
+        let excerpt = source
+            .get(span.clone())
+            .ok_or("invalid source evidence span")?;
+        let position = self
+            .index
+            .position(source, span.start)
+            .ok_or("invalid source position")?;
+        let start = source[..span.start]
+            .rfind(['\r', '\n'])
+            .map_or(0, |offset| offset + 1);
+        let end = if span == (0..0) {
+            source.len()
+        } else {
+            source[span.end..]
+                .find(['\r', '\n'])
+                .map_or(source.len(), |offset| span.end + offset)
+        };
+        let context = &source[start..end];
+        Ok(Fragment {
+            path: None,
+            source: "primary".into(),
+            evidence,
+            structured: None,
+            excerpt: excerpt.into(),
+            context: context.into(),
+            context_occurrences: self.index.occurrences(source, context),
+            context_span: (span.start - start)..(span.end - start),
+            span,
+            line: position.line,
+            column: position.column,
+        })
+    }
+}
+
+/// Capture one fragment. Use `Fragments` for several from one source.
 ///
 /// # Errors
 /// Rejects invalid source spans and UTF-8 boundaries.
 pub fn fragment(source: &str, span: Range<usize>) -> Result<Fragment, String> {
-    let excerpt = source
-        .get(span.clone())
-        .ok_or("invalid source evidence span")?;
-    let position = Source(source)
-        .position(span.start)
-        .ok_or("invalid source position")?;
-    let start = source[..span.start]
-        .rfind(['\r', '\n'])
-        .map_or(0, |offset| offset + 1);
-    let end = if span == (0..0) {
-        source.len()
-    } else {
-        source[span.end..]
-            .find(['\r', '\n'])
-            .map_or(source.len(), |offset| span.end + offset)
-    };
-    Ok(Fragment {
-        path: None,
-        source: "primary".into(),
-        evidence: evidence::source(source, span.clone())?,
-        structured: None,
-        excerpt: excerpt.into(),
-        context: source[start..end].into(),
-        context_occurrences: crate::artifacts::text::normalized_occurrences(
-            source,
-            &source[start..end],
-        ),
-        context_span: (span.start - start)..(span.end - start),
-        span,
-        line: position.line,
-        column: position.column,
-    })
+    Fragments::new(source).capture(span)
 }
 
 /// Capture a built-in finding without discarding its supporting evidence.
@@ -74,10 +110,30 @@ pub fn diagnostic_for(
     finding: &Finding,
     severity: Severity,
 ) -> Result<Diagnostic, String> {
-    let source = document.source();
+    diagnostic_from(
+        &Fragments::new(document.source()),
+        document,
+        finding,
+        severity,
+    )
+}
+
+/// [`diagnostic_for`] with the `fragments` of the document's source, which a
+/// caller with several findings keeps.
+pub(super) fn diagnostic_from(
+    fragments: &Fragments<'_>,
+    document: &(impl TextSource + ?Sized),
+    finding: &Finding,
+    severity: Severity,
+) -> Result<Diagnostic, String> {
     let capture = |span: Range<usize>, coarse: bool| {
-        let mut item = fragment(source, span.clone())?;
-        item.evidence = document.resolve_evidence(span)?;
+        // Reject an invalid span before the document resolves it.
+        fragments
+            .source
+            .get(span.clone())
+            .ok_or("invalid source evidence span")?;
+        let evidence = document.resolve_evidence(span.clone())?;
+        let mut item = fragments.with_evidence(span, evidence)?;
         if coarse {
             item.evidence.coarse();
         }
@@ -178,7 +234,7 @@ pub(super) fn unread(
     source: &str,
     prose: &crate::artifacts::prose::ProseView,
 ) {
-    let index = crate::artifacts::text::SourceIndex::default();
+    let index = SourceIndex::default();
     artifact.extend_unread(prose.unread().iter().filter_map(|region| {
         let position = index.position(source, region.span.start)?;
         Some(super::run_results::UnreadText {
@@ -268,17 +324,19 @@ pub(super) fn append(
 ) {
     artifact.extend_claim_analyses(report.claim_analyses);
     errors_in(artifact, document.source(), report.errors);
-    capture_findings(artifact, document, report.findings);
+    let fragments = Fragments::new(document.source());
+    capture_findings(artifact, &fragments, document, report.findings);
 }
 
 fn capture_findings(
     artifact: &mut super::run_results::ArtifactAccumulator,
+    fragments: &Fragments<'_>,
     document: &(impl TextSource + ?Sized),
     findings: impl IntoIterator<Item = Finding>,
 ) {
     for finding in findings {
         let severity = artifact.finding_policy().severity(&finding.rule_id);
-        match diagnostic_for(document, &finding, severity) {
+        match diagnostic_from(fragments, document, &finding, severity) {
             Ok(diagnostic) => artifact.push_finding(&finding.rule_id, diagnostic),
             Err(message) => artifact.fail(super::run_results::Failure::rule(
                 finding.rule_id.clone(),
@@ -352,6 +410,7 @@ pub(crate) fn rule_policy(
 pub(crate) struct CheckSink<'a> {
     artifact: &'a mut super::run_results::ArtifactAccumulator,
     document: &'a dyn TextSource,
+    fragments: Arc<Fragments<'a>>,
     address: Option<&'a crate::artifacts::structured::RecordLocation>,
     error_scope: Option<super::LocalFailureContext>,
 }
@@ -360,9 +419,19 @@ impl<'a> CheckSink<'a> {
         document: &'a dyn TextSource,
         artifact: &'a mut super::run_results::ArtifactAccumulator,
     ) -> Self {
+        let fragments = Arc::new(Fragments::new(document.source()));
+        Self::sharing(document, artifact, &fragments)
+    }
+    /// A sink for one part of a source whose parts share `fragments`.
+    pub(crate) fn sharing(
+        document: &'a dyn TextSource,
+        artifact: &'a mut super::run_results::ArtifactAccumulator,
+        fragments: &Arc<Fragments<'a>>,
+    ) -> Self {
         Self {
             artifact,
             document,
+            fragments: Arc::clone(fragments),
             address: None,
             error_scope: None,
         }
@@ -406,7 +475,7 @@ impl<'a> CheckSink<'a> {
             }
             finding
         });
-        capture_findings(self.artifact, self.document, findings);
+        capture_findings(self.artifact, &self.fragments, self.document, findings);
     }
     pub(crate) fn error(&mut self, mut error: super::ExecutionError) {
         if error.context.is_none()

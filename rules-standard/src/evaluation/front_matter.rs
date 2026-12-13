@@ -86,7 +86,7 @@ impl JsonSchema {
         let document = if document.front_matter().is_some() {
             document
         } else {
-            parsed = Document::parse_with_front_matter(document.source()).map_err(|_| {
+            parsed = document.parse_alike(document.source()).map_err(|_| {
                 ProseError(
                     "omnicaliber/front-matter-schema requires valid YAML front matter".into(),
                 )

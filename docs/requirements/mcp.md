@@ -57,7 +57,8 @@ what runs without one.
   untrusted input.
 
 - When the client cancels a `lint` or `fix` request, the server shall kill its
-  running worker and start no more workers or model calls for it.
+  running worker with the
+  [processes that it started](images.md#process-deadlines), and start no more workers or model calls for it.
 
 ### `lint`
 
@@ -196,6 +197,10 @@ both ([ADR 0060](../decisions/0060-mcp-matches-cli-without-a-budget.md)):
 - A missing credential shall fail the call with the CLI's message, but only when a
   selected rule that can check a requested file calls a model. The caller can name
   the other rules in `rules` to run them.
+- Without a budget, the model that decides a
+  [conceptual type](rules.md#when-classification-needs-a-model) shall connect when
+  the first file needs it. If it can't, only the rules that need the type shall
+  fail.
 - Without a budget, each call shall use the provider that the configuration names
   at that time. With one, the decision provider and its credential shall stay as
   they were at launch, because the budget prices that model.

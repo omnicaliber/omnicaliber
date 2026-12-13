@@ -188,7 +188,7 @@ impl LinkedFiles for NoFiles {
 }
 
 async fn run(provider: &OpenRouter, today: &str) -> RunReport {
-    let facts = source_facts("src/polyfill.ts", SOURCE).unwrap();
+    let facts = source_facts("src/polyfill.ts", SOURCE).unwrap().unwrap();
     let file = SourceFile {
         path: "src/polyfill.ts",
         source: SOURCE,

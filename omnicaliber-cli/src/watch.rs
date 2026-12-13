@@ -35,7 +35,6 @@ use super::{Arguments, FileContext, FileResult, OutputFormat, SelectedInput};
 use crate::applicability::Applicability;
 use omnicaliber_core::accounting::Account;
 use omnicaliber_core::cancellation::Cancellation;
-use omnicaliber_core::decision_cache::DecisionCache;
 
 type Events = UnboundedReceiver<notify::Result<notify::Event>>;
 
@@ -57,7 +56,7 @@ pub(crate) async fn run(args: Arguments, network: super::Network) -> Result<u8, 
         args,
         network,
         budget,
-        cache: None,
+        cache: super::model_services::SharedCache::default(),
         skips: Vec::new(),
         runs_workers: false,
         reporter_noted: false,
@@ -121,7 +120,7 @@ struct Session {
     args: Arguments,
     network: super::Network,
     budget: Option<Budget>,
-    cache: Option<DecisionCache>,
+    cache: super::model_services::SharedCache,
     skips: Vec<String>,
     /// Whether the last prepared cycle ran worker rules or format adapters.
     runs_workers: bool,
@@ -242,7 +241,7 @@ impl Session {
             models,
             host,
             applicability,
-        } = super::prepare_rules(args, None, account, &mut self.cache).await?;
+        } = super::prepare_rules(args, None, account, &self.cache).await?;
         let adapted = |path: &PathBuf| {
             host.configuration()
                 .uses_format_adapter(args.format.as_deref(), path)

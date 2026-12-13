@@ -3,7 +3,9 @@ use std::borrow::Cow;
 
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, LinkType, Options, Parser, Tag};
 
-use crate::artifacts::markdown::{Document, Link, LinkKind, Node, NodeKind, ReferenceDefinition};
+use crate::artifacts::markdown::{
+    Document, Link, LinkKind, Node, NodeKind, ReferenceDefinition, Syntax,
+};
 
 /// CommonMark plus GFM footnotes. Without footnotes, a one-word `[^1]: note` is a
 /// link definition and an indented second paragraph is code.
@@ -71,11 +73,27 @@ pub(super) fn parse_body(source: &str, body_start: usize) -> Document<'_> {
     nodes[0].subtree_end = nodes.len();
     Document {
         source,
+        syntax: Syntax::CommonMark,
         front_matter: None,
         nodes,
         definitions,
         line_index: SourceIndex::default(),
     }
+}
+
+/// The decoded description of the image that `source` spells, in parts, with
+/// the range of each.
+pub(super) fn image_text(source: &str) -> Vec<(Cow<'_, str>, std::ops::Range<usize>)> {
+    // Treat every label as defined, because its definition is elsewhere.
+    let mut defined =
+        |_: pulldown_cmark::BrokenLink<'_>| Some((CowStr::Borrowed("#"), CowStr::Borrowed("")));
+    Parser::new_with_broken_link_callback(source, Options::empty(), Some(&mut defined))
+        .into_offset_iter()
+        .filter_map(|(event, span)| match event {
+            Event::Text(value) | Event::Code(value) => Some((text(value), span)),
+            _ => None,
+        })
+        .collect()
 }
 
 fn text(value: CowStr<'_>) -> Cow<'_, str> {

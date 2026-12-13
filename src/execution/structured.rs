@@ -46,6 +46,8 @@ pub async fn lint_structured_with_collection(
     collection_checks: &[&dyn CollectionCheck],
     provider: Option<&OpenRouter>,
 ) -> super::run_results::RunReport {
+    use super::capture::{CheckSink, Fragments};
+
     let scoped = provider.map(OpenRouter::for_artifact);
     let provider = scoped.as_ref();
     let snapshot = Snapshot::new(input.source().as_bytes());
@@ -101,6 +103,7 @@ pub async fn lint_structured_with_collection(
             [local_error(error, AnalysisStage::Selection)],
         ),
         Ok(records) => {
+            let fragments = std::sync::Arc::new(Fragments::new(input.source()));
             let prose_rules: Vec<_> = rules
                 .iter()
                 .filter(|rule| rule.metadata().analysis() == crate::rules::catalog::Analysis::Prose)
@@ -111,7 +114,7 @@ pub async fn lint_structured_with_collection(
                 rules,
                 &collection_checks,
                 &snapshot,
-                &mut super::capture::CheckSink::new(input, &mut artifact),
+                &mut CheckSink::sharing(input, &mut artifact, &fragments),
             );
             for record in records {
                 record_results(
@@ -119,32 +122,51 @@ pub async fn lint_structured_with_collection(
                     rules,
                     &checks,
                     &snapshot,
-                    &mut super::capture::CheckSink::new(input, &mut artifact),
+                    &mut CheckSink::sharing(input, &mut artifact, &fragments),
                 );
-                if prose_rules.is_empty() {
-                    continue;
-                }
-                for field in record.fields {
-                    // Fields have no document-level suppression directives.
-                    let suppressions =
-                        crate::finding_management::suppressions::Suppressions::new(&field);
-                    for rule in &prose_rules {
-                        let mut sink = super::capture::CheckSink::new(&field, &mut artifact)
-                            .for_field(&field.address, &snapshot, rule.id());
-                        crate::semantic::lint_prose_async_with(
-                            &field,
-                            std::slice::from_ref(rule),
-                            provider,
-                            &suppressions,
-                            &mut sink,
-                        )
-                        .await;
-                    }
+                for field in &record.fields {
+                    field_prose(
+                        field,
+                        &prose_rules,
+                        provider,
+                        &snapshot,
+                        &mut artifact,
+                        &fragments,
+                    )
+                    .await;
                 }
             }
         }
     }
     super::capture::finish(artifact, provider.is_some_and(OpenRouter::planning))
+}
+
+/// Run prose rules over one selected field.
+async fn field_prose<'a>(
+    field: &'a crate::artifacts::structured::Field<'_>,
+    rules: &[Rule],
+    provider: Option<&OpenRouter>,
+    snapshot: &Snapshot,
+    artifact: &mut super::run_results::ArtifactAccumulator,
+    fragments: &std::sync::Arc<super::capture::Fragments<'a>>,
+) {
+    // Fields have no document-level suppression directives.
+    let suppressions = crate::finding_management::suppressions::Suppressions::new(field);
+    for rule in rules {
+        let mut sink = super::capture::CheckSink::sharing(field, artifact, fragments).for_field(
+            &field.address,
+            snapshot,
+            rule.id(),
+        );
+        crate::semantic::lint_prose_async_with(
+            field,
+            std::slice::from_ref(rule),
+            provider,
+            &suppressions,
+            &mut sink,
+        )
+        .await;
+    }
 }
 
 fn external_callback(id: &str, artifact: &mut super::run_results::ArtifactAccumulator) -> bool {

@@ -1016,6 +1016,10 @@ impl ArtifactReport {
         self.findings.extend(other.findings);
         order_findings(&mut self.findings);
         self.failures.extend(other.failures);
+        // A rule that one stage ran and another couldn't isn't complete.
+        let failures = &self.failures;
+        self.completed
+            .retain(|id| !failures.iter().any(|failure| failure.rule_id() == Some(id)));
         self.outcomes.extend(other.outcomes);
         self.execution_errors.extend(other.execution_errors);
         self.claim_analyses.extend(other.claim_analyses);
@@ -1165,6 +1169,13 @@ impl ArtifactAccumulator {
                 Err(message) => self.fail(Failure::rule(id.clone(), message)),
             }
         }
+    }
+    /// The failures of this rule so far.
+    pub(super) fn failures_of(&self, id: &RuleId) -> impl Iterator<Item = &str> {
+        self.failures
+            .iter()
+            .filter(move |failure| failure.rule_id() == Some(id))
+            .map(|failure| failure.message.as_str())
     }
     pub(super) fn mark_returned(&mut self, id: &RuleId) {
         if !self.selected.contains(id) || !self.returned.insert(id.clone()) {

@@ -20,13 +20,17 @@ impl RuleDefinition for Definition {
         Metadata {
             id: omnicaliber_core::rule_id::RuleId::from_static(ID),
             docs: omnicaliber_core::rules::catalog::RuleDoc {
-                summary: "A local link or symbolic reference names a file or identifier that the project inventory does not contain, or that several of its files define.",
-                rationale: "A reference to a missing or renamed file or record sends readers nowhere. An identifier that several files define leaves readers to guess which one was meant.",
-                fix: "Point the reference at a file or identifier that exists, or create the target. For an ambiguous identifier, rename one of the definitions so each identifier names one file.",
+                summary: "A local link or configured reference names a file or identifier that the project inventory does not contain, or that several of its files define, or a link's fragment names nothing in its file.",
+                rationale: "A reference to a missing or renamed file or record sends readers nowhere. An identifier that several files define leaves readers to guess which one was meant. A link to a renamed heading opens the file at the top.",
+                fix: "Point the reference at a file or identifier that exists, or create the target. For an ambiguous identifier, rename one of the definitions so each identifier names one file. For a fragment, use the anchor of an existing heading.",
                 limitations: &[
                     "The rule needs project inputs that contain the checked document: the configuration's project key or --project. Without them it reports an execution failure rather than passing. Editor (LSP) diagnostics skip it, like other rules that need an asynchronous host service.",
-                    "References are what the Markdown parser and configured reference types find in Markdown documents and in code comment bodies: inline, reference-style, and image links, and symbolic references. Links written as raw HTML, and references in other formats, are not extracted.",
-                    "Remote URLs are outside the check; omnicaliber/url-reachability covers them. A link fragment on an existing file is an execution failure, because fragments are not validated.",
+                    "References are what the Markdown parser and configured reference types find in Markdown documents and in code comment bodies: inline, reference-style, and image links, and text or inline code that a reference type matches. Links written as raw HTML, and references in other formats, are not extracted.",
+                    "Remote URLs are outside the check; omnicaliber/url-reachability covers them.",
+                    "A link to a directory passes when the inventory has a file or symlink in it. A directory that is empty is missing, and so is one that holds only ignored files when the project sets gitignore to true. An image that names a directory is a finding. GitHub shows a page for a directory, but a published site might not serve that URL.",
+                    "Link fragments are checked only where the project inputs enable them. heading_anchors checks headings and explicit anchors in .md and .markdown files, in GitHub's style. line_links checks line fragments such as #L10 in files that GitHub shows as source. Other fragments are execution failures.",
+                    "Links follow symlinks to files and directories inside the project root. A link through a symlink that is broken or leaves the root is an execution failure. GitHub doesn't follow directory symlinks, so a link through one passes here and returns 404 there.",
+                    "File paths in inline code are checked only with a reference type that sets paths_from. Its pattern decides which code spans are paths, and whether to leave out a suffix such as :42. For these paths, the rule never checks that a line or an anchor in the file exists. A path in a link label is not checked, because the link destination names the file.",
                     "A project that the inventory does not declare, or declares incomplete, cannot prove that a target is missing, so such references are execution failures.",
                 ],
             },
@@ -41,7 +45,7 @@ impl RuleDefinition for Definition {
             supports_confidence_threshold: false,
             available_in_browser: false,
             supports_comment_bodies: true,
-            semantics: "1".into(),
+            semantics: "2".into(),
         }
     }
 

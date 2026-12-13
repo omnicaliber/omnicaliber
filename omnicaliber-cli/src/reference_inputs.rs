@@ -1,7 +1,8 @@
 //! Load local project inventories for reference checks and project relationships.
 use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
+    collections::{BTreeMap, BTreeSet},
+    io::ErrorKind,
+    path::{Component, Path, PathBuf},
 };
 
 use omnicaliber_core::{
@@ -9,7 +10,10 @@ use omnicaliber_core::{
     classify::{ArtifactSignals, deterministic},
     config::{NamespacePlan, ScopedConfig},
     execution::views::ProjectInputs,
-    references::{ArtifactRef, Inventory, ReferenceIndex, ReferenceType, Scope},
+    references::{
+        ArtifactRef, HeadingAnchors, Inventory, ReferenceIndex, ReferenceType, Scope, Symlink,
+        SymlinkTarget, TargetSource,
+    },
     relationships::supersession::{
         SupersessionDeclaration, SupersessionOverlay, SupersessionRecord,
     },
@@ -35,18 +39,47 @@ struct Project {
     /// Leave out paths that `.gitignore` files under the root ignore.
     #[serde(default)]
     gitignore: bool,
+    /// How headings become anchors, so links to headings can be checked.
+    #[serde(default)]
+    heading_anchors: Option<HeadingAnchors>,
+    /// Whether fragments such as `#L10` name lines.
+    #[serde(default)]
+    line_links: bool,
+}
+
+/// Reads link targets from the project roots.
+struct Roots(BTreeMap<String, PathBuf>);
+
+impl TargetSource for Roots {
+    fn read(&self, target: &ArtifactRef) -> Result<String, String> {
+        let root = self
+            .0
+            .get(&target.project)
+            .ok_or("the project has no root")?;
+        std::fs::read_to_string(root.join(&target.path)).map_err(|error| error.to_string())
+    }
 }
 
 pub(crate) struct ReferenceInputs {
     index: ReferenceIndex,
     targets: BTreeMap<PathBuf, ArtifactRef>,
     supersession: Option<SupersessionOverlay>,
+    /// Why the inventory can't support any conclusion, when an entry is missing
+    /// from it.
+    unavailable: Option<String>,
 }
 
 impl ReferenceInputs {
     /// Inventory the declared projects. A supersession declaration also reads
     /// the front matter of every Markdown file the configuration's deterministic
     /// facet signals assign the declared type.
+    ///
+    /// An entry that can't be inventoried is not an error here: [`Self::project`]
+    /// reports it to the rules that read project inputs, so other rules still run.
+    ///
+    /// # Errors
+    /// Rejects an invalid project inputs file, such as one with unknown fields, a
+    /// root that is not a directory, or overlapping roots.
     pub(crate) fn read(path: &Path, config: &ScopedConfig) -> Result<Self, String> {
         let source =
             std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -55,7 +88,9 @@ impl ReferenceInputs {
         let base = path.parent().unwrap_or(Path::new("."));
         let mut targets = BTreeMap::new();
         let mut scopes = Vec::new();
-        let mut roots: Vec<PathBuf> = Vec::new();
+        let mut roots: BTreeMap<String, PathBuf> = BTreeMap::new();
+        let mut gaps = Gaps::default();
+        let mut symlinks = Vec::new();
         for project in inputs.projects {
             let root = std::fs::canonicalize(base.join(&project.root))
                 .map_err(|e| format!("{}: {e}", project.root.display()))?;
@@ -66,31 +101,45 @@ impl ReferenceInputs {
                 ));
             }
             if roots
-                .iter()
+                .values()
                 .any(|other| root.starts_with(other) || other.starts_with(&root))
             {
                 return Err(format!("overlapping reference root: {}", root.display()));
             }
-            roots.push(root.clone());
+            roots.insert(project.name.clone(), root.clone());
+            let known = gaps.0.len();
+            let mut walk = Walk {
+                project: &project,
+                root: &root,
+                targets: &mut targets,
+                gaps: &mut gaps,
+                directories: BTreeSet::from([root.clone()]),
+                symlinks: BTreeMap::new(),
+            };
             if project.gitignore {
-                collect_unignored(&project, &root, &mut targets)?;
+                walk.collect_unignored()?;
             } else {
-                collect(&project, &root, &root, &mut targets)?;
+                walk.collect(&root)?;
             }
+            symlinks.extend(walk.symlinks());
             scopes.push(Scope {
                 name: project.name,
-                complete: true,
+                complete: gaps.0.len() == known,
+                heading_anchors: project.heading_anchors,
+                line_links: project.line_links,
             });
         }
         let index = ReferenceIndex::new(Inventory {
             projects: scopes,
             targets: targets.values().cloned().collect(),
+            symlinks,
             reference_types: inputs.reference_types,
-        })?;
+        })?
+        .with_source(Box::new(Roots(roots.clone())));
         let supersession = inputs
             .supersession
             .map(|declaration| {
-                let records = records(&declaration, config, &targets)?;
+                let records = records(&declaration, config, &targets, &roots, &index, &mut gaps)?;
                 Ok::<_, String>(SupersessionOverlay::build(
                     records,
                     &declaration.reference_type,
@@ -103,54 +152,93 @@ impl ReferenceInputs {
             index,
             targets,
             supersession,
+            unavailable: gaps.message(),
         })
     }
 
     /// The inventory and this input's place in it; core extracts the
     /// references from the input's Markdown view.
-    pub(crate) fn project(&self, path: &Path) -> ProjectInputs<'_> {
-        ProjectInputs {
+    ///
+    /// # Errors
+    /// Names an entry that the inventory lacks. Without it, the inventory can't
+    /// show that a target is missing or unique.
+    pub(crate) fn project(&self, path: &Path) -> Result<ProjectInputs<'_>, &str> {
+        if let Some(reason) = &self.unavailable {
+            return Err(reason);
+        }
+        Ok(ProjectInputs {
             target: std::fs::canonicalize(path)
                 .ok()
                 .and_then(|path| self.targets.get(&path)),
             index: &self.index,
             supersession: self.supersession.as_ref(),
-        }
+        })
     }
 }
 
 /// Classify every inventoried Markdown file and read the declared field from
 /// each record of the declared type. Only deterministic signals assign the type,
-/// so membership never depends on a model.
+/// so membership never depends on a model. A path through symlinks counts as the
+/// file's own path does, because it can define the record's identifier. A file
+/// that can't be read might be a record, so it is a gap.
 fn records(
     declaration: &SupersessionDeclaration,
     config: &ScopedConfig,
     targets: &BTreeMap<PathBuf, ArtifactRef>,
+    roots: &BTreeMap<String, PathBuf>,
+    index: &ReferenceIndex,
+    gaps: &mut Gaps,
 ) -> Result<Vec<SupersessionRecord>, String> {
     let plan = config.type_classifier(&declaration.conceptual_type)?;
     let config_root = std::fs::canonicalize(config.root())
         .map_err(|e| format!("{}: {e}", config.root().display()))?;
-    let mut records = Vec::new();
-    for (path, target) in targets {
-        if !path
-            .extension()
-            .is_some_and(|extension| extension == "md" || extension == "markdown")
-        {
-            continue;
-        }
-        let source =
-            std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let parsed = Document::parse_with_front_matter(&source);
-        let front_matter = parsed.as_ref().ok().and_then(Document::front_matter);
-        let declared = front_matter
-            .and_then(|front_matter| front_matter.get("type"))
-            .and_then(|node| node.as_str());
+    let member = |path: &Path, declared: Option<&str>| {
         let signals = ArtifactSignals {
             front_matter_type: declared,
             relative_path: path.strip_prefix(&config_root).ok(),
             filename: path.file_name().and_then(|name| name.to_str()),
         };
-        if !is_member(&plan, &signals, declaration) {
+        is_member(&plan, &signals, declaration)
+    };
+    // Targets with a Markdown path through symlinks, and one such path that makes
+    // the target a record. Front matter outranks every path, so one is enough.
+    let mut linked: BTreeMap<ArtifactRef, Option<PathBuf>> = BTreeMap::new();
+    let incomplete = index.visit_symlink_paths(|target, path| {
+        let Some(root) = roots.get(&target.project) else {
+            return;
+        };
+        let path = root.join(path);
+        if is_markdown(&path) {
+            let known = linked.entry(target.clone()).or_default();
+            if known.is_none() && member(&path, None) {
+                *known = Some(path);
+            }
+        }
+    });
+    for (project, reason) in incomplete {
+        gaps.add(&project, Path::new("."), reason);
+    }
+    let mut records = Vec::new();
+    for (path, target) in targets {
+        let linked = linked.get(target);
+        if !is_markdown(path) && linked.is_none() {
+            continue;
+        }
+        let source = match std::fs::read_to_string(path) {
+            Ok(source) => source,
+            Err(error) => {
+                gaps.add(&target.project, Path::new(&target.path), error);
+                continue;
+            }
+        };
+        // Only the front matter matters here, which MDX spells the same way.
+        let parsed = Document::parse_with_front_matter(&source);
+        let front_matter = parsed.as_ref().ok().and_then(Document::front_matter);
+        let declared = front_matter
+            .and_then(|front_matter| front_matter.get("type"))
+            .and_then(|node| node.as_str());
+        let linked = linked.and_then(Option::as_ref);
+        if !member(path, declared) && !linked.is_some_and(|path| member(path, declared)) {
             continue;
         }
         let superseded_by = match &parsed {
@@ -163,6 +251,14 @@ fn records(
         });
     }
     Ok(records)
+}
+
+fn is_markdown(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        ["md", "markdown", "mdx"]
+            .iter()
+            .any(|known| extension == *known)
+    })
 }
 
 fn is_member(
@@ -193,93 +289,286 @@ fn field(source: &str, document: &Document<'_>, name: &str) -> Result<Option<Str
     }
 }
 
-fn collect(
-    project: &Project,
-    root: &Path,
-    directory: &Path,
-    targets: &mut BTreeMap<PathBuf, ArtifactRef>,
-) -> Result<(), String> {
-    let entries =
-        std::fs::read_dir(directory).map_err(|e| format!("{}: {e}", directory.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
-        if entry.file_name() == ".git" {
-            continue;
-        }
-        let path = entry.path();
-        let kind = entry
-            .file_type()
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        if kind.is_dir() {
-            collect(project, root, &path, targets)?;
-        } else if kind.is_file() {
-            insert(project, root, &path, targets)?;
-        } else {
-            return Err(unsupported(&path));
-        }
+/// Entries of the declared projects that could not be inventoried, sorted so
+/// that the report does not depend on directory order.
+#[derive(Default)]
+struct Gaps(BTreeSet<String>);
+
+impl Gaps {
+    fn add(&mut self, project: &str, entry: &Path, reason: impl std::fmt::Display) {
+        self.0
+            .insert(format!("{project}:{}: {reason}", entry.display()));
     }
-    Ok(())
+
+    fn message(&self) -> Option<String> {
+        let first = self.0.first()?;
+        Some(match self.0.len() - 1 {
+            0 => first.clone(),
+            1 => format!("{first} (and 1 more entry)"),
+            more => format!("{first} (and {more} more entries)"),
+        })
+    }
 }
 
-/// Walk the root honoring only `.gitignore` files inside it. Parent directories,
-/// global excludes, and `.git/info/exclude` vary by checkout, so they never
-/// change the inventory.
-fn collect_unignored(
-    project: &Project,
-    root: &Path,
-    targets: &mut BTreeMap<PathBuf, ArtifactRef>,
-) -> Result<(), String> {
-    let walker = ignore::WalkBuilder::new(root)
-        .standard_filters(false)
-        .git_ignore(true)
-        .require_git(false)
-        .parents(false)
-        .filter_entry(|entry| entry.file_name() != ".git")
-        .build();
-    for entry in walker {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path();
-        let kind = entry
-            .file_type()
-            .ok_or_else(|| format!("{}: unknown file type", path.display()))?;
-        if kind.is_dir() {
-            continue;
-        }
-        if kind.is_file() {
-            insert(project, root, path, targets)?;
-        } else {
-            return Err(unsupported(path));
-        }
+/// The entry that stopped the walker, if the error names one.
+fn walk_error_path(error: &ignore::Error) -> Option<&Path> {
+    match error {
+        ignore::Error::WithPath { path, err } => walk_error_path(err).or(Some(path)),
+        ignore::Error::WithDepth { err, .. } => walk_error_path(err),
+        _ => None,
     }
-    Ok(())
 }
 
-fn insert(
-    project: &Project,
-    root: &Path,
-    path: &Path,
-    targets: &mut BTreeMap<PathBuf, ArtifactRef>,
-) -> Result<(), String> {
-    let relative = path
-        .strip_prefix(root)
-        .map_err(|e| e.to_string())?
-        .to_str()
-        .ok_or("reference paths must be UTF-8")?
-        .replace(std::path::MAIN_SEPARATOR, "/");
-    let target = ArtifactRef {
-        project: project.name.clone(),
-        path: relative,
-        revision: project.revision.clone(),
-    };
-    if targets.insert(path.to_path_buf(), target).is_some() {
-        return Err(format!("overlapping reference roots at {}", path.display()));
+/// The operating system's error, because the walker's message repeats the
+/// absolute path.
+fn walk_error_reason(error: &ignore::Error) -> String {
+    use std::error::Error as _;
+    match error.io_error() {
+        Some(io) => io
+            .source()
+            .map_or_else(|| io.to_string(), ToString::to_string),
+        None => error.to_string(),
     }
-    Ok(())
 }
 
-fn unsupported(path: &Path) -> String {
-    format!(
-        "{}: reference inventory requires regular files and directories; symlinks are unsupported",
-        path.display()
-    )
+const OUTSIDE: &str = "leads outside the project root";
+
+/// Path components to read while resolving one broken symlink.
+const MAX_COMPONENTS: usize = 10_000;
+
+/// One project's walk. It continues past an entry that it can't inventory, so
+/// the gaps cover the whole root.
+struct Walk<'a> {
+    project: &'a Project,
+    root: &'a Path,
+    targets: &'a mut BTreeMap<PathBuf, ArtifactRef>,
+    gaps: &'a mut Gaps,
+    /// Every directory visited, including the root.
+    directories: BTreeSet<PathBuf>,
+    /// Project-relative paths of the symlinks found, by location. They are
+    /// resolved after the walk, when every path in the inventory is known.
+    symlinks: BTreeMap<PathBuf, String>,
+}
+
+impl Walk<'_> {
+    fn collect(&mut self, directory: &Path) -> Result<(), String> {
+        let entries = match std::fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.gap(directory, error);
+                return Ok(());
+            }
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    self.gap(directory, error);
+                    continue;
+                }
+            };
+            if entry.file_name() == ".git" {
+                continue;
+            }
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => {
+                    self.collect(&path)?;
+                    self.directories.insert(path);
+                }
+                Ok(kind) => self.entry(&path, kind)?,
+                Err(error) => self.gap(&path, error),
+            }
+        }
+        Ok(())
+    }
+
+    /// Walk the root honoring only `.gitignore` files inside it. Parent directories,
+    /// global excludes, and `.git/info/exclude` vary by checkout, so they never
+    /// change the inventory.
+    fn collect_unignored(&mut self) -> Result<(), String> {
+        let walker = ignore::WalkBuilder::new(self.root)
+            .standard_filters(false)
+            .git_ignore(true)
+            .require_git(false)
+            .parents(false)
+            .filter_entry(|entry| entry.file_name() != ".git")
+            .build();
+        for entry in walker {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    let path = walk_error_path(&error).unwrap_or(self.root);
+                    self.gap(path, walk_error_reason(&error));
+                    continue;
+                }
+            };
+            match entry.file_type() {
+                Some(kind) if kind.is_dir() => {
+                    self.ignore_file(entry.path());
+                    self.directories.insert(entry.into_path());
+                }
+                Some(kind) => self.entry(entry.path(), kind)?,
+                None => self.gap(entry.path(), "unknown file type"),
+            }
+        }
+        Ok(())
+    }
+
+    /// Record a `.gitignore` that can't be read. The walker drops that error and
+    /// then yields the files that the rules would leave out. Git doesn't read a
+    /// `.gitignore` that is a symlink, but the walker does.
+    fn ignore_file(&mut self, directory: &Path) {
+        let path = directory.join(".gitignore");
+        if path.is_symlink() && path.is_file() {
+            self.gap(&path, "Git doesn't read a .gitignore that is a symlink");
+            return;
+        }
+        if let Err(error) = std::fs::read_to_string(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+            && !path.is_dir()
+            // The walker reports a directory that it can't read.
+            && std::fs::read_dir(directory).is_ok()
+        {
+            self.gap(&path, error);
+        }
+    }
+
+    /// Inventory one entry that is not a directory.
+    fn entry(&mut self, path: &Path, kind: std::fs::FileType) -> Result<(), String> {
+        if !kind.is_file() && !kind.is_symlink() {
+            self.gap(
+                path,
+                "reference inventory supports only regular files, directories, and symlinks",
+            );
+            return Ok(());
+        }
+        let relative = path.strip_prefix(self.root).map_err(|e| e.to_string())?;
+        let Some(relative) = relative.to_str() else {
+            self.gap(path, "reference paths must be UTF-8");
+            return Ok(());
+        };
+        let relative = relative.replace(std::path::MAIN_SEPARATOR, "/");
+        if relative.contains('\\') {
+            self.gap(path, "reference paths must not contain backslashes");
+            return Ok(());
+        }
+        if kind.is_symlink() {
+            self.symlinks.insert(path.to_path_buf(), relative);
+            return Ok(());
+        }
+        let target = ArtifactRef {
+            project: self.project.name.clone(),
+            path: relative,
+            revision: self.project.revision.clone(),
+        };
+        if self.targets.insert(path.to_path_buf(), target).is_some() {
+            return Err(format!("overlapping reference roots at {}", path.display()));
+        }
+        Ok(())
+    }
+
+    /// Resolve the symlinks that the walk found. One that leads to a path
+    /// outside the inventory affects only the references that use it.
+    fn symlinks(&self) -> Vec<Symlink> {
+        self.symlinks
+            .iter()
+            .map(|(location, path)| Symlink {
+                project: self.project.name.clone(),
+                path: path.clone(),
+                target: self.follow(location),
+            })
+            .collect()
+    }
+
+    fn follow(&self, symlink: &Path) -> SymlinkTarget {
+        let unfollowed = |reason: String, may_hold_files| SymlinkTarget::Unfollowed {
+            reason,
+            may_hold_files,
+        };
+        let target = match std::fs::canonicalize(symlink) {
+            Ok(target) => target,
+            Err(error) => {
+                // A path missing inside the root, or a cycle, has nothing below it.
+                // Another checkout might have a path that is missing outside.
+                return match error.kind() {
+                    kind if kind != ErrorKind::PermissionDenied && self.stops_outside(symlink) => {
+                        unfollowed(OUTSIDE.into(), true)
+                    }
+                    ErrorKind::NotFound => unfollowed("leads to a missing path".into(), false),
+                    kind => unfollowed(
+                        format!("can't be followed: {error}"),
+                        kind == ErrorKind::PermissionDenied,
+                    ),
+                };
+            }
+        };
+        let Ok(relative) = target.strip_prefix(self.root) else {
+            return unfollowed(OUTSIDE.into(), !target.is_file());
+        };
+        if let Some(file) = self.targets.get(&target) {
+            return SymlinkTarget::Path(file.path.clone());
+        }
+        match relative.to_str() {
+            Some(relative) if self.directories.contains(&target) => {
+                let relative = relative.replace(std::path::MAIN_SEPARATOR, "/");
+                if relative.contains('\\') {
+                    // Any file below it is a gap.
+                    return unfollowed("leads to a path with a backslash".into(), false);
+                }
+                SymlinkTarget::Path(relative)
+            }
+            // Files in a directory might define identifiers. A file can define only
+            // the one in the symlink's own path, which is unavailable.
+            _ => unfollowed(
+                "leads to a path that the inventory leaves out".into(),
+                !target.is_file(),
+            ),
+        }
+    }
+
+    /// Whether a symlink that doesn't resolve stops outside the root, at a missing
+    /// path or in a cycle. Resolves one component at a time, because
+    /// `canonicalize` doesn't say where it stopped.
+    fn stops_outside(&self, symlink: &Path) -> bool {
+        let mut resolved = PathBuf::new();
+        let mut rest: Vec<PathBuf> = vec![symlink.into()];
+        let mut left = false;
+        // A cycle never ends.
+        for _ in 0..MAX_COMPONENTS {
+            let Some(next) = rest.pop() else {
+                return false;
+            };
+            let mut components = next.components();
+            let Some(component) = components.next() else {
+                continue;
+            };
+            rest.push(components.as_path().into());
+            match component {
+                Component::ParentDir => {
+                    resolved.pop();
+                    continue;
+                }
+                Component::CurDir => continue,
+                component => resolved.push(component),
+            }
+            if let Ok(target) = std::fs::read_link(&resolved) {
+                left |= !resolved.starts_with(self.root);
+                resolved.pop();
+                rest.push(target);
+            } else if std::fs::symlink_metadata(&resolved).is_err() {
+                return !resolved.starts_with(self.root);
+            }
+        }
+        left
+    }
+
+    fn gap(&mut self, path: &Path, reason: impl std::fmt::Display) {
+        let relative = path
+            .strip_prefix(self.root)
+            .ok()
+            .filter(|relative| !relative.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        self.gaps.add(&self.project.name, relative, reason);
+    }
 }

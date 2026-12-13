@@ -138,13 +138,14 @@ fn finish_captured(
         artifact.capture_revision(revision);
     }
     artifact.capture_snapshot(snapshot);
+    let fragments = super::capture::Fragments::new(&request.source);
     for check in request.checks {
         let id = crate::rule_id::RuleId::new(&check.id)?;
         let failures = check.failures.into_iter().map(Err);
         let findings = check.findings.into_iter().map(|finding| {
             serde_json::from_value(finding)
                 .map_err(|error| error.to_string())
-                .and_then(|finding| capture(&request.source, &id, finding))
+                .and_then(|finding| capture(&fragments, &id, finding))
         });
         artifact.record(&id, failures.chain(findings));
     }
@@ -332,7 +333,7 @@ pub fn finish_report(
 }
 
 fn capture(
-    source: &str,
+    source: &super::capture::Fragments<'_>,
     id: &crate::rule_id::RuleId,
     finding: SourceFinding,
 ) -> Result<Diagnostic, String> {
@@ -352,7 +353,7 @@ fn capture(
     let fragments = finding
         .spans
         .into_iter()
-        .map(|span| super::capture::fragment(source, span))
+        .map(|span| source.capture(span))
         .collect::<Result<Vec<_>, _>>()?;
     let mut diagnostic = Diagnostic::new(
         super::run_results::Producer::Sdk,
@@ -432,7 +433,6 @@ pub fn check_file_json(
     let selection = scoped.structured(target)?;
     validate(format, &rules, selection.has_fields())?;
     let extractors = scoped.extractors(file.programs)?;
-    let facets = || scoped.facet_plan(target);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -443,7 +443,11 @@ pub fn check_file_json(
             input: FileInput::Bytes(file.data),
             rules: &rules,
             selection: &selection,
-            facets: Some(&facets),
+            types: Some(super::file_type::FileTypes {
+                config: &scoped,
+                path: target,
+                gate: None,
+            }),
             project: None,
             workers: None,
             left_out: &[],

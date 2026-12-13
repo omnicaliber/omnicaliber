@@ -211,7 +211,7 @@ async fn lint_audio_rule(
             input: FileInput::Bytes(b"RIFF audio"),
             rules: &rules,
             selection: &selection,
-            facets: None,
+            types: None,
             project: None,
             workers: None,
             left_out: &[],

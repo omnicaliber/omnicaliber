@@ -101,7 +101,7 @@ skip a selected rule for a file when:
   configuration selects no fields.
 
 [Comment rules](#synced-values), such as `omnicaliber/sync` and
-`omnicaliber/todo-date`, read Markdown and source files whose syntax has
+`omnicaliber/todo-date`, read Markdown, MDX, and source files whose syntax has
 comments. They shall be skipped for other files and for stdin. JSON has no
 comments, so they shall be skipped for `.json` files, although a directive in
 another file can link to a JSON value.
@@ -678,9 +678,19 @@ are case-sensitive and relative to the configuration directory. `*` and `?`
 do not cross `/`; `**` supports recursive matching, including zero intermediate
 directories in `docs/**/*.md`. Character classes and brace alternatives use
 `globset` syntax. Empty patterns, leading `/`, backslashes, and `.` or `..` path
-components are rejected. Input paths are made absolute and normalized lexically;
-symlinks are not resolved. Files outside the configuration directory receive base
-rules only. Stdin has no path and receives base rules only.
+components are rejected. Input paths are made absolute and normalized lexically.
+Files outside the configuration directory receive base rules only. Stdin has no
+path and receives base rules only.
+
+A path below the configuration directory shall match as written. Any other path
+can reach that directory through a symlink. When one of its parent directories is
+really the configuration directory, the rest of the path shall match as written.
+Otherwise the file's directory shall be compared by its real location. A symlink
+inside the project thus matches where the link stands, whatever the route to the
+project. The top-level `exclude`, the exclusions of an override, and the
+`paths` signals of a [conceptual type](#conceptual-types) shall match the same
+path. [Paths through symlinks](#paths-through-symlinks) compares this with other
+tools.
 
 An override matches when at least one include pattern matches and no exclusion
 matches. Exclusions affect that entry only. Their patterns follow the same rules
@@ -730,11 +740,90 @@ merges objects and combines arrays across scopes. We replace schema values as a
 whole because combining two schemas' fields could produce an unintended validator.
 The same whole-object replacement applies to all rule options.
 
+#### Paths through symlinks
+
+A configuration and a file can reach one directory by different routes, for
+example when an editor opens a project through a symlink. These tools were run on
+2026-12-13 with a pattern for `docs/**`, from the real directory, on a file named
+through a symlink to that directory:
+
+| Tool                                                             | Behavior                                                                                      | What we do                                                                     |
+| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| ESLint 9.39.5                                                    | Doesn't check the file, and warns that it's `outside of base path`.                           | Depart: the file is in the project, so check it with its settings.             |
+| Prettier 3.10.2                                                  | Formats the file without the override, and says nothing.                                      | Reject: different settings would apply with no sign of it.                     |
+| Biome 2.6.11                                                     | Checks the file without the override, and says nothing.                                       | Reject, for the same reason.                                                   |
+| Ruff 0.17.7                                                      | Finds the configuration from the file's own path, so both take the same route and it matches. | Follow the result. Our configuration comes from the working directory instead. |
+| [Git `includeIf "gitdir:"`](https://git-scm.com/docs/git-config) | Matches a pattern against both the path as written and its real path.                         | Follow in part: the path as written decides when it's inside the project.      |
+
+We don't try both spellings for a path inside the project. One file could then
+match two patterns, and a link that a project places under `docs/` on purpose
+would lose the settings for `docs/`.
+
 [Configuration tests](../../tests/configuration.rs) cover ordered matching,
 exclusions, inheritance, new rules, normalized paths, stdin, outside paths, invalid
 unmatched entries, and strict selection. [CLI tests](../../omnicaliber-cli/tests/cli.rs) cover JSON5
 discovery, ambiguity, strict JSON, matching from another working directory,
 per-input metadata parsing, and avoiding credentials for unmatched remote rules.
+
+## Conceptual types
+
+`requires` in a rule entry names the conceptual type that a file must have, and
+`facets` declares how to decide it ([ADR
+0026](../decisions/0026-conceptual-type-facet.md)). The host
+shall decide each file's types once, before any rule reads the file, and shall
+apply the result to built-in rules, worker rules, and
+[linked-source rules](#synced-values) alike.
+
+- Signals shall decide first: front matter, then `paths`, then `filenames`. When
+  one matches, the host shall ask no model.
+- When the type doesn't match, the host shall skip the rule and print one line for
+  that file. A skip shall not make the run incomplete.
+- When no signal matches and the namespace has a `question`, the decision model
+  shall decide from the file's text, or from the pixels of a PNG file. Other
+  binary files need a signal.
+- Front matter that doesn't parse might declare a type. When the namespace has
+  `front_matter` signals and no path or filename matches, the host shall not
+  decide the type, and shall not ask the model.
+- When the host can't decide a type, each rule that requires a type from that
+  namespace shall fail, and the message shall give the reason. Other rules shall
+  still run and shall still offer fixes.
+- `--plan` shall apply signals. It shall count a rule whose type only the model can
+  decide, because the model might admit it.
+- `--fix` shall decide types once, from the original text. The check of the fixed
+  text shall decide them again.
+- Rules on images inside a document shall use
+  [each image's type](images.md#classification-and-completion), not the
+  document's.
+
+### When classification needs a model
+
+A rule that calls no model can still require a type that only the model can
+decide. The CLI, watch mode, and the MCP server shall then connect the model when
+the first such file needs it, and not before. A run whose signals decide every
+type shall need no credential. If the connection fails, for example because a
+credential or a price is missing, only the rules with an undecided type shall
+fail. A model rule that applies to an input still needs its credential before the
+run starts.
+
+The editor server never calls a model. It shall name a rule whose type only a
+model could decide among the [rules that it doesn't
+run](lsp.md#rules-that-need-a-service).
+
+Comparable tools, reviewed on 2026-12-13:
+
+| Tool                                                                             | Behavior                                                                                                        | What we do                                                                                          |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| [pre-commit](https://pre-commit.com/#pre-commit-install)                         | Creates a hook's environment the first time the hook runs, unless `install --install-hooks` creates it earlier. | Follow: set up a service when the first file needs it.                                              |
+| [typescript-eslint](https://typescript-eslint.io/getting-started/typed-linting/) | Type information is opt-in, because it makes TypeScript analyze the project before linting starts.              | Depart: the configuration already asks for the type with `requires`, so it needs no second setting. |
+| Our own [model rules](cli.md#credentials)                                        | Load their credential before the run starts, if a rule applies to an input.                                     | Depart for classification: nothing shows that a file needs the model until its signals are read.    |
+
+We considered requiring a credential whenever a rule's type has a `question`. A
+project whose paths decide every type would then need a credential that it never
+uses, in CI as well.
+
+Evidence: [type gate](../../src/execution/file_type.rs),
+[worker and built-in rules](../../omnicaliber-cli/tests/worker_run.rs), and
+[MCP parity](../../omnicaliber-cli/tests/mcp.rs).
 
 ## Format-independent prose rules
 
@@ -1194,7 +1283,7 @@ A worker rule shall use the common rule entry:
 | `enabled`              | As for built-in rules.                                                     |
 | `severity`             | As for built-in rules. The default is `error`.                             |
 | `options`              | Validated against the manifest's schema.                                   |
-| `requires`             | The [conceptual type](#where-worker-rules-apply) that the file must have.  |
+| `requires`             | The [conceptual type](#conceptual-types) that the file must have.          |
 | `projections`          | Worker rules only. Maps a configurable input to its complete selector map. |
 | `confidence_threshold` | Rejected. Protocol version 1 findings carry no confidence.                 |
 | `derivations`          | Rejected. Worker rules read native views or named inputs.                  |
@@ -1254,10 +1343,13 @@ workers. None of these is a skip, because the check was due and didn't run. A
 `sources` or `adapters` entry that can't supply a declared input shall fail the
 run before any check starts, because no input file can correct it.
 
-A worker rule's `requires` shall work as it does for built-in rules. The host
-shall classify the file before it starts the worker. When the type doesn't match,
-it shall skip the rule and print one line for that file. When the host can't
-decide the type, the rule shall fail.
+A worker rule's `requires` shall work [as it does for built-in
+rules](#conceptual-types). The host shall classify the file before it starts the
+worker.
+
+The host shall report an invalid suppression directive in source code when only
+worker rules run on the file, as it does when a built-in rule runs. It shall
+start a configured comment adapter for this if no rule already did.
 
 ### Hosts that don't run workers
 
@@ -1807,7 +1899,7 @@ heading; returning to an existing scope resumes its previous rank. A reset uses
 a fresh scope ID. The two shipped adapters use one scope for the whole document.
 
 Markdown includes CommonMark ATX and Setext headings, including headings inside
-lists and block quotes. Code and raw HTML do not supply headings. Recognized front matter is excluded
+lists and block quotes. MDX adds headings inside components. Code and raw HTML do not supply headings. Recognized front matter is excluded
 when using `parse_with_front_matter`, as the CLI does; plain `parse` retains
 CommonMark interpretation of the entire source.
 A front-matter title does not seed an implicit level-1 heading. Heading evidence
@@ -1876,13 +1968,16 @@ before execution; separately configured verifier clients are unsupported. Admiss
 [accounting contract](accounting.md#semantic-worker-calls).
 
 The total worker deadline shall include provider queueing, retries, and pipe I/O.
-Timeout and cancellation shall stop waiting and terminate the direct worker.
+Timeout and cancellation shall stop waiting and terminate the worker and
+[the processes that it started](images.md#process-deadlines). Under the
+`omnicaliber` command on Unix, a worker can't read from the terminal, so it shall
+not prompt for input.
 A failed callback shall make the check incomplete even if the worker ignores its
 error reply. Valid findings in a final result shall survive callback failures.
 An invalid envelope, process failure, or missing final response shall fail that
 check; independent checks shall retain their results. Early exits and protocol
 failures shall retain captured stderr in the failure diagnostic, subject to the
-8 MiB stderr limit. A protocol failure shall terminate the direct worker before
+8 MiB stderr limit. A protocol failure shall terminate the worker before
 waiting for its remaining diagnostics. Workers shall report
 unresolved semantic judgments through result `errors`, never a successful empty
 result.
@@ -2138,9 +2233,13 @@ Blocks don't nest, and neither do labels. A block's `#name` names a label, never
 a declaration.
 
 The rule reads directives and labels in files with a first-party provider:
-Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, and Markdown.
+Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, Markdown, and MDX.
 Markdown directives and labels are HTML comments, and Markdown has no
-declarations, so it holds only blocks and labels. Other files are outside the
+declarations, so it holds only blocks and labels. MDX directives and labels are
+`{/* */}` comments, or JavaScript comments in an import or export block. Its
+declarations are the constants that it exports. MDX can't start an export block
+with a JavaScript comment, so a directive for the first export goes in a
+`{/* */}` comment on the line above. Other files are outside the
 rule's scope, and the report doesn't list the rule as selected for them. The
 value check compares typed values, so `10_000_000`, `1e7`, and `10000000.0` are
 equal, `'a'` equals `"a"`, and `1000` differs from `"1000"`.
@@ -2149,24 +2248,25 @@ equal, `'a'` equals `"a"`, and `1000` differs from `"1000"`.
 
 Each directive has one outcome:
 
-| Outcome                                                                                        | Result                                                            |
-| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Both values are equal, or a block's target exists                                              | Pass                                                              |
-| The values differ                                                                              | `value-mismatch` finding citing both values                       |
-| A value directive isn't directly above a declaration                                           | `unattached` finding                                              |
-| The directive is malformed, names no target, names several, or names a directory               | `malformed` finding                                               |
-| A begin, end, label, or label-end comment has no partner                                       | `malformed` finding                                               |
-| The path leaves the checkout                                                                   | `outside-root` finding                                            |
-| The target file doesn't exist                                                                  | `missing-file` finding                                            |
-| The complete target declares no such name, or has no such label                                | `missing-name` finding                                            |
-| The target declares the name, or labels the region, more than once                             | `ambiguous-name` finding                                          |
-| Either value is an expression, reference, or collection                                        | `not-literal` finding, because the directive can never compare it |
-| A block changed since the base while its target didn't                                         | `not-updated` finding                                             |
-| The target has parse errors and the name wasn't recovered                                      | Execution failure                                                 |
-| No first-party provider reads the target's extension                                           | Execution failure naming the extension                            |
-| A value directive's target is Markdown, which has no declarations                              | Execution failure naming the extension                            |
-| The target can't be read as UTF-8, is larger than 4 MiB, or the file links more than 32 others | Execution failure                                                 |
-| The base can't be resolved, or a block can't be paired with the base                           | Execution failure: co-change incomplete                           |
+| Outcome                                                                                                                                                         | Result                                                            |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Both values are equal, or a block's target exists                                                                                                               | Pass                                                              |
+| The values differ                                                                                                                                               | `value-mismatch` finding citing both values                       |
+| A value directive isn't directly above a declaration                                                                                                            | `unattached` finding                                              |
+| The directive is malformed, names no target, names several, or names a directory                                                                                | `malformed` finding                                               |
+| A begin, end, label, or label-end comment has no partner                                                                                                        | `malformed` finding                                               |
+| The path leaves the checkout                                                                                                                                    | `outside-root` finding                                            |
+| The target file doesn't exist                                                                                                                                   | `missing-file` finding                                            |
+| The complete target declares no such name, or has no such label                                                                                                 | `missing-name` finding                                            |
+| The target declares the name, or labels the region, more than once                                                                                              | `ambiguous-name` finding                                          |
+| Either value is an expression, reference, or collection                                                                                                         | `not-literal` finding, because the directive can never compare it |
+| A block changed since the base while its target didn't                                                                                                          | `not-updated` finding                                             |
+| The target has parse errors and the name wasn't recovered                                                                                                       | Execution failure                                                 |
+| The checked file, its target, or either one at the base is malformed MDX, or a file deleted since the base was malformed MDX and a block may have moved from it | Execution failure                                                 |
+| No first-party provider reads the target's extension                                                                                                            | Execution failure naming the extension                            |
+| A value directive's target is Markdown, which has no declarations                                                                                               | Execution failure naming the extension                            |
+| The target can't be read as UTF-8, is larger than 4 MiB, or the file links more than 32 others                                                                  | Execution failure                                                 |
+| The base can't be resolved, or a block can't be paired with the base                                                                                            | Execution failure: co-change incomplete                           |
 
 Findings are errors by default. Each finding's primary span is the directive
 comment, so an `omnicaliber-disable-next-line omnicaliber/sync` comment on the

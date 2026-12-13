@@ -1,9 +1,9 @@
-//! Explicit, budgeted generation of review-only Markdown suggestions.
+//! Explicit, budgeted generation of review-only Markdown and MDX suggestions.
 use std::{ops::Range, path::PathBuf, time::Duration};
 
 use omnicaliber_core::{
     accounting::{Account, Assumptions, RequestContext},
-    artifacts::markdown::{Document, NodeKind},
+    artifacts::markdown::{Document, NodeKind, Syntax},
     cancellation::Cancellation,
     config::ScopedConfig,
     decisions::DecisionOutcome,
@@ -12,6 +12,7 @@ use omnicaliber_core::{
         lint_document_sync,
         run_results::Diagnostic,
     },
+    formats::Format,
     proposals::{
         Proposal, ProposalCache, ProposalClient, ProposalConfig, ProposalRequest, Validation,
     },
@@ -21,14 +22,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 #[derive(Clone, Copy, clap::ValueEnum)]
-enum Format {
+enum OutputFormat {
     Text,
     Json,
 }
 
 #[derive(clap::Args)]
 pub(crate) struct Options {
-    /// Markdown files, directories, or globs. Source files are never modified.
+    /// Markdown or MDX files, directories, or globs. Source files are never modified.
     #[arg(required = true)]
     files: Vec<PathBuf>,
     /// Normal rule configuration (JSON/JSON5); otherwise use directory discovery.
@@ -54,7 +55,7 @@ pub(crate) struct Options {
     plan: bool,
     /// Render findings, suggestions, failures, and accounting.
     #[arg(long, value_enum, default_value = "text")]
-    output_format: Format,
+    output_format: OutputFormat,
     /// Persistent suggestion cache; stored replacements contain source-derived text.
     #[arg(long, default_value = ".omnicaliber-cache/proposals.sqlite3")]
     cache: PathBuf,
@@ -180,7 +181,7 @@ pub(crate) async fn run(options: Options) -> Result<u8, String> {
         &options.files,
         &crate::discovery::Filters {
             respect_ignore: !options.no_ignore,
-            // Suggestions need Markdown, so configured formats are left out.
+            // Suggestions need Markdown or MDX, so configured formats are left out.
             extensions: Some(Vec::new()),
             exclusions: config.exclusions(),
             force_exclude: false,
@@ -232,11 +233,11 @@ pub(crate) async fn run(options: Options) -> Result<u8, String> {
         });
     let accounting = account.report()?;
     match options.output_format {
-        Format::Json => println!("{}", serde_json::to_string_pretty(&json!({
+        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&json!({
             "version": 1, "planned": options.plan, "files": reports, "accounting": accounting, "errors": setup_errors,
             "validation_limit": "Only the declared deterministic checks ran. Meaning preservation requires human review. Suggestions use independent original snapshots; no files were changed."
         })).map_err(|e| e.to_string())?),
-        Format::Text => {
+        OutputFormat::Text => {
             for error in &setup_errors { println!("error: {error}"); }
             for report in &reports { print_report(report); }
             println!("No source files changed. Meaning preservation requires human review.");
@@ -259,11 +260,16 @@ async fn process_file(
     cancel: &Cancellation,
     remaining: &mut u32,
 ) -> Result<(), String> {
-    if omnicaliber_core::formats::Format::from_path(&report.path)
-        != Some(omnicaliber_core::formats::Format::Markdown)
-    {
-        return Err("suggest currently requires named Markdown files (.md or .markdown)".into());
-    }
+    let syntax = match Format::from_path(&report.path) {
+        Some(Format::Markdown) => Syntax::CommonMark,
+        Some(Format::Mdx) => Syntax::Mdx,
+        _ => {
+            return Err(
+                "suggest currently requires named Markdown or MDX files (.md, .markdown, or .mdx)"
+                    .into(),
+            );
+        }
+    };
     report.source = std::fs::read_to_string(&report.path).map_err(|e| e.to_string())?;
     let absolute = std::path::absolute(&report.path).map_err(|e| e.to_string())?;
     if !config
@@ -274,7 +280,8 @@ async fn process_file(
     }
     let rules = crate::only_builtin(config.select(Some(&absolute), &options.selected)?)?.builtin;
     // Unsupported checks fail individually; their failures block generation below.
-    let (findings, failures) = check(&report.source, &rules)?;
+    let document = parse(&report.source, syntax)?;
+    let (findings, failures) = check(&document, &rules);
     report.errors.extend(failures);
     report.findings = findings
         .iter()
@@ -287,7 +294,6 @@ async fn process_file(
     if !report.errors.is_empty() {
         return Ok(());
     }
-    let document = Document::parse_with_front_matter(&report.source).map_err(|e| e.to_string())?;
     let scope: Vec<String> = rules
         .iter()
         .map(|r| r.id().to_owned())
@@ -332,9 +338,9 @@ async fn process_file(
             }
             Ok(client) => tokio::select! {
                 result = client.propose(&context, &request, cancel, |text| {
-                    let parsed = Document::parse_with_front_matter(text).map_err(|e| e.to_string())?;
-                    if structure != self::structure(&parsed) { return Err("replacement changed Markdown block structure".into()); }
-                    validated(text, &rules)
+                    let parsed = parse(text, syntax)?;
+                    if structure != self::structure(&parsed) { return Err("replacement changed the document structure".into()); }
+                    validated(&parsed, &rules)
                 }) => result,
                 signal = tokio::signal::ctrl_c() => {
                     cancel.cancel();
@@ -351,12 +357,20 @@ async fn process_file(
     Ok(())
 }
 
+fn parse(source: &str, syntax: Syntax) -> Result<Document<'_>, String> {
+    match syntax {
+        Syntax::CommonMark => {
+            Document::parse_with_front_matter(source).map_err(|error| error.to_string())
+        }
+        Syntax::Mdx => Document::parse_mdx(source).map_err(|error| error.to_string()),
+    }
+}
+
 /// Findings and per-check failures of one synchronous run.
-fn check(source: &str, rules: &[Rule]) -> Result<(Vec<Diagnostic>, Vec<String>), String> {
-    let document = Document::parse_with_front_matter(source).map_err(|e| e.to_string())?;
+fn check(document: &Document<'_>, rules: &[Rule]) -> (Vec<Diagnostic>, Vec<String>) {
     let mut findings = Vec::new();
     let mut failures = Vec::new();
-    for artifact in lint_document_sync(&document, rules).into_artifacts() {
+    for artifact in lint_document_sync(document, rules).into_artifacts() {
         findings.extend_from_slice(artifact.findings());
         failures.extend(
             artifact
@@ -365,12 +379,12 @@ fn check(source: &str, rules: &[Rule]) -> Result<(Vec<Diagnostic>, Vec<String>),
                 .map(|failure| format!("{}: {}", failure.subject, failure.message)),
         );
     }
-    Ok((findings, failures))
+    (findings, failures)
 }
 
 /// A candidate validates only when every check in scope completed.
-fn validated(source: &str, rules: &[Rule]) -> Result<Vec<Diagnostic>, String> {
-    let (findings, failures) = check(source, rules)?;
+fn validated(document: &Document<'_>, rules: &[Rule]) -> Result<Vec<Diagnostic>, String> {
+    let (findings, failures) = check(document, rules);
     if !failures.is_empty() {
         return Err(failures.join("; "));
     }
@@ -383,41 +397,52 @@ fn editable(document: &Document<'_>, span: &Range<usize>) -> Option<Range<usize>
         .iter()
         .filter(|node| matches!(node.kind(), NodeKind::Paragraph | NodeKind::Heading(_)))
         .map(|node| {
-            let mut span = node.span();
-            // Keep block separators outside the model-owned replacement.
-            span.end = span.start
-                + document.source()[span.clone()]
-                    .trim_end_matches(['\r', '\n'])
-                    .len();
-            span
+            let span = node.span();
+            let text = &document.source()[span.clone()];
+            // Keep block separators, and the indentation that MDX counts as part
+            // of a paragraph, outside the model-owned replacement.
+            let start = span.start + text.len() - text.trim_start_matches([' ', '\t']).len();
+            start..span.start + text.trim_end_matches(['\r', '\n']).len()
         })
         .filter(|range| range.start <= span.start && span.end <= range.end)
         .min_by_key(std::iter::ExactSizeIterator::len)
 }
 
+/// Block structure, with the components and JavaScript of MDX. Those run as
+/// code wherever they are, so a replacement can't add, remove, or change them.
 fn structure(document: &Document<'_>) -> Vec<String> {
     document
         .nodes()
         .iter()
-        .filter_map(|node| match node.kind() {
-            NodeKind::Paragraph
-            | NodeKind::Heading(_)
-            | NodeKind::Item
-            | NodeKind::List(_)
-            | NodeKind::CodeBlock(_)
-            | NodeKind::HtmlBlock
-            | NodeKind::FootnoteDefinition(_)
-            | NodeKind::BlockQuote
-            | NodeKind::ThematicBreak => {
-                let mut depth = 0;
-                let mut parent = node.parent();
-                while let Some(id) = parent {
-                    depth += 1;
-                    parent = document.nodes()[id].parent();
+        .enumerate()
+        .filter_map(|(id, node)| {
+            let part = match node.kind() {
+                NodeKind::Paragraph
+                | NodeKind::Heading(_)
+                | NodeKind::Item
+                | NodeKind::List(_)
+                | NodeKind::CodeBlock(_)
+                | NodeKind::HtmlBlock
+                | NodeKind::FootnoteDefinition(_)
+                | NodeKind::BlockQuote
+                | NodeKind::ThematicBreak
+                | NodeKind::Esm(_)
+                | NodeKind::ExpressionBlock(_)
+                | NodeKind::InlineExpression(_) => format!("{:?}", node.kind()),
+                NodeKind::JsxBlock(_) | NodeKind::InlineJsx(_) => {
+                    let span = node.span();
+                    // The opening tag, whose attributes aren't in the node.
+                    let end = document
+                        .children(id)
+                        .next()
+                        .map_or(span.end, |child| child.span().start);
+                    document.source()[span.start..end].to_owned()
                 }
-                Some(format!("{depth}:{:?}", node.kind()))
-            }
-            _ => None,
+                _ => return None,
+            };
+            let depth =
+                std::iter::successors(node.parent(), |&id| document.nodes()[id].parent()).count();
+            Some(format!("{depth}:{part}"))
         })
         .collect()
 }
@@ -554,6 +579,29 @@ mod tests {
         assert_ne!(
             structure(&Document::parse("> One.\n\nTwo.\n")),
             structure(&Document::parse("> One.\n>\n> Two.\n"))
+        );
+    }
+
+    #[test]
+    fn structural_guard_covers_mdx_components_and_javascript() {
+        let read = |source: &str| {
+            structure(&Document::parse_mdx(source).unwrap_or_else(|error| panic!("{error}")))
+        };
+        let original = read("One <Badge kind=\"a\">two</Badge> {three}.\n");
+        assert_eq!(
+            original,
+            read("Changed <Badge kind=\"a\">words</Badge> {three} here.\n")
+        );
+        for changed in [
+            "One <Badge kind=\"b\">two</Badge> {three}.\n",
+            "One <Badge kind=\"a\">two</Badge> {four}.\n",
+            "One two {three}.\n",
+        ] {
+            assert_ne!(original, read(changed), "{changed}");
+        }
+        assert_ne!(
+            read("<A>two</A> or <B>three</B>.\n"),
+            read("<A>two or <B>three</B></A>.\n")
         );
     }
 }

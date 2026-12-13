@@ -1,7 +1,7 @@
 //! Browser composition root and JSON contract, also runnable natively for parity tests.
 use core::{
     artifacts::markdown::Document, config::Config, execution::comments::Language,
-    execution::run_results::RunReport, rules::Rule,
+    execution::run_results::RunReport, formats::Format, rules::Rule,
 };
 use omnicaliber_core as core;
 use serde_json::Value;
@@ -135,13 +135,22 @@ fn lint_config(source: &str, config: Config, options: &RunOptions) -> Result<Val
         else {
             return Err("comment checks did not complete without asynchronous services".into());
         };
-        let report = linked::combine(report?, source, linked, &mut rules, options);
+        let report = linked::combine(report?, source, linked, &mut rules, options)?;
         return serialize_code(source, report, &rules, &policy, options);
     }
-    let document = Document::parse(source);
+    let document = parse(source, options)?;
     let report = core::execution::lint_document_sync(&document, &rules);
-    let report = linked::combine(report, source, linked, &mut rules, options);
+    let report = linked::combine(report, source, linked, &mut rules, options)?;
     serialize_document(&document, report, &rules, &policy, options)
+}
+
+/// The document, read as MDX or Markdown like the CLI does for the same path.
+fn parse<'a>(source: &'a str, options: &RunOptions) -> Result<Document<'a>, String> {
+    let format = options.path.as_deref().and_then(Format::from_path);
+    if format == Some(Format::Mdx) {
+        return Document::parse_mdx(source).map_err(|error| error.to_string());
+    }
+    Ok(Document::parse(source))
 }
 
 /// The linked grammar selected by the artifact path's extension, if any.
@@ -238,15 +247,15 @@ pub async fn lint_local_json(
         let report = linked::combine_with(
             report, source, linked, &mut rules, options, services, cancel,
         )
-        .await;
+        .await?;
         return serialize_code(source, report, &rules, &policy, options);
     }
-    let document = Document::parse(source);
+    let document = parse(source, options)?;
     let report = core::execution::lint_document_sync(&document, &rules);
     let report = linked::combine_with(
         report, source, linked, &mut rules, options, services, cancel,
     )
-    .await;
+    .await?;
     serialize_document(&document, report, &rules, &policy, options)
 }
 
@@ -283,7 +292,7 @@ async fn lint_remote_prepared(
         let report = linked::combine_with(
             report, source, linked, &mut rules, options, services, cancel,
         )
-        .await;
+        .await?;
         return serialize_code(source, report, &rules, policy, options);
     }
     if options.extracted_text {
@@ -293,7 +302,7 @@ async fn lint_remote_prepared(
         let outcome = core::semantic::lint_prose_async(&document, &rules, Some(provider)).await;
         return content::serialize_extracted(&document, outcome, &rules, policy, options);
     }
-    let document = Document::parse(source);
+    let document = parse(source, options)?;
     let outcome = core::semantic::lint_async(
         &document,
         &rules,
@@ -304,7 +313,7 @@ async fn lint_remote_prepared(
     let outcome = linked::combine_with(
         outcome, source, linked, &mut rules, options, services, cancel,
     )
-    .await;
+    .await?;
     serialize_document(&document, outcome, &rules, policy, options)
 }
 

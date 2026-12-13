@@ -27,7 +27,11 @@ pub fn check_references(
             continue;
         }
         let (finding_code, message) = match resolver.resolve(&reference.kind, from) {
-            Resolution::Resolved(_) => continue,
+            Resolution::Directory { project, path } if reference.image => (
+                "missing",
+                format!("image target is a directory: {project}:{path}"),
+            ),
+            Resolution::Resolved(_) | Resolution::Directory { .. } => continue,
             Resolution::Unavailable(reason) => {
                 report
                     .errors
@@ -37,6 +41,10 @@ pub fn check_references(
             Resolution::Missing(target) => (
                 "missing",
                 format!("reference target does not exist: {target}"),
+            ),
+            Resolution::MissingFragment(reason) => (
+                "missing-fragment",
+                format!("reference fragment does not exist: {reason}"),
             ),
             Resolution::Ambiguous(targets) => (
                 "ambiguous",

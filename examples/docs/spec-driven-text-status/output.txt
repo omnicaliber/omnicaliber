@@ -1,0 +1,2 @@
+docs/specs/storage.md:8:1: error: adr/superseded-status: Superseded by ADR-0002.
+  "ADR-0001"

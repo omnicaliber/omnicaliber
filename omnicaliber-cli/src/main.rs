@@ -37,6 +37,7 @@ mod output_args;
 mod output_format;
 mod plugin_cli;
 mod server_context;
+mod signals;
 mod suggest;
 mod watch;
 mod website_inputs;
@@ -57,6 +58,7 @@ use omnicaliber_core::{
     config::{Config, Selected},
     decisions::OpenRouter,
     execution::{
+        file_type::{DeferredModel, FileTypes, TypeGate},
         fix,
         run_results::{Failure, RunReport},
     },
@@ -175,7 +177,7 @@ struct Arguments {
     jobs: Option<u16>,
     #[command(flatten)]
     watch: WatchArguments,
-    /// Markdown, JSON, JSONL, CSV, YAML, HTML, SVG, EML, PDF, DOCX, PNG, JPEG, or audio (WAV, MP3, M4A, FLAC, OGG) files; use - to read stdin once.
+    /// Markdown, MDX, JSON, JSONL, CSV, YAML, HTML, SVG, EML, PDF, DOCX, PNG, JPEG, or audio (WAV, MP3, M4A, FLAC, OGG) files; use - to read stdin once.
     #[arg(value_name = "FILE", required_unless_present_any = ["list_rules", "explain"])]
     files: Vec<PathBuf>,
 }
@@ -353,7 +355,13 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
         models,
         host,
         applicability,
-    } = prepare_rules(&args, loaded, account.as_ref(), &mut None).await?;
+    } = prepare_rules(
+        &args,
+        loaded,
+        account.as_ref(),
+        &model_services::SharedCache::default(),
+    )
+    .await?;
     for line in applicability.summary() {
         eprintln!("{line}");
     }
@@ -374,15 +382,8 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
         host,
         omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
     )?;
-    context.reuse_provider = models
-        .provider
-        .as_ref()
-        .zip(account.as_ref())
-        .filter(|_| git_baseline.is_some())
-        .map(|(p, a)| p.clone().with_account(a.clone().with_reuse_candidate()?))
-        .transpose()?;
-    context.git_baseline = git_baseline;
     context.use_models(models);
+    context.set_git_baseline(git_baseline, account.as_ref())?;
     context.references = references;
     context.baseline = Mutex::new(baseline);
     let context = Arc::new(context);
@@ -455,7 +456,10 @@ async fn interruptible<T>(
     cancel.cancel();
     tokio::select! {
         result = &mut work => result,
-        _ = tokio::signal::ctrl_c() => std::process::exit(2),
+        _ = tokio::signal::ctrl_c() => {
+            omnicaliber_core::process_groups::stop_all();
+            std::process::exit(2)
+        }
     }
 }
 
@@ -864,6 +868,52 @@ fn read_project_inputs(
         .transpose()
 }
 
+/// The models that one file's check can use.
+#[derive(Clone, Default)]
+struct FileModels {
+    /// Serves rules, and classifies files.
+    provider: Option<OpenRouter>,
+    /// Only classifies files; present when no rule needs a provider.
+    classifier: Option<DeferredModel>,
+}
+
+impl FileModels {
+    fn for_file(&self, path: &std::path::Path) -> Self {
+        let artifact = path.display().to_string();
+        Self {
+            provider: self
+                .provider
+                .clone()
+                .map(|provider| provider.with_artifact(artifact.clone())),
+            classifier: self
+                .classifier
+                .clone()
+                .map(|classifier| classifier.with_artifact(artifact)),
+        }
+    }
+
+    /// The same models, charging their requests to `account`.
+    fn accounted_by(
+        &self,
+        account: &omnicaliber_core::accounting::Account,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            provider: self
+                .provider
+                .clone()
+                .map(|provider| provider.with_account(account.clone()))
+                .transpose()?,
+            classifier: self.classifier.clone().map(|classifier| {
+                let account = account.clone();
+                DeferredModel::new(move || {
+                    let (classifier, account) = (classifier.clone(), account.clone());
+                    Box::pin(async move { classifier.client().await?.with_account(account) })
+                })
+            }),
+        })
+    }
+}
+
 struct FileContext {
     /// URL retrieval and issue states, absent where the host performs no network access.
     network: Option<Network>,
@@ -875,8 +925,9 @@ struct FileContext {
     /// Runs worker rules, the adapters that `formats` selects, and the
     /// reporter; absent without a configuration.
     plugins: Option<omnicaliber_core::plugins::Host>,
-    provider: Option<OpenRouter>,
-    reuse_provider: Option<OpenRouter>,
+    models: FileModels,
+    /// For files that a Git baseline shows as unchanged.
+    reuse_models: FileModels,
     git_baseline: Option<git_plan::GitBaseline>,
     references: Option<reference_inputs::ReferenceInputs>,
     baseline: Mutex<Option<Baseline>>,
@@ -1012,8 +1063,8 @@ impl FileContext {
                 )
                 .unwrap_or_else(|error| panic!("built-in extractor defaults: {error}")),
             plugins: None,
-            provider: None,
-            reuse_provider: None,
+            models: FileModels::default(),
+            reuse_models: FileModels::default(),
             git_baseline: None,
             references: None,
             baseline: Mutex::new(None),
@@ -1033,7 +1084,8 @@ impl FileContext {
     fn with_options(mut self, args: &Arguments, cancel: Option<Cancellation>) -> Self {
         self.planning = args.plan;
         self.checkout = linked_files::Checkout::new(std::env::current_dir().unwrap_or_default())
-            .with_base(args.base.clone());
+            .with_base(args.base.clone())
+            .with_format(args.format.as_deref());
         self.format.clone_from(&args.format);
         self.cancel = cancel.unwrap_or_default();
         self.generate_baseline = args.write_baseline.is_some();
@@ -1070,11 +1122,33 @@ impl FileContext {
         Ok(())
     }
 
+    /// Count model calls that reuse an earlier result apart from the others.
+    fn set_git_baseline(
+        &mut self,
+        baseline: Option<git_plan::GitBaseline>,
+        account: Option<&omnicaliber_core::accounting::Account>,
+    ) -> Result<(), String> {
+        if let Some(account) = account.filter(|_| baseline.is_some()) {
+            self.reuse_models = self
+                .models
+                .accounted_by(&account.clone().with_reuse_candidate()?)?;
+        }
+        self.git_baseline = baseline;
+        Ok(())
+    }
+
     /// Let rules call models, until this context's run is cancelled.
     fn use_models(&mut self, models: model_services::ModelServices) {
-        self.provider = models
+        self.models.provider = models
             .provider
             .map(|provider| provider.with_cancellation(self.cancel.clone()));
+        self.models.classifier = models.classifier.map(|classifier| {
+            let cancel = self.cancel.clone();
+            DeferredModel::new(move || {
+                let (classifier, cancel) = (classifier.clone(), cancel.clone());
+                Box::pin(async move { Ok(classifier.client().await?.with_cancellation(cancel)) })
+            })
+        });
         if let Some(workers) = models.workers {
             self.plugins = self.plugins.take().map(|host| host.with_models(workers));
         }
@@ -1149,13 +1223,11 @@ impl FileContext {
             .map(|baseline| baseline.unchanged(path))
             .transpose()?
             .unwrap_or(false);
-        let provider = if unchanged {
-            self.reuse_provider.as_ref()
+        let models = if unchanged {
+            &self.reuse_models
         } else {
-            self.provider.as_ref()
+            &self.models
         };
-        let scoped =
-            provider.map(|client| client.clone().with_artifact(path.display().to_string()));
         let absolute = std::env::current_dir()
             .map_err(|error| error.to_string())?
             .join(path);
@@ -1182,7 +1254,7 @@ impl FileContext {
         self.report_file(
             key,
             rules,
-            scoped.as_ref(),
+            &models.for_file(path),
             CheckedFile {
                 path,
                 format,
@@ -1205,14 +1277,10 @@ impl FileContext {
         rules: &Selected,
         input: Option<&std::path::Path>,
     ) -> Result<FileResult, String> {
-        let scoped = self
-            .provider
-            .as_ref()
-            .map(|client| client.clone().with_artifact(path.display().to_string()));
         self.report_file(
             key,
             rules,
-            scoped.as_ref(),
+            &self.models.for_file(path),
             CheckedFile {
                 path,
                 format,
@@ -1232,7 +1300,7 @@ impl FileContext {
         &self,
         key: &str,
         rules: &Selected,
-        provider: Option<&OpenRouter>,
+        models: &FileModels,
         file: CheckedFile<'_>,
     ) -> Result<FileResult, String> {
         let CheckedFile {
@@ -1242,14 +1310,35 @@ impl FileContext {
             input,
             ..
         } = file;
-        let (linked, _) = linked_files::split(&rules.builtin);
-        let mut report = self.lint_file(file, rules, provider).await?;
+        let (mut linked, builtin) = linked_files::split(&rules.builtin);
+        let reads_links = linked_files::reads(path, format);
+        // Core's gate reports every rule that it stops, so it covers the linked
+        // rules only where the source stage would run them.
+        let gated = Selected {
+            builtin: if reads_links {
+                rules.builtin.clone()
+            } else {
+                builtin
+            },
+            ..rules.clone()
+        };
+        let gate = self
+            .type_gate((format, content, input), &gated, models)
+            .await?;
+        linked.retain(|rule| gate.admits(rule.rule_id()));
+        let mut report = self.lint_file(file, rules, models, &gate).await?;
         if let FileInput::Bytes(bytes) = content
             && format.is_text()
             && let Ok(text) = std::str::from_utf8(bytes)
         {
             report = self
-                .lint_linked(path, text, &linked, report, provider)
+                .lint_linked(
+                    (path, format),
+                    text,
+                    &linked,
+                    report,
+                    models.provider.as_ref(),
+                )
                 .await;
         }
         self.finalize_run(path, key, report, input)
@@ -1260,7 +1349,7 @@ impl FileContext {
     /// only when the stage applies to the file.
     async fn lint_linked(
         &self,
-        path: &std::path::Path,
+        (path, format): (&std::path::Path, Format),
         text: &str,
         linked: &[Rule],
         report: RunReport,
@@ -1274,7 +1363,7 @@ impl FileContext {
         };
         match self
             .checkout
-            .lint(path, text, linked, services, &self.cancel)
+            .lint(path, format, text, linked, services, &self.cancel)
             .await
         {
             Ok(Some(stage)) => report.combine(stage),
@@ -1306,7 +1395,8 @@ impl FileContext {
         &self,
         file: CheckedFile<'_>,
         rules: &Selected,
-        provider: Option<&OpenRouter>,
+        models: &FileModels,
+        gate: &TypeGate,
     ) -> Result<RunReport, String> {
         let CheckedFile {
             path,
@@ -1329,19 +1419,17 @@ impl FileContext {
             .map(|config| config.structured(input))
             .transpose()?
             .unwrap_or(omnicaliber_core::artifacts::structured::Selection::default().compile()?);
-        let facets = || {
-            self.config
-                .as_ref()
-                .ok_or_else(|| "missing configuration".to_owned())?
-                .facet_plan(input)
-        };
         omnicaliber_core::execution::views::lint_file(
             omnicaliber_core::execution::views::FileRequest {
                 format,
                 input: content,
                 rules: &rules,
                 selection: &selection,
-                facets: self.config.as_ref().map(|_| &facets as _),
+                types: self.config.as_ref().map(|config| FileTypes {
+                    config,
+                    path: input,
+                    gate: Some(gate),
+                }),
                 project: self
                     .references
                     .as_ref()
@@ -1349,14 +1437,48 @@ impl FileContext {
                 workers: Some(workers),
                 left_out,
             },
-            omnicaliber_core::execution::views::HostServices {
-                provider,
-                urls: self.network.as_ref().map(|network| &*network.urls),
-                issues: self.network.as_ref().map(|network| &*network.issues),
-                extractors: Some(&self.extractors),
-                plugins: self.plugins.as_ref(),
-            },
+            self.services(models),
             &self.cancel,
+        )
+        .await
+    }
+
+    fn services<'a>(
+        &'a self,
+        models: &'a FileModels,
+    ) -> omnicaliber_core::execution::views::HostServices<'a> {
+        omnicaliber_core::execution::views::HostServices {
+            provider: models.provider.as_ref(),
+            classifier: models.classifier.as_ref(),
+            urls: self.network.as_ref().map(|network| &*network.urls),
+            issues: self.network.as_ref().map(|network| &*network.issues),
+            extractors: Some(&self.extractors),
+            plugins: self.plugins.as_ref(),
+        }
+    }
+
+    /// Decide once which of `rules` the file's type lets run, for the views, the
+    /// worker rules, and the source stage alike.
+    async fn type_gate(
+        &self,
+        (format, content, input): (Format, FileInput<'_>, Option<&std::path::Path>),
+        rules: &Selected,
+        models: &FileModels,
+    ) -> Result<TypeGate, String> {
+        let Some(config) = &self.config else {
+            return Ok(TypeGate::default());
+        };
+        let types = FileTypes {
+            config,
+            path: input,
+            gate: None,
+        };
+        omnicaliber_core::execution::file_type::type_gate(
+            types,
+            format,
+            content,
+            rules,
+            self.services(models),
         )
         .await
     }
@@ -1415,6 +1537,20 @@ impl FileContext {
         let bytes = read_bytes(path)?;
         let original =
             String::from_utf8(bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+        // Classify once, because a pass rarely changes what kind of file this is.
+        // The check of the fixed text classifies it again, and reports the rules
+        // that fail here, so they don't stop the others from fixing.
+        let mut rules = rules.clone();
+        rules.builtin = linked_files::split(&rules.builtin).1;
+        let content = FileInput::Bytes(original.as_bytes());
+        let rules = self
+            .type_gate(
+                (format, content, input),
+                &rules,
+                &self.models.for_file(path),
+            )
+            .await?
+            .narrow(&rules);
         let mut source = original.clone();
         let mut session = fix::Session::new(&source);
         let stop = loop {
@@ -1430,8 +1566,9 @@ impl FileContext {
                         input,
                         admission: None,
                     },
-                    rules,
-                    None,
+                    &rules,
+                    &FileModels::default(),
+                    &TypeGate::default(),
                 )
                 .await?;
             match session
@@ -1575,7 +1712,7 @@ async fn prepare_rules(
     args: &Arguments,
     loaded: Option<(Config, PathBuf)>,
     account: Option<&omnicaliber_core::accounting::Account>,
-    cache: &mut Option<omnicaliber_core::decision_cache::DecisionCache>,
+    cache: &model_services::SharedCache,
 ) -> Result<PreparedRules, String> {
     let (config, root) = match loaded {
         Some(loaded) => loaded,
@@ -1800,6 +1937,12 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let args = Arguments::parse();
+    // `check` and `suggest` handle Ctrl-C themselves.
+    let interrupts = !matches!(args.command, None | Some(plugin_cli::Command::Suggest(_)));
+    if let Err(error) = signals::contain_programs(interrupts) {
+        eprintln!("cannot listen for signals: {error}");
+        return ExitCode::from(2);
+    }
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1811,6 +1954,8 @@ fn main() -> ExitCode {
         }
     };
     let result = runtime.block_on(run(args));
+    // The server transports can close while a check still runs a program.
+    omnicaliber_core::process_groups::stop_all();
     // A fatal output error can leave speculative workers blocked on stdin or
     // OCR. Runtime drop would wait forever for those uninterruptible tasks.
     runtime.shutdown_background();

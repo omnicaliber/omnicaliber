@@ -27,6 +27,9 @@ impl Host {
             Some(Format::Markdown) => {
                 Ok(crate::artifacts::markdown::Document::parse(source).prose())
             }
+            Some(Format::Mdx) => Ok(crate::artifacts::markdown::Document::parse_mdx(source)
+                .map_err(|e| e.to_string())?
+                .prose()),
             Some(Format::Html) => Ok(crate::artifacts::html::Document::parse(source)
                 .map_err(|e| e.to_string())?
                 .prose()),

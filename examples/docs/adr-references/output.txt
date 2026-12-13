@@ -1,0 +1,6 @@
+design.md:3:1: error: omnicaliber/stale-adr-reference: reference to superseded docs/adr/0001-text-file.md; current is docs/adr/0002-database.md
+  "ADR-0001"
+  related file docs/adr/0001-text-file.md
+  related file docs/adr/0002-database.md
+design.md:4:1: error: omnicaliber/references-exist: reference target does not exist: local:adr:0003
+  "ADR-0003"

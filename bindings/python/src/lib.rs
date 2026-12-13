@@ -47,6 +47,11 @@ fn nodes(document: &Document<'_>) -> Vec<Node> {
                 NodeKind::SoftBreak => ("soft_break", None),
                 NodeKind::HardBreak => ("hard_break", None),
                 NodeKind::ThematicBreak => ("thematic_break", None),
+                NodeKind::JsxBlock(_) => ("jsx_block", None),
+                NodeKind::InlineJsx(_) => ("inline_jsx", None),
+                NodeKind::ExpressionBlock(value) => ("expression_block", Some(value.to_string())),
+                NodeKind::InlineExpression(value) => ("inline_expression", Some(value.to_string())),
+                NodeKind::Esm(value) => ("esm", Some(value.to_string())),
             };
             Node {
                 kind,

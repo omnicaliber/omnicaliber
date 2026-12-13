@@ -199,7 +199,7 @@ pub(super) fn units(bytes: u64) -> Result<u32, String> {
         .map_err(|_| "source size exceeds addressable memory budget".into())
 }
 pub(super) fn file_size(path: &Path) -> Result<u64, String> {
-    let metadata = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if !metadata.is_file() {
         return Err("source must be a regular file".into());
     }

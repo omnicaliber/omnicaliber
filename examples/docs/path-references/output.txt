@@ -1,0 +1,2 @@
+CONTRIBUTING.md:4:27: error: omnicaliber/references-exist: reference target does not exist: local:src/start.py
+  "`src/start.py`"

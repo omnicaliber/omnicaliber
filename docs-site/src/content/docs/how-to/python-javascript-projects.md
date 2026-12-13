@@ -13,17 +13,9 @@ a clone of the repository.
 
 ## Check the project's documents
 
-1. [Install the CLI](/omnicaliber/docs/how-to/install/). To build it
-   instead, run this command in the repository directory:
-
-   ```sh
-   cargo install --locked --path omnicaliber-cli
-   ```
-
-   The command puts the `omnicaliber` program in `~/.cargo/bin`. Make sure
-   that this directory is on your `PATH`.
-   [Check a local file](/omnicaliber/docs/how-to/check-local-files/) gives the
-   necessary tools.
+1. [Install the CLI](/omnicaliber/docs/how-to/install/). If there
+   is no release for your computer,
+   [build the CLI from source](/omnicaliber/docs/how-to/build-cli/).
 
 2. Put an `omnicaliber.json` file in the root directory of your project.
    [Select rules for a file](/omnicaliber/docs/how-to/configure-rules/) shows
@@ -45,13 +37,10 @@ a clone of the repository.
 
 ## Read the result
 
-The CLI writes the findings and errors. The exit code tells CI the result:
+The CLI writes the findings and errors. The [exit code](/omnicaliber/docs/reference/command-line/#exit-codes)
+tells CI the result. Error findings give exit code 1. Warnings alone do not.
 
-- 0: There are no findings, or only warning and info findings.
-- 1: There are one or more error findings.
-- 2: An input, configuration, rule, or provider failed.
-
-If a check fails, correct the cause before you use its result.
+If the exit code is 2, correct the cause before you use the result.
 
 ## Add rules and run checks from code
 

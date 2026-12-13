@@ -24,7 +24,7 @@ pub(crate) async fn lint(
         report.errors.push(error.into());
         return report;
     }
-    let parsed = match Document::parse_with_front_matter(document.source()) {
+    let parsed = match document.parse_alike(document.source()) {
         Ok(parsed) => parsed,
         Err(error) => {
             report.errors.push(error.to_string().into());
@@ -197,9 +197,30 @@ fn opaque_literals(document: &Document<'_>) -> usize {
             omnicaliber_core::artifacts::markdown::NodeKind::HtmlBlock => {
                 !only_comments(&document.source()[node.span()])
             }
+            // An MDX expression can show a reader anything, unless it is a comment.
+            omnicaliber_core::artifacts::markdown::NodeKind::ExpressionBlock(code)
+            | omnicaliber_core::artifacts::markdown::NodeKind::InlineExpression(code) => {
+                !only_block_comments(code)
+            }
             _ => false,
         })
         .count()
+}
+
+fn only_block_comments(mut code: &str) -> bool {
+    loop {
+        code = code.trim();
+        if code.is_empty() {
+            return true;
+        }
+        let Some((_, after)) = code
+            .strip_prefix("/*")
+            .and_then(|body| body.split_once("*/"))
+        else {
+            return false;
+        };
+        code = after;
+    }
 }
 
 fn only_comments(mut text: &str) -> bool {

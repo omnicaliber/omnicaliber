@@ -18,7 +18,11 @@ pub(super) fn blocks(document: &Document<'_>) -> Result<Vec<Block>, ProseError> 
     for (index, node) in document.nodes().iter().enumerate() {
         if !matches!(
             node.kind(),
-            NodeKind::Text(_) | NodeKind::Code(_) | NodeKind::SoftBreak | NodeKind::HardBreak
+            NodeKind::Text(_)
+                | NodeKind::Code(_)
+                | NodeKind::InlineExpression(_)
+                | NodeKind::SoftBreak
+                | NodeKind::HardBreak
         ) {
             continue;
         }
@@ -27,10 +31,7 @@ pub(super) fn blocks(document: &Document<'_>) -> Result<Vec<Block>, ProseError> 
         let mut excluded = false;
         while let Some(id) = parent {
             let ancestor = &document.nodes()[id];
-            excluded |= matches!(
-                ancestor.kind(),
-                NodeKind::CodeBlock(_) | NodeKind::HtmlBlock
-            );
+            excluded |= ancestor.kind().excludes_text();
             if block.is_none()
                 && matches!(
                     ancestor.kind(),
@@ -81,7 +82,8 @@ pub(super) fn check(
     document: &Document<'_>,
     policy: &DocumentationPolicy,
 ) -> Result<Vec<Finding>, ProseError> {
-    let parsed = Document::parse_with_front_matter(document.source())
+    let parsed = document
+        .parse_alike(document.source())
         .map_err(|_| ProseError("documentation requires valid Markdown front matter".into()))?;
     let blocks = blocks(&parsed)?;
     let mut findings = Vec::new();

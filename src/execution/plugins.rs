@@ -92,6 +92,7 @@ impl Host {
         let findings = self
             .check_worker(id, options, source, prose, cancellation)
             .await?;
+        let captured = super::capture::Fragments::new(source);
         findings
             .into_iter()
             .map(|finding| {
@@ -105,7 +106,7 @@ impl Host {
                 let fragments = occurrence
                     .spans
                     .into_iter()
-                    .map(|span| super::capture::fragment(source, span))
+                    .map(|span| captured.capture(span))
                     .collect::<Result<Vec<_>, String>>()?;
                 let fix = Self::map_fix(prose, finding.fix)?;
                 let mut diagnostic = Diagnostic::new(
@@ -204,10 +205,7 @@ pub(super) fn fact_diagnostic(
                 structured: fact.structured,
                 excerpt: source[fact.span.clone()].into(),
                 context: source[fact.span.clone()].into(),
-                context_occurrences: crate::artifacts::text::normalized_occurrences(
-                    source,
-                    &source[fact.span.clone()],
-                ),
+                context_occurrences: index.occurrences(source, &source[fact.span.clone()]),
                 context_span: 0..fact.span.len(),
                 span: fact.span,
                 line: position.line,
@@ -274,9 +272,17 @@ pub(super) fn finish_artifact(
             }
         };
         // Selection already reported any malformed identity.
-        if let Ok(id) = crate::rule_id::RuleId::new(id) {
-            artifact.fail(Failure::rule(id, error));
+        let Ok(id) = crate::rule_id::RuleId::new(id) else {
+            continue;
+        };
+        // A missing program can't start or be identified, and one message is enough.
+        // Other failures don't explain why a program can't be identified.
+        if artifact.failures_of(&id).any(|failure| {
+            failure == error || failure.starts_with(crate::adapter_process::CANNOT_START)
+        }) {
+            continue;
         }
+        artifact.fail(Failure::rule(id, error));
     }
     artifact.set_dependencies(facts.dependencies, facts.outcomes);
     artifact.finish()

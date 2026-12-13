@@ -84,11 +84,21 @@ extractor's `timeout_seconds` shall accept whole seconds from 1 through 86400
 and default to 60. A zero Rust duration shall expire immediately.
 
 The deadline shall cover stdin transfer, stdout/stderr draining, and child exit.
-On timeout, the adapter shall close its pipes, kill and reap the direct child,
+On timeout, the adapter shall close its pipes, kill and reap the program,
 and report an execution failure containing the adapter name, deadline, and
-captured stderr. It shall not wait for descendants to close inherited pipes.
-Commands remain responsible for their own descendant processes. The CLI shall
+captured stderr. It shall not wait for descendants to close inherited pipes. The CLI shall
 exit 2 and retain completed findings from independent checks and other files.
+
+Stopping a program shall also stop the processes that it started, for extractors
+and [plugin workers](rules.md#where-worker-rules-apply) alike
+([ADR 0061](../decisions/0061-stop-program-descendants.md)). This applies to the
+`omnicaliber` command on Unix, whether a deadline, a cancellation, or a signal
+stops the program. These stay running, so programs remain responsible for them:
+
+- A process that moves to its own process group or session.
+- A process that a program leaves behind when it exits normally, if that process
+  holds none of the program's pipes.
+- Every descendant on Windows, and under the Python and JavaScript bindings.
 
 The shared [process helper](../../src/adapter_process.rs) and its lifecycle tests
 belong to the OCR/audio adapter maintainers. The import policy in

@@ -2,6 +2,7 @@
 //! callers. Each file takes the path that every other host uses: select its
 //! rules, then run [`views::lint_file`].
 use super::{
+    file_type::FileTypes,
     fix,
     run_results::{ArtifactAccumulator, Completion, Failure, FailureSubject, RunReport},
     views::{self, FileInput, FileRequest, HostServices},
@@ -206,7 +207,6 @@ impl Host {
         let path = Some(target.absolute.as_path());
         let name = target.path.display().to_string();
         let selection = config.structured(path)?;
-        let facets = || config.facet_plan(path);
         let provider = self.model_provider(&name, cancel);
         let mut report = views::lint_file(
             FileRequest {
@@ -214,7 +214,11 @@ impl Host {
                 input: FileInput::Bytes(bytes),
                 rules: &target.rules.builtin,
                 selection: &selection,
-                facets: Some(&facets),
+                types: Some(FileTypes {
+                    config,
+                    path,
+                    gate: None,
+                }),
                 project: None,
                 left_out: &target.rules.left_out,
                 workers: Some(WorkerInputs {
@@ -226,6 +230,7 @@ impl Host {
             },
             HostServices {
                 provider: provider.as_ref(),
+                classifier: None,
                 urls: self.urls.as_deref(),
                 issues: None,
                 extractors: Some(&self.extractors),

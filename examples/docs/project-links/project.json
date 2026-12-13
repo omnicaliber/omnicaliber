@@ -1,0 +1,10 @@
+{
+  "projects": [
+    {
+      "name": "local",
+      "root": ".",
+      "revision": "working-tree",
+      "gitignore": true
+    }
+  ]
+}

@@ -147,7 +147,7 @@ async fn a_missing_ocr_extractor_fails_its_route_by_name() {
                 input: FileInput::Bytes(b"not an image"),
                 rules: &rules,
                 selection: &selection,
-                facets: None,
+                types: None,
                 project: None,
                 workers: None,
                 left_out: &[],

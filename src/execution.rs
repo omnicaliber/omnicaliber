@@ -53,6 +53,8 @@ mod pdf;
 pub use pdf::{lint_pdf, prepare_pdf};
 
 mod extracted_images;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod file_type;
 pub use extracted_images::{ImageOcr, lint_extracted_images};
 
 mod image;
@@ -102,8 +104,8 @@ pub struct Services<'a> {
     /// Optional GitHub issue-state lookups and their managed cache (ADR 0054).
     pub issues: Option<&'a crate::issue_state::IssueStates>,
     /// Project relationships for the document being checked, when the host
-    /// loaded project inputs.
-    pub project: Option<ProjectRelationships<'a>>,
+    /// loaded project inputs, or why it could not build the inventory.
+    pub project: Option<Result<ProjectRelationships<'a>, &'a str>>,
 }
 
 impl<'a> Services<'a> {
@@ -118,6 +120,12 @@ impl<'a> Services<'a> {
             project: None,
         }
     }
+}
+
+/// The failure of each project-relationship rule when the host could not build
+/// the inventory.
+pub(crate) fn unavailable_project(reason: &str) -> String {
+    format!("project relationships are unavailable: {reason}")
 }
 
 /// The referring document's place in a project, assembled by the host before

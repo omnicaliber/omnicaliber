@@ -1,49 +1,60 @@
 ---
 documentation-type: how-to
 title: Check a local file
-description: Build the CLI and check a file on your computer.
+description: Check a file on your computer and read the result.
 ---
 
-Git and Rust with rustup are necessary. To use a release without a build, refer to
-[Install the CLI](/omnicaliber/docs/how-to/install/).
-
-## Build the CLI
-
-1. Clone the repository:
-
-   ```sh
-   git clone https://github.com/omnicaliber/omnicaliber.git
-   ```
-
-2. Open its directory:
-
-   ```sh
-   cd omnicaliber
-   ```
-
-3. Install the toolchain from `rust-toolchain.toml`:
-
-   ```sh
-   rustup show
-   ```
-
-4. Build the command-line interface, or CLI:
-
-   ```sh
-   cargo build --release -p omnicaliber-cli
-   ```
+The command-line interface, or CLI, is necessary for this procedure.
+[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to put
+the `omnicaliber` program on your `PATH`.
 
 ## Check the file
 
-1. Replace `document.md` with the path to your file. Then run this command.
+1. Open a terminal in the directory that contains your file. If you do not have
+   a file, make `document.md` with this text:
 
-   ```sh
-   ./target/release/omnicaliber document.md
+   ```markdown
+   # Release notes
+
+   The new version is ready — download it.
    ```
 
-2. Read the findings and errors.
+2. Run this command. If your file has a different name, replace `document.md`:
 
-3. If a check fails, correct the cause before you use its result.
+   ```sh
+   omnicaliber document.md
+   ```
+
+3. Read the findings and errors. With the default rules, the example file gives
+   this warning:
+
+   ```text
+   document.md:3:26: warning: omnicaliber/no-em-dash: Avoid em dashes in prose; use a comma, colon, or parentheses.
+     "—"
+   ```
+
+The CLI uses the configuration file of your project if there is one. The result
+can then be different.
+[Configuration](/omnicaliber/docs/reference/configuration/#file-selection)
+gives the directories that the CLI examines. If there is no configuration file,
+the CLI uses its default rules and writes a message.
+
+## Read the exit code
+
+The exit code gives the result of the command to scripts and other programs. The
+example file gives exit code 0, because warnings alone do not cause exit code 1.
+[Exit codes](/omnicaliber/docs/reference/command-line/#exit-codes)
+gives the meaning of each code.
+
+To show the exit code, run this command immediately after the check. In
+PowerShell, use `$LASTEXITCODE`:
+
+```sh
+echo $?
+```
+
+If the exit code is 2, the result can be incomplete. Correct the cause before you
+use the result. The CLI can also show findings from the checks that completed.
 
 ## Check a file with an unusual extension
 
@@ -55,21 +66,18 @@ To select the format, use `--format`. It applies to all the files in the command
 - For a file that contains Markdown:
 
   ```sh
-  ./target/release/omnicaliber --format markdown page.mdx
+  omnicaliber --format markdown page.mkdn
   ```
 
 - For all other text:
 
   ```sh
-  ./target/release/omnicaliber --format text paper.tex
+  omnicaliber --format text paper.tex
   ```
 
   The CLI then checks all the text in the file, which includes markup and code.
 
-## Use a different configuration
+## Select the rules
 
-The CLI uses the nearest configuration in the current directory or its parents. The repository has its
-own configuration.
-
-To use a different configuration, refer to
+To use different rules, refer to
 [Select rules for a file](/omnicaliber/docs/how-to/configure-rules/).

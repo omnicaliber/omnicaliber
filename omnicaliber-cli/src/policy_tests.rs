@@ -168,11 +168,11 @@ fn renderer_boundary_excludes_policy_and_exit_status_owners() {
 /// Every CLI source file is scanned, so a new host module is covered too.
 #[test]
 fn hosts_route_files_through_core_views_and_one_policy_step() -> Result<(), String> {
-    // Format selection, and `suggest`, which only supports Markdown files.
+    // Format selection, and `suggest`, which only supports Markdown and MDX files.
     const EXEMPT: [&str; 3] = ["inputs.rs", "suggest.rs", "policy_tests.rs"];
-    const VARIANTS: [&str; 14] = [
-        "Markdown", "Html", "Json", "Yaml", "Jsonl", "Csv", "Pdf", "Docx", "Email", "Svg", "Image",
-        "Website", "Text", "Audio",
+    const VARIANTS: [&str; 15] = [
+        "Markdown", "Mdx", "Html", "Json", "Yaml", "Jsonl", "Csv", "Pdf", "Docx", "Email", "Svg",
+        "Image", "Website", "Text", "Audio",
     ];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut pending = vec![root.clone()];

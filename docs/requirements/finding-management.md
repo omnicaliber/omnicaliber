@@ -17,6 +17,13 @@ The runner shall recognize real HTML comments with these directives:
 <!-- omnicaliber-disable-next-line omnicaliber/no-em-dash omnicaliber/em-dash-frequency -->
 ```
 
+MDX has no HTML comments. There, the same directives shall go in an expression that
+holds only block comments, such as `{/* omnicaliber-disable-line */}`. A comment in an
+import or export block, or beside other code in an expression, shall affect only the
+rules that [read comments](cli.md#linked-source-files), as it does in a JavaScript
+file. It shall not affect prose rules. [Other tools](markdown.md#comments-in-comparable-tools)
+are split on this.
+
 Rule IDs shall be whitespace-separated. Omitting IDs shall apply to all rules;
 unknown IDs shall have no effect. A bare `enable` shall reset earlier region
 suppressions. A rule-specific `enable` after a bare `disable` shall re-enable
@@ -64,7 +71,8 @@ before it evaluates `omnicaliber/unused-suppression`. A suppressed worker findin
 shall count as a use of its directive. When a worker rule fails, directives that
 name it shall stay unjudged, and so shall bare directives in that file. The same
 shall apply to a rule that the host leaves out, such as a rule that calls a model
-in the language server or in a `--fix` pass. If the
+in the language server or in a `--fix` pass, and to a project-relationship rule
+that can't run on code comments because the project inventory is unavailable. If the
 host can't read a file's directives, it shall keep the findings and record a
 failure.
 
@@ -521,7 +529,7 @@ The command shall retain the review-only semantics of ESLint suggestions and
 Ruff's manual-only edits, with explicit generation and budget admission.
 
 The command shall read normal rule configuration, including path overrides and
-`--rule` selection. The initial scope is named Markdown files and synchronous
+`--rule` selection. The initial scope is Markdown and MDX files and synchronous
 rules; unsupported inputs, provider-backed checks, and facet routing shall report
 errors. Generation settings and style shall come from `--generation-config`;
 `--model` may override the configured model. `--budget` shall be required and
@@ -531,7 +539,9 @@ estimate requests without credentials or provider calls.
 
 Each candidate shall use an original snapshot independently. Its editable range
 shall be the enclosing parsed paragraph or heading. Validation shall rerun the
-selected deterministic rules and check Markdown block structure. All available deterministic fixes shall be shown without application, including
+selected deterministic rules and check the document's block structure. In MDX, the
+replacement shall also keep every component's opening tag, its nesting, and every
+expression unchanged. All available deterministic fixes shall be shown without application, including
 `safe`, `unsafe`, and `display` tiers. Their presence shall avoid model generation
 for that finding. Text shall show the safety tier and edit preview; JSON shall
 retain the fix on its original finding. Omitted counts shall exclude findings

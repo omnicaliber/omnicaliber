@@ -1,8 +1,8 @@
 //! Compiled built-in identities and requirements, owned by rule authors.
 
-/// What every rule on decoded prose leaves out of a Markdown file. A prose rule
+/// What every rule on decoded prose leaves out of a Markdown or MDX file. A prose rule
 /// lists this in its [`RuleDoc::limitations`].
-pub const MARKDOWN_PROSE_LIMITATION: &str = "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread.";
+pub const MARKDOWN_PROSE_LIMITATION: &str = "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.";
 
 /// Analysis needed to evaluate a rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
