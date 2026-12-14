@@ -131,7 +131,6 @@ fn files_need_a_recognized_extension_or_a_named_format() {
             "{error}"
         );
         assert_eq!(Format::select(Some("text"), path), Ok(Format::Text));
-        // Nothing would read the file.
-        assert!(Format::select(Some("toml"), path).is_err());
+        assert_eq!(Format::select(Some("toml"), path), Ok(Format::Toml));
     }
 }

@@ -15,6 +15,9 @@ pub(crate) struct Manifest {
     pub protocol: u32,
     #[serde(default)]
     pub command: Vec<String>,
+    /// How `command` reads and writes messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<Encoding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_module: Option<PathBuf>,
     #[serde(default)]
@@ -26,6 +29,16 @@ pub(crate) struct Manifest {
     #[serde(default)]
     #[serde(deserialize_with = "unique_map")]
     pub reporters: BTreeMap<String, Value>,
+}
+/// The format of a worker's messages.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Encoding {
+    /// One line of JSON for each message.
+    #[default]
+    Json,
+    /// `MessagePack` after its length, as four big-endian bytes.
+    Msgpack,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +55,29 @@ pub(crate) struct Rule {
     pub options_schema: Value,
     #[serde(default)]
     pub configurable_inputs: Vec<String>,
+}
+/// What the host sends a rule that checks one document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct DocumentInputs {
+    pub prose: bool,
+    pub source: bool,
+}
+impl Rule {
+    /// The document inputs that the rule requires, unless it reads facts.
+    pub(crate) fn document(&self) -> Option<DocumentInputs> {
+        let (prose, source) = match self.requires.as_slice() {
+            [only] => (only == "prose", only == "source"),
+            [one, two] if one != two => {
+                let both = |name: &str| one == name || two == name;
+                (
+                    both("prose") && both("source"),
+                    both("prose") && both("source"),
+                )
+            }
+            _ => (false, false),
+        };
+        (prose || source).then_some(DocumentInputs { prose, source })
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

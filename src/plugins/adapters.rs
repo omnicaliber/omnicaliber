@@ -1,5 +1,5 @@
 //! Worker-specific adaptation; pure mappings remain in `artifacts::prose`.
-use super::{Cancellation, Host, local_name, protocol, requests};
+use super::{Cancellation, Host, Worker, local_name, protocol, requests};
 use crate::artifacts::{
     evidence::Snapshot,
     prose::{ProseBuilder, ProseView},
@@ -55,6 +55,7 @@ impl Host {
                 protocol::AdaptRequest {
                     operation: protocol::AdaptRequestOperation::Adapt,
                     protocol: worker.manifest.protocol.into(),
+                    request: requests::UNNUMBERED,
                     export: local_name(&selection.id)?.into(),
                     options: requests::object(&selection.options)?,
                     source: source.into(),
@@ -87,35 +88,123 @@ impl Host {
         Ok(builder.finish())
     }
 
-    pub(crate) async fn check_worker(
-        &self,
-        id: &str,
-        options: &Value,
-        source: &str,
-        prose: &ProseView,
-        cancellation: &Cancellation,
-    ) -> Result<Vec<Finding>, String> {
-        let worker = self.plugins.rule_worker(id)?;
-        let response = self
-            .call(
-                worker,
-                protocol::CheckRequest {
-                    operation: protocol::CheckRequestOperation::Check,
-                    protocol: worker.manifest.protocol.into(),
-                    export: local_name(id)?.into(),
-                    options: requests::object(options)?,
-                    prose: protocol::Prose {
-                        text: prose.text().into(),
-                        words: prose.words() as u64,
-                    },
-                    snapshot: (&Snapshot::new(source.as_bytes())).into(),
-                },
-                cancellation,
-                None,
-            )
-            .await?;
-        let result: Checked = serde_json::from_value(response)
-            .map_err(|e| format!("{id}: invalid rule result: {e}"))?;
-        Ok(result.findings)
+    /// The checked file's path as requests name it, or nothing for standard input.
+    pub(super) fn wire_path(&self, path: &Path) -> Result<Option<String>, String> {
+        if path.as_os_str() == "-" {
+            return Ok(None);
+        }
+        let absolute = std::path::absolute(path).map_err(|error| error.to_string())?;
+        self.config.wire_path(&absolute).map(Some)
     }
+
+    /// Run one plugin's rules that require the same inputs on a document, and
+    /// `ground` each returned finding. Results are in the order of `rules`. An
+    /// outer error covers a rule's whole result; an inner one covers only its own
+    /// finding.
+    pub(crate) async fn check_document<T>(
+        &self,
+        rules: &[(&str, &Value)],
+        (path, source): (&Path, &str),
+        prose: Option<&ProseView>,
+        cancellation: &Cancellation,
+        ground: impl Fn(&str, Finding) -> Result<T, String>,
+    ) -> Vec<Result<Vec<Result<T, String>>, String>> {
+        let results = match self.document_request(rules, path, source, prose) {
+            Ok((worker, request)) => self.call_checks(worker, request, cancellation).await,
+            Err(error) => vec![Err(error); rules.len()],
+        };
+        rules
+            .iter()
+            .zip(results)
+            .map(|((id, _), result)| {
+                let mut result = result?;
+                let findings = result
+                    .get_mut("findings")
+                    .and_then(Value::as_array_mut)
+                    .map(std::mem::take)
+                    .ok_or("invalid rule result: a findings array is required")?;
+                // The rest of the result must still match the schema.
+                let _: Checked = serde_json::from_value(result)
+                    .map_err(|e| format!("invalid rule result: {e}"))?;
+                Ok(check_each(findings, |value| {
+                    ground(
+                        id,
+                        serde_json::from_value(value).map_err(|e| e.to_string())?,
+                    )
+                }))
+            })
+            .collect()
+    }
+
+    fn document_request(
+        &self,
+        rules: &[(&str, &Value)],
+        path: &Path,
+        source: &str,
+        prose: Option<&ProseView>,
+    ) -> Result<(&Worker, protocol::CheckRequest), String> {
+        let (first, _) = rules.first().ok_or("no rules to check")?;
+        let worker = self.plugins.rule_worker(first)?;
+        let reads_source = self
+            .rule_definition(first)?
+            .document()
+            .is_some_and(|inputs| inputs.source);
+        Ok((
+            worker,
+            protocol::CheckRequest {
+                operation: protocol::CheckRequestOperation::Check,
+                protocol: worker.manifest.protocol.into(),
+                request: requests::UNNUMBERED,
+                root: self
+                    .root
+                    .to_str()
+                    .ok_or("workers need a UTF-8 configuration directory")?
+                    .into(),
+                path: self.wire_path(path)?,
+                snapshot: (&Snapshot::new(source.as_bytes())).into(),
+                prose: prose.map(|prose| protocol::Prose {
+                    text: prose.text().into(),
+                    words: prose.words() as u64,
+                }),
+                source: reads_source.then(|| source.into()),
+                checks: rules
+                    .iter()
+                    .map(|(id, options)| {
+                        Ok(protocol::RuleCheck {
+                            export: local_name(id)?.into(),
+                            options: requests::object(options)?,
+                        })
+                    })
+                    .collect::<Result<_, String>>()?,
+            },
+        ))
+    }
+}
+
+/// How much of an invalid finding's message its failure repeats.
+const MAX_QUOTED_CHARS: usize = 100;
+
+/// Check each returned finding separately, so that an invalid one leaves its
+/// siblings reportable. An error names its finding by position and message.
+pub(super) fn check_each<T>(
+    findings: Vec<Value>,
+    mut check: impl FnMut(Value) -> Result<T, String>,
+) -> Vec<Result<T, String>> {
+    findings
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let message = value
+                .get("message")
+                .and_then(Value::as_str)
+                .map(
+                    |message| match message.char_indices().nth(MAX_QUOTED_CHARS) {
+                        Some((end, _)) => format!(" ({:?}...)", &message[..end]),
+                        None => format!(" ({message:?})"),
+                    },
+                )
+                .unwrap_or_default();
+            check(value).map_err(|error| format!("findings[{index}]{message}: {error}"))
+        })
+        .collect()
 }

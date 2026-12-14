@@ -37,6 +37,8 @@ These conditions also apply:
   shows only that the CLI made the estimate.
 - **Excluded files.** With `--force-exclude`, the configuration can exclude all the
   files in the command. The CLI then checks no files and gives exit code 0.
+- **Overrides that match no file.** With `--error-on-unmatched-overrides`, a pattern
+  in `overrides` that matches no checked file causes exit code 2.
 
 [Check results and their limits](/omnicaliber/docs/explanation/check-results/)
 explains the difference between a finding and a check that does not complete.

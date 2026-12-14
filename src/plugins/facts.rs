@@ -146,7 +146,7 @@ impl FactCache {
         }
         facts
             .map(|(facts, _)| facts)
-            .map_err(|error| format!("{id}/{name}: {error}"))
+            .map_err(|error| format!("{name}: {error}"))
     }
     fn record_input_error(&mut self, id: &str, name: &str, error: &str) {
         if let Some(dependency) = self
@@ -204,8 +204,9 @@ pub(crate) struct PreparedInputs {
     plan: Option<String>,
 }
 
-pub(crate) type FactResults = (
-    Vec<Result<FactDiagnostic, String>>,
+/// Findings or their errors, with the targets that the worker couldn't judge.
+pub(crate) type FactResults<T> = (
+    Vec<Result<T, String>>,
     Vec<crate::execution::run_results::TargetOutcome>,
 );
 
@@ -215,47 +216,47 @@ pub(crate) struct FactDiagnostic {
 }
 
 impl PreparedInputs {
-    pub(crate) fn extraction_errors(&self) -> Vec<Result<FactDiagnostic, String>> {
-        let mut checked = Vec::new();
+    pub(crate) fn extraction_errors(&self) -> Vec<String> {
+        let mut errors = Vec::new();
         for (name, facts) in &self.inputs {
             if matches!(
                 facts.capability(),
                 protocol::InputIdentityCapability::OmnicaliberStructuredRecords1
             ) {
                 for error in facts.errors() {
-                    checked.push(Err(format!("{name}: {error}")));
+                    errors.push(format!("{name}: {error}"));
                 }
             }
             for outcome in facts.outcomes() {
-                checked.push(Err(format!(
+                errors.push(format!(
                     "{name}/{}: {}: {}",
                     outcome.target, outcome.status, outcome.reason
-                )));
+                ));
             }
             if !facts.complete() {
-                checked.push(Err("input extraction is incomplete".into()));
+                errors.push("input extraction is incomplete".into());
             }
         }
-        checked
+        errors
     }
-    fn validate_response(&self, id: &str, result: &protocol::InputsChecked) -> Result<(), String> {
+    fn validate_response(&self, result: &protocol::InputsChecked) -> Result<(), String> {
         if result.plan != self.plan {
-            return Err(format!("{id}: resolved plan identity mismatch"));
+            return Err("resolved plan identity mismatch".into());
         }
         if result.inputs.len() != self.inputs.len() {
-            return Err(format!("{id}: input set mismatch"));
+            return Err("input set mismatch".into());
         }
         for (name, facts) in &self.inputs {
             let echoed = result
                 .inputs
                 .get(name)
-                .ok_or_else(|| format!("{id}: missing input {name}"))?;
+                .ok_or_else(|| format!("missing input {name}"))?;
             if echoed.identity != facts.identity()
                 || &echoed.capability != facts.capability()
                 || &echoed.snapshot != facts.snapshot()
             {
                 return Err(format!(
-                    "{id}/{name}: input identity/capability/snapshot mismatch"
+                    "{name}: input identity/capability/snapshot mismatch"
                 ));
             }
         }
@@ -269,7 +270,7 @@ impl Host {
         name: &str,
     ) -> Result<(), String> {
         if !rule.services.is_empty()
-            && (rule.services != ["omnicaliber/decisions@1"] || rule.requires == ["prose"])
+            && (rule.services != ["omnicaliber/decisions@1"] || rule.document().is_some())
         {
             return Err(format!("{name}: decisions@1 requires named fact inputs"));
         }
@@ -289,7 +290,7 @@ impl Host {
                     }
                 }
             }
-            [capability] if capability == "prose" || capability == "omnicaliber/plan-inputs@1" => {
+            requires if rule.document().is_some() || requires == ["omnicaliber/plan-inputs@1"] => {
                 if !rule.inputs.is_empty() || !rule.configurable_inputs.is_empty() {
                     return Err(format!(
                         "{name}: fixed inputs require omnicaliber/fact-inputs@1"
@@ -298,7 +299,7 @@ impl Host {
             }
             _ => {
                 return Err(format!(
-                    "{name}: unsupported capability requirements; expected [prose], [omnicaliber/fact-inputs@1], or [omnicaliber/plan-inputs@1]; provider access is unsupported"
+                    "{name}: unsupported capability requirements; expected prose, source, or both, or [omnicaliber/fact-inputs@1], or [omnicaliber/plan-inputs@1]; provider access is unsupported"
                 ));
             }
         }
@@ -320,12 +321,9 @@ impl Host {
         cache: &mut FactCache,
         settings: &crate::config::RuleConfig,
         cancel: &Cancellation,
-    ) -> Result<Option<PreparedInputs>, String> {
+    ) -> Result<PreparedInputs, String> {
         let options = &settings.options;
         let rule = self.rule_definition(id)?;
-        if rule.requires == ["prose"] {
-            return Ok(None);
-        }
         let (inputs, plan) = if rule.requires == ["omnicaliber/plan-inputs@1"] {
             let primary = cache.record_planning(id, path, source, options)?;
             let (inputs, plan) = self
@@ -338,7 +336,6 @@ impl Host {
         };
         self.prepare_declared_inputs(id, path, source, cache, (inputs, plan), cancel)
             .await
-            .map(Some)
     }
 
     pub(crate) async fn prepare_declared_inputs(
@@ -363,7 +360,7 @@ impl Host {
             let captured = resolved
                 .remove(name)
                 .ok_or("missing capture")?
-                .map_err(|e| format!("{id}/{name}: {e}"))?;
+                .map_err(|e| format!("{name}: {e}"))?;
             let input_path = self.source_path(path, &input.source)?;
             let producer =
                 self.input_implementation_revision(&input_path, &input.capability, cancel);
@@ -527,13 +524,15 @@ impl Host {
         }
     }
 
-    pub(crate) async fn check_fact_inputs(
+    /// Run a rule on its prepared facts and `ground` each returned finding.
+    pub(crate) async fn check_fact_inputs<T>(
         &self,
         id: &str,
         options: &Value,
         prepared: &PreparedInputs,
         cancellation: &Cancellation,
-    ) -> Result<FactResults, String> {
+        ground: impl Fn(FactDiagnostic) -> Result<T, String>,
+    ) -> Result<FactResults<T>, String> {
         let worker = self.plugins.rule_worker(id)?;
         let inputs = &prepared.inputs;
         // Count repeated bindings before JSON construction duplicates their values.
@@ -552,6 +551,7 @@ impl Host {
         let request = protocol::InputCheckRequest {
             operation: protocol::InputCheckRequestOperation::CheckInputs1,
             protocol: worker.manifest.protocol.into(),
+            request: super::requests::UNNUMBERED,
             export: local_name(id)?.into(),
             options: super::requests::object(options)?,
             inputs: wire,
@@ -570,68 +570,65 @@ impl Host {
             .ok_or("invalid input result")?
             .remove("outcomes")
             .unwrap_or_else(|| json!([]));
-        let result: protocol::InputsChecked = serde_json::from_value(response)
-            .map_err(|e| format!("{id}: invalid input result: {e}"))?;
-        prepared.validate_response(id, &result)?;
+        let result: protocol::InputsChecked =
+            serde_json::from_value(response).map_err(|e| format!("invalid input result: {e}"))?;
+        prepared.validate_response(&result)?;
         let mut evidence_bytes = 0_usize;
-        let mut checked: Vec<Result<FactDiagnostic, String>> = findings
-            .into_iter()
-            .map(|value| {
-                let finding: protocol::InputFinding = serde_json::from_value(value)
-                    .map_err(|e| format!("{id}: invalid input finding: {e}"))?;
-                if finding.facts.is_empty() {
-                    return Err(format!("{id}: finding requires fact evidence"));
-                }
-                let evidence = finding
-                    .facts
-                    .iter()
-                    .map(|reference| {
-                        let facts = inputs
-                            .get(&reference.input)
-                            .ok_or("unknown input reference")?;
-                        if reference.identity != facts.identity() {
-                            return Err("input projection identity mismatch".to_owned());
+        let mut checked = super::adapters::check_each(findings, |value| {
+            let finding: protocol::InputFinding =
+                serde_json::from_value(value).map_err(|e| e.to_string())?;
+            if finding.facts.is_empty() {
+                return Err("finding requires fact evidence".into());
+            }
+            let evidence = finding
+                .facts
+                .iter()
+                .map(|reference| {
+                    let facts = inputs
+                        .get(&reference.input)
+                        .ok_or("unknown input reference")?;
+                    if reference.identity != facts.identity() {
+                        return Err("input projection identity mismatch".to_owned());
+                    }
+                    let evidence = facts
+                        .evidence()
+                        .get(&reference.fact)
+                        .ok_or_else(|| "unknown or absent fact evidence".to_owned())?;
+                    let mut evidence = evidence.clone();
+                    if let Some(span) = &reference.span {
+                        let start = usize::try_from(span.start).map_err(|e| e.to_string())?;
+                        let end = usize::try_from(span.end).map_err(|e| e.to_string())?;
+                        if evidence.mapped.is_none()
+                            || start < evidence.span.start
+                            || end > evidence.span.end
+                            || start >= end
+                        {
+                            return Err("invalid mapped fact range".into());
                         }
-                        let evidence = facts
-                            .evidence()
-                            .get(&reference.fact)
-                            .ok_or_else(|| "unknown or absent fact evidence".to_owned())?;
-                        let mut evidence = evidence.clone();
-                        if let Some(span) = &reference.span {
-                            let start = usize::try_from(span.start).map_err(|e| e.to_string())?;
-                            let end = usize::try_from(span.end).map_err(|e| e.to_string())?;
-                            if evidence.mapped.is_none()
-                                || start < evidence.span.start
-                                || end > evidence.span.end
-                                || start >= end
-                            {
-                                return Err("invalid mapped fact range".into());
-                            }
-                            evidence.span = start..end;
-                        }
-                        evidence_bytes = evidence_bytes.saturating_add(evidence.span.len());
-                        if evidence_bytes > 8 * 1_048_576 {
-                            return Err("rule evidence excerpts exceed 8 MiB".into());
-                        }
-                        Ok(evidence)
-                    })
-                    .collect::<Result<_, String>>()?;
-                Ok(FactDiagnostic {
-                    message: finding.message,
-                    evidence,
+                        evidence.span = start..end;
+                    }
+                    evidence_bytes = evidence_bytes.saturating_add(evidence.span.len());
+                    if evidence_bytes > 8 * 1_048_576 {
+                        return Err("rule evidence excerpts exceed 8 MiB".into());
+                    }
+                    Ok(evidence)
                 })
+                .collect::<Result<_, String>>()?;
+            ground(FactDiagnostic {
+                message: finding.message,
+                evidence,
             })
-            .collect();
+        });
+        let (errors, outcomes) =
+            validate_outcomes(&crate::rule_id::RuleId::new(id)?, inputs, &outcomes);
         checked.extend(
             result
                 .errors
                 .into_iter()
-                .map(|error| Err(format!("{id}: {error}"))),
+                .chain(errors)
+                .chain(prepared.extraction_errors())
+                .map(Err),
         );
-        let (errors, outcomes) =
-            validate_outcomes(&crate::rule_id::RuleId::new(id)?, inputs, &outcomes);
-        checked.extend(errors);
-        checked.extend(prepared.extraction_errors());
         Ok((checked, outcomes))
     }
 }
@@ -640,20 +637,20 @@ fn validate_outcomes(
     rule: &crate::rule_id::RuleId,
     inputs: &BTreeMap<String, Arc<PreparedFacts>>,
     supplied: &Value,
-) -> FactResults {
-    let mut checked = Vec::new();
+) -> (
+    Vec<String>,
+    Vec<crate::execution::run_results::TargetOutcome>,
+) {
+    let mut errors = Vec::new();
     let mut outcomes = Vec::new();
     let Some(supplied) = supplied.as_array() else {
-        return (
-            vec![Err("target outcomes must be an array".into())],
-            Vec::new(),
-        );
+        return (vec!["target outcomes must be an array".into()], Vec::new());
     };
     for value in supplied {
         let outcome: protocol::TargetOutcome = match serde_json::from_value(value.clone()) {
             Ok(outcome) => outcome,
             Err(error) => {
-                checked.push(Err(format!("invalid target outcome: {error}")));
+                errors.push(format!("invalid target outcome: {error}"));
                 continue;
             }
         };
@@ -667,13 +664,13 @@ fn validate_outcomes(
                     || facts.has_target(&outcome.target))
         });
         if !valid || outcome.reason.trim().is_empty() {
-            checked.push(Err("invalid target outcome attribution or reason".into()));
+            errors.push("invalid target outcome attribution or reason".into());
             continue;
         }
-        checked.push(Err(format!(
+        errors.push(format!(
             "{}: {}: {}",
             outcome.target, outcome.status, outcome.reason
-        )));
+        ));
         outcomes.push(crate::execution::run_results::TargetOutcome {
             rule: rule.clone(),
             input: outcome.input,
@@ -685,7 +682,7 @@ fn validate_outcomes(
             reason: outcome.reason,
         });
     }
-    (checked, outcomes)
+    (errors, outcomes)
 }
 
 fn validate_span(source: &str, span: &Range<usize>) -> Result<(), String> {
@@ -1063,11 +1060,11 @@ mod tests {
                 .await;
             assert_eq!(cache.entries.len(), 1);
             assert_eq!(named.is_ok(), other.is_ok());
-            if let Ok(Some(prepared)) = named {
+            if let Ok(prepared) = named {
                 let inputs = prepared.inputs;
                 assert_eq!(inputs["regular"].to_wire(), inputs["sale"].to_wire());
                 assert!(Arc::ptr_eq(&inputs["regular"], &inputs["sale"]));
-                let other = other.unwrap().unwrap().inputs;
+                let other = other.unwrap().inputs;
                 assert_eq!(
                     inputs["regular"].to_wire()["identity"],
                     other["dates"].to_wire()["identity"]
@@ -1086,7 +1083,13 @@ mod tests {
         }
         let package = directory.path().join("omnicaliber_worker");
         std::fs::create_dir(&package).unwrap();
-        for file in ["__init__.py", "_limits.py"] {
+        for file in [
+            "__init__.py",
+            "_channel.py",
+            "_limits.py",
+            "document.py",
+            "prose.py",
+        ] {
             std::fs::copy(
                 root.join("python/omnicaliber_worker").join(file),
                 package.join(file),
@@ -1119,7 +1122,6 @@ mod tests {
                         &Cancellation::default(),
                     )
                     .await
-                    .unwrap()
                     .unwrap();
                 let current: BTreeMap<_, _> = prepared
                     .inputs

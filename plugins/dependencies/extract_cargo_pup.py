@@ -145,17 +145,23 @@ def extract(request: dict) -> dict:
 
 
 def main() -> None:
-    request = json.loads(sys.stdin.readline())
-    try:
-        if request["operation"] != "extract-code-diagnostics@1":
-            raise ValueError("unsupported Cargo-pup operation")
-        response = {"result": extract(request)}
-    except Exception as error:
-        response = {"error": str(error)}
-    sys.stdout.write(
-        json.dumps({"protocol": 1, "id": "cargo-pup", "version": "1.0.0", **response})
-        + "\n"
-    )
+    for line in sys.stdin:
+        request = json.loads(line)
+        response = {
+            "protocol": 2,
+            "request": request["request"],
+            "export": request["export"],
+            "id": "cargo-pup",
+            "version": "1.0.0",
+        }
+        try:
+            if request["operation"] != "extract-code-diagnostics@1":
+                raise ValueError("unsupported Cargo-pup operation")
+            response["result"] = extract(request)
+        except Exception as error:
+            response["error"] = str(error)
+        sys.stdout.write(json.dumps(response) + "\n")
+        sys.stdout.flush()
 
 
 if __name__ == "__main__":

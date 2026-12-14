@@ -2,38 +2,77 @@
 use super::protocol;
 use serde::Serialize;
 use serde_json::Value;
+use std::num::NonZeroU64;
+
+/// Holds the place of a request's number, which its process assigns.
+pub(super) const UNNUMBERED: NonZeroU64 = NonZeroU64::MIN;
 
 pub(super) trait HostRequest: Serialize {
     fn stamp_protocol(&mut self, protocol: i64);
+    fn number(&mut self, number: NonZeroU64);
+    /// Leave out the first `count` exports, which have answered.
+    fn answered(&mut self, count: usize);
+}
+
+/// A request for one export.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "no plugin runs"))]
+pub(super) trait ExportRequest: HostRequest {
+    /// Whether the request and its answer carry facts.
+    const FACTS: bool = false;
+    /// Whether a rule may ask for decisions before it answers.
+    const DECIDES: bool = false;
+    fn export(&self) -> &str;
 }
 
 macro_rules! host_requests {
-    ($($request:ident),+ $(,)?) => {$ (
+    ($($request:ident $([$($name:ident),+])?),+ $(,)?) => {$ (
         impl HostRequest for protocol::$request {
             fn stamp_protocol(&mut self, protocol: i64) {
                 self.protocol = protocol;
+            }
+            fn number(&mut self, number: NonZeroU64) {
+                self.request = number;
+            }
+            fn answered(&mut self, _count: usize) {}
+        }
+        impl ExportRequest for protocol::$request {
+            $($(const $name: bool = true;)+)?
+            fn export(&self) -> &str {
+                &self.export
             }
         }
     )+};
 }
 host_requests!(
     AdaptRequest,
-    CheckRequest,
     ReportRequest,
-    InputCheckRequest,
-    InputPlanRequest,
-    ExtractCommentsRequest,
-    ExtractDeclarationsRequest,
+    InputCheckRequest[FACTS, DECIDES],
+    InputPlanRequest[FACTS],
+    ExtractCommentsRequest[FACTS],
+    ExtractDeclarationsRequest[FACTS],
     ExtractDependenciesRequest,
     ExtractCodeDiagnosticsRequest
 );
 
-pub(super) fn serialize(mut request: impl HostRequest, negotiated: u32) -> Result<Value, String> {
+impl HostRequest for protocol::CheckRequest {
+    fn stamp_protocol(&mut self, protocol: i64) {
+        self.protocol = protocol;
+    }
+    fn number(&mut self, number: NonZeroU64) {
+        self.request = number;
+    }
+    fn answered(&mut self, count: usize) {
+        self.checks.drain(..count.min(self.checks.len()));
+    }
+}
+
+/// Give a request the protocol that loading negotiated with its worker.
+pub(super) fn stamp(request: &mut impl HostRequest, negotiated: u32) -> Result<(), String> {
     if !super::manifests::SUPPORTED_PROTOCOLS.contains(&negotiated) {
         return Err(format!("unsupported worker protocol {negotiated}"));
     }
     request.stamp_protocol(negotiated.into());
-    serde_json::to_value(request).map_err(|error| error.to_string())
+    Ok(())
 }
 
 pub(super) fn object(value: &Value) -> Result<protocol::RecordUnknown, String> {
@@ -59,6 +98,7 @@ pub(super) fn identity(request: &impl Serialize, include_protocol: bool) -> Resu
     let mut value = serde_json::to_value(request).map_err(|error| error.to_string())?;
     let fields = value.as_object_mut().ok_or("request must be an object")?;
     fields.remove("request_identity");
+    fields.remove("request");
     if !include_protocol {
         fields.remove("protocol");
     }
@@ -72,15 +112,12 @@ mod tests {
     use protocol::*;
     use serde_json::json;
 
-    fn check(request: impl HostRequest + Clone, schema_name: &str, operation: &str) -> Value {
-        assert!(
-            serialize(request.clone(), 99)
-                .unwrap_err()
-                .contains("unsupported")
-        );
-        let wire = serialize(request, 1).unwrap();
+    fn check(mut request: impl HostRequest, schema_name: &str, operation: &str) -> Value {
+        assert!(stamp(&mut request, 99).unwrap_err().contains("unsupported"));
+        stamp(&mut request, 2).unwrap();
+        let wire = serde_json::to_value(request).unwrap();
         let mut schema: Value = serde_json::from_str(include_str!(
-            "../../schemas/worker-protocol/worker-protocol-v1.json"
+            "../../schemas/worker-protocol/worker-protocol-v2.json"
         ))
         .unwrap();
         schema["$ref"] = json!(format!("#/$defs/{schema_name}"));
@@ -88,12 +125,14 @@ mod tests {
             .unwrap()
             .validate(&wire)
             .unwrap();
-        assert_eq!(wire["protocol"], 1);
+        assert_eq!(wire["protocol"], 2);
         assert_eq!(wire["operation"], operation);
-        assert_eq!(
-            wire["options"],
-            json!({"custom": [null, {"nested": true}, 42]})
-        );
+        let options = if operation == "check" {
+            &wire["checks"][0]["options"]
+        } else {
+            &wire["options"]
+        };
+        assert_eq!(options, &json!({"custom": [null, {"nested": true}, 42]}));
         wire
     }
 
@@ -109,6 +148,7 @@ mod tests {
                 operation: AdaptRequestOperation::Adapt,
                 options: options.clone(),
                 protocol: 99,
+                request: UNNUMBERED,
                 snapshot: snapshot.clone(),
                 source: source.clone(),
             },
@@ -117,15 +157,21 @@ mod tests {
         );
         check(
             CheckRequest {
-                export: export.clone(),
+                checks: vec![RuleCheck {
+                    export: export.clone(),
+                    options: options.clone(),
+                }],
                 operation: CheckRequestOperation::Check,
-                options: options.clone(),
+                path: Some("input.md".into()),
+                root: "/project".into(),
+                source: Some(source.clone()),
                 protocol: 99,
+                request: UNNUMBERED,
                 snapshot: snapshot.clone(),
-                prose: Prose {
+                prose: Some(Prose {
                     text: source.clone(),
                     words: 1,
-                },
+                }),
             },
             "CheckRequest",
             "check",
@@ -138,6 +184,7 @@ mod tests {
                 operation: ReportRequestOperation::Report,
                 options: options.clone(),
                 protocol: 99,
+                request: UNNUMBERED,
                 report: object(&report).unwrap(),
             },
             "ReportRequest",
@@ -150,6 +197,7 @@ mod tests {
                 operation: ExtractCommentsRequestOperation::ExtractComments1,
                 options: options.clone(),
                 protocol: 99,
+                request: UNNUMBERED,
                 snapshot: snapshot.clone(),
                 source: source.clone(),
             },
@@ -162,6 +210,7 @@ mod tests {
                 operation: ExtractDeclarationsRequestOperation::ExtractDeclarations1,
                 options: options.clone(),
                 protocol: 99,
+                request: UNNUMBERED,
                 snapshot: snapshot.clone(),
                 source: source.clone(),
             },
@@ -190,7 +239,8 @@ mod tests {
             export: export.clone(),
             operation: ExtractDependenciesRequestOperation::ExtractDependencies1,
             options: options.clone(),
-            protocol: 1,
+            protocol: 2,
+            request: UNNUMBERED,
             files: files.clone(),
             terminals: vec!["std".into()],
             request_identity: String::new(),
@@ -204,6 +254,7 @@ mod tests {
         let mut old = wire.clone();
         old.as_object_mut().unwrap().remove("protocol");
         old.as_object_mut().unwrap().remove("request_identity");
+        old.as_object_mut().unwrap().remove("request");
         assert_eq!(
             wire["request_identity"],
             super::super::planning::digest(&old).unwrap()
@@ -214,6 +265,7 @@ mod tests {
                 operation: ExtractCodeDiagnosticsRequestOperation::ExtractCodeDiagnostics1,
                 options: options.clone(),
                 protocol: 99,
+                request: UNNUMBERED,
                 files,
                 terminals: vec![],
                 request_identity: "request".into(),
@@ -232,7 +284,8 @@ mod tests {
             export: export.clone(),
             operation: InputPlanRequestOperation::PlanInputs1,
             options: options.clone(),
-            protocol: 1,
+            protocol: 2,
+            request: UNNUMBERED,
             snapshot: snapshot.clone(),
             request_identity: String::new(),
             capabilities: vec![FactCapability {
@@ -261,6 +314,7 @@ mod tests {
         let wire = check(plan, "InputPlanRequest", "plan-inputs@1");
         let mut old = wire.clone();
         old.as_object_mut().unwrap().remove("request_identity");
+        old.as_object_mut().unwrap().remove("request");
         assert_eq!(
             wire["request_identity"],
             super::super::planning::digest(&old).unwrap()
@@ -277,6 +331,7 @@ mod tests {
             operation: InputCheckRequestOperation::CheckInputs1,
             options,
             protocol: 99,
+            request: UNNUMBERED,
             plan: None,
             inputs: [(
                 "headings".into(),

@@ -267,7 +267,7 @@ fn worker_host(dir: &Path) -> Host {
 import json, sys
 from pathlib import Path
 from decimal import Decimal
-r = json.load(sys.stdin)
+r = json.loads(sys.stdin.readline())
 inputs = r["inputs"]
 with Path(__file__).with_name("observed.json").open("w") as out:
     json.dump(inputs, out)
@@ -280,13 +280,13 @@ for cell in inputs["offers"]["fields"]:
             {"input":"offers","identity":inputs["offers"]["identity"],"fact":cell["id"]},
             {"input":"reference","identity":inputs["reference"]["identity"],"fact":"minimum"}
         ]})
-print(json.dumps({"protocol":1,"id":"example","version":"1.0.0","result":{
+print(json.dumps({"protocol":2,"request":r["request"],"export":r["export"],"id":"example","version":"1.0.0","result":{
     "inputs":{name:{key:input[key] for key in ("identity","capability","snapshot")} for name,input in inputs.items()},
     "findings":findings
 }}))
 "#).unwrap();
     fs::write(dir.join("worker.json"), json!({
-            "protocol":1,"id":"example","version":"1.0.0","command":["python3","./worker.py"],
+            "protocol":2,"id":"example","version":"1.0.0","command":["python3","./worker.py"],
             "rules":{"prices":{"requires":["omnicaliber/fact-inputs@1"],"options_schema":{"type":"object"},
                 "inputs":{
                     "offers":{"capability":"omnicaliber/structured-records@1","records":"$.offers[*]","fields":{"price":"$.price"}},

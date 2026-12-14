@@ -170,6 +170,9 @@ pub struct Diagnostic {
     /// be mapped to contiguous source. These are the edit ranges, not `fragments`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<crate::execution::fix::Fix>,
+    /// No text shows this finding, so its message identifies it in a baseline.
+    #[serde(skip)]
+    pub(crate) whole_file: bool,
 }
 impl Diagnostic {
     /// Capture an unaccepted finding at error severity.
@@ -193,6 +196,7 @@ impl Diagnostic {
             producer,
             rule_id,
             finding_code: None,
+            whole_file: false,
             severity: crate::severity::Severity::Error,
             confidence: None,
             accepted: false,
@@ -770,13 +774,26 @@ impl RunReport {
     }
     /// Combine captured artifacts without changing their evidence or losing planning state.
     #[must_use]
-    pub fn merge(mut self, other: Self) -> Self {
-        self.artifacts.extend(other.artifacts);
-        let mut result = Self::new(self.artifacts, self.planned || other.planned);
-        result.details = match (self.details, other.details) {
-            (None, details) | (details, None) => details,
-            (Some(left), Some(right)) => Some(serde_json::json!({"runs": [left, right]})),
-        };
+    pub fn merge(self, other: Self) -> Self {
+        Self::merge_all([self, other])
+    }
+    /// [`Self::merge`] for any number of reports. Completion and the gate depend
+    /// on every artifact, so merging a large run one file at a time is quadratic.
+    #[must_use]
+    pub fn merge_all(reports: impl IntoIterator<Item = Self>) -> Self {
+        let mut artifacts = Vec::new();
+        let mut planned = false;
+        let mut combined = None;
+        for report in reports {
+            artifacts.extend(report.artifacts);
+            planned |= report.planned;
+            combined = match (combined, report.details) {
+                (None, details) | (details, None) => details,
+                (Some(left), Some(right)) => Some(serde_json::json!({"runs": [left, right]})),
+            };
+        }
+        let mut result = Self::new(artifacts, planned);
+        result.details = combined;
         result
     }
     /// A report in which each rule failed because the host can't run it. Combine

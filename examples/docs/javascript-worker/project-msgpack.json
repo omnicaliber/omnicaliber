@@ -1,0 +1,16 @@
+{
+  "protocol": 2,
+  "id": "project",
+  "version": "1.0.0",
+  "encoding": "msgpack",
+  "command": ["node", "./no-todo.mjs"],
+  "rules": {
+    "no-todo": {
+      "requires": ["prose"],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

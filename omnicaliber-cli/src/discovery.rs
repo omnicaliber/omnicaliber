@@ -70,17 +70,19 @@ fn is_lintable(path: &Path, configured: &[String]) -> bool {
             })
 }
 
+/// The leading components of a glob that have no metacharacters.
+pub(crate) fn literal_prefix(pattern: &str) -> PathBuf {
+    pattern
+        .split('/')
+        .take_while(|component| !has_glob(component))
+        .collect()
+}
+
 /// The leading metacharacter-free directory of a glob, used as the walk root so
 /// traversal starts as deep as the pattern allows. `docs/**/*.md` walks `docs`;
 /// `*.md` walks the current directory.
 fn walk_root(pattern: &str) -> PathBuf {
-    let mut root = PathBuf::new();
-    for component in pattern.split('/') {
-        if has_glob(component) {
-            break;
-        }
-        root.push(component);
-    }
+    let root = literal_prefix(pattern);
     if root.as_os_str().is_empty() {
         PathBuf::from(".")
     } else {

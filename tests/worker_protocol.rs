@@ -3,24 +3,34 @@
 //! valid payloads round-trip and unknown fields are rejected, so protocol drift
 //! fails at the host boundary rather than passing silently.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
-use omnicaliber_core::plugins::protocol::{Adapted, Checked};
+use omnicaliber_core::plugins::protocol::{Adapted, Checked, FindingLocation};
 use serde_json::json;
 
 #[test]
 fn check_result_round_trips_and_rejects_unknown_fields() {
-    let checked: Checked = serde_json::from_value(
-        json!({"findings": [{"span": {"start": 0, "end": 4}, "message": "avoid"}]}),
-    )
+    let checked: Checked = serde_json::from_value(json!({"findings": [
+        {"location": {"kind": "prose", "span": {"start": 0, "end": 4}}, "message": "avoid"},
+        {"location": {"kind": "file"}, "message": "missing"},
+    ]}))
     .unwrap();
-    assert_eq!(checked.findings.len(), 1);
-    assert_eq!(checked.findings[0].span.start, 0);
-    assert_eq!(checked.findings[0].span.end, 4);
+    let locations: Vec<_> = checked.findings.iter().map(|f| &f.location).collect();
+    let [
+        FindingLocation::ProseLocation(prose),
+        FindingLocation::FileLocation(_),
+    ] = locations[..]
+    else {
+        panic!("{locations:?}");
+    };
+    assert_eq!((prose.span.start, prose.span.end), (0, 4));
+
+    // A finding that loses its location is an error. It isn't a whole-file finding.
+    assert!(serde_json::from_value::<Checked>(json!({"findings": [{"message": "x"}]})).is_err());
 
     // deny_unknown_fields is generated from the schema's additionalProperties:false.
     assert!(serde_json::from_value::<Checked>(json!({"findings": [], "extra": true})).is_err());
     assert!(
         serde_json::from_value::<Checked>(json!({
-            "findings": [{"span": {"start": 0, "end": 4}, "message": "x", "oops": 1}]
+            "findings": [{"location": {"kind": "file"}, "message": "x", "oops": 1}]
         }))
         .is_err()
     );
@@ -48,7 +58,7 @@ fn adapt_result_round_trips_and_preserves_the_opaque_snapshot() {
 #[test]
 fn structural_payloads_require_typed_complete_facts_and_explicit_evidence() {
     let schema: serde_json::Value = serde_json::from_str(include_str!(
-        "../schemas/worker-protocol/worker-protocol-v1.json"
+        "../schemas/worker-protocol/worker-protocol-v2.json"
     ))
     .unwrap();
     let validate = |name: &str, value: &serde_json::Value| {
@@ -94,7 +104,7 @@ fn structural_payloads_require_typed_complete_facts_and_explicit_evidence() {
 fn named_input_maps_validate_values_in_generated_types_and_schema() {
     use omnicaliber_core::plugins::protocol::InputsChecked;
     let mut schema: serde_json::Value = serde_json::from_str(include_str!(
-        "../schemas/worker-protocol/worker-protocol-v1.json"
+        "../schemas/worker-protocol/worker-protocol-v2.json"
     ))
     .unwrap();
     schema["$ref"] = json!("#/$defs/InputsChecked");

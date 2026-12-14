@@ -82,7 +82,9 @@ impl Suppressions {
                 Some("omnicaliber-disable-next-line") => Some(Action::NextLine),
                 _ => None,
             };
-            if let (Some(action), Some(position)) = (action, document.position(comment.start)) {
+            if let Some(action) = action
+                && let Some(position) = document.position(comment.start)
+            {
                 let rules: Vec<String> = words.map(str::to_owned).collect();
                 let mut valid = true;
                 for id in &rules {

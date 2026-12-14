@@ -218,7 +218,7 @@ impl Workers {
             workers.write(
                 &format!("{name}.json"),
                 &json!({
-                    "protocol": 1, "id": name, "version": "1.0.0",
+                    "protocol": 2, "id": name, "version": "1.0.0",
                     "command": ["python3", format!("./{name}.py")],
                     "rules": {"check": {
                         "requires": ["prose"], "options_schema": {"type": "object"}
@@ -241,8 +241,9 @@ impl Workers {
     fn script(&self, name: &str, body: &str) {
         self.write(
             &format!("{name}.py"),
-            &format!(
-                "import json, pathlib, sys\njson.load(sys.stdin)\n{body}\nprint(json.dumps({{'protocol': 1, 'id': '{name}', 'version': '1.0.0', 'result': {{'findings': [{{'message': 'flagged', 'span': {{'start': 0, 'end': 1}}}}]}}}}))\n"
+            &common::worker(
+                name,
+                &format!("{body}\nresult = {{'findings': [{{'message': 'flagged', 'location': {{'kind': 'file'}}}}]}}"),
             ),
         );
     }
@@ -301,7 +302,7 @@ async fn a_planned_rule_depends_on_the_diagnostics_adapter() {
     workers.write(
         "first.json",
         &json!({
-            "protocol": 1, "id": "first", "version": "1.0.0",
+            "protocol": 2, "id": "first", "version": "1.0.0",
             "command": ["python3", "./first.py"],
             "rules": {"check": {
                 "requires": ["omnicaliber/plan-inputs@1"], "options_schema": {"type": "object"}

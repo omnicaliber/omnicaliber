@@ -4,7 +4,7 @@ import type {
 } from '../../../schemas/worker-protocol/typescript/worker-protocol.ts';
 
 /**
-Host-mediated decisions for a worker's existing JSON-lines transport.
+Host-mediated decisions for a worker's existing channel.
 */
 export class WorkerDecisions {
   private nextId = 0;

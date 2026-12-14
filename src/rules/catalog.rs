@@ -34,6 +34,8 @@ pub enum Analysis {
     /// A source file's own comments and declarations, and the files its
     /// comments link (ADR 0052).
     LinkedSource,
+    /// The text of a file as written, whatever its format.
+    SourceText,
 }
 
 impl Analysis {
@@ -56,6 +58,7 @@ impl Analysis {
             Self::ImagePixels => "image-pixels",
             Self::ImageAlt => "image-alt",
             Self::LinkedSource => "linked-source",
+            Self::SourceText => "source-text",
         }
     }
 }

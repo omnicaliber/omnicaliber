@@ -1,4 +1,4 @@
-"""Sandboxed protocol-1 guest: a phrase rule and the `.notes` adapter.
+"""Sandboxed protocol-2 guest: a phrase rule and the `.notes` adapter.
 
 This is the guest half of the ADR 0010 sandboxed tier. It is the byte-for-byte
 behavioural twin of the trusted process workers in `examples/plugins/rule.py`
@@ -45,19 +45,21 @@ class Worker(WorkerExport):
     """The exported `worker` interface: `check` for rules, `adapt` for formats."""
 
     def check(self, request: str) -> str:
-        """Run the phrase rule over decoded prose, returning protocol-1 JSON."""
+        """Run the phrase rule over decoded prose, returning protocol-2 JSON."""
         try:
             payload = json.loads(request)
             _apply_stress(payload)
-            if payload.get("protocol") != 1 or payload.get("operation") != "check":
-                raise types.Err("expected protocol-1 check request")
+            if payload.get("protocol") != 2 or payload.get("operation") != "check":
+                raise types.Err("expected protocol-2 check request")
             text = payload["prose"]["text"].encode("utf-8")
-            phrase = payload["options"]["phrase"].encode("utf-8")
+            # A request can name several rules. This guest has one, so it answers one.
+            (check,) = payload["checks"]
+            phrase = check["options"]["phrase"].encode("utf-8")
             if not phrase:
                 raise types.Err("phrase must not be empty")
             # Mirror examples/plugins/rule.py: a configured replacement makes each
             # finding carry a safe fix (ADR 0019).
-            replacement = payload["options"].get("replacement")
+            replacement = check["options"].get("replacement")
             findings = []
             offset = 0
             while (start := text.find(phrase, offset)) >= 0:
@@ -71,10 +73,16 @@ class Worker(WorkerExport):
                     if replacement is not None
                     else None
                 )
-                findings.append({"span": span, "message": "Avoid this phrase", "fix": fix})
+                finding = {
+                    "location": {"kind": "prose", "span": span},
+                    "message": "Avoid this phrase",
+                }
+                findings.append(finding if fix is None else {**finding, "fix": fix})
             return json.dumps(
                 {
-                    "protocol": 1,
+                    "protocol": 2,
+                    "request": payload["request"],
+                    "export": check["export"],
                     "id": "phrases",
                     "version": "1.0.0",
                     "result": {"findings": findings},
@@ -90,8 +98,8 @@ class Worker(WorkerExport):
         try:
             payload = json.loads(request)
             _apply_stress(payload)
-            if payload.get("protocol") != 1 or payload.get("operation") != "adapt":
-                raise types.Err("expected protocol-1 adapt request")
+            if payload.get("protocol") != 2 or payload.get("operation") != "adapt":
+                raise types.Err("expected protocol-2 adapt request")
             fragments = []
             offset = 0
             for line in payload["source"].splitlines(keepends=True):
@@ -114,7 +122,9 @@ class Worker(WorkerExport):
                 offset += len(raw)
             return json.dumps(
                 {
-                    "protocol": 1,
+                    "protocol": 2,
+                    "request": payload["request"],
+                    "export": payload["export"],
                     "id": "notes",
                     "version": "1.0.0",
                     "result": {"snapshot": payload["snapshot"], "fragments": fragments},

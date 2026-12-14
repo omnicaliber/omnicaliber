@@ -382,11 +382,8 @@ impl Walker<'_> {
         let source = self.source;
         for declaration in &mut self.declarations {
             let line = line_start(source, declaration.name_span.start);
-            let previous = self
-                .values
-                .iter()
-                .take_while(|span| span.end <= line)
-                .last();
+            let previous =
+                self.values[..self.values.partition_point(|span| span.end <= line)].last();
             // A block scalar's range ends after the next line's indentation.
             let floor = previous.map_or(0, |span| {
                 let start = line_start(source, span.end);

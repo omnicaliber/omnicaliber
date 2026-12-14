@@ -6,6 +6,24 @@ use serde::{
 use serde_json::Value;
 use std::fmt;
 
+/// A `String` would also accept binary keys from `MessagePack`.
+struct Key(String);
+impl<'de> Deserialize<'de> for Key {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct KeyVisitor;
+        impl Visitor<'_> for KeyVisitor {
+            type Value = Key;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a string key")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(Key(v.to_owned()))
+            }
+        }
+        deserializer.deserialize_str(KeyVisitor)
+    }
+}
+
 pub(crate) struct UniqueValue(pub Value);
 impl<'de> Deserialize<'de> for UniqueValue {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -25,6 +43,11 @@ impl<'de> Deserialize<'de> for UniqueValue {
                 Ok(UniqueValue(v.into()))
             }
             fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+                // `Value` would turn these into null. JSON can't write them, but
+                // MessagePack can.
+                if !v.is_finite() {
+                    return Err(E::custom("a number must be finite"));
+                }
                 Ok(UniqueValue(v.into()))
             }
             fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
@@ -42,8 +65,8 @@ impl<'de> Deserialize<'de> for UniqueValue {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut values = serde_json::Map::new();
-                while let Some((key, UniqueValue(value))) =
-                    map.next_entry::<String, UniqueValue>()?
+                while let Some((Key(key), UniqueValue(value))) =
+                    map.next_entry::<Key, UniqueValue>()?
                 {
                     if values.insert(key.clone(), value).is_some() {
                         return Err(de::Error::custom(format!("duplicate object key {key}")));

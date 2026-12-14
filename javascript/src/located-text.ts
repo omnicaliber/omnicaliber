@@ -1,15 +1,22 @@
 import type { Span } from '../../schemas/worker-protocol/typescript/worker-protocol.ts';
 
 /**
-Native string ranges in decoded prose; source mapping stays in the host.
+Native string ranges in document text; source mapping stays in the host.
 */
 export class LocatedText {
-  private readonly offsets: (number | undefined)[];
+  readonly #length: number;
+  /**
+  Absent for ASCII text, whose indexes are byte offsets already.
+  */
+  readonly #offsets: (number | undefined)[] | undefined;
 
   constructor(text: string) {
+    this.#length = text.length;
+    if (/^\p{ASCII}*$/u.test(text)) {
+      return;
+    }
     const offsets: (number | undefined)[] = [0];
     let bytes = 0;
-    const encoder = new TextEncoder();
     for (const character of text) {
       const point = character.codePointAt(0);
       if (point === undefined) {
@@ -21,30 +28,53 @@ export class LocatedText {
       if (character.length === 2) {
         offsets.push(undefined);
       }
-      bytes += encoder.encode(character).length;
+      bytes += utf8Length(point);
       offsets.push(bytes);
     }
-    this.offsets = offsets;
+    this.#offsets = offsets;
   }
 
   /**
   Convert a nonempty UTF-16 range, rejecting split surrogate pairs.
   */
   span(start: number, end: number): Span {
+    if (start === end) {
+      throw new RangeError('Expected a nonempty range within decoded text');
+    }
+    return this.editSpan(start, end);
+  }
+
+  /**
+  Convert a UTF-16 range that may be empty, for an insertion.
+  */
+  editSpan(start: number, end: number): Span {
     if (
       !Number.isSafeInteger(start) ||
       !Number.isSafeInteger(end) ||
       start < 0 ||
-      start >= end ||
-      end >= this.offsets.length
+      start > end ||
+      end > this.#length
     ) {
-      throw new RangeError('Expected a nonempty range within decoded text');
+      throw new RangeError('Expected a range within the text');
     }
-    const byteStart = this.offsets[start];
-    const byteEnd = this.offsets[end];
+    if (!this.#offsets) {
+      return { start, end };
+    }
+    const byteStart = this.#offsets[start];
+    const byteEnd = this.#offsets[end];
     if (byteStart === undefined || byteEnd === undefined) {
       throw new RangeError('Range splits a surrogate pair');
     }
     return { start: byteStart, end: byteEnd };
   }
+}
+
+function utf8Length(point: number): number {
+  if (point < 0x80) {
+    return 1;
+  }
+  if (point < 0x8_00) {
+    return 2;
+  }
+  return point < 0x1_00_00 ? 3 : 4;
 }

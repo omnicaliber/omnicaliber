@@ -1,13 +1,18 @@
+import { Console } from 'node:console';
 import process from 'node:process';
-import { createInterface } from 'node:readline';
+import { PassThrough } from 'node:stream';
 import type {
+  Checked,
+  CheckRequest,
   DecisionReply,
   InputCheckRequest,
   InputPlanRequest,
   InputsChecked,
   InputsPlanned,
 } from '../../../schemas/worker-protocol/typescript/worker-protocol.ts';
+import { Channel } from './channel.ts';
 import { WorkerDecisions } from './decisions.ts';
+import { Document, DocumentRule } from './document.ts';
 import type { Scalars } from './fields.ts';
 import { type CheckOutput, Invocation, validateScalars } from './invocation.ts';
 
@@ -99,69 +104,161 @@ export function inputRule<Options>(definition: {
   };
 }
 
+const PROTOCOL = 2;
+
+export interface WorkerResponse {
+  protocol: typeof PROTOCOL;
+  request: number;
+  export: string;
+  id: string;
+  version: string;
+  result?: Checked | InputsChecked | InputsPlanned;
+  error?: string;
+}
+
 export class Worker {
   readonly #identity: string;
   readonly #version: string;
-  readonly #rules: Readonly<Record<string, WorkerRule>>;
+  readonly #rules: Readonly<Record<string, WorkerRule | DocumentRule>>;
 
   constructor(
     identity: string,
     version: string,
-    rules: Record<string, WorkerRule>,
+    rules: Record<string, WorkerRule | DocumentRule>,
   ) {
     this.#identity = identity;
     this.#version = version;
     this.#rules = Object.freeze({ ...rules });
   }
 
+  #rule(name: string): WorkerRule | DocumentRule {
+    if (!Object.hasOwn(this.#rules, name)) {
+      throw new RangeError('unknown rule export');
+    }
+    return this.#rules[name];
+  }
+
+  async #check(
+    document: Document,
+    check: CheckRequest['checks'][number],
+  ): Promise<Checked> {
+    const rule = this.#rule(check.export);
+    if (!(rule instanceof DocumentRule)) {
+      throw new TypeError('only document rules support check');
+    }
+    return rule.evaluate(document, check.options);
+  }
+
+  /**
+  Return the result of a request for one export.
+  */
   async handle(
     request: Request,
     decisions?: WorkerDecisions,
   ): Promise<InputsChecked | InputsPlanned> {
-    if (
-      request.protocol !== 1 ||
-      !['plan-inputs@1', 'check-inputs@1'].includes(request.operation)
-    ) {
-      throw new TypeError('unsupported worker operation or protocol');
+    if (!['plan-inputs@1', 'check-inputs@1'].includes(request.operation)) {
+      throw new TypeError('unsupported worker operation');
     }
-    if (!Object.hasOwn(this.#rules, request.export)) {
-      throw new RangeError('unknown rule export');
+    const rule = this.#rule(request.export);
+    if (rule instanceof DocumentRule) {
+      throw new TypeError('document rules require check');
     }
-    return this.#rules[request.export].evaluate(request, decisions);
+    return rule.evaluate(request, decisions);
   }
 
   /**
-  Serve one invocation, sharing its JSON-lines channel with sequential decisions.
+  Yield each export's response as soon as it's ready. An exception fails only the
+  export that raised it.
+  */
+  async *respond(
+    request: Request | CheckRequest,
+    decisions?: WorkerDecisions,
+  ): AsyncGenerator<WorkerResponse> {
+    const work: {
+      export: string;
+      evaluate: () => Promise<NonNullable<WorkerResponse['result']>>;
+    }[] = [];
+    if (request.operation === 'check') {
+      const document = new Document(request);
+      for (const check of request.checks) {
+        work.push({
+          export: check.export,
+          evaluate: () => this.#check(document, check),
+        });
+      }
+    } else {
+      work.push({
+        export: request.export,
+        evaluate: () => this.handle(request, decisions),
+      });
+    }
+    for (const { export: name, evaluate } of work) {
+      const response = {
+        protocol: PROTOCOL,
+        request: request.request,
+        export: name,
+        id: this.#identity,
+        version: this.#version,
+      } as const;
+      try {
+        if (request.protocol !== PROTOCOL) {
+          throw new TypeError('unsupported protocol');
+        }
+        const result = await evaluate();
+        yield { ...response, result };
+      } catch (error) {
+        yield {
+          ...response,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+  }
+
+  /**
+  Answer the host's requests until it closes standard input. One process checks
+  many files, so a module-level cache saves work. A rule must give the same
+  findings whatever it checked before.
   */
   async serve(): Promise<void> {
-    const lines = createInterface({ input: process.stdin, terminal: false });
-    const iterator = lines[Symbol.asyncIterator]();
-    const read = async (): Promise<unknown> => {
-      const line = await iterator.next();
-      if (line.done) {
+    // A rule's output goes to standard error, so it can't break the messages. In
+    // Bun, `console` doesn't write through `process.stdout`.
+    const send = process.stdout.write.bind(process.stdout);
+    const restoreConsole = { ...console };
+    process.stdout.write = process.stderr.write.bind(process.stderr);
+    Object.assign(console, new Console(process.stderr, process.stderr));
+    // Bun loses a small input file when it iterates over `process.stdin` after the
+    // event loop has run, such as while a rule's modules load.
+    const input = process.stdin.pipe(new PassThrough());
+    const channel = new Channel(input, (message) => {
+      send(message);
+    });
+    const decisions = new WorkerDecisions(async (message) => {
+      channel.write(message);
+      const reply = await channel.read();
+      if (reply === undefined) {
         throw new Error('host closed the worker channel');
       }
-      return JSON.parse(line.value);
-    };
-    const response = {
-      protocol: 1,
-      id: this.#identity,
-      version: this.#version,
-    };
+      return reply as DecisionReply;
+    });
     try {
-      const request = await read();
-      const decisions = new WorkerDecisions(async (message) => {
-        process.stdout.write(`${JSON.stringify(message)}\n`);
-        return (await read()) as DecisionReply;
-      });
-      const result = await this.handle(request as Request, decisions);
-      process.stdout.write(`${JSON.stringify({ ...response, result })}\n`);
-    } catch (error) {
-      process.stdout.write(
-        `${JSON.stringify({ ...response, error: error instanceof Error ? error.message : String(error) })}\n`,
-      );
+      for (
+        let request = await channel.read();
+        request !== undefined;
+        request = await channel.read()
+      ) {
+        for await (const response of this.respond(
+          request as Request | CheckRequest,
+          decisions,
+        )) {
+          channel.write(response);
+        }
+      }
     } finally {
-      lines.close();
+      process.stdout.write = send;
+      Object.assign(console, restoreConsole);
+      await channel.close();
+      process.stdin.pause();
     }
   }
 }

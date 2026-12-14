@@ -3,7 +3,7 @@
 A capability-sandboxed WebAssembly plugin tier for OmniCaliber, as described in
 [ADR 0010](../docs/decisions/0010-sandboxed-plugin-tier.md). It
 runs a rule and adapter as a WebAssembly component under Wasmtime, using
-[Plugin Communication Protocol](../schemas/worker-protocol/README.md) version 1,
+[Plugin Communication Protocol](../schemas/worker-protocol/README.md) version 2,
 with every host capability denied unless the host explicitly grants it.
 
 It sits **alongside** the trusted process-worker tier

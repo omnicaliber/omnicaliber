@@ -66,6 +66,33 @@ Patterns are relative to the directory of the configuration file.
 With the `--force-exclude` option, the CLI also ignores excluded files that you
 give by name.
 
+## Overrides that match no file
+
+Each item in the `overrides` array has a `files` array of patterns. If you rename
+a directory, a pattern can stop matching. The rules in that item then have no
+effect.
+
+When the input is a directory that contains the configuration file, the CLI
+writes a warning for each item that has such a pattern:
+
+```text
+overrides[1] applies to no checked file: "old-docs/**" matches no file
+```
+
+The number is the position of the item. The first item is 0. The warning also
+tells you if the pattern matches only files that the CLI skips.
+
+Put each directory in its own pattern. The CLI does not find an old name in a
+pattern such as `{docs,old-docs}/**` if `docs` matches.
+
+The CLI also writes the warning if an item is only for files that it does not
+find in a directory, such as hidden files. To prevent this, give these files by
+name together with the directory.
+
+The warning does not change the exit code. With the
+`--error-on-unmatched-overrides` option, the exit code is 2. This option needs a
+directory that contains the configuration file. You cannot use it with `--watch`.
+
 ## Rule selection
 
 The `rules` object replaces the default ruleset. Rules that are not in this

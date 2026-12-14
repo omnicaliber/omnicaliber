@@ -74,6 +74,9 @@ empty input. Schema-only checks shall not require field selectors. Disabled
 rules shall remain a configuration decision, separate from applicability.
 Reference checks shall remain restricted to Markdown.
 
+A source-text rule reads a file's text as written, whatever its format. No format
+runner shall accept one. [`lint_file`](cli.md#format-views) runs it for every text file.
+
 Execution shall dispatch each selected rule to its own capability evaluator,
 looping over the selection rather than re-deciding applicability in a second
 match. A rule outside an entry point's capability contributes nothing there; the
@@ -109,8 +112,8 @@ another file can link to a JSON value.
 The file's other rules, and other files, shall still run. A file shall still be
 parsed when no rule is left for it, so malformed input is reported. An image's
 signature shall be checked without decoding its pixels. Source code shall not be
-parsed, and a custom format's adapter shall not start. DOCX and audio have no parser in core, only extractors, and TOML is parsed only for comment rules, so those files shall be read but
-not checked. Every input shall keep its artifact in the report. Files named
+parsed, and a custom format's adapter shall not start. DOCX and audio have no parser in core, only extractors, and TOML is parsed only for
+comment rules and directives, so those files shall be read but not checked. Every input shall keep its artifact in the report. Files named
 directly and files found by discovery behave the same way. A skip shall not fail
 the run or make it incomplete, and each host shall report it:
 
@@ -311,6 +314,7 @@ only when a rule can depend on other files.
 | `omnicaliber/no-em-dash`                                          | `Occurrence` | Decoded dash eligibility, source spelling, adjacent numeric-range context, current suppressions |
 | `omnicaliber/em-dash-frequency`                                   | `Document`   | Eligible occurrences, suppressions, word count, frequency policy                                |
 | `omnicaliber/front-matter-schema`                                 | `Document`   | Parsed metadata and compiled schema                                                             |
+| `omnicaliber/max-lines`                                           | `Document`   | Line count, the limit, current suppressions                                                     |
 | `omnicaliber/unslop-jev`                                          | `Document`   | Sentence judgments, segmentation, suppressions, word count, provider settings                   |
 | `omnicaliber/sync`, `omnicaliber/sync-consistency`                | `Project`    | The file's directives, declarations, and blocks, and the files they link                        |
 | `omnicaliber/references-exist`, `omnicaliber/stale-adr-reference` | `Project`    | The document's references, the project inventory, and the records they name                     |
@@ -709,6 +713,75 @@ supply a required option. Effective combinations are also validated. Explicit
 rule selection retains the existing strict semantics for each input: an unknown,
 unconfigured, or disabled selection fails rather than enabling that rule.
 
+### Overrides that match no file
+
+A renamed directory can turn off its rules while the check still passes. When a
+run covers the whole project, `check` and `describe` shall therefore name each
+`files` pattern that selects no file. They shall print one line for each such
+override to standard error, with its position in `overrides` counted from zero.
+
+- A run covers the whole project when one input is a directory that contains the
+  configuration's directory, or is that directory. Both are compared after
+  resolving symlinks. Any other run normally leaves overrides unmatched, so it
+  shall report nothing. That includes a glob, files named by a hook, editor
+  buffers, and MCP paths.
+- A pattern selects a file when it matches one of the run's files and the
+  override's `exclude` doesn't. Files named beside the directory count. Stdin
+  doesn't, because overrides never apply to it. `--rule` has no effect on this.
+- Each pattern counts as a whole. `{docs,old-docs}/**` selects a file while `docs`
+  exists, so a stale alternative inside braces goes unreported. Separate patterns
+  are each checked.
+- The line shall say whether the override still applies through another pattern.
+- The line shall give the reason for each pattern. Either no file matches it, it
+  matches only files that the run skips, or the override's own `exclude` covers
+  every checked file that it matches. For skipped files it shall name one. A file
+  can be skipped because it is ignored, hidden, excluded, or of a type that
+  discovery leaves out.
+- To find the reason, the host shall search the configuration's directory without
+  ignore files. It shall leave out `.git` and shall not follow symlinks below that
+  directory. When it meets a linked directory that a pattern's path could pass
+  through, or one that it can't read, the line may say only that the pattern
+  matches no checked file.
+
+The report is a warning and shall not change the exit status, the findings, or the
+JSON and SARIF documents. With `--error-on-unmatched-overrides`, `check` shall
+exit 2 when it reports a pattern. It shall still check the files and report their
+findings first. The option shall fail at once when the run doesn't cover the whole
+project, because passing would claim a check that never ran. It conflicts with
+`--watch`. Watch mode shall report no unmatched overrides, because it fixes its
+list of files when it starts.
+
+Two other kinds of pattern get no such report:
+
+- **The top-level `exclude`.** When one of its patterns goes stale, the run checks
+  more files, so the mistake shows up in the findings.
+- **`documents` in a [reference type](references.md).** It matches files in the
+  project inventory, which isn't the list of files that a run checks.
+
+#### Unmatched overrides in other tools
+
+We ran these tools on 2026-12-13 with a pattern for a directory that doesn't
+exist. The golangci-lint and PHPStan rows come from their documentation.
+
+| Tool                                                                  | Behavior                                                                                                                                        | What we follow                                                   | What we don't follow, and why                                                                                                                                      |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| ESLint 10.17.0                                                        | Says nothing about `files` in a configuration object. An unmatched glob on the command line fails.                                              | The failure for a command-line glob                              | The silence. Both mistakes leave files unchecked, so we report both.                                                                                               |
+| Ruff 0.17.7                                                           | Says nothing about `per-file-ignores`, even with `--verbose`.                                                                                   | Nothing                                                          | The silence. A stale ignore in Ruff brings findings back, so people notice it. Our overrides can also enable rules, and losing those is invisible.                 |
+| Prettier 3.10.2, Biome 2.6.11, Stylelint 18.2.0                       | Say nothing about `overrides`.                                                                                                                  | Nothing                                                          | The silence, for the same reason.                                                                                                                                  |
+| [Knip](https://knip.dev/reference/configuration-hints) 6.56.0         | Prints a hint for each unmatched `entry` or `ignore` pattern and exits 0. `--treat-config-hints-as-errors` exits 1.                             | A warning by default, for each pattern, and an option that fails | Exit status 1, which we reserve for findings. Its `--no-config-hints`, because nobody has needed to hide the warning yet. Its hint gives no reason, and ours does. |
+| [mypy](https://mypy.readthedocs.io/en/stable/command_line.html) 2.4.1 | Says nothing unless `--warn-unused-configs` is set. It then names unused sections and exits 0. A run on one file names the sections for others. | Naming the unused entries                                        | The opt-in, because people who don't suspect a stale pattern won't turn it on. Reporting on a partial run, which is wrong about every file that the run left out.  |
+| [golangci-lint](https://golangci-lint.run/docs/configuration/file/)   | Logs a warning about unused exclusion rules when `warn-unused` is true. The default is false.                                                   | A warning                                                        | The opt-in, as for mypy.                                                                                                                                           |
+| [PHPStan](https://phpstan.org/user-guide/ignoring-errors)             | Reports ignored errors that no longer occur, unless `reportUnmatchedIgnoredErrors` is false.                                                    | Reporting by default                                             | A setting in the configuration. Whether a stale pattern fails depends on the run, so we use a command-line option.                                                 |
+
+We warn instead of failing because projects can share a configuration that lists
+directories that only some of them have. A project with its own configuration can
+pass the option in CI.
+
+[Pattern tests](../../tests/configuration.rs) and
+[CLI tests](../../omnicaliber-cli/tests/unmatched_overrides.rs) cover this section.
+
+### Resolving overrides in the API
+
 `Config::select` retains base-only selection. `Config::compile` validates all
 entries and compiles patterns against an absolute configuration directory.
 It compiles each distinct schema once and shares its validator across inputs.
@@ -996,6 +1069,32 @@ deliberate contract decision and updates to workers and tests. The
 comparison research explains the
 tradeoffs behind these choices.
 
+### Document structure and record indexes
+
+The [spec-driven development guide](../../docs-site/src/content/docs/how-to/spec-driven-development.md)
+combines the existing rules for decision records and lists the conditions that
+they do not check. Consider general rules for these conditions:
+
+- A document contains the sections that its project requires.
+- The number in a record's filename matches the number in its title.
+- An index lists each record once, under the right number.
+- A sequence of record numbers has no gaps. This check should be optional.
+
+Required sections and index coverage are also useful outside decision records.
+Decide first whether these are general rules, a preset, or a worker rule.
+
+Index coverage, unique numbers, and gaps need the complete inventory, so that
+deleting a record without updating the index is reported.
+[ADR 0050](../decisions/0050-host-assembled-project-relationships.md) checks one
+document at a time, so a check on the index file could own the coverage
+findings. Its follow-up to move this repository's
+[ADR numbering check](../../examples/structured/README.md#repository-adr-numbering)
+onto project relationships would remove the generated inventory.
+
+Findings should point to the title, field, or index entry at fault. A project
+should be able to adopt these rules without renumbering old records, and to
+exempt templates and reserved numbers.
+
 ## Rule-testing harness for plugin authors
 
 Plugin authors shall have a host-side harness that drives a worker's `check`
@@ -1196,6 +1295,90 @@ playground enables it by default with a known list of common acronyms, such as
 `PDF` and `JSON`. Its two acronym examples replace that list to show reported
 and clean cases. Tests are in [acronym tests](../../tests/acronym_expansion.rs).
 
+## Line limit
+
+The opt-in `omnicaliber/max-lines` rule reports a text file with more lines than its
+required `max` option. Agent instructions and skills are the main use, because an agent
+loads the whole file into its context.
+[Path-scoped overrides](#path-scoped-overrides) give each kind of file its own limit:
+
+```json
+{
+  "rules": {},
+  "overrides": [
+    { "files": ["AGENTS.md"], "rules": { "omnicaliber/max-lines": { "options": { "max": 200 } } } },
+    { "files": ["skills/*/SKILL.md"], "rules": { "omnicaliber/max-lines": { "options": { "max": 500 } } } }
+  ]
+}
+```
+
+### Files with a line count
+
+The rule shall check every format whose file is text: Markdown, MDX, plain text, HTML,
+JSON, JSONL, YAML, TOML, CSV, email, SVG, source code, and
+[custom formats](#custom-formats). It reads the file as written through the
+[source-text view](cli.md#format-views), so code counts as well as comments, and a JSON
+file counts as one file instead of one field at a time.
+
+PDF, DOCX, images, audio, and website captures shall
+[skip the rule](#rules-that-cant-check-a-file). Text extracted from them has no line
+numbers in the file. Directory and glob arguments still leave out
+[source code, TOML, and `.txt` files](cli.md#linked-source-files), so name those files
+to check them. The browser package doesn't run the rule, because it has no source-text
+stage.
+
+A file that doesn't parse shall still get its line count beside the parse error. A file
+that isn't UTF-8 shall fail.
+
+### Counting and reporting
+
+The rule shall count every line of the source, including frontmatter, blank lines,
+comments, and code. LF, CRLF, and a lone CR each end a line, as they do in reported
+positions. A final line ending shall not add a line. An unterminated last line shall
+count. An empty file has no lines.
+
+A file at its limit passes. A longer one shall receive one finding at the first line
+past the limit, with the file's line count and the limit in the message. When that line
+is blank, the finding shall extend through the next line that has text. It has no fix.
+The default severity is `warning`, so set `error` for the limit to fail a run.
+
+A suppression applies at that line, as it does for any other finding. An
+`omnicaliber-disable omnicaliber/max-lines` comment near the top of the file therefore
+exempts the file, unless the limit falls above the comment, for example in the
+frontmatter. This also works in a code comment, with or without `<!-- -->` around the
+directive, and on a `#` line of YAML or TOML that isn't inside a value. JSON,
+CSV, and plain text have no comments, so exempt those files with an override that
+disables the rule or raises `max`.
+[Directives and source-text rules](finding-management.md#directives-and-source-text-rules)
+says which unused comments are reported.
+
+A [baseline](finding-management.md) matches on the text of the finding and not on the
+line count. An edit that puts different text there makes the finding new again, but
+lines added below it don't. To stop a long file from growing, give its path a `max`
+at its current length instead of accepting the finding.
+
+### Line limits in comparable tools
+
+We compared these tools on 2026-12-13. We ran ESLint 10.17.0 with `@eslint/json` 2.1.2
+and `@eslint/markdown` 9.0.0, and read the documentation or source of the others.
+
+| Question                                      | What we follow                                                                                                                                                                                                                                                                              | What we don't follow, and why                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Which files have a limit?                     | [Checkstyle `FileLength`](https://checkstyle.org/checks/sizes/filelength.html) checks all files by default, from their text and not from a Java syntax tree.                                                                                                                                | [ESLint `max-lines`](https://eslint.org/docs/latest/rules/max-lines) accepts a configuration for JSON and Markdown files but reports nothing in them, because it waits for a JavaScript syntax tree. That looks like a pass. We check the file, or report that we skipped it. [Pylint](https://pylint.readthedocs.io/en/stable/user_guide/messages/convention/too-many-lines.html) and [SwiftLint](https://realm.github.io/SwiftLint/file_length.html) read one language. |
+| What if the file doesn't parse?               | Checkstyle's check needs no parser.                                                                                                                                                                                                                                                         | ESLint reports only the parse error and no line count. The count doesn't depend on syntax, so we report both.                                                                                                                                                                                                                                                                                                                                                             |
+| Which lines count?                            | ESLint, Checkstyle, Pylint, and SwiftLint count blank lines and comments by default. ESLint doesn't count the empty line after a final newline.                                                                                                                                             | ESLint's `skipBlankLines` and `skipComments` and SwiftLint's `ignore_comment_only_lines`. An agent loads those lines too.                                                                                                                                                                                                                                                                                                                                                 |
+| Is there a default limit?                     | ESLint's option name, `max`.                                                                                                                                                                                                                                                                | The defaults: 300 lines in ESLint, 400 in SwiftLint, 1000 in Pylint, and 2000 in Checkstyle. A suitable limit depends on the kind of file, so `max` is required. SwiftLint also has a second limit for errors. We have one limit and a severity, as our other rules do.                                                                                                                                                                                                   |
+| Where is the finding?                         | ESLint starts at the first line past the limit.                                                                                                                                                                                                                                             | ESLint's finding continues to the end of the file, which would highlight most of a long file. Checkstyle reports line 1, Pylint reports line 1 or its disabling comment, and SwiftLint reports the last line. None of those shows where the limit falls.                                                                                                                                                                                                                  |
+| How is one file exempted?                     | ESLint and Pylint accept a comment in the file. Checkstyle's [`SuppressionFilter`](https://checkstyle.org/filters/suppressionfilter.html) and [editorconfig-checker](https://github.com/editorconfig-checker/editorconfig-checker) also match paths, which works in files without comments. | Pylint's comment works anywhere in the file. Ours must come before the reported line, as for our other rules.                                                                                                                                                                                                                                                                                                                                                             |
+| Does the rule contain limits for agent files? | The [Agent Skills specification](https://agentskills.io/specification) recommends keeping `SKILL.md` under 500 lines. `max` is the most lines that pass, so `max: 499` follows that wording exactly.                                                                                        | [agnix](https://agent-sh.github.io/agnix/docs/rules) has one rule for skills over 500 lines and another for instruction files over 200. We let projects set limits by path.                                                                                                                                                                                                                                                                                               |
+
+[markdownlint](https://github.com/DavidAnson/markdownlint/blob/main/doc/Rules.md)
+limits the length of each line with MD013. We found no rule there for a file's line count.
+
+[The rule](../../rules-standard/src/max_lines.rs),
+[the stage that runs it](../../src/execution/source_text.rs), and their
+[tests](../../tests/max_lines.rs) define and verify this behavior.
+
 ## Email validation rules
 
 The eleven rules in [Email snapshots](email.md#core-rules) shall be registered
@@ -1253,8 +1436,9 @@ only the built-in ones. See
 - `plugins` shall list manifests with exact version pins. Manifest paths shall
   resolve against the configuration's directory. Loading shall not execute
   plugin code, install dependencies, discover packages, or enable a rule.
-- `timeout_seconds` on an entry shall bound each call to that plugin, including
-  pipe transfer. It shall accept 1 through 86,400 and default to 30.
+- `timeout_seconds` on an entry shall bound each answer from that plugin,
+  including pipe transfer. It shall accept 1 through 86,400 and default to 30. When
+  one request names several rules, each rule's answer gets the whole limit.
 - `formats` shall map a lowercase file extension to an adapter export and its
   options. An extension that the format registry lists, such as `.md`, `.json`, or
   `.pdf`, shall fail to load, with two exceptions. An entry for a source-code
@@ -1285,7 +1469,7 @@ A worker rule shall use the common rule entry:
 | `options`              | Validated against the manifest's schema.                                   |
 | `requires`             | The [conceptual type](#conceptual-types) that the file must have.          |
 | `projections`          | Worker rules only. Maps a configurable input to its complete selector map. |
-| `confidence_threshold` | Rejected. Protocol version 1 findings carry no confidence.                 |
+| `confidence_threshold` | Rejected. Worker findings carry no confidence.                             |
 | `derivations`          | Rejected. Worker rules read native views or named inputs.                  |
 
 Base entries, ordered overrides, and `--rule` shall resolve as they do for
@@ -1372,7 +1556,7 @@ workers, schemas, examples, and tests together. The future evolution concerns in
 [ADR 0034](../decisions/0034-named-worker-inputs.md) supersedes its requirement to
 preserve old interfaces during the experimental phase.
 
-The host shall construct all eight request operations and their capability
+The host shall construct every request operation and their capability
 payloads with schema-derived Rust types. Operation enums fix request tags;
 transport serialization stamps the negotiated version and rejects unsupported
 versions. Caller options, report content, and extraction metadata remain open
@@ -1392,23 +1576,176 @@ without adding validation cost to release builds. See the
 [transport serializer](../../src/adapter_process.rs) and its
 [validation tests](../../src/adapter_process/request_validation.rs).
 
-Prose rules using version 1 shall require `prose`. Markdown, HTML, and explicitly
-configured UTF-8 adapters shall supply that capability. Adapters shall echo the original
-snapshot and provide validated source fragments through `ProseBuilder`.
-Prose rules shall return decoded UTF-8 ranges; the host shall capture their original
-source evidence, including entities and fragments split across markup. Missing
-or invalid mappings shall fail. Adapter interpretation remains trusted; valid
-coordinates do not prove correct format semantics. A finding may additionally
-carry an optional machine-applicable fix, as specified in
-[Applying fixes](#applying-fixes-adr-0019).
-
-The Plugin Communication Protocol shall preserve existing synchronous Rust,
-Python, and JavaScript contracts. Workers may await asynchronous work before responding.
+Workers may await asynchronous work before responding.
 Named-input rules may declare the host-managed decision service below.
-See the [runtime decision](../decisions/0008-worker-plugins.md),
-[authoring guide](../../examples/plugins/README.md),
+See the [authoring guide](../../examples/plugins/README.md),
 [loader](../../src/plugins/mod.rs), [runner](../../src/execution/plugins.rs), and
 [contract tests](../../omnicaliber-cli/tests/plugins.rs).
+
+### Worker processes
+
+A worker shall answer requests until the host closes its standard input. The
+manifest selects the [encoding](#message-encodings) of the messages. [ADR 0062](../decisions/0062-worker-protocol-2.md)
+compares this with Bazel, Oxlint, Nushell, RuboCop, and others, and says what we
+reject from each.
+
+- The host shall start a plugin's process when it first needs one, and shall reuse
+  it for that plugin's rules, adapters, extractors, and reporters. One process
+  shall handle one request at a time.
+- A request shall wait up to 50 ms for a busy process before the host starts
+  another. Quick rules therefore share a process, and slow ones run in parallel,
+  up to the [file limit](cli.md#file-concurrency).
+- Processes shall end with the run. A watch cycle, an MCP call, and an editor check
+  are each a run. The host shall close standard input, wait up to 500 ms, and then
+  kill the process.
+- The host shall replace a process when the plugin's files have changed since it
+  started, and after it writes fixes.
+- Each request shall carry a number that is new for its process. Each response
+  shall repeat the number, the rule's export, and the plugin's protocol, ID, and
+  version. The host shall reject a response that differs.
+- Only responses and [decision requests](#host-managed-decisions) shall go to
+  standard output. Any other output shall fail the rule that's running. The host
+  shall keep the last 64 KiB of standard error for each request and quote it when
+  the request fails.
+- An answer shall be at most 256 MiB, or 8 MiB for an answer that carries
+  [facts](#named-fact-inputs).
+
+When a process crashes, runs out of time, or sends an invalid response, the host
+shall stop it. The rule that it was answering shall fail by name on that file.
+Rules that had answered shall keep their findings, and a new process shall check
+the rules that were left. If a process that had served an earlier request ends or
+sends an invalid first response to this one, the host shall ask a new process once
+before it reports a failure. The cause may be the earlier request, such as a log
+line that arrived late. The host shall not ask again after the rule has made a
+[decision request](#host-managed-decisions), because the decision may have cost
+money. A program that can't start, or a cancelled run, shall fail every rule that
+was left.
+
+A worker may keep state between requests, such as a parsed configuration. A rule
+shall give the same findings whatever its process checked before. The host can't
+detect a rule that doesn't.
+
+Evidence: [process pool](../../src/plugins/pool.rs),
+[calls and retries](../../src/plugins/calls.rs),
+[message transport](../../src/adapter_process/session.rs), and
+[contract tests](../../omnicaliber-cli/tests/worker_protocol.rs).
+
+### Message encodings
+
+A manifest's optional `encoding` shall select how the host and the plugin's
+processes exchange messages, in both directions.
+[ADR 0063](../decisions/0063-messagepack-for-workers.md) compares the choices of
+Bazel, Nushell, SWC, Neovim, and others, and says what we reject from each.
+
+| `encoding`          | One message                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------ |
+| `json`, the default | One line of JSON.                                                                    |
+| `msgpack`           | The length of the message as four big-endian bytes, then the message in MessagePack. |
+
+- The [protocol schema](../../schemas/worker-protocol/README.md) shall describe both.
+  A rule shall get the same request from either.
+- The host shall accept only the values that JSON has. Binary data, extension types,
+  numbers that aren't finite, keys that aren't strings, repeated keys, and bytes
+  after the message shall fail as an invalid response.
+- The limits on requests and answers shall apply to the encoded message. The limit on
+  [facts](#named-fact-inputs) shall also apply to their size as JSON.
+- In JSON, the host shall escape U+2028 and U+2029, because some line readers, such as
+  `readline` in Node, end a line at them.
+- When the output isn't in the manifest's encoding, or stops inside a message, the
+  failure shall quote its start.
+- An unknown encoding shall fail to load, and so shall `encoding` on a manifest that
+  has a `browser_module`.
+
+The default is JSON because a worker can then be one file with no packages. Use
+MessagePack for rules that read large documents, and for Python rules that read many
+facts. Node parses facts faster from JSON.
+
+Evidence: [encodings](../../src/adapter_process/encoding.rs) and
+[contract tests](../../omnicaliber-cli/tests/worker_protocol.rs).
+
+### Document rules
+
+A rule that requires `prose`, `source`, or both shall be a document rule. The host
+shall send one `check` request for the document rules of a plugin that require the
+same inputs, with the document once and each rule's export and options. A worker
+shall send one response for each rule, in order, as it finishes.
+
+| Field      | Content                                                                                                                 |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `root`     | The absolute directory of the configuration.                                                                            |
+| `path`     | The file's path relative to `root`, with `/` separators. Absolute for a file outside `root`. Absent for standard input. |
+| `prose`    | The decoded prose and its word count, for rules that require `prose`.                                                   |
+| `source`   | The exact text, for rules that require `source`.                                                                        |
+| `snapshot` | The digest and length of the source bytes.                                                                              |
+
+- The host shall not resolve symbolic links in `path`, because the name that the
+  user gave is what a naming rule checks. A path that isn't valid UTF-8 shall fail
+  the rule.
+- An editor buffer that was never saved has a `path` in the workspace, such as
+  `Untitled-1`, although no file is there.
+- `path` shall be part of the rule's evaluation identity. A worker may look at
+  other files next to it. It shall read the document itself from `source`, because
+  the host can check text that isn't on disk.
+- Markdown, HTML, other formats with prose, and configured adapters shall supply
+  `prose`. Any text file shall supply `source`, including source code, JSON, and
+  YAML. Adapters shall echo the original snapshot and provide validated source
+  fragments through `ProseBuilder`. Adapter interpretation remains trusted. Valid
+  coordinates don't prove that the adapter read the format correctly.
+- A file that isn't text, such as a PDF, shall be skipped for a rule that requires
+  `source`.
+
+Each finding shall name its location:
+
+| Location                                             | Evidence                                                                                          |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `{"kind": "prose", "span": {"start": 0, "end": 4}}`  | The source of that prose, including entities and fragments split across markup.                   |
+| `{"kind": "source", "span": {"start": 0, "end": 4}}` | Those source bytes.                                                                               |
+| `{"kind": "file"}`                                   | The empty span at the start of the file, for a problem that no text shows, such as an empty file. |
+
+- Offsets shall be UTF-8 bytes. The host shall check them against the snapshot
+  that it sent. A span shall be nonempty and fall on character boundaries. An
+  invalid one shall fail [only its own finding](#invalid-worker-findings).
+- A location shall use an input that the rule requires. A rule that requires only
+  `prose` may still report the file.
+- A finding with no location shall be invalid, so a rule that loses a span by
+  mistake can't report the whole file.
+- Text output shall show a whole-file finding at line 1, column 1, with no excerpt.
+- A baseline shall identify a whole-file finding by its rule, file, and message,
+  because no text shows it. An edit elsewhere in the file shall keep it accepted. A
+  changed message shall make it a new finding.
+- [Inline suppressions](finding-management.md#inline-suppressions) shall hide a
+  whole-file finding only where a directive can cover the start of the file. That
+  is line 1 in Markdown, MDX, and HTML, if no front matter comes first. In source
+  code and data files, use a path override or a baseline.
+- A fix may accompany any location, as specified in
+  [Applying fixes](#applying-fixes-adr-0019). It shall edit prose for a prose
+  finding and source for the others.
+
+Document rules can't receive every view that a built-in rule uses. PDF structure,
+image pixels, website captures, and the parsed structure of HTML and email have no
+worker input. Rules over structured records, code comments, declarations, and
+mapped text use [named inputs](#named-fact-inputs).
+
+Evidence: [requests](../../src/plugins/adapters.rs),
+[locations](../../src/execution/plugins.rs), and
+[contract tests](../../omnicaliber-cli/tests/worker_protocol.rs).
+
+### Invalid worker findings
+
+The host shall check each finding in a worker's response separately, for
+[document](#document-rules) and [structural](#structural-worker-capabilities) rules alike. A finding that doesn't
+match the protocol schema, or whose span or fact references are invalid, shall
+become a failure that gives its zero-based index in `findings`, the first 100
+characters of its message if it has one, and the reason. The report shall keep the
+other findings. The rule shall be incomplete for that file, so the run exits 2 and `--fix` leaves the file
+unchanged. A response that fails its own schema or identity checks shall contribute
+no findings.
+
+Evidence: [per-finding checks](../../src/plugins/adapters.rs) (`check_each`),
+[prose test](../../omnicaliber-cli/tests/worker_run.rs)
+(`an_invalid_worker_finding_keeps_its_valid_siblings`), and
+[structural test](../../tests/worker_facts.rs)
+(`malformed_findings_preserve_valid_siblings_but_identity_failure_invalidates_all`).
 
 ### Mixed built-in and worker selection
 
@@ -1454,8 +1791,8 @@ precision; missing fields shall have no invented evidence. Field-array order
 shall have no semantic meaning. CSV, JSONL, and record-population selection are
 unsupported by this capability.
 
-The host shall send `check-inputs@1` to structural exports with protocol, export,
-options, and an `inputs` map of typed fact payloads. Each payload shall name its
+The host shall send `check-inputs@1` to structural exports with protocol, request
+number, export, options, and an `inputs` map of typed fact payloads. Each payload shall name its
 capability, original snapshot, and `complete: true`. A successfully empty heading
 sequence is complete; failed extraction shall never become an empty sequence.
 Source text and prose are not part of this request. Prose exports use `check`.
@@ -1571,7 +1908,7 @@ JSON object keys, invalid names, empty plans, and unknown result properties.
 Validation of the entire plan shall finish before extraction starts.
 All fact requests shall fit 32 inputs, 128 total scalar fields, 16384 total selector
 bytes, and 64 bytes per input, source, or field name. Source captures shall obey the configured source-memory budget below. Planning
-and all fact-evaluation requests, stdout, and stderr shall each fit 8 MiB.
+and all fact-evaluation requests and responses shall each fit 8 MiB.
 Workers remain trusted local executables, not sandboxed processes.
 
 The request digest shall cover the operation, protocol, export, options, snapshot,
@@ -1732,7 +2069,9 @@ by default, `unsafe` only on explicit opt-in, and `display` is shown but never
 applied automatically.
 
 Edits shall address original source bytes, never decoded or normalized prose
-offsets. A worker emits edits in the analyzed representation's coordinates; the
+offsets. A worker emits edits in the coordinates of the finding's
+[location](#document-rules). An edit of source, for a source or whole-file finding,
+shall fall on character boundaries. For an edit of prose, the
 host shall remap each to a byte-exact source range and shall drop the fix,
 keeping the finding, when an edit has no such target. A zero-width (insertion)
 edit maps to a source point through an adjacent literal fragment and is dropped
@@ -1956,7 +2295,7 @@ reply with the same ID and either `result: {model, answers}` or `error`.
 Probabilities shall be finite and within `[0, 1]`. The host shall accept 1 to 64
 nonblank questions, at most 1,024 callbacks, and IDs of 1 to 128 bytes. Callbacks
 shall be sequential. After the last reply, the worker shall write its ordinary
-result envelope as one line and exit successfully.
+response as one line.
 
 The host shall attribute each request to the selected qualified rule and all
 captured named inputs, including source role, path, digest, and byte length.
@@ -1967,7 +2306,7 @@ concurrency limit. Service setup shall reject clients with an attached verifier
 before execution; separately configured verifier clients are unsupported. Admission and uncertainty follow the
 [accounting contract](accounting.md#semantic-worker-calls).
 
-The total worker deadline shall include provider queueing, retries, and pipe I/O.
+The deadline for an answer shall include provider queueing, retries, and pipe I/O.
 Timeout and cancellation shall stop waiting and terminate the worker and
 [the processes that it started](images.md#process-deadlines). Under the
 `omnicaliber` command on Unix, a worker can't read from the terminal, so it shall
@@ -1976,9 +2315,8 @@ A failed callback shall make the check incomplete even if the worker ignores its
 error reply. Valid findings in a final result shall survive callback failures.
 An invalid envelope, process failure, or missing final response shall fail that
 check; independent checks shall retain their results. Early exits and protocol
-failures shall retain captured stderr in the failure diagnostic, subject to the
-8 MiB stderr limit. A protocol failure shall terminate the worker before
-waiting for its remaining diagnostics. Workers shall report
+failures shall retain [captured stderr](#worker-processes) in the failure
+diagnostic. Workers shall report
 unresolved semantic judgments through result `errors`, never a successful empty
 result.
 

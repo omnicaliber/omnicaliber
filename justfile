@@ -58,7 +58,7 @@ protocol-drift:
     cargo install cargo-typify --version 0.4.3 --locked
     bash schemas/worker-protocol/generate.sh
     git diff --exit-code -- \
-        schemas/worker-protocol/worker-protocol-v1.json \
+        schemas/worker-protocol/worker-protocol-v2.json \
         schemas/worker-protocol/python \
         python/omnicaliber_worker/_limits.py \
         schemas/worker-protocol/typescript \
@@ -73,8 +73,9 @@ rule-drift:
 test: test-rust test-python test-ts browser-test
 
 # Rust unit tests and doctests.
-test-rust:
+test-rust: javascript-deps
     PYTHONPATH="{{justfile_directory()}}/python" cargo test --locked --workspace
+    uv run --locked --only-group dev cargo test --locked --package omnicaliber-cli --test docs_examples -- --ignored
 
 # Python binding tests against a freshly built wheel.
 test-python:

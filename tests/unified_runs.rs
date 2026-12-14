@@ -21,7 +21,13 @@ fn fixture() -> tempfile::TempDir {
     let examples = root.join("examples/plugins");
     let package = directory.path().join("omnicaliber_worker");
     fs::create_dir(&package).unwrap();
-    for file in ["__init__.py", "_limits.py"] {
+    for file in [
+        "__init__.py",
+        "_channel.py",
+        "_limits.py",
+        "document.py",
+        "prose.py",
+    ] {
         fs::copy(
             root.join("python/omnicaliber_worker").join(file),
             package.join(file),

@@ -1,6 +1,9 @@
 //! The language server over stdio: startup, plugin rules, and cancellation.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 
+#[path = "../../tests/common/mod.rs"]
+mod common;
+
 use serde_json::{Value, json};
 use std::{
     io::{BufReader, Write},
@@ -12,31 +15,25 @@ use std::{
 
 /// Reports each `bad` and counts its starts. For `slow`, it outlives the test.
 const WORKER: &str = "
-import json, pathlib, sys, time
 here = pathlib.Path(__file__).parent
-r = json.load(sys.stdin)
 text = r['prose']['text']
 with open(here / 'started', 'a') as log: log.write('x')
 if 'slow' in text:
     time.sleep(60)
 found = [i for i in range(len(text)) if text.startswith('bad', i)]
 span = lambda i: {'start': len(text[:i].encode()), 'end': len(text[:i + 3].encode())}
-result = {'findings': [{'message': 'bad word', 'span': span(i)} for i in found]}
-print(json.dumps({'protocol': 1, 'id': 'team', 'version': '1.0.0', 'result': result}))
+result = {'findings': [{'message': 'bad word', 'location': {'kind': 'prose', 'span': span(i)}} for i in found]}
 ";
 
 /// Reports how many headings the `terms` source has, at the last one.
 const COUNT_TERMS: &str = "
-import json, sys
-r = json.load(sys.stdin)
 keys = ('identity', 'capability', 'snapshot')
 inputs = {name: {key: facts[key] for key in keys} for name, facts in r['inputs'].items()}
 terms = r['inputs']['terms']
 last = terms['headings'][-1]
 at = [{'input': 'terms', 'identity': terms['identity'], 'fact': last['id']}]
 found = [{'message': f\"{len(terms['headings'])} terms\", 'facts': at}]
-print(json.dumps({'protocol': 1, 'id': 'team', 'version': '1.0.0',
-    'result': {'findings': found, 'inputs': inputs}}))
+result = {'findings': found, 'inputs': inputs}
 ";
 
 struct Client {
@@ -210,12 +207,12 @@ fn workspace(worker: &str, rule: &Value, extra: &Value) -> (tempfile::TempDir, P
     let mut rule = rule.clone();
     rule["options_schema"] = json!({"type": "object"});
     let manifest = json!({
-        "protocol": 1, "id": "team", "version": "1.0.0",
+        "protocol": 2, "id": "team", "version": "1.0.0",
         "command": ["python3", "./worker.py"], "rules": {"check": rule},
     });
     std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
     std::fs::write(root.join("team.json"), manifest.to_string()).unwrap();
-    std::fs::write(root.join("worker.py"), worker).unwrap();
+    std::fs::write(root.join("worker.py"), common::worker("team", worker)).unwrap();
     (directory, root)
 }
 

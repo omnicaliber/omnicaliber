@@ -19,6 +19,7 @@ use super::{
     run_results::{
         ArtifactAccumulator, Failure, FailureSubject, OutcomeStatus, RunReport, TargetOutcome,
     },
+    source_text,
     worker_stage::{StageResult, ViewDirectives, share_directives},
 };
 use crate::{
@@ -263,12 +264,16 @@ fn no_route(format: Format, rule: &Rule) -> String {
 /// DOCX and image files on their defaults. A rule no route reaches joins the
 /// file's first native view, whose applicability check names the gap.
 fn plan(format: Format, rules: &[Rule]) -> Result<Vec<(Route, Vec<Rule>)>, String> {
-    let fallback = format.views().first().map(|view| Route {
-        derivations: Vec::new(),
-        view: *view,
-    });
+    let fallback = format
+        .views()
+        .iter()
+        .find(|view| **view != View::SourceText)
+        .map(|view| Route {
+            derivations: Vec::new(),
+            view: *view,
+        });
     let mut planned: Vec<(Route, Vec<Rule>)> = Vec::new();
-    if (format.views() == [View::Document] || rules.is_empty())
+    if (format.views().contains(&View::Document) || rules.is_empty())
         && let Some(route) = &fallback
     {
         // Malformed input is never a clean pass, so a text file always parses,
@@ -432,13 +437,13 @@ pub fn parse_text<'a>(
     }
 }
 
-/// Run a file's worker rules and every route its built-in rules need, and
-/// combine their reports.
+/// Run a file's worker rules, its source-text rules, and every route its other
+/// built-in rules need, and combine their reports.
 ///
 /// # Errors
 /// Returns an error only when the format has no routes at all, or a text
-/// format's input cannot be decoded or parsed, and no worker rule ran. Every
-/// other failure is recorded against the affected rules.
+/// format's input cannot be decoded or parsed, and no worker or source-text
+/// rule ran. Every other failure is recorded against the affected rules.
 pub async fn lint_file(
     mut request: FileRequest<'_>,
     services: HostServices<'_>,
@@ -454,59 +459,75 @@ pub async fn lint_file(
         provider: attributed.as_ref().or(services.provider),
         ..services
     };
+    let format = request.format;
     let workers = request.workers.take();
     let gate = resolve_gate(&request, workers.as_ref(), services).await?;
-    let unjudged: Vec<_> = request
-        .left_out
-        .iter()
-        .chain(gate.failed.iter().map(|(rule, _)| rule))
-        .map(ToString::to_string)
-        .collect();
     let runnable: Vec<_> = workers
         .iter()
         .flat_map(|workers| workers.rules)
         .filter(|rule| gate.admits(rule.id()))
         .cloned()
         .collect();
-    let Some(workers) = workers.filter(|_| !runnable.is_empty()) else {
-        let directives = OtherStage {
-            failed: unjudged,
-            ..OtherStage::default()
+    let text = source_text::select(format, request.input, request.rules);
+    let viewed: Vec<_> = request
+        .rules
+        .iter()
+        .filter(|rule| text.is_none() || !source_text::reads(rule))
+        .cloned()
+        .collect();
+    let views_read = viewed.iter().any(|rule| gate.admits(rule.rule_id()));
+
+    // The other stages run first, because a directive that hides only one of
+    // their findings is still in use.
+    let mut directives = OtherStage {
+        failed: request
+            .left_out
+            .iter()
+            .chain(gate.failed.iter().map(|(rule, _)| rule))
+            .map(ToString::to_string)
+            .collect(),
+        ..OtherStage::default()
+    };
+    let mut others: Option<RunReport> = None;
+    if let Some((source, rules)) = text {
+        let rules = gate.admitted(&rules);
+        if !rules.is_empty() {
+            let comments_read = views_read || !runnable.is_empty();
+            let stage =
+                source_text::run(format, source, &rules, comments_read, services, cancel).await;
+            directives.extend(stage.directives);
+            others = Some(stage.report);
+        }
+    }
+    if let Some(workers) = workers.filter(|_| !runnable.is_empty()) {
+        let workers = WorkerInputs {
+            rules: &runnable,
+            ..workers
         };
-        let rules = if directives.failed.is_empty() {
-            request.rules.to_vec()
+        let views = if views_read {
+            ViewDirectives::Checked
         } else {
-            share_directives(request.rules, directives)
+            ViewDirectives::Unread
         };
-        let request = FileRequest {
-            rules: &rules,
-            ..request
+        let stage = match (services.plugins, request.input) {
+            (Some(plugins), FileInput::Bytes(bytes)) => {
+                plugins
+                    .run_stage(format, bytes, workers, views, cancel)
+                    .await
+            }
+            (None, _) => StageResult::failed(&runnable, "the host runs no plugins"),
+            (_, FileInput::Capture(_)) => {
+                StageResult::failed(&runnable, "worker rules need file bytes")
+            }
         };
-        let report = lint_views(request, &gate, services, cancel).await?;
-        return Ok(gate.record(report));
-    };
-    let workers = WorkerInputs {
-        rules: &runnable,
-        ..workers
-    };
-    let views = if request.rules.iter().any(|rule| gate.admits(rule.rule_id())) {
-        ViewDirectives::Checked
-    } else {
-        ViewDirectives::Unread
-    };
-    let mut stage = match (services.plugins, request.input) {
-        (Some(plugins), FileInput::Bytes(bytes)) => {
-            plugins
-                .run_stage(request.format, bytes, workers, views, cancel)
-                .await
-        }
-        (None, _) => StageResult::failed(&runnable, "the host runs no plugins"),
-        (_, FileInput::Capture(_)) => {
-            StageResult::failed(&runnable, "worker rules need file bytes")
-        }
-    };
-    stage.directives.failed.extend(unjudged);
-    let rules = share_directives(request.rules, stage.directives);
+        directives.extend(stage.directives);
+        others = Some(match others {
+            Some(report) => report.combine(stage.report),
+            None => stage.report,
+        });
+    }
+
+    let rules = share_directives(&viewed, directives);
     let input = request.input;
     let views = lint_views(
         FileRequest {
@@ -517,9 +538,14 @@ pub async fn lint_file(
         services,
         cancel,
     )
-    .await
-    .unwrap_or_else(|message| unreadable(&input, &gate.admitted(&rules), &message));
-    Ok(gate.record(views.combine(stage.report)))
+    .await;
+    let report = match others {
+        Some(others) => views
+            .unwrap_or_else(|message| unreadable(&input, &gate.admitted(&rules), &message))
+            .combine(others),
+        None => views?,
+    };
+    Ok(gate.record(report))
 }
 
 /// Use the gate that the host computed, or decide the file's types now.

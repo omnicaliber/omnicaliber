@@ -32,7 +32,7 @@ const ADAPTER_CAPABILITIES: &[&[&str]] = &[
 /// outside it (ADR 0015). A single version today; authoring a successor
 /// protocol widens the range and opens a deprecation window rather than changing
 /// this mechanism.
-pub(crate) const SUPPORTED_PROTOCOLS: RangeInclusive<u32> = 1..=1;
+pub(crate) const SUPPORTED_PROTOCOLS: RangeInclusive<u32> = 2..=2;
 /// Capabilities that a top-level `adapters` entry can supply.
 const CONFIGURABLE_CAPABILITIES: [&str; 2] = [
     "omnicaliber/code-dependencies@1",
@@ -151,6 +151,12 @@ impl Plugins {
         {
             return Err(format!(
                 "{}: declare exactly one of command (nonempty argv) or browser_module",
+                manifest.id
+            ));
+        }
+        if manifest.browser_module.is_some() && manifest.encoding.is_some() {
+            return Err(format!(
+                "{}: encoding applies only to a command",
                 manifest.id
             ));
         }

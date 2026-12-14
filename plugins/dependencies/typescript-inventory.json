@@ -10,6 +10,7 @@
     "schemas/worker-protocol/typescript/limits.ts": "code7"
   },
   "terminals": [
+    "@msgpack/msgpack",
     "javascript/src/index.ts",
     "javascript/src/prose.ts",
     "javascript/src/run.ts",

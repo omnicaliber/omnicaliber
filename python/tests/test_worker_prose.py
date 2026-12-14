@@ -13,6 +13,27 @@ from omnicaliber_worker.prose import LocatedText
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def ask(script, text, *checks):
+    """Send one request to a worker, and return its response to each check."""
+    request = {
+        "protocol": 2,
+        "request": 1,
+        "operation": "check",
+        "root": str(ROOT),
+        "prose": {"text": text, "words": len(text.split())},
+        "checks": checks,
+    }
+    result = subprocess.run(
+        [sys.executable, str(ROOT / script)],
+        input=json.dumps(request) + "\n",
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    return [json.loads(line) for line in result.stdout.splitlines()]
+
+
 class LocatedTextTests(unittest.TestCase):
     def test_regex_ranges_after_unicode(self):
         text = "é e\u0301 😀 café café"
@@ -36,63 +57,27 @@ class LocatedTextTests(unittest.TestCase):
                 LocatedText(text)
 
     def test_phrase_worker_repeats_nonoverlapping_fixes_and_rejects_empty(self):
-        request = {
-            "protocol": 1,
-            "operation": "check",
-            "prose": {"text": "é 😀 aaaa"},
-            "options": {"phrase": "aa", "replacement": "b"},
-        }
-        command = [sys.executable, str(ROOT / "examples/plugins/rule.py")]
-        result = subprocess.run(
-            command,
-            input=json.dumps(request),
-            text=True,
-            capture_output=True,
-            check=True,
-        )
-        findings = json.loads(result.stdout)["result"]["findings"]
-        self.assertEqual(
-            [f["span"] for f in findings],
-            [{"start": 8, "end": 10}, {"start": 10, "end": 12}],
-        )
-        for finding in findings:
+        phrase = {"export": "avoid", "options": {"phrase": "aa", "replacement": "b"}}
+        empty = {"export": "avoid", "options": {"phrase": ""}}
+        located, failed = ask("examples/plugins/rule.py", "é 😀 aaaa", phrase, empty)
+        findings = located["result"]["findings"]
+        spans = [finding["location"]["span"] for finding in findings]
+        self.assertEqual(spans, [{"start": 8, "end": 10}, {"start": 10, "end": 12}])
+        for finding, span in zip(findings, spans, strict=True):
             self.assertEqual(
-                finding["fix"]["edits"], [{"span": finding["span"], "replacement": "b"}]
+                finding["fix"]["edits"], [{"span": span, "replacement": "b"}]
             )
-        request["options"]["phrase"] = ""
-        result = subprocess.run(
-            command,
-            input=json.dumps(request),
-            text=True,
-            capture_output=True,
-            timeout=5,
-            check=False,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("phrase must not be empty", result.stderr)
+        self.assertIn("phrase must not be empty", failed["error"])
 
     def test_spec_worker_locates_regex_evidence_after_unicode(self):
         text = (
-            "é é 😀 Requirement: REQ-001 | current | #1 | AC-001 :: TODO End. "
+            "é é 😀 Requirement: REQ-001 | current | #1 | AC-001 :: TODO End. "
             "Acceptance: AC-001 :: Given a When b Then c End."
         )
-        result = subprocess.run(
-            [sys.executable, str(ROOT / "examples/spec-driven/rules.py")],
-            input=json.dumps(
-                {
-                    "protocol": 1,
-                    "operation": "check",
-                    "export": "review",
-                    "prose": {"text": text},
-                }
-            ),
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        findings = json.loads(result.stdout)["result"]["findings"]
-        self.assertEqual(len(findings), 1)
-        span = findings[0]["span"]
+        review = {"export": "review", "options": {}}
+        (response,) = ask("examples/spec-driven/rules.py", text, review)
+        (finding,) = response["result"]["findings"]
+        span = finding["location"]["span"]
         self.assertEqual(text.encode()[span["start"] : span["end"]], b"TODO")
 
     def test_import_does_not_load_native_parser(self):

@@ -7,7 +7,7 @@ pub(crate) use omnicaliber_core::formats::Format;
 /// once the configuration is loaded.
 pub(crate) fn format_help() -> String {
     let names: Vec<_> = Format::all()
-        .filter(|format| format.nameable())
+        .filter(|format| format.cli_supported())
         .map(Format::name)
         .collect();
     format!(

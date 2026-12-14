@@ -88,10 +88,11 @@ fn stdout(output: &Output) -> String {
     String::from_utf8(output.stdout.clone()).unwrap()
 }
 
-#[test]
-fn python_and_javascript_workers_report_the_documented_finding() {
+fn workers_report_the_documented_finding(manifest: &str) {
     for example in ["python-worker", "javascript-worker"] {
         let project = Project::new(example);
+        let directory = project.0.path();
+        fs::rename(directory.join(manifest), directory.join("project.json")).unwrap();
         let output = project.run("omnicaliber", &["--config", "policy.json", "notes.md"]);
         assert_eq!(
             output.status.code(),
@@ -108,6 +109,17 @@ fn python_and_javascript_workers_report_the_documented_finding() {
             "{example}"
         );
     }
+}
+
+#[test]
+fn python_and_javascript_workers_report_the_documented_finding() {
+    workers_report_the_documented_finding("project.json");
+}
+
+#[test]
+#[ignore = "needs the MessagePack packages; `just test-rust` installs them"]
+fn python_and_javascript_workers_exchange_messagepack() {
+    workers_report_the_documented_finding("project-msgpack.json");
 }
 
 #[test]

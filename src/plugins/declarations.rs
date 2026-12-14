@@ -92,6 +92,7 @@ impl Host {
                             operation:
                                 protocol::ExtractDeclarationsRequestOperation::ExtractDeclarations1,
                             protocol: worker.manifest.protocol.into(),
+                            request: super::requests::UNNUMBERED,
                             export: local_name(&selection.id)?.into(),
                             options: super::requests::object(&selection.options)?,
                             source: source.into(),

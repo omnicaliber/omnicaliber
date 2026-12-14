@@ -9,10 +9,10 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 install it.
 Rust and Node 24.12 or later are also necessary.
 
-A worker is a program that the CLI starts to check a document. The CLI sends
-a JSON request on standard input. The worker writes its findings as JSON on
-standard output. This example rule finds each `TODO` in the prose of a
-document.
+A worker is a program that contains your rules. The CLI starts the worker and
+sends each document to it. One worker process can check many documents. The worker
+package reads the requests and writes the findings. This example rule finds each
+`TODO` in the prose of a document.
 
 ## Write the rule
 
@@ -30,34 +30,26 @@ document.
    clone, so Node loads the files from that directory. Do not copy the package
    into `node_modules`.
 
-2. Write the worker in `no-todo.mjs`. Findings use UTF-8 byte offsets.
-   `LocatedText` converts JavaScript string positions to byte offsets.
+2. Write the worker in `no-todo.mjs`. A rule is a function that gives
+   findings. `proseFinding` uses the start and end of the text in `document.prose`.
 
    <!-- example: examples/docs/javascript-worker/no-todo.mjs -->
 
    ```js
    // Report each TODO in a document's prose.
-   import { text as readStdin } from 'node:stream/consumers';
-   import { LocatedText } from 'omnicaliber-javascript/worker';
+   import { documentRule, Worker } from 'omnicaliber-javascript/worker';
 
-   const request = JSON.parse(await readStdin(process.stdin));
-   const text = request.prose.text;
-   const located = new LocatedText(text);
-   const findings = [];
-   let start = text.indexOf('TODO');
-   while (start >= 0) {
-     const span = located.span(start, start + 'TODO'.length);
-     findings.push({ span, message: 'Resolve the TODO.' });
-     start = text.indexOf('TODO', start + 1);
+   function* noTodo(document) {
+     let start = document.prose.indexOf('TODO');
+     while (start >= 0) {
+       const end = start + 'TODO'.length;
+       yield document.proseFinding(start, end, 'Resolve the TODO.');
+       start = document.prose.indexOf('TODO', end);
+     }
    }
 
-   const response = {
-     protocol: 1,
-     id: 'project',
-     version: '1.0.0',
-     result: { findings },
-   };
-   process.stdout.write(JSON.stringify(response));
+   const rule = documentRule({ options: (value) => value, check: noTodo });
+   await new Worker('project', '1.0.0', { 'no-todo': rule }).serve();
    ```
 
 3. Write the manifest in `project.json`. The manifest gives the command that
@@ -68,7 +60,7 @@ document.
 
    ```json
    {
-     "protocol": 1,
+     "protocol": 2,
      "id": "project",
      "version": "1.0.0",
      "command": ["node", "./no-todo.mjs"],
@@ -134,6 +126,87 @@ document.
 
    The exit code is 1 when there are error findings. The exit code is 2 when
    the worker or another part of the check fails.
+
+## Check the name or the source of a file
+
+A rule can also read the path and the full source of a file. Add `source` to
+`requires` in the manifest to get the source. The rule then finds text that is not
+prose, such as code blocks and frontmatter.
+
+This example contains two rules. One rule compares the `name` field of a skill with
+its directory. The other rule gives an error for an empty file:
+
+```js
+import { documentRule, Worker } from 'omnicaliber-javascript/worker';
+
+function* skillName(document) {
+  // Text from standard input has no path.
+  if (document.path === undefined) return;
+  const directory = document.path.split('/').at(-2);
+  const name = /^name: (.+)$/mu.exec(document.source);
+  if (!name) {
+    yield document.fileFinding('The skill has no name.');
+  } else if (name[1] !== directory) {
+    const start = name.index + 'name: '.length;
+    const end = start + name[1].length;
+    yield document.sourceFinding(start, end, `Use the name ${directory}.`);
+  }
+}
+
+function* notEmpty(document) {
+  if (!document.source.trim()) {
+    yield document.fileFinding('The file is empty.');
+  }
+}
+
+const options = (value) => value;
+await new Worker('project', '1.0.0', {
+  'skill-name': documentRule({ options, check: skillName }),
+  'not-empty': documentRule({ options, check: notEmpty }),
+}).serve();
+```
+
+Use the method that agrees with the location of the error:
+
+- `document.proseFinding` is for text in the prose.
+- `document.sourceFinding` is for text in the source.
+- `document.fileFinding` is for the full file.
+
+The start and end are string positions. The package converts them to byte offsets.
+
+A rule must give the same findings for a document each time. Do not keep results from
+one document for the next document.
+
+## Read large documents faster
+
+The CLI and the worker exchange JSON by default. With MessagePack, a worker reads a
+large document in less time. The rule does not change.
+
+The package already includes the MessagePack library. Add `encoding` to the manifest
+in `project.json`:
+
+<!-- example: examples/docs/javascript-worker/project-msgpack.json -->
+
+```json
+{
+  "protocol": 2,
+  "id": "project",
+  "version": "1.0.0",
+  "encoding": "msgpack",
+  "command": ["node", "./no-todo.mjs"],
+  "rules": {
+    "no-todo": {
+      "requires": ["prose"],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}
+```
+
+Rules that read many facts are faster with JSON.
 
 The [plugin examples](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/README.md)
 show rule options, fixes, and rules over structured data.

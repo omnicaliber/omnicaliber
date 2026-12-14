@@ -1,11 +1,13 @@
 //! Host-managed worker decisions share the native provider's admission and ledger.
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{
     accounting::{RequestContext, context::SourceSnapshot},
-    decisions::{DecisionOutcome, NoulQuestion, OpenRouter},
-    plugins::{Cancellation, Host, Worker},
+    decisions::{DecisionOutcome, NoulQuestion},
+    plugins::{Cancellation, Worker},
 };
+use crate::{decisions::OpenRouter, plugins::Host};
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path};
 
 /// One metered provider shared by all selected checks in a host run.
 pub struct ModelService {
@@ -51,15 +53,14 @@ impl Host {
         self
     }
 
-    pub(crate) async fn model_conversation(
+    /// Serve one semantic check's decisions, attributed to its rule and inputs.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn decisions_for(
         &self,
-        executable: &Path,
-        arguments: &[String],
         worker: &Worker,
         request: &Value,
-        cancellation: &Cancellation,
         artifact: &str,
-    ) -> Result<String, String> {
+    ) -> Result<Decisions, String> {
         let service = self
             .models
             .as_ref()
@@ -69,12 +70,12 @@ impl Host {
             worker.manifest.id,
             request["export"].as_str().ok_or("missing export")?
         );
-        let mut sources = BTreeMap::new();
+        let mut context = RequestContext::new(artifact, &rule);
         for (name, input) in request["inputs"]
             .as_object()
             .ok_or("missing callback inputs")?
         {
-            sources.insert(
+            context.sources.insert(
                 name.clone(),
                 SourceSnapshot {
                     role: input["source"]["role"]
@@ -95,50 +96,50 @@ impl Host {
                 },
             );
         }
-        let conversation = crate::adapter_process::converse(
-            executable,
-            arguments,
-            request,
-            worker.timeout,
-            |message| {
-                let mut context = RequestContext::new(artifact, &rule);
-                context.sources = sources.clone();
-                let provider = &service.provider;
-                async move {
-                    let call: crate::plugins::protocol::DecisionCall =
-                        serde_json::from_value(message)
-                            .map_err(|e| format!("invalid model callback: {e}"))?;
-                    if call.operation != "decide@1"
-                        || call.questions.is_empty()
-                        || call.questions.len() > 64
-                        || call
-                            .questions
-                            .values()
-                            .any(|question| question.trim().is_empty())
-                    {
-                        return Err("decide@1 requires 1 to 64 nonblank yes/no questions".into());
-                    }
-                    let questions = call
-                        .questions
-                        .iter()
-                        .map(|(id, instructions)| (id.clone(), NoulQuestion::new(instructions)))
-                        .collect();
-                    match provider
-                        .decide_with_context(&context, json!(call.state), &questions)
-                        .await
-                        .map_err(|e| e.to_string())?
-                    {
-                        DecisionOutcome::Evaluated(answers) => {
-                            Ok(json!({"answers": answers, "model": provider.model()}))
-                        }
-                        DecisionOutcome::Planned => Err("model callback was not evaluated".into()),
-                    }
-                }
-            },
-        );
-        tokio::select! {
-            result = conversation => result,
-            () = cancellation.wait() => Err("semantic worker cancelled".into()),
+        Ok(Decisions {
+            provider: service.provider.clone(),
+            context,
+        })
+    }
+}
+
+/// Answers the decisions that one semantic check asks for.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct Decisions {
+    provider: OpenRouter,
+    context: RequestContext,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Decisions {
+    pub(crate) async fn answer(&self, message: Value) -> Result<Value, String> {
+        let call: crate::plugins::protocol::DecisionCall =
+            serde_json::from_value(message).map_err(|e| format!("invalid model callback: {e}"))?;
+        if call.operation != "decide@1"
+            || call.questions.is_empty()
+            || call.questions.len() > 64
+            || call
+                .questions
+                .values()
+                .any(|question| question.trim().is_empty())
+        {
+            return Err("decide@1 requires 1 to 64 nonblank yes/no questions".into());
+        }
+        let questions = call
+            .questions
+            .iter()
+            .map(|(id, instructions)| (id.clone(), NoulQuestion::new(instructions)))
+            .collect();
+        match self
+            .provider
+            .decide_with_context(&self.context, json!(call.state), &questions)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            DecisionOutcome::Evaluated(answers) => {
+                Ok(json!({"answers": answers, "model": self.provider.model()}))
+            }
+            DecisionOutcome::Planned => Err("model callback was not evaluated".into()),
         }
     }
 }

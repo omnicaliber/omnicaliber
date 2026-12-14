@@ -2,7 +2,7 @@
 //!
 //! Build the guest first (`./build-guest.sh`), then `cargo run --release`. The
 //! demo verifies the supply-chain checksum, proves the sandboxed guest produces
-//! the same protocol-1 output as the trusted process worker, exercises the
+//! the same protocol-2 output as the trusted process worker, exercises the
 //! deny-by-default capability bounds, and reports cold-start and warm-execution
 //! timings for both tiers.
 

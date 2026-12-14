@@ -6,5 +6,5 @@ emit:
 options:
   "@typespec/json-schema":
     emitter-output-dir: "{project-root}/tsp-output"
-    bundleId: worker-protocol-v1.json
+    bundleId: worker-protocol-v2.json
     file-type: json

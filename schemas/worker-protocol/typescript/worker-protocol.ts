@@ -1,16 +1,43 @@
 /* eslint-disable */
 
-export type AdaptRequest = Request & {
+export type ExportRequest = Request & {
+  /**
+   * Exported adapter, rule, or reporter name within the worker.
+   */
+  export: string;
+  options: RecordUnknown;
+};
+export type AdaptRequest = ExportRequest & {
   operation: 'adapt';
   source: string;
   snapshot: Snapshot;
 };
 export type CheckRequest = Request & {
   operation: 'check';
-  prose: Prose;
+  /**
+   * Absolute path of the configuration's directory.
+   */
+  root: string;
+  /**
+   * The checked file's path, relative to `root` and separated by `/`. It's
+   * absolute when the file is outside `root`, so joining it to `root` always
+   * names the file. Symbolic links aren't resolved. Absent for standard input.
+   */
+  path?: string;
   snapshot: Snapshot;
+  prose?: Prose;
+  /**
+   * The file's exact text, present when the rules require `source`.
+   */
+  source?: string;
+  /**
+   * Rules that require the same inputs.
+   *
+   * @minItems 1
+   */
+  checks: [RuleCheck, ...RuleCheck[]];
 };
-export type ReportRequest = Request & {
+export type ReportRequest = ExportRequest & {
   operation: 'report';
   report: RecordUnknown;
 };
@@ -27,7 +54,7 @@ export type ReportResponse = Response & {
 export type ErrorResponse = Response & {
   error: string;
 };
-export type InputCheckRequest = Request & {
+export type InputCheckRequest = ExportRequest & {
   operation: 'check-inputs@1';
   plan?: string;
   inputs: {
@@ -48,7 +75,7 @@ export type DeclarationValue = StringValue | NumberValue | BooleanValue | NullVa
 export type InputCheckResponse = Response & {
   result: InputsChecked;
 };
-export type InputPlanRequest = Request & {
+export type InputPlanRequest = ExportRequest & {
   operation: 'plan-inputs@1';
   request_identity: string;
   snapshot: Snapshot;
@@ -59,7 +86,7 @@ export type InputPlanRequest = Request & {
 export type InputPlanResponse = Response & {
   result: InputsPlanned;
 };
-export type ExtractCommentsRequest = Request & {
+export type ExtractCommentsRequest = ExportRequest & {
   operation: 'extract-comments@1';
   source: string;
   snapshot: Snapshot;
@@ -67,7 +94,7 @@ export type ExtractCommentsRequest = Request & {
 export type ExtractCommentsResponse = Response & {
   result: ExtractedComments;
 };
-export type ExtractDeclarationsRequest = Request & {
+export type ExtractDeclarationsRequest = ExportRequest & {
   operation: 'extract-declarations@1';
   source: string;
   snapshot: Snapshot;
@@ -75,7 +102,7 @@ export type ExtractDeclarationsRequest = Request & {
 export type ExtractDeclarationsResponse = Response & {
   result: ExtractedDeclarations;
 };
-export type ExtractDependenciesRequest = Request & {
+export type ExtractDependenciesRequest = ExportRequest & {
   operation: 'extract-dependencies@1';
   request_identity: string;
   files: RecordDependencySource;
@@ -84,7 +111,7 @@ export type ExtractDependenciesRequest = Request & {
 export type ExtractDependenciesResponse = Response & {
   result: ExtractedDependencies;
 };
-export type ExtractCodeDiagnosticsRequest = Request & {
+export type ExtractCodeDiagnosticsRequest = ExportRequest & {
   operation: 'extract-code-diagnostics@1';
   request_identity: string;
   files: RecordDependencySource;
@@ -123,14 +150,13 @@ export interface Prose {
 }
 export interface Request {
   /**
-   * Protocol version; always 1 for this schema.
+   * Protocol version; always 2 for this schema.
    */
-  protocol: 1;
+  protocol: 2;
   /**
-   * Exported adapter, rule, or reporter name within the worker.
+   * Numbers this process's requests from 1. Every response repeats it.
    */
-  export: string;
-  options: RecordUnknown;
+  request: number;
   /**
    * Discriminator property for Request.
    */
@@ -138,6 +164,13 @@ export interface Request {
 }
 export interface RecordUnknown {
   [k: string]: unknown;
+}
+export interface RuleCheck {
+  /**
+   * Exported rule name within the worker.
+   */
+  export: string;
+  options: RecordUnknown;
 }
 export interface Edit {
   span: Span;
@@ -147,8 +180,19 @@ export interface Fix {
   safety: FixSafety;
   edits: Edit[];
 }
-export interface Finding {
+export interface ProseLocation {
+  kind: 'prose';
   span: Span;
+}
+export interface SourceLocation {
+  kind: 'source';
+  span: Span;
+}
+export interface FileLocation {
+  kind: 'file';
+}
+export interface Finding {
+  location: ProseLocation | SourceLocation | FileLocation;
   message: string;
   fix?: Fix;
 }
@@ -170,7 +214,15 @@ export interface ReportResult {
   text: string;
 }
 export interface Response {
-  protocol: 1;
+  protocol: 2;
+  /**
+   * The number of the request that this answers.
+   */
+  request: number;
+  /**
+   * The export that this answers for.
+   */
+  export: string;
   id: string;
   version: string;
 }

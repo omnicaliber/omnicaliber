@@ -1,0 +1,256 @@
+"""Rules over one document, and one process that answers many requests."""
+
+import ast
+import io
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import msgpack
+from omnicaliber_worker import Document, DocumentRule, Edit, Fix, InputRule, Worker
+
+PYTHON = Path(__file__).resolve().parents[1]
+
+
+def request(number, checks, **inputs):
+    return {
+        "protocol": 2,
+        "request": number,
+        "operation": "check",
+        "root": "/project",
+        "checks": [{"export": name, "options": {}} for name in checks],
+        **inputs,
+    }
+
+
+def run(worker, messages):
+    """Run a worker over its own pipes, as the host does."""
+    script = f"import sys; sys.path.insert(0, {str(PYTHON)!r})\n{worker}"
+    return subprocess.run(
+        [sys.executable, "-c", script], input=messages, capture_output=True, timeout=30
+    )
+
+
+def serve(worker, *requests):
+    lines = "".join(json.dumps(value) + "\n" for value in requests)
+    result = run(worker, lines.encode())
+    result.check_returncode()
+    responses = [json.loads(line) for line in result.stdout.splitlines()]
+    return responses, result.stderr.decode()
+
+
+def frame(value):
+    body = msgpack.packb(value)
+    return len(body).to_bytes(4, "big") + body
+
+
+def unframe(data):
+    stream = io.BytesIO(data)
+    while prefix := stream.read(4):
+        yield msgpack.unpackb(stream.read(int.from_bytes(prefix, "big")))
+
+
+class DocumentTests(unittest.TestCase):
+    def test_path_is_resolved_against_the_root(self):
+        document = Document(request(1, [], path="skills/a/SKILL.md"))
+        self.assertEqual(document.name, "SKILL.md")
+        self.assertEqual(document.file, Path("/project/skills/a/SKILL.md"))
+        outside = Document(request(1, [], path="/other/notes.md"))
+        self.assertEqual(outside.file, Path("/other/notes.md"))
+
+    def test_standard_input_has_no_path(self):
+        document = Document(request(1, []))
+        self.assertIsNone(document.path)
+        self.assertIsNone(document.name)
+        self.assertIsNone(document.file)
+
+    def test_text_that_the_manifest_does_not_require_is_an_error(self):
+        document = Document(request(1, [], source="text"))
+        with self.assertRaisesRegex(ValueError, "must list 'prose'"):
+            document.prose_finding(0, 1, "message")
+
+    def test_findings_use_byte_spans_of_the_text_that_they_name(self):
+        prose = {"text": "é TODO", "words": 2}
+        document = Document(request(1, [], source="**é** TODO", prose=prose))
+        self.assertEqual(
+            document.prose_finding(2, 6, "prose").encode(),
+            {
+                "location": {"kind": "prose", "span": {"start": 3, "end": 7}},
+                "message": "prose",
+            },
+        )
+        self.assertEqual(
+            document.source_finding(6, 10, "source").encode()["location"],
+            {"kind": "source", "span": {"start": 7, "end": 11}},
+        )
+
+    def test_a_file_finding_can_insert_source(self):
+        document = Document(request(1, [], source="é"))
+        fix = Fix("safe", (Edit(1, 1, "\n"),))
+        self.assertEqual(
+            document.file_finding("add a newline", fix).encode(),
+            {
+                "location": {"kind": "file"},
+                "message": "add a newline",
+                "fix": {
+                    "safety": "safe",
+                    "edits": [{"span": {"start": 2, "end": 2}, "replacement": "\n"}],
+                },
+            },
+        )
+
+    def test_empty_text_has_no_span(self):
+        document = Document(request(1, [], source=""))
+        with self.assertRaises(ValueError):
+            document.source_finding(0, 0, "message")
+        location = document.file_finding("empty").encode()["location"]
+        self.assertEqual(location, {"kind": "file"})
+
+
+class RespondTests(unittest.TestCase):
+    def test_one_failure_keeps_the_other_rules_findings(self):
+        def broken(_document, _options):
+            raise RuntimeError("broken rule")
+
+        worker = Worker(
+            "test",
+            "1",
+            {
+                "broken": DocumentRule(broken),
+                "name": DocumentRule(lambda d, _: [d.file_finding(str(d.path))]),
+                "silent": DocumentRule(lambda *_: None),
+                "facts": InputRule(lambda *_: None),
+            },
+        )
+        names = ["broken", "name", "silent", "facts", "absent"]
+        responses = list(worker.respond(request(7, names, path="a.md")))
+        self.assertEqual([r["export"] for r in responses], names)
+        self.assertEqual({r["request"] for r in responses}, {7})
+        self.assertEqual(responses[0]["error"], "RuntimeError: broken rule")
+        (finding,) = responses[1]["result"]["findings"]
+        self.assertEqual(finding["message"], "a.md")
+        self.assertEqual(responses[2]["result"], {"findings": []})
+        self.assertIn("only document rules", responses[3]["error"])
+        self.assertIn("unknown rule export", responses[4]["error"])
+
+    def test_a_rule_must_return_findings(self):
+        rule = DocumentRule(lambda *_: ["text"])  # ty: ignore[invalid-argument-type]
+        worker = Worker("test", "1", {"rule": rule})
+        (response,) = worker.respond(request(1, ["rule"]))
+        self.assertIn("document's findings", response["error"])
+
+    def test_another_protocol_is_rejected(self):
+        worker = Worker("test", "1", {"rule": DocumentRule(lambda *_: None)})
+        (response,) = worker.respond({**request(1, ["rule"]), "protocol": 99})
+        self.assertIn("unsupported protocol", response["error"])
+
+
+class ServeTests(unittest.TestCase):
+    def test_one_process_answers_until_its_input_ends(self):
+        responses, _ = serve(
+            """
+import os
+from omnicaliber_worker import DocumentRule, Worker
+rule = DocumentRule(lambda d, _: [d.file_finding(f"{os.getpid()} {d.path}")])
+Worker("test", "1", {"rule": rule}).serve()
+""",
+            *(request(n, ["rule"], path=f"{n}.md") for n in (1, 2, 3)),
+        )
+        messages = [r["result"]["findings"][0]["message"].split() for r in responses]
+        self.assertEqual([path for _, path in messages], ["1.md", "2.md", "3.md"])
+        self.assertEqual(len({pid for pid, _ in messages}), 1)
+
+    def test_a_rule_that_uses_the_standard_streams_cannot_break_the_messages(self):
+        responses, diagnostics = serve(
+            """
+import subprocess, sys
+from omnicaliber_worker import DocumentRule, Worker
+def rule(document, _):
+    print("printed")
+    subprocess.run([sys.executable, "-c", "print('child', input())"])
+    return [document.file_finding(repr(sys.stdin.read()))]
+Worker("test", "1", {"rule": DocumentRule(rule)}).serve()
+""",
+            request(1, ["rule"]),
+            request(2, ["rule"]),
+        )
+        self.assertEqual([r["request"] for r in responses], [1, 2])
+        for response in responses:
+            (finding,) = response["result"]["findings"]
+            self.assertEqual(finding["message"], "''")
+        self.assertIn("printed", diagnostics)
+        self.assertIn("EOFError", diagnostics)
+
+    def test_messagepack_gives_a_rule_the_same_document(self):
+        worker = """
+from omnicaliber_worker import DocumentRule, Worker
+def rule(document, options):
+    print("printed")
+    start = document.source.index("TODO")
+    return [document.source_finding(start, start + 4, f"{options} {document.path}")]
+Worker("test", "1", {"rule": DocumentRule(rule)}).serve()
+"""
+        requests = [
+            request(number, ["rule", "missing"], path="é.md", source=source)
+            for number, source in enumerate(
+                ["é\u2028\nTODO", "x" * 300_000 + "TODO"], 1
+            )
+        ]
+        expected, _ = serve(worker, *requests)
+        result = run(worker, b"".join(map(frame, requests)))
+        self.assertEqual(list(unframe(result.stdout)), expected)
+        self.assertEqual(len(expected), 4)
+        self.assertIn(b"printed", result.stderr)
+
+    def test_a_decision_uses_the_format_of_its_request(self):
+        worker = """
+from omnicaliber_worker._channel import standard_streams
+with standard_streams() as channel:
+    channel.write({"got": channel.exchange({"asked": channel.read()})})
+"""
+        result = run(worker, frame({"n": 1}) + frame({"n": 2}))
+        answers = list(unframe(result.stdout))
+        self.assertEqual(answers, [{"asked": {"n": 1}}, {"got": {"n": 2}}])
+
+    def test_messagepack_without_its_package_names_it(self):
+        worker = """
+sys.modules["msgpack"] = None
+from omnicaliber_worker import Worker
+Worker("test", "1", {}).serve()
+"""
+        result = run(worker, frame(request(1, ["rule"])))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"needs the `msgpack` package", result.stderr)
+
+    def test_a_message_that_ends_early_is_an_error(self):
+        worker = """
+from omnicaliber_worker import Worker
+Worker("test", "1", {}).serve()
+"""
+        for cut in (2, 10):
+            result = run(worker, frame(request(1, ["rule"]))[:cut])
+            self.assertIn(b"inside a message", result.stderr)
+
+    def test_serve_accepts_replaced_streams(self):
+        worker = Worker("test", "1", {"rule": DocumentRule(lambda *_: None)})
+        stdout = io.StringIO()
+        with (
+            patch("sys.stdin", io.StringIO(json.dumps(request(1, ["rule"])) + "\n")),
+            patch("sys.stdout", stdout),
+        ):
+            worker.serve()
+        self.assertEqual(json.loads(stdout.getvalue())["result"], {"findings": []})
+
+    def test_workers_run_on_python_3_10(self):
+        # A project starts its workers with its own Python, which can be older than
+        # the one that the native package needs. The formatter targets the newer one.
+        for path in (PYTHON / "omnicaliber_worker").glob("*.py"):
+            with self.subTest(path.name):
+                ast.parse(path.read_text(), feature_version=(3, 10))
+
+
+if __name__ == "__main__":
+    unittest.main()

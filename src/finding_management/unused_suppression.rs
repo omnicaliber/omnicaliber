@@ -31,6 +31,13 @@ pub struct OtherStage {
 }
 
 impl OtherStage {
+    /// Add the record of one more stage over the same file.
+    pub fn extend(&mut self, other: Self) {
+        self.completed.extend(other.completed);
+        self.failed.extend(other.failed);
+        self.suppressed.extend(other.suppressed);
+    }
+
     /// The same record for text embedded in the file. Each pair maps a range of
     /// the embedded text to a range of the file.
     #[must_use]

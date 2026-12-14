@@ -123,8 +123,6 @@ def marketplace_margin(inputs: dict, options: dict) -> list[dict]:
 
 
 def handle(request: dict) -> dict:
-    if request["protocol"] != 1:
-        raise ValueError("unsupported protocol")
     export, options = request["export"], request["options"]
     required = requests(export, options)
     if request["operation"] == "plan-inputs@1":
@@ -162,9 +160,17 @@ def handle(request: dict) -> dict:
 
 
 if __name__ == "__main__":
-    response = {"protocol": 1, "id": "planning", "version": "1.0.0"}
-    try:
-        response["result"] = handle(json.load(sys.stdin))
-    except (KeyError, TypeError, ValueError, ArithmeticError) as error:
-        response["error"] = str(error)
-    print(json.dumps(response))  # noqa: T201 - worker protocol.
+    for line in sys.stdin:
+        request = json.loads(line)
+        response = {
+            "protocol": 2,
+            "request": request["request"],
+            "export": request["export"],
+            "id": "planning",
+            "version": "1.0.0",
+        }
+        try:
+            response["result"] = handle(request)
+        except (KeyError, TypeError, ValueError, ArithmeticError) as error:
+            response["error"] = str(error)
+        print(json.dumps(response), flush=True)  # noqa: T201 - worker protocol.

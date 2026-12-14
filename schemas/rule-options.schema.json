@@ -910,6 +910,23 @@
       "title": "Options",
       "type": "object"
     },
+    "omnicaliber/max-lines": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "max": {
+          "description": "Most lines the file may have.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
     "omnicaliber/no-em-dash": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

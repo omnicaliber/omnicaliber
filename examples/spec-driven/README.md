@@ -1,6 +1,6 @@
 # Spec-driven development example
 
-Run a local requirements review using version 1 of the
+Run a local requirements review using version 2 of the
 [Plugin Communication Protocol](../../schemas/worker-protocol/README.md) and the
 reference resolver. This example follows internal/84
 and the semantic concepts survey.
@@ -95,7 +95,7 @@ whole record. Checks that report an absence or a broken overall shape
 evidence and stay at the record; duplicate identity is an aggregate over the
 whole collection rather than a per-concept visit. All findings belong to the
 single `spec/review` export; message prefixes identify the checks. Character
-offsets become UTF-8 byte ranges through `LocatedText.span()` at the protocol boundary, and the host maps
+offsets become UTF-8 byte ranges through `Document.prose_finding()` at the protocol boundary, and the host maps
 decoded prose back to source evidence.
 
 ## Why a typed concept index, not a syntax tree
@@ -107,7 +107,7 @@ visitor. A document of this kind is a graph, not a tree: the same source span ca
 carry two concepts at once (the survey's example is a section that is both a
 `spec/RequirementGroup` and a `prose/Section`), and references such as `#84`,
 `ADR-0002`, or a `verifies` target are relations to other records or files, not
-containment. A tree node has one parent and cannot express either. Version 1
+containment. A tree node has one parent and cannot express either. The protocol
 also exposes no section tree at all, so a syntax tree here would be shallow
 ceremony. Some checks are aggregates — duplicate identity counts siblings across
 the whole collection — which node-by-node descent cannot express on its own.
@@ -119,7 +119,7 @@ would select a concept type and visit it, while the host (Rust) owns decoding,
 extraction, and the index. The question is only what primitive the host should
 expose, and a typed concept graph with relations subsumes a bare syntax tree
 while also covering overlap and cross-file references. The `visit` function here
-is a single-worker stand-in for that host-owned seam, because version 1 has no
+is a single-worker stand-in for that host-owned seam, because the protocol has no
 concept wire message yet.
 
 The existing prose adapter excludes fenced code, so the intentionally unfinished
@@ -156,7 +156,7 @@ obligation.
 A clean run establishes that the selected records satisfy these structural
 checks. It does not establish that software implements the requirement or that
 an acceptance case was executed. These synthetic cases have no implementation
-test links. The host has no section tree in version 1, so this example cannot
+test links. Worker requests contain no section tree, so this example cannot
 check that a status agrees with its enclosing heading. Block quotations and
 other eligible prose containing record markers are treated as records.
 

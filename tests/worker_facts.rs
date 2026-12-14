@@ -36,7 +36,13 @@ impl Fixture {
         }
         let package = fixture.0.join("omnicaliber_worker");
         fs::create_dir(&package).unwrap();
-        for file in ["__init__.py", "_limits.py"] {
+        for file in [
+            "__init__.py",
+            "_channel.py",
+            "_limits.py",
+            "document.py",
+            "prose.py",
+        ] {
             fs::copy(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("python/omnicaliber_worker")
@@ -70,13 +76,13 @@ impl Fixture {
     }
     fn response(&self, edit: &str) {
         fs::write(self.0.join("facts.py"), format!(r"import json, sys
-r=json.load(sys.stdin)
+r=json.loads(sys.stdin.readline())
 f=r['inputs']['document']
 def ref(fact):
     return {{'input':'document','identity':f['identity'],'fact':fact}}
 result={{'inputs':{{'document':{{k:f[k] for k in ('identity','capability','snapshot')}}}},'findings':[]}}
 {edit}
-print(json.dumps({{'protocol':1,'id':'facts','version':'1.0.0','result':result}}))
+print(json.dumps({{'protocol':2,'request':r['request'],'export':r['export'],'id':'facts','version':'1.0.0','result':result}}))
 ")).unwrap();
     }
 }
@@ -330,13 +336,15 @@ async fn independent_prose_findings_survive_structural_failure() {
     });
     fixture.edit("policy.json", |v| v["rules"]["facts/prose"] = json!({}));
     fs::write(fixture.0.join("facts.py"), r"import json, sys
-r = json.load(sys.stdin)
-response = {'protocol': 1, 'id': 'facts', 'version': '1.0.0'}
+r = json.loads(sys.stdin.readline())
+response = {'protocol': 2, 'request': r['request'], 'id': 'facts', 'version': '1.0.0'}
 if r['operation'] == 'check':
-    assert set(r) == {'protocol', 'operation', 'export', 'options', 'prose', 'snapshot'}
-    response['result'] = {'findings': [{'span': {'start': 0, 'end': 1}, 'message': 'retained prose finding'}]}
+    assert set(r) == {'protocol', 'request', 'operation', 'root', 'path', 'checks', 'prose', 'snapshot'}
+    response['export'] = r['checks'][0]['export']
+    response['result'] = {'findings': [{'location': {'kind': 'prose', 'span': {'start': 0, 'end': 1}}, 'message': 'retained prose finding'}]}
 else:
     assert 'prose' not in r and 'source' not in r
+    response['export'] = r['export']
     response['error'] = 'structural failure'
 print(json.dumps(response))
 ").unwrap();
@@ -455,7 +463,14 @@ async fn malformed_findings_preserve_valid_siblings_but_identity_failure_invalid
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(artifact.findings().len(), 1);
     assert_eq!(artifact.findings()[0].message, "valid finding");
-    assert_eq!(artifact.failures().len(), 2);
+    let failures: Vec<_> = artifact.failures().iter().map(|f| &f.message).collect();
+    assert_eq!(
+        failures,
+        [
+            "findings[1] (\"bad evidence\"): unknown or absent fact evidence",
+            "findings[2] (\"missing facts\"): missing field `facts`",
+        ]
+    );
     assert!(artifact.completed().is_empty());
     fixture.response(&format!(
         "{findings}\nresult['inputs']['document']['identity']='stale'"
@@ -562,13 +577,13 @@ async fn named_result_validation_preserves_siblings_but_rejects_stale_envelopes(
         ("result['inputs']['extra']=result['inputs']['regular']", 0),
     ] {
         fs::write(fixture.0.join("facts.py"), format!(r"import json, sys
-r=json.load(sys.stdin)
+r=json.loads(sys.stdin.readline())
 assert list(r['inputs']) == ['regular', 'sale']
 inputs=r['inputs']
 assert inputs['regular']['identity'] != inputs['sale']['identity']
 result={{'inputs':{{n:{{k:f[k] for k in ('identity','capability','snapshot')}} for n,f in inputs.items()}},'findings':[{{'message':'valid','facts':[{{'input':'regular','identity':inputs['regular']['identity'],'fact':'value'}}]}}]}}
 {edit}
-print(json.dumps({{'protocol':1,'id':'facts','version':'1.0.0','result':result}}))
+print(json.dumps({{'protocol':2,'request':r['request'],'export':r['export'],'id':'facts','version':'1.0.0','result':result}}))
 ")).unwrap();
         let report = fixture
             .run(
@@ -615,7 +630,7 @@ async fn named_headings_support_complete_empty_inputs_and_ground_evidence() {
         v["rules"]["heading-increment"] = json!({"requires":["omnicaliber/fact-inputs@1"],"inputs":{"outline":{"capability":"omnicaliber/headings@1"}},"options_schema":{}});
     });
     fs::write(fixture.0.join("facts.py"), r"import json,sys
-r=json.load(sys.stdin)
+r=json.loads(sys.stdin.readline())
 f=r['inputs']['outline']
 assert f['complete'] is True
 assert f['capability'] == 'omnicaliber/headings@1'
@@ -623,7 +638,7 @@ findings=[]
 if f['headings']:
     findings=[{'message':'heading','facts':[{'input':'outline','identity':f['identity'],'fact':f['headings'][0]['id']}]}]
 result={'inputs':{'outline':{k:f[k] for k in ('identity','capability','snapshot')}},'findings':findings}
-print(json.dumps({'protocol':1,'id':'facts','version':'1.0.0','result':result}))
+print(json.dumps({'protocol':2,'request':r['request'],'export':r['export'],'id':'facts','version':'1.0.0','result':result}))
 ").unwrap();
     assert_eq!(
         fixture.run("input.md", "No headings").await.gate(),
@@ -691,10 +706,10 @@ fn plan_response(fixture: &Fixture, edit: &str) {
         format!(
             r#"import json, sys
 from planning_worker import handle
-request = json.load(sys.stdin)
+request = json.loads(sys.stdin.readline())
 result = handle(request)
 {edit}
-print(json.dumps({{"protocol":1,"id":"planning","version":"1.0.0","result":result}}))
+print(json.dumps({{"protocol":2,"request":request["request"],"export":request["export"],"id":"planning","version":"1.0.0","result":result}}))
 "#
         ),
     )
@@ -896,7 +911,7 @@ async fn planning_timeout_cancellation_and_duplicate_wire_keys_fail_closed() {
         .await
         .unwrap();
     assert_eq!(report.gate(), Gate::Error);
-    fs::write(fixture.0.join("planning.py"), "print('{\"protocol\":1,\"id\":\"planning\",\"version\":\"1.0.0\",\"result\":{\"request_identity\":\"x\",\"request_identity\":\"y\",\"requests\":[]}}')").unwrap();
+    fs::write(fixture.0.join("planning.py"), "print('{\"protocol\":2,\"request\":1,\"export\":\"marketplace-margin\",\"id\":\"planning\",\"version\":\"1.0.0\",\"result\":{\"request_identity\":\"x\",\"request_identity\":\"y\",\"requests\":[]}}')").unwrap();
     fixture.edit("policy.json", |policy| {
         policy["plugins"][1]["timeout_seconds"] = json!(30);
     });
@@ -1012,11 +1027,11 @@ async fn planning_discovery_distinguishes_vocabulary_from_custom_adapter_support
         policy["formats"] = json!({"record":{"id":"planning/custom","options":{}}});
     });
     fs::write(fixture.0.join("planning.py"), r"import json, sys
-request = json.load(sys.stdin)
+request = json.loads(sys.stdin.readline())
 assert request['operation'] == 'plan-inputs@1'
 assert {item['capability'] for item in request['capabilities']} >= {'omnicaliber/headings@1', 'omnicaliber/structured-fields@1'}
 assert not any(item['supported'] for item in request['capabilities'])
-print(json.dumps({'protocol':1,'id':'planning','version':'1.0.0','result':{
+print(json.dumps({'protocol':2,'request':request['request'],'export':request['export'],'id':'planning','version':'1.0.0','result':{
     'request_identity':request['request_identity'],
     'requests':[{'name':'record','capability':'omnicaliber/structured-fields@1','fields':{'value':'$.value'}}]
 }}))
@@ -1129,7 +1144,7 @@ async fn code_first_invalid_sibling_evidence_preserves_valid_findings() {
     fs::write(fixture.0.join("code_first.py"), r"import json, sys
 from business_rules import WORKER
 from omnicaliber_worker import Facts, Rule
-request = json.load(sys.stdin)
+request = json.loads(sys.stdin.readline())
 if request['operation'] == 'check-inputs@1' and request['export'] == 'supplier-insurance':
     rule = WORKER.rules[request['export']]
     prior = Facts(request['inputs'], rule.inputs(request['options']))
@@ -1137,7 +1152,7 @@ if request['operation'] == 'check-inputs@1' and request['export'] == 'supplier-i
         rule.check(facts, options)
         facts.results.add(facts.finding('stale', prior.field('south', 'coverage')))
     WORKER.rules[request['export']] = Rule(rule.inputs, check)
-print(json.dumps({'protocol': 1, 'id': 'code-first', 'version': '1.0.0', 'result': WORKER.handle(request)}))
+print(json.dumps({'protocol':2,'request':request['request'],'export':request['export'],'id': 'code-first', 'version': '1.0.0', 'result': WORKER.handle(request)}))
 ").unwrap();
     let mut source: Value =
         serde_json::from_str(&fs::read_to_string(fixture.0.join("suppliers.json")).unwrap())
@@ -1451,7 +1466,7 @@ async fn large_projects_release_primary_buffers_between_evaluations() {
 async fn artifact_jobs_overlap_with_a_bounded_worker_count_and_ordered_results() {
     let fixture = Fixture::new("sale-price");
     fs::write(fixture.0.join("facts.py"), r"import fcntl, json, pathlib, sys, time
-r = json.load(sys.stdin)
+r = json.loads(sys.stdin.readline())
 root = pathlib.Path(__file__).parent
 name = int(pathlib.Path(r['inputs']['regular']['source']['path']).stem)
 def count(delta):
@@ -1472,7 +1487,7 @@ while not (root / f'arrived-{name ^ 1}').exists():
         raise RuntimeError('workers did not overlap')
     time.sleep(0.005)
 count(-1)
-print(json.dumps({'protocol':1,'id':'facts','version':'1.0.0','result':{'inputs':{name:{k:f[k] for k in ('identity','capability','snapshot')} for name,f in r['inputs'].items()},'findings':[]}}))
+print(json.dumps({'protocol':2,'request':r['request'],'export':r['export'],'id':'facts','version':'1.0.0','result':{'inputs':{name:{k:f[k] for k in ('identity','capability','snapshot')} for name,f in r['inputs'].items()},'findings':[]}}))
 ").unwrap();
     let paths: Vec<_> = (0..4)
         .map(|i| {
@@ -1664,7 +1679,7 @@ async fn relationship_inventory_preserves_coverage_and_host_failures() {
     );
     assert_eq!(report.artifacts()[0].findings().len(), 1);
     // A worker cannot erase a host extraction failure with an empty result.
-    fs::write(fixture.0.join("coverage.py"), "import json,sys\nr=json.load(sys.stdin)\ng=r['inputs']['coverage']\nprint(json.dumps({'protocol':1,'id':'coverage','version':'1.0.0','result':{'inputs':{'coverage':{k:g[k] for k in ('identity','snapshot','capability')}},'findings':[]}}))\n").unwrap();
+    fs::write(fixture.0.join("coverage.py"), "import json,sys\nr=json.loads(sys.stdin.readline())\ng=r['inputs']['coverage']\nprint(json.dumps({'protocol':2,'request':r['request'],'export':r['export'],'id':'coverage','version':'1.0.0','result':{'inputs':{'coverage':{k:g[k] for k in ('identity','snapshot','capability')}},'findings':[]}}))\n").unwrap();
     let report = run().await.unwrap();
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.artifacts()[0].outcomes().len(), 1);
@@ -1888,7 +1903,7 @@ async fn comment_extractor_failure_is_retained_on_the_requested_input() {
     fixture.edit("policy.json", |policy| {
         policy["formats"] = json!({"rs":{"id":"facts/source","options":{}}});
     });
-    fs::write(fixture.0.join("facts.py"), "import json,sys\nr=json.load(sys.stdin)\nassert r['operation']=='extract-comments@1'\nprint(json.dumps({'protocol':1,'id':'facts','version':'1.0.0','error':'extractor unavailable'}))\n").unwrap();
+    fs::write(fixture.0.join("facts.py"), "import json,sys\nr=json.loads(sys.stdin.readline())\nassert r['operation']=='extract-comments@1'\nprint(json.dumps({'protocol':2,'request':r['request'],'export':r['export'],'id':'facts','version':'1.0.0','error':'extractor unavailable'}))\n").unwrap();
     let report = fixture.run("input.rs", "// comment\nfn main() {}\n").await;
     assert_eq!(report.gate(), Gate::Error);
     let dependency = &report.artifacts()[0].inputs()["facts/date-interval"]["document"];
@@ -1971,7 +1986,7 @@ async fn changed_comment_extractor_requires_new_baseline_acceptance() {
             json!({"document":{"capability":"omnicaliber/code-comments@1"}});
         manifest["rules"]["date-interval"]["configurable_inputs"] = json!([]);
     });
-    fixture.write("extractor.json", &json!({"protocol":1,"id":"extractor","version":"1.0.0","command":["python3","./extractor.py"],"adapters":{"source":{"provides":["prose","omnicaliber/code-comments@1"],"options_schema":{"type":"object"}}}}));
+    fixture.write("extractor.json", &json!({"protocol":2,"id":"extractor","version":"1.0.0","command":["python3","./extractor.py"],"adapters":{"source":{"provides":["prose","omnicaliber/code-comments@1"],"options_schema":{"type":"object"}}}}));
     fixture.edit("policy.json", |policy| {
         policy["plugins"]
             .as_array_mut()
@@ -1981,7 +1996,7 @@ async fn changed_comment_extractor_requires_new_baseline_acceptance() {
     });
     fixture
         .response("result['findings'] = [{'message':'review comment','facts':[ref('comment-0')]}]");
-    let script = "import json,sys\nr=json.load(sys.stdin)\nprint(json.dumps({'protocol':1,'id':'extractor','version':'1.0.0','result':{'snapshot':r['snapshot'],'errors':[],'comments':[{'span':{'start':0,'end':9},'fragments':[{'text':'reason','span':{'start':3,'end':9}}],'context_complete':False,'documentation':False}]}}))\n";
+    let script = "import json,sys\nr=json.loads(sys.stdin.readline())\nprint(json.dumps({'protocol':2,'request':r['request'],'export':r['export'],'id':'extractor','version':'1.0.0','result':{'snapshot':r['snapshot'],'errors':[],'comments':[{'span':{'start':0,'end':9},'fragments':[{'text':'reason','span':{'start':3,'end':9}}],'context_complete':False,'documentation':False}]}}))\n";
     fs::write(fixture.0.join("extractor.py"), script).unwrap();
     let first = fixture.run("input.rs", "// reason").await;
     assert_eq!(first.gate(), Gate::Findings, "{first:?}");
@@ -2194,7 +2209,7 @@ async fn adapter_declarations_are_validated_before_rules_run() {
     let worker = |number: &str| {
         format!(
             r"import json, sys
-r = json.load(sys.stdin)
+r = json.loads(sys.stdin.readline())
 if r['operation'] == 'extract-declarations@1':
     result = {{'snapshot': r['snapshot'], 'errors': [], 'declarations': [{{
         'name': 'Max', 'kind': 'constant', 'span': {{'start': 9, 'end': 26}},
@@ -2207,7 +2222,7 @@ else:
     assert item['comment'] == 'limit' and item['value']['value'] == '1000', item
     result = {{'inputs': {{'document': {{k: f[k] for k in ('identity', 'capability', 'snapshot')}}}},
         'findings': [{{'facts': [{{'input': 'document', 'identity': f['identity'], 'fact': item['value_id']}}], 'message': 'declared'}}]}}
-print(json.dumps({{'protocol': 1, 'id': 'facts', 'version': '1.0.0', 'result': result}}))
+print(json.dumps({{'protocol':2,'request':r['request'],'export':r['export'],'id': 'facts', 'version': '1.0.0', 'result': result}}))
 "
         )
     };

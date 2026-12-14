@@ -166,7 +166,7 @@ impl Host {
                 selection: (*selection).into(),
             });
         }
-        let mut sources = std::collections::HashMap::new();
+        let mut sources = std::collections::BTreeMap::new();
         for role in
             std::iter::once("primary").chain(self.settings().sources.keys().map(String::as_str))
         {
@@ -190,6 +190,7 @@ impl Host {
         let worker = self.plugins.rule_worker(id)?;
         let mut request = protocol::InputPlanRequest {
             protocol: worker.manifest.protocol.into(),
+            request: super::requests::UNNUMBERED,
             operation: protocol::InputPlanRequestOperation::PlanInputs1,
             export: local_name(id)?.into(),
             options: requests::object(options)?,
@@ -209,9 +210,9 @@ impl Host {
         request.request_identity = identity.clone();
         let response = self.call(worker, request, cancellation, None).await?;
         let plan: super::protocol::InputsPlanned =
-            serde_json::from_value(response).map_err(|e| format!("{id}: malformed plan: {e}"))?;
+            serde_json::from_value(response).map_err(|e| format!("malformed plan: {e}"))?;
         if plan.request_identity != identity {
-            return Err(format!("{id}: plan request identity mismatch"));
+            return Err("plan request identity mismatch".into());
         }
         if plan.requests.is_empty() || plan.requests.len() > MAX_INPUTS {
             return Err("plan requires between 1 and 32 inputs".into());

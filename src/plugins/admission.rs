@@ -67,14 +67,16 @@ impl Host {
         self
     }
 
-    /// Read the named sources again for the next file. A run that rewrites files
-    /// calls this after each write, because a source can be one of them.
+    /// Read the named sources again for the next file, and start new plugin
+    /// processes for it, because a worker can keep what it read. A run that
+    /// rewrites files calls this after each write.
     pub fn refresh_sources(&self) {
         *self
             .inputs
             .shared
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+        self.pool.retire();
     }
 
     fn shared(&self) -> Arc<Shared> {

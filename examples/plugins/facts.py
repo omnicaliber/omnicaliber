@@ -119,8 +119,8 @@ def date_interval(fields: list[dict], options: dict) -> list[dict]:
 
 
 def check(request: dict) -> dict:
-    if request.get("protocol") != 1 or request.get("operation") != "check-inputs@1":
-        raise ValueError("expected protocol-1 check-inputs@1 request")
+    if request.get("operation") != "check-inputs@1":
+        raise ValueError("expected check-inputs@1 request")
     if request["export"] == "sale-price":
         return sale_price(request)
     inputs = request["inputs"]
@@ -152,7 +152,7 @@ def check(request: dict) -> dict:
 
 def sale_price(request: dict) -> dict:
     """Reject a sale price that offers no discount on the regular price."""
-    if request.get("protocol") != 1 or request["export"] != "sale-price":
+    if request["export"] != "sale-price":
         raise ValueError("expected sale-price request")
     inputs = request["inputs"]
     if set(inputs) != {"regular", "sale"}:
@@ -197,9 +197,18 @@ def sale_price(request: dict) -> dict:
 
 
 if __name__ == "__main__":
-    response = {"protocol": 1, "id": "facts", "version": "1.0.0"}
-    try:
-        response["result"] = check(json.load(sys.stdin))
-    except (KeyError, TypeError, ValueError) as error:
-        response["error"] = str(error)
-    print(json.dumps(response))  # noqa: T201 - stdout carries the response.
+    # The host sends one request on each line, and closes the pipe when it's done.
+    for line in sys.stdin:
+        request = json.loads(line)
+        response = {
+            "protocol": 2,
+            "request": request["request"],
+            "export": request["export"],
+            "id": "facts",
+            "version": "1.0.0",
+        }
+        try:
+            response["result"] = check(request)
+        except (KeyError, TypeError, ValueError) as error:
+            response["error"] = str(error)
+        print(json.dumps(response), flush=True)  # noqa: T201 - worker protocol.

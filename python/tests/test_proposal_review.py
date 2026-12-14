@@ -61,7 +61,8 @@ def request():
             "fields": fields,
         }
     return {
-        "protocol": 1,
+        "protocol": 2,
+        "request": 1,
         "operation": "check-inputs@1",
         "export": "review",
         "options": options,
@@ -87,7 +88,9 @@ def set_field(req, name, alias, kind, value):
 class ProposalReviewTests(unittest.TestCase):
     def run_request(self, req=None, decision=decide):
         with patch.object(Decisions, "decide", decision):
-            return MODULE.WORKER.handle(req or request())
+            return MODULE.WORKER.handle(
+                req or request(), Decisions(lambda _message: None)
+            )
 
     def test_document_examples_and_two_sided_evidence(self):
         result = self.run_request()

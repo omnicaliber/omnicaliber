@@ -1,11 +1,14 @@
 //! Owner: OCR/audio adapter maintainers. Keep process creation and lifecycle tests
 //! here so every adapter bounds pipe I/O as well as child execution.
+mod encoding;
 mod json;
 #[cfg(debug_assertions)]
 mod request_validation;
+mod session;
 
-use crate::{cancellation::Cancellation, process_groups::Program};
+use crate::{cancellation::Cancellation, config::plugins::Encoding, process_groups::Program};
 pub(crate) use json::UniqueValue;
+pub(crate) use session::{Limits, Session};
 use std::{ffi::OsStr, path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -15,17 +18,22 @@ use tokio::{
 /// Begins the error for a program that the system couldn't launch.
 pub(crate) const CANNOT_START: &str = "cannot start ";
 
-pub(crate) fn serialize_request(request: &serde_json::Value) -> Result<Vec<u8>, String> {
+pub(crate) fn serialize_request(
+    encoding: Encoding,
+    request: &impl serde::Serialize,
+) -> Result<Vec<u8>, String> {
     #[cfg(debug_assertions)]
-    request_validation::validate(request)?;
-    serde_json::to_vec(request).map_err(|error| error.to_string())
+    request_validation::validate(
+        &serde_json::to_value(request).map_err(|error| error.to_string())?,
+    )?;
+    encoding::encode(encoding, request)
 }
 
 /// Run a subprocess adapter to completion, or until `cancel` is raised.
 ///
 /// `cancel` is `None` for one-shot callers, whose behavior is exactly a bounded
-/// `run_async`. When a host supplies a token (a watch cycle), raising it drops the
-/// `run_async` future. Dropping a [`Program`] kills it, so the subprocess doesn't
+/// `capture_async`. When a host supplies a token (a watch cycle), raising it drops
+/// the `capture_async` future. Dropping a [`Program`] kills it, so the subprocess doesn't
 /// run out its deadline against stale input.
 pub(crate) fn run<S: AsRef<OsStr> + Sync>(
     executable: &Path,
@@ -94,19 +102,6 @@ pub(crate) fn run_bounded_diagnostics<S: AsRef<OsStr> + Sync>(
             .join()
             .map_err(|_| format!("{name} process worker panicked"))?
     })
-}
-
-pub(crate) async fn run_async<S: AsRef<OsStr>>(
-    executable: &Path,
-    args: &[S],
-    input: Option<&[u8]>,
-    name: &str,
-    timeout: Duration,
-    limit: Option<u64>,
-) -> Result<String, String> {
-    capture_async(executable, args, input, name, timeout, limit)
-        .await
-        .map(|output| output.stdout)
 }
 
 async fn read_pipe(
@@ -399,71 +394,6 @@ mod tests {
         assert_eq!(output, "complete\n");
     }
 
-    #[tokio::test]
-    async fn conversation_preserves_stderr_on_early_exit_and_protocol_failure() {
-        for script in [
-            "echo import-failed >&2; exit 7",
-            "echo import-failed >&2; echo invalid-json; exec sleep 30",
-        ] {
-            let error = converse(
-                Path::new("/bin/sh"),
-                &["-c".into(), script.into()],
-                &serde_json::json!({
-                    "operation": "check-inputs@1", "protocol": 1, "export": "fixture",
-                    "options": {}, "inputs": {}
-                }),
-                Duration::from_secs(3),
-                |_| async { Ok(serde_json::json!({})) },
-            )
-            .await
-            .unwrap_err();
-            assert!(error.contains("import-failed"), "{error}");
-            assert!(!error.contains("deadline"), "{error}");
-        }
-    }
-
-    #[tokio::test]
-    async fn conversation_stops_on_stderr_limit_without_waiting_for_deadline() {
-        let error = converse(
-            Path::new("/bin/sh"),
-            &[
-                "-c".into(),
-                "head -c 8388609 /dev/zero >&2; exec sleep 30".into(),
-            ],
-            &serde_json::json!({
-                "operation": "check-inputs@1", "protocol": 1, "export": "fixture",
-                "options": {}, "inputs": {}
-            }),
-            Duration::from_secs(3),
-            |_| async { Ok(serde_json::json!({})) },
-        )
-        .await
-        .unwrap_err();
-        assert!(error.contains("byte limit"));
-        assert!(!error.contains("deadline"));
-    }
-
-    #[tokio::test]
-    async fn conversation_retains_known_failure_when_descendant_holds_stderr() {
-        let error = converse(
-            Path::new("/bin/sh"),
-            &[
-                "-c".into(),
-                "sleep 2 >&2 & echo import-failed >&2; echo invalid-json; wait".into(),
-            ],
-            &serde_json::json!({
-                "operation": "check-inputs@1", "protocol": 1, "export": "fixture",
-                "options": {}, "inputs": {}
-            }),
-            Duration::from_millis(250),
-            |_| async { Ok(serde_json::json!({})) },
-        )
-        .await
-        .unwrap_err();
-        assert!(error.contains("import-failed"), "{error}");
-        assert!(error.contains("expected value"), "{error}");
-    }
-
     #[test]
     fn nonzero_exit_preserves_stderr_even_when_input_is_rejected() {
         let error = run(
@@ -478,158 +408,4 @@ mod tests {
         assert!(error.contains("failed"), "{error}");
         assert!(error.contains("rejected"), "{error}");
     }
-}
-
-/// A bounded JSON-lines conversation, with one callback outstanding at a time.
-pub(crate) async fn converse<F, Fut>(
-    executable: &Path,
-    args: &[String],
-    request: &serde_json::Value,
-    timeout: Duration,
-    callback: F,
-) -> Result<String, String>
-where
-    F: FnMut(serde_json::Value) -> Fut,
-    Fut: std::future::Future<Output = Result<serde_json::Value, String>>,
-{
-    let mut program = Program::spawn(
-        Command::new(executable)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped()),
-    )
-    .map_err(|error| format!("{CANNOT_START}semantic worker: {error}"))?;
-    let stdin = program.child.stdin.take().ok_or("missing stdin")?;
-    let stdout = program.child.stdout.take().ok_or("missing stdout")?;
-    let stderr = program.child.stderr.take().ok_or("missing stderr")?;
-    let mut diagnostic_bytes = Vec::new();
-    let mut known_failure = None;
-    let work = async {
-        let conversation = exchange_messages(stdin, stdout, request, callback);
-        let exchange = async {
-            let result = conversation.await;
-            if let Err(error) = &result {
-                known_failure = Some(error.clone());
-                let _ = program.kill().await;
-            }
-            // Keep draining stderr after a protocol failure, within the deadline.
-            Ok::<_, String>(result)
-        };
-        let diagnostics = async {
-            read_pipe(stderr, &mut diagnostic_bytes, Some(8 * 1_048_576))
-                .await
-                .map_err(|error| error.to_string())?;
-            Ok::<_, String>(())
-        };
-        let (output, ()) = tokio::try_join!(exchange, diagnostics)?;
-        let output = output?;
-        let status = program.wait().await.map_err(|e| e.to_string())?;
-        if !status.success() {
-            return Err(format!("semantic worker failed ({status})"));
-        }
-        Ok(output)
-    };
-    let completion = tokio::time::timeout(timeout, Box::pin(work)).await;
-    let error = match completion {
-        Ok(Ok(output)) => return Ok(output),
-        Ok(Err(error)) => error,
-        Err(_) => known_failure.map_or_else(
-            || "semantic worker deadline exceeded".to_owned(),
-            |error| {
-                format!("{error}; semantic worker deadline exceeded while draining diagnostics")
-            },
-        ),
-    };
-    let cleanup = program.kill().await;
-    Err(format!(
-        "{error}; stderr: {}; cleanup: {cleanup:?}",
-        String::from_utf8_lossy(&diagnostic_bytes)
-    ))
-}
-
-async fn exchange_messages<F, Fut>(
-    mut stdin: tokio::process::ChildStdin,
-    stdout: tokio::process::ChildStdout,
-    request: &serde_json::Value,
-    mut callback: F,
-) -> Result<String, String>
-where
-    F: FnMut(serde_json::Value) -> Fut,
-    Fut: std::future::Future<Output = Result<serde_json::Value, String>>,
-{
-    use tokio::io::{AsyncBufReadExt, BufReader};
-    let mut initial = serialize_request(request)?;
-    initial.push(b'\n');
-    stdin.write_all(&initial).await.map_err(|e| e.to_string())?;
-    let mut reader = BufReader::new(stdout.take(8 * 1_048_576 + 1));
-    let mut total = 0;
-    let mut failures = Vec::new();
-    let mut ids = std::collections::BTreeSet::new();
-    loop {
-        let mut line = Vec::new();
-        let size = reader
-            .read_until(b'\n', &mut line)
-            .await
-            .map_err(|e| e.to_string())?;
-        total += size;
-        if size == 0 || total > 8 * 1_048_576 {
-            return Err("semantic worker ended without a result or exceeded 8 MiB".to_owned());
-        }
-        let UniqueValue(mut message) = serde_json::from_slice(&line).map_err(|e| e.to_string())?;
-        if message.get("operation").is_none() {
-            if !failures.is_empty() {
-                let result = message
-                    .get_mut("result")
-                    .ok_or("worker failed after model callback")?;
-                let errors = result
-                    .as_object_mut()
-                    .ok_or("invalid worker result")?
-                    .entry("errors")
-                    .or_insert_with(|| serde_json::json!([]));
-                errors
-                    .as_array_mut()
-                    .ok_or("invalid worker errors")?
-                    .extend(failures);
-            }
-            drop(stdin);
-            let mut trailing = Vec::new();
-            reader
-                .read_to_end(&mut trailing)
-                .await
-                .map_err(|e| e.to_string())?;
-            if total + trailing.len() > 8 * 1_048_576
-                || trailing.iter().any(|byte| !byte.is_ascii_whitespace())
-            {
-                return Err("unexpected data after worker result".into());
-            }
-            return Ok(message.to_string());
-        }
-        let id = callback_id(&message, &mut ids)?;
-        let reply = match callback(message).await {
-            Ok(result) => serde_json::json!({"id": id, "result": result}),
-            Err(error) => {
-                failures.push(serde_json::json!(error));
-                serde_json::json!({"id": id, "error": error})
-            }
-        };
-        let mut bytes = reply.to_string().into_bytes();
-        bytes.push(b'\n');
-        stdin.write_all(&bytes).await.map_err(|e| e.to_string())?;
-    }
-}
-
-fn callback_id(
-    message: &serde_json::Value,
-    ids: &mut std::collections::BTreeSet<String>,
-) -> Result<String, String> {
-    let id = message
-        .get("id")
-        .and_then(serde_json::Value::as_str)
-        .ok_or("callback requires an id")?
-        .to_owned();
-    if id.is_empty() || id.len() > 128 || !ids.insert(id.clone()) || ids.len() > 1024 {
-        return Err("invalid, duplicate, or excessive callback ids".into());
-    }
-    Ok(id)
 }

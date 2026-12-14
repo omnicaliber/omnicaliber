@@ -163,12 +163,10 @@ impl PreparedFacts {
         wire.as_object_mut()
             .ok_or("invalid prepared facts")?
             .remove("identity");
-        self.identity = Snapshot::new(&serde_json::to_vec(&wire).map_err(|e| e.to_string())?)
-            .digest()
-            .into();
-        self.serialized_bytes = serde_json::to_vec(&self.to_wire())
-            .map_err(|e| e.to_string())?
-            .len();
+        let bytes = serde_json::to_vec(&wire).map_err(|e| e.to_string())?;
+        self.identity = Snapshot::new(&bytes).digest().into();
+        // Counted rather than serialized again, because facts can be large.
+        self.serialized_bytes = bytes.len() + ",\"identity\":\"\"".len() + self.identity.len();
         Ok(())
     }
     pub(in crate::plugins) fn bind_source(
@@ -441,7 +439,7 @@ mod tests {
             ),
         ];
         let mut schema: Value = serde_json::from_str(include_str!(
-            "../../../schemas/worker-protocol/worker-protocol-v1.json"
+            "../../../schemas/worker-protocol/worker-protocol-v2.json"
         ))
         .unwrap();
         schema["$ref"] = json!("#/$defs/InputCheckRequest");
@@ -463,7 +461,8 @@ mod tests {
             );
             let request = super::super::protocol::InputCheckRequest {
                 export: "example".into(),
-                protocol: 1,
+                protocol: 2,
+                request: crate::plugins::requests::UNNUMBERED,
                 operation: super::super::protocol::InputCheckRequestOperation::CheckInputs1,
                 options: super::super::protocol::RecordUnknown(serde_json::Map::new()),
                 plan: None,

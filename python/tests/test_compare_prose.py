@@ -22,18 +22,21 @@ def input_facts(kind="docx", complete=True):
 
 
 class CompareProseTests(unittest.TestCase):
-    def run_worker(self, statement, answers):
+    def run_worker(self, statement, answers=None):
         request = {
-            "protocol": 1,
+            "protocol": 2,
+            "request": 1,
             "operation": "check-inputs@1",
             "export": "comparison",
             "options": {},
             "inputs": {"statement": statement, "reference": input_facts("pdf")},
         }
-        reply = {"id": "1", "result": {"answers": answers}}
+        messages = [request]
+        if answers is not None:
+            messages.append({"id": "1", "result": {"answers": answers}})
         result = subprocess.run(
             [sys.executable, str(WORKER)],
-            input=json.dumps(request) + "\n" + json.dumps(reply) + "\n",
+            input="".join(json.dumps(message) + "\n" for message in messages),
             text=True,
             capture_output=True,
             check=True,
@@ -61,7 +64,7 @@ class CompareProseTests(unittest.TestCase):
 
     def test_audio_unknown_confidence_and_omissions_prevent_semantic_claims(self):
         for statement in [input_facts("audio"), input_facts("audio", complete=False)]:
-            messages = self.run_worker(statement, {})
+            messages = self.run_worker(statement)
             self.assertEqual(len(messages), 1)
             self.assertEqual(
                 messages[0]["result"]["outcomes"][0]["status"], "inconclusive"
@@ -83,9 +86,7 @@ class CompareProseTests(unittest.TestCase):
                 statement["segments"] = []
             else:
                 statement["complete"] = False
-            messages = self.run_worker(
-                statement, {"contradiction": 0.01, "supported": 0.99}
-            )
+            messages = self.run_worker(statement)
             result = messages[-1]["result"]
             self.assertEqual(result["findings"], [])
             self.assertTrue(result["errors"] or result["outcomes"])

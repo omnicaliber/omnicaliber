@@ -4,18 +4,56 @@ from __future__ import annotations
 
 import copy
 import datetime
-import json
 import math
 import re
-import sys
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import partial
 from types import MappingProxyType
 
+from ._channel import standard_streams
 from ._limits import MAX_RECORDS
+from .document import Document, DocumentFinding, DocumentRule, Edit, Fix
 
+__all__ = [
+    "CAPABILITY",
+    "RECORD_CAPABILITY",
+    "Comment",
+    "CommentContext",
+    "CommentsView",
+    "Decisions",
+    "Declaration",
+    "DeclarationsView",
+    "DeclaredValue",
+    "Document",
+    "DocumentFinding",
+    "DocumentRule",
+    "Edit",
+    "Evidence",
+    "ExtractionOutcome",
+    "Facts",
+    "Field",
+    "Finding",
+    "Fix",
+    "InputRule",
+    "Invocation",
+    "LeadingComment",
+    "Outcome",
+    "ProseSegment",
+    "ProseView",
+    "RecordView",
+    "RelationshipEdge",
+    "RelationshipNode",
+    "RelationshipsView",
+    "ResultCollector",
+    "Rule",
+    "Scalars",
+    "Worker",
+]
+
+PROTOCOL = 2
 CAPABILITY = "omnicaliber/structured-fields@1"
 RECORD_CAPABILITY = "omnicaliber/structured-records@1"
 
@@ -23,14 +61,9 @@ RECORD_CAPABILITY = "omnicaliber/structured-records@1"
 class Decisions:
     """Sequential host callbacks; the host owns budgets and cancellation."""
 
-    def __init__(self, exchange: Callable[[dict], object] | None = None) -> None:
-        self._exchange = exchange or self._stdio
+    def __init__(self, exchange: Callable[[dict], object]) -> None:
+        self._exchange = exchange
         self._next_id = 0
-
-    @staticmethod
-    def _stdio(message: dict) -> dict:
-        print(json.dumps(message), flush=True)  # noqa: T201 - worker transport
-        return json.loads(sys.stdin.readline())
 
     def decide(self, state: str, questions: Mapping[str, str]) -> dict[str, float]:
         self._next_id += 1
@@ -274,12 +307,14 @@ class Invocation:
         self.results = ResultCollector(self)
         self.inputs = copy.deepcopy(inputs)
         self._inputs = copy.deepcopy(inputs)
-        self._decisions = decisions or Decisions()
+        self._decisions = decisions
         self._evidence: dict[tuple[str, str], Field | Evidence] = {}
         self._targets: dict[str, set[str]] = {}
         self._outcomes: list[Outcome] = []
 
     def decide(self, state: str, questions: Mapping[str, str]) -> dict[str, float]:
+        if self._decisions is None:
+            raise ValueError("decisions need a host; in a test, supply `Decisions`")
         return self._decisions.decide(state, questions)
 
     def evidence(self, input_name: str, fact: str) -> Field | Evidence:
@@ -582,10 +617,15 @@ class Finding:
 class Facts(Invocation):
     """Validated fields for one invocation; missing and null stay distinct."""
 
-    def __init__(self, inputs: dict, requests: Mapping[str, Scalars]) -> None:
+    def __init__(
+        self,
+        inputs: dict,
+        requests: Mapping[str, Scalars],
+        decisions: Decisions | None = None,
+    ) -> None:
         if set(inputs) != set(requests):
             raise ValueError("supplied inputs differ from declared requests")
-        self._initialize(inputs)
+        self._initialize(inputs, decisions)
         self._fields: dict[tuple[str, str], Field] = {}
         snapshots: dict[str, dict] = {}
         for name, request in requests.items():
@@ -735,23 +775,25 @@ class Rule:
 
 class Worker:
     def __init__(
-        self, identity: str, version: str, rules: Mapping[str, Rule | InputRule]
+        self,
+        identity: str,
+        version: str,
+        rules: Mapping[str, Rule | InputRule | DocumentRule],
     ) -> None:
         self.identity = identity
         self.version = version
         self.rules = dict(rules)
 
-    def handle(self, request: dict) -> dict:
-        if request["protocol"] != 1:
-            raise ValueError("unsupported protocol")
-        if request["export"] not in self.rules:
-            raise ValueError("unknown rule export")
-        rule = self.rules[request["export"]]
+    def handle(self, request: dict, decisions: Decisions | None = None) -> dict:
+        """Return the result of a request for one export."""
+        rule = self._rule(request["export"])
         options = request["options"]
+        if isinstance(rule, DocumentRule):
+            raise ValueError("document rules require check")
         if isinstance(rule, InputRule):
             if request["operation"] != "check-inputs@1":
                 raise ValueError("fixed input rules require check-inputs@1")
-            invocation = Invocation(request["inputs"])
+            invocation = Invocation(request["inputs"], decisions)
 
             def evaluate() -> Iterable[Finding | Outcome]:
                 returned = rule.check(invocation, options)
@@ -789,7 +831,7 @@ class Worker:
         if operation != "check-inputs@1":
             raise ValueError("unsupported operation")
         inputs = request["inputs"]
-        facts = Facts(inputs, declared)
+        facts = Facts(inputs, declared, decisions)
 
         def evaluate() -> Iterable[Finding | Outcome]:
             returned = rule.check(facts, options)
@@ -798,11 +840,59 @@ class Worker:
 
         return facts.result(evaluate(), request.get("plan"))
 
+    def _rule(self, export: str) -> Rule | InputRule | DocumentRule:
+        if export not in self.rules:
+            raise ValueError("unknown rule export")
+        return self.rules[export]
+
+    def _check(self, document: Document, export: str, options: dict) -> dict:
+        rule = self._rule(export)
+        if not isinstance(rule, DocumentRule):
+            raise ValueError("only document rules support check")
+        return rule.result(document, options)
+
+    def respond(
+        self, request: dict, decisions: Decisions | None = None
+    ) -> Generator[dict]:
+        """Yield each export's response as soon as it's ready.
+
+        An exception fails only the export that raised it.
+        """
+        if request["operation"] == "check":
+            document = Document(request)
+            work = [
+                (
+                    check["export"],
+                    partial(self._check, document, check["export"], check["options"]),
+                )
+                for check in request["checks"]
+            ]
+        else:
+            work = [(request["export"], partial(self.handle, request, decisions))]
+        for export, evaluate in work:
+            response = {
+                "protocol": PROTOCOL,
+                "request": request["request"],
+                "export": export,
+                "id": self.identity,
+                "version": self.version,
+            }
+            try:
+                if request["protocol"] != PROTOCOL:
+                    raise ValueError("unsupported protocol")
+                response["result"] = evaluate()
+            except Exception as error:
+                response["error"] = f"{type(error).__name__}: {error}"
+            yield response
+
     def serve(self) -> None:
-        """Read one host request and write one protocol response to stdout."""
-        response = {"protocol": 1, "id": self.identity, "version": self.version}
-        try:
-            response["result"] = self.handle(json.loads(sys.stdin.readline()))
-        except Exception as error:
-            response["error"] = f"{type(error).__name__}: {error}"
-        print(json.dumps(response))  # noqa: T201 - stdout is the worker transport.
+        """Answer the host's requests until it closes standard input.
+
+        One process checks many files, so a module-level cache saves work. A rule
+        must give the same findings whatever it checked before.
+        """
+        with standard_streams() as channel:
+            decisions = Decisions(channel.exchange)
+            while (request := channel.read()) is not None:
+                for response in self.respond(request, decisions):
+                    channel.write(response)

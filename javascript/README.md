@@ -1,7 +1,8 @@
 # JavaScript and TypeScript rule authoring
 
 Use `src/index.ts` for synchronous rules over a native Markdown `Document`.
-Use `src/worker.ts` for process workers over host-extracted facts. The worker
+Use `src/worker.ts` for process workers over a document's path, source, and prose, or
+over host-extracted facts. The worker
 entry point also exports `LocatedText` and does not load the native addon.
 JavaScript callers use the same objects and functions without type annotations.
 
@@ -57,6 +58,9 @@ The fixture produces two findings and exits 1. Set the EU tested build to
 `sha256:candidate42` and its approval expiry to `2027-01-01` for a clean result.
 No provider calls or native JavaScript addon are needed.
 
+For rules over a file's path, source, or prose, see
+[document rules](../examples/plugins/README.md#document-rules).
+
 A scalar rule has an options decoder, a pure input declaration, and a check:
 
 ```typescript
@@ -78,7 +82,7 @@ Register rules with `new Worker(id, version, rules)` and call `await worker.serv
 The manifest supplies the command, option schema, capabilities, and services.
 `Worker.handle()` accepts a request directly for tests. Planning invokes the
 options decoder and input declaration without executing the check. Both must be
-deterministic because planning and checking run in separate processes. A decoder
+deterministic because planning and checking can run in different processes. A decoder
 can use ordinary validation or an application's existing schema library; its
 return type determines the options type in both callbacks.
 
@@ -155,6 +159,7 @@ must await its work before returning, including independent blocks and decisions
 | Affordance                                   | Python                                 | TypeScript                                 |
 | -------------------------------------------- | -------------------------------------- | ------------------------------------------ |
 | Native Markdown rules and prose measurements | Protocols and generators               | Interfaces, objects, and generators        |
+| Document path, source, and prose             | `DocumentRule` and `Document`          | `documentRule` and `Document`              |
 | Planned scalar inputs                        | `Rule` and `Scalars`                   | `scalarRule` and `Scalars`                 |
 | Fixed prose, graph, and comment inputs       | `InputRule` and `Invocation`           | `inputRule` and typed invocation accessors |
 | Exact decimal access                         | `decimal.Decimal`                      | Exact string for a decimal library         |

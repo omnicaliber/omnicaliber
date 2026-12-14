@@ -1,67 +1,42 @@
-"""A local async prose rule; offsets on the wire are UTF-8 bytes."""
+"""A local prose rule. The host maps its findings and fixes to the source."""
 
-import asyncio
-import json
 import sys
-from dataclasses import asdict
-from enum import Enum
+from collections.abc import Iterator
 from pathlib import Path
 
-# The worker-protocol binding is generated in-repo (ADR 0009). Workers run as a
-# bare `python3`, so put it on the path instead of installing a package.
-sys.path.insert(
-    0,
-    str(Path(__file__).resolve().parents[2] / "schemas" / "worker-protocol" / "python"),
-)
-
+# Workers run as a bare `python3`, so put the SDK on the path instead of
+# installing a package.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 
-import worker_protocol as wire
-from omnicaliber_worker.prose import LocatedText
+from omnicaliber_worker import (
+    Document,
+    DocumentFinding,
+    DocumentRule,
+    Edit,
+    Fix,
+    Worker,
+)
 
 
-async def check(request: dict) -> wire.Checked:
-    """Await all work before returning the response."""
-    await asyncio.sleep(0.01)
-    text = request["prose"]["text"]
-    located = LocatedText(text)
-    phrase = request["options"]["phrase"]
+def avoid(document: Document, options: dict) -> Iterator[DocumentFinding]:
+    """Report each use of a phrase, with a replacement if one is configured."""
+    phrase = options["phrase"]
     if not phrase:
         raise ValueError("phrase must not be empty")
-    # A configured replacement makes each finding carry a safe fix: swapping one
-    # fixed phrase for another preserves meaning (ADR 0019).
-    replacement = request["options"].get("replacement")
-    findings = []
-    offset = 0
-    while (start := text.find(phrase, offset)) >= 0:
-        offset = start + len(phrase)
-        span = wire.Span(**located.span(start, offset))
+    replacement = options.get("replacement")
+    start = document.prose.find(phrase)
+    while start >= 0:
+        end = start + len(phrase)
+        # Swapping one fixed phrase for another preserves meaning, so it's a safe
+        # fix (ADR 0019).
         fix = (
-            wire.Fix(
-                safety=wire.FixSafety.safe,
-                edits=[wire.Edit(span=span, replacement=replacement)],
-            )
+            Fix("safe", (Edit(start, end, replacement),))
             if replacement is not None
             else None
         )
-        findings.append(wire.Finding(span=span, message="Avoid this phrase", fix=fix))
-    return wire.Checked(findings=findings)
+        yield document.prose_finding(start, end, "Avoid this phrase", fix)
+        start = document.prose.find(phrase, end)
 
 
 if __name__ == "__main__":
-    request = json.load(sys.stdin)
-    if request["protocol"] != 1 or request["operation"] != "check":
-        raise ValueError("expected protocol-1 check request")
-    response = wire.CheckResponse(
-        protocol=1,
-        id="phrases",
-        version="1.0.0",
-        result=asyncio.run(check(request)),
-    )
-    # The fix-safety field is an Enum; emit its wire string value.
-    print(  # noqa: T201 - stdout carries the response.
-        json.dumps(
-            asdict(response),
-            default=lambda value: value.value if isinstance(value, Enum) else value,
-        )
-    )
+    Worker("phrases", "1.0.0", {"avoid": DocumentRule(avoid)}).serve()

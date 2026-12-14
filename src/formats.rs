@@ -80,6 +80,9 @@ pub enum View {
     WebsiteCapture,
     /// Comment bodies of a source-code file, each read as Markdown.
     Comments,
+    /// The text of a file as written. Only a file has it: text derived from
+    /// another format has lines that the file doesn't.
+    SourceText,
 }
 
 impl View {
@@ -93,6 +96,7 @@ impl View {
             Self::Pixels => "pixels",
             Self::WebsiteCapture => "website-capture",
             Self::Comments => "code-comments",
+            Self::SourceText => "source-text",
         }
     }
 
@@ -106,6 +110,7 @@ impl View {
             Self::Pixels => &[Analysis::ImagePixels],
             Self::WebsiteCapture => &[Analysis::ImageAlt],
             Self::Comments => InputKind::Markdown.analyses(),
+            Self::SourceText => &[Analysis::SourceText],
         }
     }
 }
@@ -248,14 +253,16 @@ impl Route {
     pub fn input_kind(&self, file: Format) -> Option<InputKind> {
         match self.derivations.last() {
             Some(derivation) => derivation.kind,
-            None => Some(match self.view {
-                View::Document => file.definition().kind,
-                View::PdfStructure => InputKind::Pdf,
-                View::MappedProse => InputKind::Prose,
-                View::Pixels => InputKind::Image,
-                View::WebsiteCapture => InputKind::Website,
-                View::Comments => InputKind::Markdown,
-            }),
+            None => match self.view {
+                View::Document => Some(file.definition().kind),
+                View::PdfStructure => Some(InputKind::Pdf),
+                View::MappedProse => Some(InputKind::Prose),
+                View::Pixels => Some(InputKind::Image),
+                View::WebsiteCapture => Some(InputKind::Website),
+                View::Comments => Some(InputKind::Markdown),
+                // The same rules read it in every format.
+                View::SourceText => None,
+            },
         }
     }
 
@@ -344,7 +351,7 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             kind: InputKind::Markdown,
             capabilities: &["prose", "omnicaliber/headings@1"],
             media_types: &["text/markdown"],
-            views: &[View::Document],
+            views: &[View::Document, View::SourceText],
             worker: true,
             cli: true,
         },
@@ -359,7 +366,7 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             kind: InputKind::Markdown,
             capabilities: &["prose", "omnicaliber/headings@1"],
             media_types: &["text/mdx"],
-            views: &[View::Document],
+            views: &[View::Document, View::SourceText],
             worker: true,
             cli: true,
         },
@@ -372,7 +379,7 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             kind: InputKind::Html,
             capabilities: &["prose", "omnicaliber/headings@1"],
             media_types: &["text/html"],
-            views: &[View::Document],
+            views: &[View::Document, View::SourceText],
             worker: true,
             cli: true,
         },
@@ -388,7 +395,7 @@ const DEFINITIONS: &[(Format, Definition)] = &[
                 "omnicaliber/structured-records@1",
             ],
             media_types: &["application/json"],
-            views: &[View::Document],
+            views: &[View::Document, View::SourceText],
             worker: true,
             cli: true,
         },
@@ -404,7 +411,7 @@ const DEFINITIONS: &[(Format, Definition)] = &[
                 "omnicaliber/structured-records@1",
             ],
             media_types: &["application/yaml"],
-            views: &[View::Document],
+            views: &[View::Document, View::SourceText],
             worker: true,
             cli: true,
         },
@@ -417,7 +424,7 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             kind: InputKind::Structured,
             capabilities: &[],
             media_types: &["application/x-ndjson", "application/jsonl"],
-            views: &[View::Document],
+            views: &[View::Document, View::SourceText],
             worker: false,
             cli: true,
         },
@@ -430,7 +437,7 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             kind: InputKind::Structured,
             capabilities: &[],
             media_types: &["text/csv"],
-            views: &[View::Document],
+            views: &[View::Document, View::SourceText],
             worker: false,
             cli: true,
         },
@@ -443,7 +450,7 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             kind: InputKind::Structured,
             capabilities: &[],
             media_types: &["application/toml"],
-            views: &[],
+            views: &[View::SourceText],
             worker: false,
             cli: true,
         },
@@ -484,7 +491,7 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             kind: InputKind::Email,
             capabilities: &[],
             media_types: &["message/rfc822"],
-            views: &[View::Document],
+            views: &[View::Document, View::SourceText],
             worker: false,
             cli: true,
         },
@@ -497,7 +504,7 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             kind: InputKind::Svg,
             capabilities: &[],
             media_types: &["image/svg+xml"],
-            views: &[View::Document],
+            views: &[View::Document, View::SourceText],
             worker: false,
             cli: true,
         },
@@ -536,7 +543,7 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             kind: InputKind::Prose,
             capabilities: &["omnicaliber/mapped-prose@1"],
             media_types: &["text/plain"],
-            views: &[View::MappedProse],
+            views: &[View::MappedProse, View::SourceText],
             worker: true,
             cli: true,
         },
@@ -569,7 +576,7 @@ const CODE: Definition = Definition {
     kind: InputKind::Markdown,
     capabilities: &["prose", "omnicaliber/code-comments@1"],
     media_types: &[],
-    views: &[View::Comments],
+    views: &[View::Comments, View::SourceText],
     worker: true,
     cli: true,
 };
@@ -580,7 +587,7 @@ const ADAPTED_PROSE: Definition = Definition {
     kind: InputKind::Prose,
     capabilities: &["prose"],
     media_types: &[],
-    views: &[View::MappedProse],
+    views: &[View::MappedProse, View::SourceText],
     worker: true,
     cli: true,
 };
@@ -625,10 +632,10 @@ impl Format {
     pub fn select(named: Option<&str>, path: &Path) -> Result<Self, String> {
         match named {
             Some(name) => Self::from_name(name)
-                .filter(|format| format.nameable())
+                .filter(|format| format.cli_supported())
                 .ok_or_else(|| {
                     let known: Vec<_> = Self::all()
-                        .filter(|format| format.nameable())
+                        .filter(|format| format.cli_supported())
                         .map(Self::name)
                         .collect();
                     format!(
@@ -798,6 +805,10 @@ impl Format {
             for chain in &chains {
                 let artifact = chain.last().map_or(self, |derivation| derivation.to);
                 for view in artifact.views() {
+                    let derived = !chain.is_empty();
+                    if derived && *view == View::SourceText {
+                        continue;
+                    }
                     if view.analyses(artifact).contains(&analysis) {
                         routes.push(Route {
                             derivations: chain.clone(),
@@ -835,10 +846,7 @@ impl Format {
     /// only worker rules can fix those files.
     #[must_use]
     pub fn is_text(self) -> bool {
-        matches!(
-            self,
-            Self::Code(_) | Self::Configured(_) | Self::Text | Self::Toml
-        ) || self.views() == [View::Document]
+        self.views().contains(&View::SourceText)
     }
 
     /// Whether directory and glob arguments pick up this format's files.
@@ -848,13 +856,6 @@ impl Format {
     #[must_use]
     pub fn discovered(self) -> bool {
         self.cli_supported() && !matches!(self, Self::Code(_) | Self::Text | Self::Toml)
-    }
-
-    /// Whether `--format` accepts this format. Only comment rules read TOML, and
-    /// they go by the path's extension, so naming it would check nothing.
-    #[must_use]
-    pub fn nameable(self) -> bool {
-        self.cli_supported() && self != Self::Toml
     }
 
     /// Whether the CLI can load this format directly.

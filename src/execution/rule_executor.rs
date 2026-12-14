@@ -48,6 +48,9 @@ pub type AsyncLinkedSourceCheck = dyn for<'a> Fn(
     ) -> RuleFuture<'a, CheckResult>
     + Send
     + Sync;
+/// A check over the text of a file as written. The host drops the findings that
+/// the file's directives hide.
+pub type SourceTextCheck = dyn Fn(&dyn TextSource) -> CheckResult + Send + Sync;
 /// A check over one source file's own facts. It can't reach another file.
 pub type SourceFileCheck = dyn for<'a> Fn(&crate::execution::linked_source::SourceFile<'a>, &Suppressions) -> CheckResult
     + Send
@@ -173,6 +176,8 @@ pub enum Executor {
     SourceFile(Arc<SourceFileCheck>),
     /// A source file's own facts with asynchronous host services.
     AsyncSourceFile(Arc<AsyncSourceFileCheck>),
+    /// The text of a file as written.
+    SourceText(Arc<SourceTextCheck>),
 }
 
 /// A prepared type fixes its input stage before the factory is executed.
@@ -352,6 +357,15 @@ prepared_stage!(
     Analysis::LinkedSource
 );
 prepared_stage!(
+    PreparedSourceText,
+    SourceText,
+    SourceTextCheck,
+    false,
+    false,
+    false,
+    Analysis::SourceText
+);
+prepared_stage!(
     PreparedWebsite,
     Website,
     WebsiteCheck,
@@ -452,6 +466,7 @@ impl Executor {
                         | Self::AsyncSourceFile(_),
                     Analysis::LinkedSource
                 )
+                | (Self::SourceText(_), Analysis::SourceText)
         )
     }
 

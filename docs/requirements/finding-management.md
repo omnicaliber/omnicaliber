@@ -83,6 +83,36 @@ disable comments "also work for plugin rules". We don't follow
 [Biome](https://biomejs.dev/linter/plugins/), which puts plugins under a separate
 `lint/plugin` prefix, because worker rules already have their own scoped IDs.
 
+### Directives and source-text rules
+
+A [source-text rule](cli.md#format-views), such as
+[`omnicaliber/max-lines`](rules.md#line-limit), reads the whole file, so a directive
+shall cover it from the directive's line on. That includes directives in code
+comments, which cover only their own comment for other rules. The host shall read
+directives from Markdown, MDX, HTML, SVG, source code, custom formats whose adapter
+supplies comments, and YAML and TOML. In YAML and TOML, a directive shall be on its own
+`#` line, outside any value. JSON, JSONL, CSV, email, and plain
+text have no comments. [Path overrides](rules.md#path-scoped-overrides) exempt those
+files.
+
+In a code comment, the host shall accept two forms. Built-in prose rules and worker
+rules accept only the first. [Comment rules](cli.md#linked-source-files) accept only
+the second:
+
+```python
+# <!-- omnicaliber-disable omnicaliber/max-lines -->
+# omnicaliber-disable omnicaliber/max-lines
+```
+
+`omnicaliber/unused-suppression` shall judge directives that name a source-text rule
+in Markdown, MDX, HTML, and SVG. In other formats it shall leave them unjudged,
+because it reads one comment or field at a time. A bare directive there that hid a
+source-text finding shall not be reported as unused.
+
+If the host can't read a file's directives, it shall keep the findings. It shall also
+record a failure, except where the document's own parse error already reports the
+problem.
+
 ## Baseline storage and matching
 
 `--write-baseline PATH` shall record all current unsuppressed findings.

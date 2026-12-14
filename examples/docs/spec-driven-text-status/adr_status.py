@@ -39,16 +39,27 @@ def findings(text):
     for match in REFERENCE.finditer(text):
         if match[1] in replaced_by:
             start = len(text[: match.start()].encode())
+            span = {"start": start, "end": start + len(match[0])}
             yield {
-                "span": {"start": start, "end": start + len(match[0])},
+                "location": {"kind": "prose", "span": span},
                 "message": f"Superseded by ADR-{replaced_by[match[1]]}.",
             }
 
 
-response = {"protocol": 1, "id": "adr", "version": "1.0.0"}
-try:
-    text = json.load(sys.stdin)["prose"]["text"]
-    response["result"] = {"findings": list(findings(text))}
-except (OSError, ValueError) as error:
-    response["error"] = str(error)
-print(json.dumps(response))
+# Each line of standard input is a request that contains one document.
+for line in sys.stdin:
+    request = json.loads(line)
+    for check in request["checks"]:
+        response = {
+            "protocol": 2,
+            "request": request["request"],
+            "export": check["export"],
+            "id": "adr",
+            "version": "1.0.0",
+        }
+        try:
+            text = request["prose"]["text"]
+            response["result"] = {"findings": list(findings(text))}
+        except (OSError, ValueError) as error:
+            response["error"] = str(error)
+        print(json.dumps(response), flush=True)

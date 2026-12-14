@@ -23,7 +23,7 @@ const wrapped = {
 };
 
 const banner =
-  "Generated from schemas/worker-protocol/main.tsp via worker-protocol-v1.json. Do not edit by hand.";
+  "Generated from schemas/worker-protocol/main.tsp via worker-protocol-v2.json. Do not edit by hand.";
 let ts = await compile(wrapped, ROOT, {
   bannerComment: `/* eslint-disable */\n/** ${banner} */`,
   additionalProperties: false,

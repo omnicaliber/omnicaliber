@@ -21,24 +21,37 @@ impl Host {
         config: &Config,
         cancellation: &Cancellation,
     ) -> BTreeMap<String, Result<String, String>> {
+        // A plugin's rules run the same programs, so look at those once.
+        let mut known = BTreeMap::new();
         config
             .rules
             .keys()
             .map(|id| {
-                let revision = self
-                    .rule_files(path, id)
-                    .and_then(|files| fingerprint(files, &self.root, cancellation, &self.digests));
+                let revision = self.rule_programs(id).and_then(|(worker, prose)| {
+                    known
+                        .entry((&worker.manifest.id, prose))
+                        .or_insert_with(|| {
+                            let mut files = worker.implementation_files()?;
+                            if prose {
+                                files.extend(self.adapter_implementation_files(path)?);
+                            }
+                            fingerprint(&files, &self.root, cancellation, &self.digests)
+                        })
+                        .clone()
+                });
                 (id.clone(), revision)
             })
             .collect()
     }
 
-    fn rule_files(&self, path: &Path, id: &str) -> Result<BTreeSet<PathBuf>, String> {
-        let mut files = self.plugins.rule_worker(id)?.implementation_files()?;
-        if self.rule_definition(id)?.requires == ["prose"] {
-            files.extend(self.adapter_implementation_files(path)?);
-        }
-        Ok(files)
+    /// The worker that runs a rule, and whether the rule also needs the file's
+    /// prose adapter.
+    fn rule_programs(&self, id: &str) -> Result<(&Worker, bool), String> {
+        let prose = self
+            .rule_definition(id)?
+            .document()
+            .is_some_and(|inputs| inputs.prose);
+        Ok((self.plugins.rule_worker(id)?, prose))
     }
 
     /// What each worker rule's judgments on this file depend on, for baseline matching.
@@ -51,8 +64,9 @@ impl Host {
         cancellation: &Cancellation,
     ) -> Result<Identities, String> {
         let mut identities = Identities::new();
+        let mut plugins = BTreeMap::new();
         for (id, settings) in &config.rules {
-            let facts = self.worker_rule_facts(path, id, settings, cancellation)?;
+            let facts = self.worker_rule_facts(path, id, settings, &mut plugins, cancellation)?;
             identities.insert(RuleId::new(id)?, digest("worker-rule-v1", &facts));
         }
         Ok(identities)
@@ -63,12 +77,17 @@ impl Host {
         path: &Path,
         id: &str,
         settings: &RuleConfig,
+        plugins: &mut BTreeMap<String, Value>,
         cancellation: &Cancellation,
     ) -> Result<Value, String> {
         let worker = self.plugins.rule_worker(id)?;
+        let plugin = plugins
+            .entry(worker.manifest.id.clone())
+            .or_insert_with(|| self.plugin_facts(worker, cancellation));
         let rule = self.rule_definition(id)?;
+        let document = rule.document();
         let mut facts = json!({
-            "plugin": self.plugin_facts(worker, cancellation),
+            "plugin": plugin,
             "rule": id,
             "manifest": rule,
             "options": settings.options,
@@ -76,7 +95,7 @@ impl Host {
         // Planning chooses inputs from every configured source, and the choice
         // isn't known until the worker runs.
         let planned = rule.requires == ["omnicaliber/plan-inputs@1"];
-        let inputs = if planned || rule.requires == ["prose"] {
+        let inputs = if planned || document.is_some() {
             BTreeMap::new()
         } else {
             self.plugins
@@ -96,7 +115,11 @@ impl Host {
             .filter_map(|role| Some((*role, self.settings().sources.get(*role)?)))
             .collect();
         let mut producers = BTreeMap::new();
-        if rule.requires == ["prose"] {
+        if document.is_some() {
+            // The request names the file, so the rule can judge its name.
+            facts["path"] = json!(self.wire_path(path)?);
+        }
+        if document.is_some_and(|inputs| inputs.prose) {
             producers.insert(
                 "prose".to_owned(),
                 self.producer_facts(path, "prose", cancellation)?,
@@ -231,7 +254,7 @@ impl Host {
         } else {
             BTreeSet::new()
         };
-        fingerprint(files, &self.root, cancellation, &self.digests)
+        fingerprint(&files, &self.root, cancellation, &self.digests)
     }
     fn adapter_implementation_files(&self, path: &Path) -> Result<BTreeSet<PathBuf>, String> {
         match self.settings().formats.get(&self.extension(path)) {
@@ -279,18 +302,18 @@ impl Host {
 }
 
 pub(super) fn fingerprint(
-    files: BTreeSet<PathBuf>,
+    files: &BTreeSet<PathBuf>,
     root: &std::path::Path,
     cancellation: &Cancellation,
     digests: &super::digests::Digests,
 ) -> Result<String, String> {
     let identities: Vec<_> = files
-        .into_iter()
+        .iter()
         .map(|path| {
-            let identity = digests.digest(&path, cancellation).map_err(|error| {
+            let identity = digests.digest(path, cancellation).map_err(|error| {
                 format!("cannot identify implementation {}: {error}", path.display())
             })?;
-            let logical = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+            let logical = path.strip_prefix(root).unwrap_or(path).to_path_buf();
             Ok((logical, identity))
         })
         .collect::<Result<_, String>>()?;
@@ -414,7 +437,7 @@ mod tests {
         cancellation.cancel();
         assert!(
             fingerprint(
-                BTreeSet::from([path]),
+                &BTreeSet::from([path]),
                 root.path(),
                 &cancellation,
                 &super::super::digests::Digests::default()
@@ -451,7 +474,7 @@ mod tests {
                 directory: root.path().into(),
                 timeout: std::time::Duration::from_secs(30),
                 manifest: serde_json::from_value(
-                    json!({"id":"fixture","version":"1.0.0","protocol":1,"command":command}),
+                    json!({"id":"fixture","version":"1.0.0","protocol":2,"command":command}),
                 )
                 .unwrap(),
             }
@@ -471,7 +494,7 @@ mod tests {
         let worker = Worker {
             directory: PathBuf::from("/manifest"),
             timeout: std::time::Duration::from_secs(30),
-            manifest: serde_json::from_value(serde_json::json!({"id":"fixture","version":"1.0.0","protocol":1,"command":["/bin/example","./local.py","other.py","scripts/run.py","--endpoint=https://example.test"]})).unwrap(),
+            manifest: serde_json::from_value(serde_json::json!({"id":"fixture","version":"1.0.0","protocol":2,"command":["/bin/example","./local.py","other.py","scripts/run.py","--endpoint=https://example.test"]})).unwrap(),
         };
         let (_, arguments) = worker.command().unwrap();
         assert_eq!(

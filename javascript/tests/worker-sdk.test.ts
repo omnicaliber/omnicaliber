@@ -47,7 +47,8 @@ function scalar(
 function request(supplied?: InputCheckRequest['inputs']): InputCheckRequest {
   const inputs = supplied ?? { record: scalar() };
   return {
-    protocol: 1,
+    protocol: 2,
+    request: 1,
     operation: 'check-inputs@1',
     export: 'check',
     options: {},
@@ -309,7 +310,8 @@ test('deployment worker serves planning through a real process without native bi
   });
   child.stdin.end(
     JSON.stringify({
-      protocol: 1,
+      protocol: 2,
+      request: 1,
       operation: 'plan-inputs@1',
       export: 'tested-build',
       options: { environments: ['production_eu'] },

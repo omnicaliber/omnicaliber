@@ -79,11 +79,11 @@ impl Host {
                 }
             })
             .buffered(self.jobs);
-        let mut run = RunReport::new(Vec::new(), planning);
+        let mut reports = vec![RunReport::new(Vec::new(), planning)];
         while let Some(report) = checks.next().await {
-            run = run.merge(report?);
+            reports.push(report?);
         }
-        Ok(run)
+        Ok(RunReport::merge_all(reports))
     }
 
     /// Apply the fixes of a file's rules to a fixed point at the requested tier,

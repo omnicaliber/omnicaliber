@@ -234,9 +234,9 @@ if (
 ) {
   const reader = createInterface({ input: process.stdin });
   for await (const line of reader) {
+    const request = JSON.parse(line);
     let response;
     try {
-      const request = JSON.parse(line);
       if (request.operation !== 'extract-dependencies@1') {
         throw new Error('unsupported dependency operation');
       }
@@ -245,9 +245,7 @@ if (
       response = { error: String(error) };
     }
     process.stdout.write(
-      `${JSON.stringify({ protocol: 1, id: 'dependency-cruiser', version: '1.0.0', ...response })}\n`,
+      `${JSON.stringify({ protocol: 2, request: request.request, export: request.export, id: 'dependency-cruiser', version: '1.0.0', ...response })}\n`,
     );
-    break;
   }
-  reader.close();
 }

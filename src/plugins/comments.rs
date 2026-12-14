@@ -32,7 +32,7 @@ impl Host {
     }
 
     pub(crate) fn comment_adapter(&self, path: &Path) -> Result<bool, String> {
-        let format = self.format(path)?;
+        let format = self.extension(path);
         let Some(selection) = self.settings().formats.get(&format) else {
             return Ok(self.native_language(&format).is_some());
         };
@@ -158,6 +158,7 @@ impl Host {
                 protocol::ExtractCommentsRequest {
                     operation: protocol::ExtractCommentsRequestOperation::ExtractComments1,
                     protocol: worker.manifest.protocol.into(),
+                    request: super::requests::UNNUMBERED,
                     export: local_name(&selection.id)?.into(),
                     options: super::requests::object(&selection.options)?,
                     source: source.into(),
@@ -270,7 +271,7 @@ mod tests {
     async fn changed_extractor_invalidates_cached_comments_for_uppercase_suffix() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
-        std::fs::write(root.join("manifest.json"), json!({"protocol":1,"id":"comments","version":"1.0.0","command":["python3","./extract.py"],"adapters":{"source":{"provides":["prose","omnicaliber/code-comments@1"],"options_schema":{"type":"object"}}}}).to_string()).unwrap();
+        std::fs::write(root.join("manifest.json"), json!({"protocol":2,"id":"comments","version":"1.0.0","command":["python3","./extract.py"],"adapters":{"source":{"provides":["prose","omnicaliber/code-comments@1"],"options_schema":{"type":"object"}}}}).to_string()).unwrap();
         std::fs::write(root.join("policy.json"), json!({"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{},"formats":{"rs":{"id":"comments/source","options":{}}}}).to_string()).unwrap();
         let path = root.join("sample.RS");
         let source = "// reason";
@@ -278,7 +279,7 @@ mod tests {
         let host = Host::load(crate::test_registry(), &root.join("policy.json")).unwrap();
         let mut cache = super::super::FactCache::default();
         for message in ["first", "second"] {
-            std::fs::write(root.join("extract.py"), format!("import json,sys\nr=json.load(sys.stdin)\nprint(json.dumps({{'protocol':1,'id':'comments','version':'1.0.0','result':{{'snapshot':r['snapshot'],'comments':[],'errors':['{message}']}}}}))\n")).unwrap();
+            std::fs::write(root.join("extract.py"), format!("import json,sys\nr=json.loads(sys.stdin.readline())\nprint(json.dumps({{'protocol':2,'request':r['request'],'export':r['export'],'id':'comments','version':'1.0.0','result':{{'snapshot':r['snapshot'],'comments':[],'errors':['{message}']}}}}))\n")).unwrap();
             let extraction = host
                 .cached_comments(&path, source, &mut cache, &Cancellation::default())
                 .await

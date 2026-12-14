@@ -264,3 +264,50 @@ fn hosts_without_manifests_reject_only_enabled_worker_rules() {
         1
     );
 }
+
+#[test]
+fn unmatched_overrides_name_each_pattern_without_a_selected_file() {
+    use omnicaliber_core::config::{UnmatchedOverride, UnmatchedPattern};
+    let config: Config = json5::from_str(
+        r"{rules: {}, overrides: [
+            {files: ['docs/**'], rules: {}},
+            {files: ['docs/**', 'old-docs/**'], rules: {}},
+            {files: ['docs/old/*', 'docs/a.md'], exclude: ['docs/old'], rules: {}},
+            {files: ['nope/**'], rules: {}},
+        ]}",
+    )
+    .unwrap();
+    let scoped = config
+        .compile(common::registry(), Path::new("/project"))
+        .unwrap();
+    let pattern = |pattern: &str, excluded| UnmatchedPattern {
+        pattern: pattern.into(),
+        excluded,
+    };
+    // A file outside the project can't match, whatever its name.
+    let files = [
+        "/project/docs/a.md",
+        "/project/docs/old/b.md",
+        "/outside/nope/a.md",
+    ];
+    assert_eq!(
+        scoped.unmatched_overrides(files.map(Path::new)),
+        [
+            UnmatchedOverride {
+                index: 1,
+                applies: true,
+                patterns: vec![pattern("old-docs/**", false)],
+            },
+            UnmatchedOverride {
+                index: 2,
+                applies: true,
+                patterns: vec![pattern("docs/old/*", true)],
+            },
+            UnmatchedOverride {
+                index: 3,
+                applies: false,
+                patterns: vec![pattern("nope/**", false)],
+            },
+        ]
+    );
+}

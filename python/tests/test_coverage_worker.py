@@ -32,7 +32,8 @@ class CoverageWorkerTests(unittest.TestCase):
             [sys.executable, str(path)],
             input=json.dumps(
                 {
-                    "protocol": 1,
+                    "protocol": 2,
+                    "request": 1,
                     "operation": "check-inputs@1",
                     "export": "reviewers",
                     "options": {},

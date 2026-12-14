@@ -679,6 +679,39 @@ syntax shall retain the browser binding's CommonMark interpretation.
 Evidence: [plugin](../../obsidian/src/main.ts) and
 [bundled plugin tests](../../obsidian/tests/plugin.test.mjs).
 
+## Document rule authoring
+
+Both worker SDKs shall supply a class for rules that check a whole document:
+`DocumentRule` in Python and `documentRule` in TypeScript. The rule shall be a
+function of a `Document` and its options that returns or yields findings. A rule may
+be asynchronous in TypeScript.
+
+- `Document` shall have the path, root, prose, and source of the
+  [request](rules.md#document-rules). Reading prose or source that the manifest
+  doesn't require shall raise an error that names the missing requirement.
+- Finding constructors for prose, source, and the whole file shall take string
+  indexes and return UTF-8 byte locations. The edits of a fix shall use the same
+  indexes as their finding.
+- `Worker.serve()` shall answer requests until standard input ends. An exception in
+  one rule shall fail that rule on that document, and the process shall go on.
+- `serve()` shall recognize the [encoding](rules.md#message-encodings) from the first
+  request and answer in the same one, so a rule works with either. MessagePack needs
+  the `msgpack` package in Python and `@msgpack/msgpack` in TypeScript. The SDKs shall
+  load it only for a plugin that selects MessagePack, and an error shall name the
+  missing package. Other workers shall need no package. In TypeScript, a MessagePack
+  request fails if its options have a key named `__proto__`, which the library rejects.
+- While `serve()` runs, output that a rule prints shall go to standard error. In
+  Python that includes the output of programs that the rule starts. Node can't
+  redirect those, so a TypeScript rule must not let a program inherit standard
+  output.
+
+Evidence: [Python documents](../../python/omnicaliber_worker/document.py) and
+[tests](../../python/tests/test_worker_document.py),
+[TypeScript channel](../../javascript/src/worker/channel.ts) and
+[tests](../../javascript/tests/worker-channel.test.ts), and
+[TypeScript documents](../../javascript/src/worker/document.ts) and
+[tests](../../javascript/tests/worker-document.test.ts).
+
 ## Python structural worker authoring
 
 The pure-Python `omnicaliber_worker` package shall expose `Rule`, `Scalars`,
@@ -744,7 +777,7 @@ Equivalent requests from independent rules shall use the host's existing cache
 within one source evaluation. Different predicate options alone shall not prevent
 reuse. The SDK shall not cache arbitrary predicate code or promise cross-run
 invalidation. Input declaration functions shall not depend on source reads,
-network calls, time, or mutable state. Both callbacks run in separate processes.
+network calls, time, or mutable state. The two callbacks may run in different processes.
 A failed predicate shall fail its rule; independently evaluated rules shall retain
 their findings under the host's existing failure semantics.
 

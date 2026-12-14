@@ -193,7 +193,7 @@ impl Session {
                 .artifacts()
                 .iter()
                 .flat_map(super::run_results::ArtifactReport::failures)
-                .map(|failure| failure.message.as_str())
+                .map(|failure| format!("{}: {failure}", failure.subject))
                 .collect();
             return Err(if errors.is_empty() {
                 "cannot fix an incomplete or planned run".into()

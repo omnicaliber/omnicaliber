@@ -1,5 +1,8 @@
 //! `--watch` with plugin rules: what starts a cycle, and what it reports.
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test fixtures")]
+#[path = "../../tests/common/mod.rs"]
+mod common;
+
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -45,12 +48,15 @@ fn references_and_worker_changes_refresh_clean_evaluations() {
     let reference = external.path().join("terms.md");
     fs::write(&reference, "# Before\n").unwrap();
     fs::write(root.path().join("input.md"), "# Primary\n").unwrap();
-    let manifest = json!({"protocol":1,"id":"watch","version":"1.0.0","command":["python3","./worker.py"],"rules":{"check":{"requires":["omnicaliber/fact-inputs@1"],"inputs":{"reference":{"capability":"omnicaliber/headings@1","source":"terms"}},"options_schema":{"type":"object"}}}});
+    let manifest = json!({"protocol":2,"id":"watch","version":"1.0.0","command":["python3","./worker.py"],"rules":{"check":{"requires":["omnicaliber/fact-inputs@1"],"inputs":{"reference":{"capability":"omnicaliber/headings@1","source":"terms"}},"options_schema":{"type":"object"}}}});
     let policy = json!({"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{"watch/check":{}},"sources":{"terms":reference}});
     fs::write(root.path().join("manifest.json"), manifest.to_string()).unwrap();
     fs::write(root.path().join("policy.json"), policy.to_string()).unwrap();
-    let worker = "import json,sys\nr=json.load(sys.stdin)\nf=r['inputs']['reference']\nprint(json.dumps({'protocol':1,'id':'watch','version':'1.0.0','result':{'inputs':{'reference':{k:f[k] for k in ('identity','capability','snapshot')}},'findings':[]}}))\n";
-    fs::write(root.path().join("worker.py"), worker).unwrap();
+    let worker = common::worker(
+        "watch",
+        "f=r['inputs']['reference']\nresult = {'inputs':{'reference':{k:f[k] for k in ('identity','capability','snapshot')}},'findings':[]}",
+    );
+    fs::write(root.path().join("worker.py"), &worker).unwrap();
     let mut child = Child(
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .current_dir(root.path())
@@ -137,13 +143,13 @@ fn references_and_worker_changes_refresh_clean_evaluations() {
 fn local_model_watch_requires_no_openrouter_key() {
     let root = Temp::new();
     fs::write(root.path().join("input.md"), "# Primary\n").unwrap();
-    let manifest = json!({"protocol":1,"id":"watch","version":"1.0.0","command":["python3","./worker.py"],"rules":{"check":{"requires":["omnicaliber/fact-inputs@1"],"services":["omnicaliber/decisions@1"],"inputs":{"primary":{"capability":"omnicaliber/headings@1","source":"primary"}},"options_schema":{"type":"object"}}}});
+    let manifest = json!({"protocol":2,"id":"watch","version":"1.0.0","command":["python3","./worker.py"],"rules":{"check":{"requires":["omnicaliber/fact-inputs@1"],"services":["omnicaliber/decisions@1"],"inputs":{"primary":{"capability":"omnicaliber/headings@1","source":"primary"}},"options_schema":{"type":"object"}}}});
     let policy = json!({"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{"watch/check":{}},"decisions":{"provider":"system-one","endpoint":"http://127.0.0.1:1/v1/systemone","model":"tev1:4b","max_retries":0}});
     fs::write(root.path().join("manifest.json"), manifest.to_string()).unwrap();
     fs::write(root.path().join("policy.json"), policy.to_string()).unwrap();
     fs::write(root.path().join("budget.json"), json!({"source":"test fixture","budget_usd":1,"models":{"tev1:4b":{"per_request":0.001,"input_per_million":0,"output_per_million":0,"bytes_per_token":4,"output_tokens":100}}}).to_string()).unwrap();
     // Service selection initializes the provider even when this check needs no callback.
-    fs::write(root.path().join("worker.py"), "import json,sys\nr=json.loads(sys.stdin.readline())\nf=r['inputs']['primary']\nprint(json.dumps({'protocol':1,'id':'watch','version':'1.0.0','result':{'inputs':{'primary':{k:f[k] for k in ('identity','capability','snapshot')}},'findings':[]}}))\n").unwrap();
+    fs::write(root.path().join("worker.py"), common::worker("watch", "f=r['inputs']['primary']\nresult = {'inputs':{'primary':{k:f[k] for k in ('identity','capability','snapshot')}},'findings':[]}")).unwrap();
     let mut child = Child(
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .current_dir(root.path())
@@ -266,7 +272,7 @@ impl Session {
     fn start(config: &Value, args: &[&str]) -> Self {
         let root = Temp::new();
         let manifest = json!({
-            "protocol": 1, "id": "team", "version": "1.0.0",
+            "protocol": 2, "id": "team", "version": "1.0.0",
             "command": ["python3", "./worker.py"],
             "rules": {"check": {"requires": ["prose"], "options_schema": {"type": "object"}}},
             "reporters": {"summary": {"type": "object"}},
@@ -278,17 +284,19 @@ impl Session {
         for (key, value) in config.as_object().unwrap() {
             policy[key] = value.clone();
         }
-        let worker = "import json, pathlib, sys\n\
-            r = json.load(sys.stdin)\n\
+        let worker = common::worker(
+            "team",
+            "\
             here = pathlib.Path(__file__).parent\n\
             open(here / 'runs', 'a').write('x')\n\
-            found = [{'message': (here / 'hidden.txt').read_text(), 'span': {'start': 0, 'end': 1}}]\n\
-            print(json.dumps({'protocol': 1, 'id': 'team', 'version': '1.0.0', 'result': {'findings': found}}))\n";
+            found = [{'message': (here / 'hidden.txt').read_text(), 'location': {'kind': 'prose', 'span': {'start': 0, 'end': 1}}}]\n\
+            result = {'findings': found}",
+        );
         for (name, text) in [
             ("team.json", manifest.to_string()),
             ("omnicaliber.json", policy.to_string()),
             ("budget.json", BUDGET.to_owned()),
-            ("worker.py", worker.to_owned()),
+            ("worker.py", worker),
             ("hidden.txt", "first".to_owned()),
             ("input.md", "text\n".to_owned()),
         ] {

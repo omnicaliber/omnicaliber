@@ -135,7 +135,7 @@ impl Host {
         capability: &str,
         selection: &crate::config::plugins::Selection,
         inventory: (
-            std::collections::HashMap<String, protocol::DependencySource>,
+            std::collections::BTreeMap<String, protocol::DependencySource>,
             &[String],
         ),
         cancel: &Cancellation,
@@ -146,6 +146,7 @@ impl Host {
                 operation:
                     protocol::ExtractCodeDiagnosticsRequestOperation::ExtractCodeDiagnostics1,
                 protocol: worker.manifest.protocol.into(),
+                request: super::requests::UNNUMBERED,
                 export: local_name(&selection.id)?.into(),
                 options: super::requests::object(&selection.options)?,
                 files,
@@ -159,6 +160,7 @@ impl Host {
             let mut request = protocol::ExtractDependenciesRequest {
                 operation: protocol::ExtractDependenciesRequestOperation::ExtractDependencies1,
                 protocol: worker.manifest.protocol.into(),
+                request: super::requests::UNNUMBERED,
                 export: local_name(&selection.id)?.into(),
                 options: super::requests::object(&selection.options)?,
                 files,

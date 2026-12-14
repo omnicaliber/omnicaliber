@@ -1,6 +1,9 @@
 //! Worker rules in the main command: one run, one report, and one exit status
 //! for built-in and worker rules (ADR 0058).
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test fixtures")]
+#[path = "../../tests/common/mod.rs"]
+mod common;
+
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
@@ -10,7 +13,7 @@ open('started', 'a').write(r['export'] + '\\n')
 text = r['prose']['text']
 found = [i for i in range(len(text)) if text.startswith('bad', i)]
 span = lambda i: {'start': len(text[:i].encode()), 'end': len(text[:i + 3].encode())}
-result = {'findings': [{'message': 'bad word', 'span': span(i)} for i in found]}
+result = {'findings': [{'message': 'bad word', 'location': {'kind': 'prose', 'span': span(i)}} for i in found]}
 ";
 
 /// Finds nothing. Echoes the facts that a rule with declared inputs received.
@@ -61,7 +64,7 @@ impl Project {
         project.write(
             "plugin.json",
             &json!({
-                "protocol": 1, "id": "team", "version": "1.0.0",
+                "protocol": 2, "id": "team", "version": "1.0.0",
                 "command": ["python3", "./worker.py"],
                 "rules": {
                     "check": {"requires": ["prose"], "options_schema": options},
@@ -114,13 +117,7 @@ impl Project {
         fs::read_to_string(self.path().join(path)).unwrap_or_default()
     }
     fn worker(&self, body: &str) {
-        self.write(
-            "worker.py",
-            &format!(
-                "import json, pathlib, sys\nr = json.load(sys.stdin)\n{body}\n\
-                 print(json.dumps({{'protocol': 1, 'id': 'team', 'version': '1.0.0', 'result': result}}))\n"
-            ),
-        );
+        self.write("worker.py", &common::worker("team", body));
     }
     fn run(&self, args: &[&str]) -> Run {
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
@@ -170,7 +167,15 @@ fn one_report_holds_built_in_and_worker_findings() {
 fn a_failed_worker_keeps_built_in_findings_and_fails_the_run() {
     for (body, expected) in [
         ("sys.exit('worker broke')", "worker broke"),
-        ("result = {'findings': 'none'}", "team/check"),
+        (
+            "result = {'findings': 'none'}",
+            "a findings array is required",
+        ),
+        // Serde reads a list as a struct's fields in order.
+        (
+            "result = [[{'message': 'm', 'span': {'start': 0, 'end': 3}}]]",
+            "a findings array is required",
+        ),
     ] {
         let project = Project::new(&both_rules(), body);
         project.write("a.md", "One \u{2014} two.\n");
@@ -179,6 +184,70 @@ fn a_failed_worker_keeps_built_in_findings_and_fails_the_run() {
         assert_eq!(run.rules(), ["omnicaliber/no-em-dash"]);
         assert!(run.stderr.contains(expected), "{}", run.stderr);
     }
+}
+
+#[test]
+fn an_invalid_worker_finding_keeps_its_valid_siblings() {
+    let project = Project::new(
+        &json!({}),
+        "
+fix = {'safety': 'safe', 'edits': [{'span': {'start': 0, 'end': 3}, 'replacement': 'new'}]}
+result = {'findings': [
+    {'message': 'first', 'location': {'kind': 'prose', 'span': {'start': 0, 'end': 3}}, 'fix': fix},
+    {'message': 'empty', 'location': {'kind': 'prose', 'span': {'start': 0, 'end': 0}}},
+    {'message': 'no location'},
+    {'location': {'kind': 'prose', 'span': {'start': 0, 'end': 3}}},
+    {'message': 'x' * 101, 'location': {'kind': 'prose', 'span': {'start': 3, 'end': 1}}},
+    {'message': 'last', 'location': {'kind': 'prose', 'span': {'start': 4, 'end': 8}}},
+]}",
+    );
+    project.write("a.md", "Some text.\n");
+    let run = project.json(&["a.md"]);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    let report = run.report();
+    let artifact = &report["artifacts"][0];
+    let messages = |key: &str| -> Vec<String> {
+        let items = artifact[key].as_array().unwrap().iter();
+        items
+            .map(|item| item["message"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(messages("findings"), ["first", "last"]);
+    assert_eq!(
+        messages("failures"),
+        [
+            "findings[1] (\"empty\"): invalid prose range",
+            "findings[2] (\"no location\"): missing field `location`",
+            "findings[3]: missing field `message`",
+            &format!(
+                "findings[4] (\"{}\"...): invalid prose range",
+                "x".repeat(100)
+            ),
+        ]
+    );
+    assert_eq!(artifact["completed"], json!([]));
+
+    let text = project.run(&["a.md"]);
+    assert_eq!(text.code, Some(2));
+    assert!(
+        text.stdout.contains("first")
+            && text
+                .stderr
+                .contains("a.md: team/check: findings[1] (\"empty\")"),
+        "{}{}",
+        text.stdout,
+        text.stderr
+    );
+
+    // An incomplete check changes nothing, even where a valid finding has a fix.
+    let fixed = project.run(&["--fix", "a.md"]);
+    assert_eq!(fixed.code, Some(2));
+    assert_eq!(project.read("a.md"), "Some text.\n");
+    assert!(
+        fixed.stderr.contains("a.md: team/check: findings[1]"),
+        "{}",
+        fixed.stderr
+    );
 }
 
 #[test]
@@ -420,8 +489,8 @@ fn model_workers_need_a_budget_and_a_plan_marks_their_cost_unknown() {
 #[test]
 fn fix_passes_include_worker_and_built_in_rules() {
     let replace = FLAG_BAD.replace(
-        "'span': span(i)}",
-        "'span': span(i), 'fix': {'safety': 'safe', 'edits': [{'span': span(i), 'replacement': 'good'}]}}",
+        "'span': span(i)}}",
+        "'span': span(i)}, 'fix': {'safety': 'safe', 'edits': [{'span': span(i), 'replacement': 'good'}]}}",
     );
     let config = json!({"rules": {
         "team/check": {},

@@ -57,7 +57,7 @@ compares these terms with the terms of other linters.
 ## Extension vocabulary
 
 - **plugin**: A package of project rules or adapters. A manifest describes it.
-- **worker**: The program that runs the rules or adapters of a plugin. It runs in a separate process.
+- **worker**: The program that runs the rules or adapters of a plugin. It runs in a separate process that can check many documents.
 - **manifest**: The file that gives the ID, the version, the command, and the rules of a plugin.
 - **adapter**: A worker that gets text or other data from a file format.
 - **extractor**: A tool that produces one type of content from a different type, for example text from a PDF.

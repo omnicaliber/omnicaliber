@@ -1,6 +1,9 @@
 //! Exercise fix proposals through the stdio MCP protocol.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 
+#[path = "../../tests/common/mod.rs"]
+mod common;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -940,7 +943,7 @@ fn worker_workspace(name: &str, trusted: bool, budgeted: bool) -> Client {
     std::fs::write(
         root.join("team.json"),
         json!({
-            "protocol": 1, "id": "team", "version": "1.0.0",
+            "protocol": 2, "id": "team", "version": "1.0.0",
             "command": ["python3", "./worker.py"],
             "rules": {
                 "check": {"requires": ["prose"], "options_schema": options},
@@ -956,15 +959,12 @@ fn worker_workspace(name: &str, trusted: bool, budgeted: bool) -> Client {
     .unwrap();
     std::fs::write(
         root.join("worker.py"),
-        "import json, pathlib, sys\n\
-         pathlib.Path(__file__).with_name('ran').touch()\n\
-         r = json.load(sys.stdin)\n\
+        common::worker("team", "pathlib.Path(__file__).with_name('ran').touch()\n\
          at = r['prose']['text'].encode().find(b'bad')\n\
          span = {'start': at, 'end': at + 3}\n\
          fix = {'safety': 'safe', 'edits': [{'span': span, 'replacement': 'good'}]}\n\
-         found = [{'message': 'bad word', 'span': span, 'fix': fix}] if at >= 0 else []\n\
-         print(json.dumps({'protocol': 1, 'id': 'team', 'version': '1.0.0',\n\
-         \x20   'result': {'findings': found}}))\n",
+         found = [{'message': 'bad word', 'location': {'kind': 'prose', 'span': span}, 'fix': fix}] if at >= 0 else []\n\
+         result = {'findings': found}"),
     )
     .unwrap();
     let folder = root.display().to_string();
@@ -1233,7 +1233,7 @@ fn adapted_workspace(name: &str, trusted: bool) -> Client {
     std::fs::write(
         root.join("notes.json"),
         json!({
-            "protocol": 1, "id": "notes", "version": "1.0.0",
+            "protocol": 2, "id": "notes", "version": "1.0.0",
             "command": ["python3", "./adapter.py"],
             "adapters": {"text": {"provides": ["prose"], "options_schema": {"type": "object"}}}
         })
@@ -1242,13 +1242,13 @@ fn adapted_workspace(name: &str, trusted: bool) -> Client {
     .unwrap();
     std::fs::write(
         root.join("adapter.py"),
-        "import json, pathlib, sys\n\
-         pathlib.Path(__file__).with_name('ran').touch()\n\
-         r = json.load(sys.stdin)\n\
+        common::worker(
+            "notes",
+            "pathlib.Path(__file__).with_name('ran').touch()\n\
          s = r['source']\n\
          f = [{'text': s, 'span': {'start': 0, 'end': len(s.encode())}}]\n\
-         print(json.dumps({'protocol': 1, 'id': 'notes', 'version': '1.0.0',\n\
-         \x20   'result': {'snapshot': r['snapshot'], 'fragments': f}}))\n",
+         result = {'snapshot': r['snapshot'], 'fragments': f}",
+        ),
     )
     .unwrap();
     let folder = root.display().to_string();

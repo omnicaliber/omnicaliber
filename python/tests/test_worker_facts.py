@@ -16,7 +16,8 @@ SPEC.loader.exec_module(WORKER)
 class FactWorkerTests(unittest.TestCase):
     def request(self):
         return {
-            "protocol": 1,
+            "protocol": 2,
+            "request": 1,
             "operation": "check-inputs@1",
             "export": "heading-increment",
             "options": {},

@@ -1,6 +1,6 @@
 //! A capability-sandboxed WebAssembly plugin tier for omnicaliber.
 //!
-//! This crate implements the tier described in [ADR 0010]. It runs a protocol-1
+//! This crate implements the tier described in [ADR 0010]. It runs a protocol-2
 //! rule or adapter as a WebAssembly component under Wasmtime, with capabilities
 //! granted **deny-by-default**:
 //!
@@ -18,7 +18,7 @@
 //! The only authority a guest receives is whatever the host adds to the
 //! component linker. The [WIT world](../wit/world.wit) exports `worker` and
 //! imports nothing of its own, so a guest cannot even name a host capability
-//! the contract does not grant. Payloads stay protocol-1 JSON, identical to the
+//! the contract does not grant. Payloads stay protocol-2 JSON, identical to the
 //! bytes a trusted process worker exchanges today (ADR 0008, ADR 0009).
 //!
 //! # Async completion across the boundary
@@ -28,7 +28,7 @@
 //! the guest's completion the same way the process-worker host awaits a child
 //! exit (ADR 0008). The guest may itself await async work internally (the
 //! Python guest runs an `asyncio` coroutine); the host observes only the
-//! completed protocol-1 response.
+//! completed protocol-2 response.
 //!
 //! [ADR 0010]: ../../docs/decisions/0010-sandboxed-plugin-tier.md
 
@@ -203,7 +203,7 @@ pub struct LoadedPlugin {
     compile_time: Duration,
 }
 
-/// Which protocol-1 export to invoke.
+/// Which protocol-2 export to invoke.
 #[derive(Debug, Clone, Copy)]
 enum Operation {
     Check,
@@ -213,7 +213,7 @@ enum Operation {
 /// The classified outcome of a failed sandboxed call.
 #[derive(Debug)]
 pub enum CallError {
-    /// The guest returned a protocol-1 error (the inner `result` was `err`).
+    /// The guest returned a protocol-2 error (the inner `result` was `err`).
     /// A denied capability the guest caught, or a malformed request, lands
     /// here, exactly as a non-zero process-worker exit would.
     Guest(String),
@@ -243,7 +243,7 @@ impl std::error::Error for CallError {}
 /// A successful sandboxed call and its measured cost.
 #[derive(Debug, Clone)]
 pub struct CallOutcome {
-    /// The protocol-1 JSON response the guest produced.
+    /// The protocol-2 JSON response the guest produced.
     pub response: String,
     /// Fuel consumed by the call, when a fuel budget was set.
     pub fuel_consumed: Option<u64>,
@@ -260,7 +260,7 @@ impl LoadedPlugin {
         self.compile_time
     }
 
-    /// Run the guest `check` export over a protocol-1 request.
+    /// Run the guest `check` export over a protocol-2 request.
     ///
     /// # Errors
     /// Returns [`CallError`] if the guest errors, traps, or exceeds a bound.
@@ -272,7 +272,7 @@ impl LoadedPlugin {
         self.call(Operation::Check, request, *caps).await
     }
 
-    /// Run the guest `adapt` export over a protocol-1 request.
+    /// Run the guest `adapt` export over a protocol-2 request.
     ///
     /// # Errors
     /// Returns [`CallError`] if the guest errors, traps, or exceeds a bound.

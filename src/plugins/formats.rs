@@ -59,6 +59,18 @@ impl Host {
                 ));
             }
         }
+        let document = rule.document();
+        if document.is_some_and(|inputs| inputs.source) {
+            let extension = self.extension(path);
+            let text = self.settings().formats.contains_key(&extension)
+                || Format::from_extension(&extension).is_some_and(Format::is_text);
+            if !text {
+                return Ok(Some("needs a text file".into()));
+            }
+        }
+        if document.is_some_and(|inputs| !inputs.prose) {
+            return Ok(None);
+        }
         let Ok(format) = self.format(path) else {
             return Ok(Some("worker rules can't read this type of file".into()));
         };
@@ -74,7 +86,7 @@ impl Host {
         let prose = self.code_format(&format)
             || Format::from_extension(&format)
                 .is_some_and(|format| format.capabilities().contains(&"prose"));
-        Ok((rule.requires == ["prose"] && !prose).then(|| "needs prose".into()))
+        Ok((document.is_some() && !prose).then(|| "needs prose".into()))
     }
 
     /// Whether a file's format supplies `capability`, even when the extractor
@@ -163,6 +175,6 @@ impl Host {
             .plugins
             .adapter_worker(&selection.id)?
             .implementation_files()?;
-        fingerprint(files, &self.root, cancellation, &self.digests)
+        fingerprint(&files, &self.root, cancellation, &self.digests)
     }
 }

@@ -1,7 +1,8 @@
 {
   "requests": {
     "scalar": {
-      "protocol": 1,
+      "protocol": 2,
+      "request": 1,
       "operation": "check-inputs@1",
       "export": "check",
       "options": {},
@@ -41,7 +42,8 @@
       }
     },
     "plan": {
-      "protocol": 1,
+      "protocol": 2,
+      "request": 1,
       "operation": "plan-inputs@1",
       "export": "check",
       "options": {},
@@ -67,7 +69,8 @@
       }
     },
     "prose": {
-      "protocol": 1,
+      "protocol": 2,
+      "request": 1,
       "operation": "check-inputs@1",
       "export": "check",
       "options": {},

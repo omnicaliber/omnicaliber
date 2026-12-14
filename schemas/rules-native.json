@@ -1517,6 +1517,47 @@
     "supports_confidence_threshold": false
   },
   {
+    "analysis": "source-text",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Remove what readers don't need, or split the file. Raise max if the length is intended.",
+    "fix_safety": null,
+    "id": "omnicaliber/max-lines",
+    "limitations": [
+      "Counts lines, not words or tokens, so a file with a few very long lines passes.",
+      "Reads only text files, and skips PDF, DOCX, images, audio, and website captures.",
+      "A baseline that accepts the finding doesn't limit later growth. To limit a file that is already too long, give its path a higher max."
+    ],
+    "locality": "document",
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "max": {
+          "description": "Most lines the file may have.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A long file is hard to read and review. An agent also loads a whole instruction or skill file into its context, which leaves less room for the task.",
+    "requires_async_service": false,
+    "requires_decision_model": false,
+    "semantics": "1",
+    "severity": "warning",
+    "summary": "A text file has more lines than the configured max. Every line counts, including blank lines, comments, and frontmatter.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
     "analysis": "prose",
     "asynchronous": false,
     "availability": {

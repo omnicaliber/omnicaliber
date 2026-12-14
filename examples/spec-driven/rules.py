@@ -1,24 +1,17 @@
 """Example-local concepts and checks over an explicit prose record grammar."""
 
-import json
 import re
 import sys
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 
-# The worker-protocol binding is generated in-repo (ADR 0009). Workers run as a
-# bare `python3`, so put it on the path instead of installing a package.
-sys.path.insert(
-    0,
-    str(Path(__file__).resolve().parents[2] / "schemas" / "worker-protocol" / "python"),
-)
-
+# Workers run as a bare `python3`, so put the SDK on the path instead of
+# installing a package.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 
-import worker_protocol as wire
-from omnicaliber_worker.prose import LocatedText
+from omnicaliber_worker import Document, DocumentFinding, DocumentRule, Worker
 
 
 @dataclass(frozen=True)
@@ -360,10 +353,9 @@ def placeholder_visitor(placeholder: Placeholder) -> list[Finding]:
     ]
 
 
-def check(text: str) -> wire.Checked:
+def check(document: Document, _options: dict) -> list[DocumentFinding]:
     """Build one shared, typed concept index, then let visitors consume it."""
-    located = LocatedText(text)
-    records = extract(text)
+    records = extract(document.prose)
     concepts = {
         "record": records,
         "reference": find_references(records),
@@ -380,31 +372,13 @@ def check(text: str) -> wire.Checked:
         *visit(concepts["scenario-clause"], scenario_clause_visitor),
         *visit(concepts["placeholder"], placeholder_visitor),
     ]
-    # Convert internal character offsets to the protocol's UTF-8 byte spans here,
-    # at the one boundary, using the generated wire types.
-    return wire.Checked(
-        findings=[
-            wire.Finding(
-                span=wire.Span(**located.span(finding.start, finding.end)),
-                message=finding.message,
-            )
-            for finding in findings
-        ]
-    )
+    # The SDK converts character offsets to the protocol's UTF-8 byte spans here,
+    # at the one boundary.
+    return [
+        document.prose_finding(finding.start, finding.end, finding.message)
+        for finding in findings
+    ]
 
 
 if __name__ == "__main__":
-    request = json.load(sys.stdin)
-    if (request["protocol"], request["operation"], request["export"]) != (
-        1,
-        "check",
-        "review",
-    ):
-        raise ValueError("expected protocol-1 spec/review check")
-    response = wire.CheckResponse(
-        protocol=1,
-        id="spec",
-        version="1.0.0",
-        result=check(request["prose"]["text"]),
-    )
-    print(json.dumps(asdict(response)))  # noqa: T201 - stdout carries the response.
+    Worker("spec", "1.0.0", {"review": DocumentRule(check)}).serve()

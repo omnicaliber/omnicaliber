@@ -98,6 +98,7 @@ export function ruleScope(rule: CatalogRule): string {
     relationships: 'Text pairs · statement and reference',
     'linked-source':
       'Code, JSON, YAML, TOML, Markdown · comments, declarations, and the loaded files they link',
+    'source-text': 'Every text file · text as written',
   };
   return scopes[rule.analysis] ?? rule.analysis.replaceAll('-', ' ');
 }
@@ -131,6 +132,7 @@ export function defaultOptions(rule: CatalogRule): string {
     },
     'omnicaliber/html-title-length': { max_chars: 60 },
     'omnicaliber/html-description-length': { max_chars: 160 },
+    'omnicaliber/max-lines': { max: 500 },
     'omnicaliber/documentation': {
       documentation: {
         edition: 'ASD-STE100 Issue 9',

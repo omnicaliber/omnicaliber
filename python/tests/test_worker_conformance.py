@@ -107,9 +107,10 @@ class WorkerConformanceTests(unittest.TestCase):
                         worker.serve()
                     response = json.loads(stdout.getvalue())
                     self.assertEqual(
-                        set(response), {"protocol", "id", "version", "error"}
+                        set(response),
+                        {"protocol", "request", "export", "id", "version", "error"},
                     )
-                    self.assertEqual(response["protocol"], 1)
+                    self.assertEqual(response["protocol"], 2)
                     self.assertEqual(response["id"], "conformance")
                     self.assertEqual(response["version"], "1")
                     self.assertEqual(

@@ -5,6 +5,11 @@ mod adapters;
 #[cfg(not(target_arch = "wasm32"))]
 mod admission;
 mod browser;
+#[cfg(not(target_arch = "wasm32"))]
+mod calls;
+#[cfg(target_arch = "wasm32")]
+#[path = "browser_calls.rs"]
+mod calls;
 mod code_dependencies;
 pub(crate) mod comments;
 pub(crate) mod declarations;
@@ -26,6 +31,8 @@ pub(crate) use manifests::{Plugins, Worker};
 pub use sources::read_stable;
 pub(crate) use sources::{CapturedSource, SourceCache};
 pub(crate) mod planning;
+#[cfg(not(target_arch = "wasm32"))]
+mod pool;
 pub(crate) use facts::{FactCache, FactDiagnostic};
 // Generated from schemas/worker-protocol by cargo-typify; see ADR 0009. The host
 // uses only the response payloads, so the unused request/response envelope types
@@ -40,7 +47,7 @@ pub mod protocol;
 mod requests;
 use crate::config::{Config, ScopedConfig, plugins::Selection};
 use crate::extractors::ConfiguredPrograms;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -69,6 +76,8 @@ pub struct Host {
     named_format: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     inputs: admission::Inputs,
+    #[cfg(not(target_arch = "wasm32"))]
+    pool: pool::Pool,
 }
 impl Host {
     /// Supply URL retrieval for built-in Markdown and comment checks.
@@ -117,6 +126,8 @@ impl Host {
             named_format: None,
             #[cfg(not(target_arch = "wasm32"))]
             inputs: admission::Inputs::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pool: pool::Pool::default(),
         })
     }
 
@@ -239,79 +250,6 @@ impl Host {
             ))
         }
     }
-    async fn call(
-        &self,
-        worker: &Worker,
-        request: impl requests::HostRequest,
-        cancellation: &Cancellation,
-        artifact: Option<&str>,
-    ) -> Result<Value, String> {
-        // Every plugin process starts below, so this covers each kind of call.
-        if let ConfiguredPrograms::Blocked { hint } = self.programs {
-            return Err(blocked(&worker.manifest.id, hint));
-        }
-        if cancellation.cancelled() {
-            return Err("cancelled".into());
-        }
-        // Stamp the negotiated protocol the host accepted for this worker, so the
-        // version on the wire is the one load-time negotiation validated, not a
-        // literal repeated at each call site.
-        let request = requests::serialize(request, worker.manifest.protocol)?;
-        let bounded = matches!(
-            request["operation"].as_str(),
-            Some(
-                "plan-inputs@1"
-                    | "check-inputs@1"
-                    | "extract-comments@1"
-                    | "extract-declarations@1"
-            )
-        ) || request.get("plan").is_some();
-        let input = crate::adapter_process::serialize_request(&request)?;
-        if bounded && input.len() > 8 * 1024 * 1024 {
-            return Err("planned request exceeds 8 MiB".into());
-        }
-        let (executable, arguments) = worker.command()?;
-        let semantic = request["operation"] == "check-inputs@1"
-            && worker
-                .manifest
-                .rules
-                .get(request["export"].as_str().unwrap_or_default())
-                .is_some_and(|rule| !rule.services.is_empty());
-        let output = if semantic {
-            self.model_conversation(
-                &executable,
-                &arguments,
-                worker,
-                &request,
-                cancellation,
-                artifact.ok_or("semantic check missing target attribution")?,
-            )
-            .await?
-        } else {
-            tokio::select! {
-                result = crate::adapter_process::run_async(&executable, &arguments, Some(&input), &worker.manifest.id, worker.timeout, bounded.then_some(8 * 1024 * 1024)) => result?,
-                () = cancellation.wait() => return Err("cancelled".into()),
-            }
-        };
-        let crate::adapter_process::UniqueValue(response) = serde_json::from_str(&output)
-            .map_err(|e| format!("{}: invalid JSON response: {e}", worker.manifest.id))?;
-        if response.get("protocol") != Some(&json!(worker.manifest.protocol))
-            || response.get("id") != Some(&json!(worker.manifest.id))
-            || response.get("version") != Some(&json!(worker.manifest.version))
-        {
-            return Err(format!(
-                "{}: response protocol/identity/version mismatch; expected protocol {}, version {}",
-                worker.manifest.id, worker.manifest.protocol, worker.manifest.version
-            ));
-        }
-        if let Some(error) = response.get("error") {
-            return Err(format!("{}: {error}", worker.manifest.id));
-        }
-        response
-            .get("result")
-            .cloned()
-            .ok_or_else(|| format!("{}: missing result", worker.manifest.id))
-    }
     /// Render a serialized display projection with the configured reporter worker.
     ///
     /// # Errors
@@ -327,6 +265,7 @@ impl Host {
                 protocol::ReportRequest {
                     operation: protocol::ReportRequestOperation::Report,
                     protocol: worker.manifest.protocol.into(),
+                    request: requests::UNNUMBERED,
                     export: local_name(id)?.into(),
                     options: requests::object(options)?,
                     report: requests::object(report)?,

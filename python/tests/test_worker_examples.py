@@ -87,7 +87,8 @@ def request(rule, options, source):
             "fields": fields,
         }
     return {
-        "protocol": 1,
+        "protocol": 2,
+        "request": 1,
         "operation": "check-inputs@1",
         "export": rule,
         "options": options,

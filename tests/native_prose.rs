@@ -411,13 +411,13 @@ request = json.loads(sys.stdin.readline())
 inputs = request["inputs"]
 pathlib.Path(__file__).with_name("observed.json").write_text(json.dumps(inputs))
 statement = inputs["statement"]
-print(json.dumps({"protocol":1,"id":"example","version":"1.0.0","result":{
+print(json.dumps({"protocol":2,"request":request["request"],"export":request["export"],"id":"example","version":"1.0.0","result":{
     "inputs":{name:{key:value[key] for key in ("identity","capability","snapshot")} for name,value in inputs.items()},
     "findings":[{"message":"observed statement","facts":[{"input":"statement","identity":statement["identity"],"fact":statement["segments"][0]["id"]}]}]
 }}))
 "#).unwrap();
         fs::write(dir.path().join("worker.json"), json!({
-            "protocol":1,"id":"example","version":"1.0.0","command":["python3","./worker.py"],
+            "protocol":2,"id":"example","version":"1.0.0","command":["python3","./worker.py"],
             "rules":{"compare":{"requires":["omnicaliber/fact-inputs@1"],"options_schema":{"type":"object"},"inputs":{
                 "statement":{"capability":"omnicaliber/mapped-prose@1"},
                 "reference":{"capability":"omnicaliber/mapped-prose@1","source":"reference"}

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "worker-protocol-v1.json",
+  "$id": "worker-protocol-v2.json",
   "$defs": {
     "Span": {
       "type": "object",
@@ -20,7 +20,7 @@
         "start",
         "end"
       ],
-      "description": "Half-open UTF-8 byte range `[start, end)` within the analyzed text.",
+      "description": "Half-open UTF-8 byte range `[start, end)` within the text that its owner names.",
       "additionalProperties": false
     },
     "Snapshot": {
@@ -67,16 +67,13 @@
       "properties": {
         "protocol": {
           "type": "integer",
-          "const": 1,
-          "description": "Protocol version; always 1 for this schema."
+          "const": 2,
+          "description": "Protocol version; always 2 for this schema."
         },
-        "export": {
-          "type": "string",
-          "description": "Exported adapter, rule, or reporter name within the worker."
-        },
-        "options": {
-          "$ref": "#/$defs/RecordUnknown",
-          "description": "Caller-supplied options, validated against the export's own schema."
+        "request": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Numbers this process's requests from 1. Every response repeats it."
         },
         "operation": {
           "type": "string",
@@ -85,11 +82,33 @@
       },
       "required": [
         "protocol",
-        "export",
-        "options",
+        "request",
         "operation"
       ],
       "description": "Common request envelope; `operation` discriminates the concrete request."
+    },
+    "ExportRequest": {
+      "type": "object",
+      "properties": {
+        "export": {
+          "type": "string",
+          "description": "Exported adapter, rule, or reporter name within the worker."
+        },
+        "options": {
+          "$ref": "#/$defs/RecordUnknown",
+          "description": "Caller-supplied options, validated against the export's own schema."
+        }
+      },
+      "required": [
+        "export",
+        "options"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Request"
+        }
+      ],
+      "description": "A request for one export, which takes one response."
     },
     "AdaptRequest": {
       "type": "object",
@@ -113,10 +132,28 @@
       ],
       "allOf": [
         {
-          "$ref": "#/$defs/Request"
+          "$ref": "#/$defs/ExportRequest"
         }
       ],
       "description": "Decode a source document into mapped prose fragments."
+    },
+    "RuleCheck": {
+      "type": "object",
+      "properties": {
+        "export": {
+          "type": "string",
+          "description": "Exported rule name within the worker."
+        },
+        "options": {
+          "$ref": "#/$defs/RecordUnknown",
+          "description": "Caller-supplied options, validated against the rule's own schema."
+        }
+      },
+      "required": [
+        "export",
+        "options"
+      ],
+      "description": "One rule to run on a document."
     },
     "CheckRequest": {
       "type": "object",
@@ -125,24 +162,46 @@
           "type": "string",
           "const": "check"
         },
-        "prose": {
-          "$ref": "#/$defs/Prose"
+        "root": {
+          "type": "string",
+          "description": "Absolute path of the configuration's directory."
+        },
+        "path": {
+          "type": "string",
+          "description": "The checked file's path, relative to `root` and separated by `/`. It's\nabsolute when the file is outside `root`, so joining it to `root` always\nnames the file. Symbolic links aren't resolved. Absent for standard input."
         },
         "snapshot": {
           "$ref": "#/$defs/Snapshot"
+        },
+        "prose": {
+          "$ref": "#/$defs/Prose",
+          "description": "Present when the rules require `prose`."
+        },
+        "source": {
+          "type": "string",
+          "description": "The file's exact text, present when the rules require `source`."
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuleCheck"
+          },
+          "minItems": 1,
+          "description": "Rules that require the same inputs."
         }
       },
       "required": [
         "operation",
-        "prose",
-        "snapshot"
+        "root",
+        "snapshot",
+        "checks"
       ],
       "allOf": [
         {
           "$ref": "#/$defs/Request"
         }
       ],
-      "description": "Run a rule over decoded prose and return findings."
+      "description": "Run rules on one document. The worker writes one response for each entry of\n`checks`, in order, as soon as that rule finishes. The host can then keep the\nfinished rules' findings when a later rule crashes or runs out of time."
     },
     "ReportRequest": {
       "type": "object",
@@ -161,10 +220,10 @@
       ],
       "allOf": [
         {
-          "$ref": "#/$defs/Request"
+          "$ref": "#/$defs/ExportRequest"
         }
       ],
-      "description": "Render a completed run report. The report payload is opaque in protocol 1."
+      "description": "Render a completed run report. The report payload is opaque."
     },
     "Edit": {
       "type": "object",
@@ -180,7 +239,7 @@
         "span",
         "replacement"
       ],
-      "description": "One machine-applicable edit: replace the source bytes in `span` with\n`replacement`. Offsets are source bytes on the analyzed snapshot, never decoded\nor normalized prose indices. An empty `replacement` is a deletion; a zero-width\nspan is an insertion."
+      "description": "One machine-applicable edit: replace the text in `span` with `replacement`.\n`span` addresses the decoded prose when the finding's location is `prose`, and\nthe source otherwise. The host maps prose edits to source bytes. An empty\n`replacement` is a deletion; a zero-width span is an insertion."
     },
     "Fix": {
       "type": "object",
@@ -210,11 +269,77 @@
       ],
       "description": "Fix safety tier (ADR 0019). `safe` is applied by default, `unsafe` only under\nan explicit opt-in flag, and `display` is shown to the author but never applied\nautomatically. Orthogonal to a finding's severity and confidence."
     },
+    "ProseLocation": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "prose"
+          ]
+        },
+        "span": {
+          "$ref": "#/$defs/Span"
+        }
+      },
+      "required": [
+        "kind",
+        "span"
+      ],
+      "description": "A nonempty range of the request's `prose.text`.",
+      "additionalProperties": false
+    },
+    "SourceLocation": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "source"
+          ]
+        },
+        "span": {
+          "$ref": "#/$defs/Span"
+        }
+      },
+      "required": [
+        "kind",
+        "span"
+      ],
+      "description": "A nonempty range of the request's `source`.",
+      "additionalProperties": false
+    },
+    "FileLocation": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "file"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "description": "The whole file, for a problem that no text shows, such as a wrong file name\nor missing content. It works on an empty file.",
+      "additionalProperties": false
+    },
     "Finding": {
       "type": "object",
       "properties": {
-        "span": {
-          "$ref": "#/$defs/Span"
+        "location": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProseLocation"
+            },
+            {
+              "$ref": "#/$defs/SourceLocation"
+            },
+            {
+              "$ref": "#/$defs/FileLocation"
+            }
+          ]
         },
         "message": {
           "type": "string"
@@ -225,10 +350,10 @@
         }
       },
       "required": [
-        "span",
+        "location",
         "message"
       ],
-      "description": "One rule finding over a span of the analyzed representation.",
+      "description": "One rule finding. The location is required, so a lost span can't pass as a whole-file finding.",
       "additionalProperties": false
     },
     "Checked": {
@@ -244,7 +369,7 @@
       "required": [
         "findings"
       ],
-      "description": "`check` result: every finding the rule produced.",
+      "description": "`check` result: every finding that one rule produced.",
       "additionalProperties": false
     },
     "MappedText": {
@@ -308,7 +433,16 @@
       "properties": {
         "protocol": {
           "type": "integer",
-          "const": 1
+          "const": 2
+        },
+        "request": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The number of the request that this answers."
+        },
+        "export": {
+          "type": "string",
+          "description": "The export that this answers for."
         },
         "id": {
           "type": "string"
@@ -319,6 +453,8 @@
       },
       "required": [
         "protocol",
+        "request",
+        "export",
         "id",
         "version"
       ],
@@ -803,7 +939,7 @@
       ],
       "allOf": [
         {
-          "$ref": "#/$defs/Request"
+          "$ref": "#/$defs/ExportRequest"
         }
       ],
       "description": "Manifest opt-in: `omnicaliber/fact-inputs@1`. Input names are rule-local."
@@ -1722,7 +1858,7 @@
       ],
       "allOf": [
         {
-          "$ref": "#/$defs/Request"
+          "$ref": "#/$defs/ExportRequest"
         }
       ]
     },
@@ -1873,7 +2009,7 @@
       ],
       "allOf": [
         {
-          "$ref": "#/$defs/Request"
+          "$ref": "#/$defs/ExportRequest"
         }
       ],
       "description": "Comment extraction uses original UTF-8 spans; the host supplies all source text."
@@ -1977,7 +2113,7 @@
       ],
       "allOf": [
         {
-          "$ref": "#/$defs/Request"
+          "$ref": "#/$defs/ExportRequest"
         }
       ],
       "description": "Declaration extraction uses original UTF-8 spans; the host supplies all source text."
@@ -2115,7 +2251,7 @@
       ],
       "allOf": [
         {
-          "$ref": "#/$defs/Request"
+          "$ref": "#/$defs/ExportRequest"
         }
       ]
     },
@@ -2242,7 +2378,7 @@
       ],
       "allOf": [
         {
-          "$ref": "#/$defs/Request"
+          "$ref": "#/$defs/ExportRequest"
         }
       ],
       "description": "Compiler/scanner results retain their own scope instead of asserting a graph."

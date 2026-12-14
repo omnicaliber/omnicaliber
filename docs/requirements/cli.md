@@ -97,6 +97,9 @@ independently of input discovery and lint configuration.
   - A glob that matches no file, or a directory that contains no lintable file,
     shall fail, so an unmatched pattern is a usage error rather than a silent
     empty run. The error shall say when `exclude` skipped some paths.
+  - A run on the whole project shall also report
+    [overrides that match no file](rules.md#overrides-that-match-no-file).
+    `--error-on-unmatched-overrides` shall make that report fail the run.
 - The CLI shall report files in argument order and skip repeated file keys.
   Each directory or glob expansion shall be ordered deterministically and
   deduplicated. An input read error shall still allow remaining files to be
@@ -149,6 +152,7 @@ independently of input discovery and lint configuration.
 | No findings, or only warning/info findings     | 0         |
 | At least one reported `error`-severity finding | 1         |
 | Input, configuration, or rule/provider failure | 2         |
+| Unmatched override, if the option forbids it   | 2         |
 
 Errors shall take precedence over findings. Completed findings shall remain
 reportable when another check fails. A display filter (`--min-severity`,
@@ -357,7 +361,8 @@ from what is enforced.
   content, `-` (stdin) shall be rejected with exit status 2. `--rule ID` shall
   restrict the reported rules; `--no-ignore` shall apply to discovery as it does
   for a check. Rules that [can't check a file](rules.md#rules-that-cant-check-a-file)
-  shall be left out of its entry and summarized on standard error.
+  shall be left out of its entry and summarized on standard error. It shall report
+  [overrides that match no file](rules.md#overrides-that-match-no-file) there too.
 - Each rule entry shall report the effective severity after overrides, a
   `blocks` flag (true exactly when that severity is `error`), the required
   analysis, its [locality](rules.md#rule-locality-and-incremental-execution), whether the rule needs a remote model, any effective confidence
@@ -588,8 +593,6 @@ Markdown can skip text, such as an indented line, and still report a clean file.
 - `describe` shall fail, because it has no rules to list for the file. It accepts
   `--format`. It doesn't report missing files, because it also describes files
   that aren't written yet.
-- `--format` shall reject `toml`. Only [comment rules](#linked-source-files) read
-  TOML, and they go by the path's extension, so the option would check nothing.
 - Stdin shall read as Markdown unless `--format` names another format, because it
   has no extension to misread. An editor buffer that was never saved and has no
   extension follows stdin.
@@ -644,8 +647,8 @@ the same artifact report. Other rules read a code file through
 `--format` decides the comment syntax too, whatever the extension, and also applies to
 linked Markdown and MDX files and to base revisions. A format without comments, such as
 `text`, skips the rules. This [follows Prettier and Vale](markdown.md#comments-in-comparable-tools).
-No other rule reads TOML, so each
-one is [skipped and reported](rules.md#rules-that-cant-check-a-file).
+Apart from these, only [source-text rules](#format-views) read TOML, so each other
+rule is [skipped and reported](rules.md#rules-that-cant-check-a-file).
 
 Directory and glob inputs expand only to document formats and the extensions in
 [`formats`](rules.md#custom-formats). Name code and TOML
@@ -1042,7 +1045,8 @@ named extractor edges between formats:
 Native views: a parsed document for Markdown, HTML, email, SVG, JSON, YAML,
 JSONL, and CSV; PDF structure for PDF; pixels for images; mapped prose for
 plain and derived text; comments for source code; and the capture for websites.
-DOCX, audio, and TOML have none. A [custom format](rules.md#custom-formats)'s adapter supplies
+Every text format, including TOML, also has the source-text view, which is the file's
+text as written. DOCX and audio have no native view. A [custom format](rules.md#custom-formats)'s adapter supplies
 mapped prose or comments.
 
 `Format::route` shall pick a rule's default route: the shortest chain of
@@ -1050,6 +1054,12 @@ derivations that reaches a native view providing its analysis, then table order.
 A rule configured with `derivations` shall instead run on every route that uses
 only those derivations, on formats that some listed derivation starts from. A native view needs no derivation, so a restriction
 never hides it ([rule derivations](#rule-derivations)).
+
+The source-text view belongs to the file alone. Text derived from a PDF, a DOCX file,
+an image, or audio has lines that the file doesn't, so no derivation shall reach that
+view. `lint_file` shall run source-text rules before the other views. Their findings
+then stay beside a parse error, and the other views can count the directives that they
+used. Input that isn't UTF-8 shall still fail the file.
 
 `execution::views::validate` shall reject, before credentials load or inputs are
 read, a rule that no route reaches, a route core has no adapter for (naming the
@@ -1407,9 +1417,9 @@ Architecture: [ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md).
 - A selection with a worker rule that calls models shall fail preflight without
   `--budget`. Built-in model rules shall keep their current requirements. Both
   kinds shall share one provider and one ledger.
-- The plugin entry's `timeout_seconds` shall bound each worker call, including
-  pipe I/O. A successful process exit and a complete response shall establish
-  that the worker finished.
+- The plugin entry's `timeout_seconds` shall bound each answer, including pipe
+  I/O. A complete response shall establish that a rule finished. The worker's
+  [process](rules.md#worker-processes) then serves the next file.
 - The process boundary contains crashes and bounds pipe I/O. It is not a security
   boundary: a worker keeps the filesystem, network, and environment access of any
   child process. An untrusted plugin needs the WebAssembly tier in

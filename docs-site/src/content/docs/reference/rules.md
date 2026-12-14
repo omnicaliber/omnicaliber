@@ -323,6 +323,22 @@ Correct the data to satisfy the schema, or update the schema.
 
 Default severity: `error`. Required analysis: `structured`. Locality: `document`.
 
+## `omnicaliber/max-lines`
+
+A text file has more lines than the configured max. Every line counts, including blank lines, comments, and frontmatter.
+
+A long file is hard to read and review. An agent also loads a whole instruction or skill file into its context, which leaves less room for the task.
+
+Remove what readers don't need, or split the file. Raise max if the length is intended.
+
+Limitations:
+
+- Counts lines, not words or tokens, so a file with a few very long lines passes.
+- Reads only text files, and skips PDF, DOCX, images, audio, and website captures.
+- A baseline that accepts the finding doesn't limit later growth. To limit a file that is already too long, give its path a higher max.
+
+Default severity: `warning`. Required analysis: `source-text`. Locality: `document`.
+
 ## `omnicaliber/no-em-dash`
 
 An em dash appears in prose. Numeric ranges such as '10-20' are exempt.

@@ -200,7 +200,11 @@ impl SourceIndex {
     }
 }
 
-fn line_starts(source: &str) -> Vec<usize> {
+/// Byte offset where each line starts, as [`TextSource::position`] numbers lines.
+/// LF, CRLF, and a lone CR each end a line. A final line ending starts one more,
+/// empty line at the end of the source.
+#[must_use]
+pub fn line_starts(source: &str) -> Vec<usize> {
     let mut starts = vec![0];
     let mut bytes = source.bytes().enumerate().peekable();
     while let Some((index, byte)) = bytes.next() {

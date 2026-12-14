@@ -20,14 +20,14 @@ impl Fixture {
             "audio" => ("audio-transcript", "command"),
             _ => ("pdf-text", "poppler"),
         };
-        fixture.write("manifest.json", &json!({"protocol":1,"id":"compare","version":"1.0.0","command":["python3","./worker.py"],"rules":{"compare":{"requires":["omnicaliber/fact-inputs@1"],"inputs":{"left":{"capability":"omnicaliber/mapped-prose@1"},"right":{"capability":"omnicaliber/mapped-prose@1","source":"reference"}},"options_schema":{"type":"object"}}}}));
+        fixture.write("manifest.json", &json!({"protocol":2,"id":"compare","version":"1.0.0","command":["python3","./worker.py"],"rules":{"compare":{"requires":["omnicaliber/fact-inputs@1"],"inputs":{"left":{"capability":"omnicaliber/mapped-prose@1"},"right":{"capability":"omnicaliber/mapped-prose@1","source":"reference"}},"options_schema":{"type":"object"}}}}));
         fixture.write("policy.json", &json!({"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],"rules":{"compare/compare":{}},"sources":{"reference":reference},"extractors":{derivation:{"backend":backend,"command":"./extractor"},"pdf-text":{"backend":"poppler","command":"./pdf-extractor"}},"source_memory_mib":8}));
         fs::write(fixture.path("worker.py"), r"import json,sys
-r=json.load(sys.stdin)
+r=json.loads(sys.stdin.readline())
 inputs=r['inputs']
 facts=[{'input':name,'identity':v['identity'],'fact':v['segments'][0]['id']} for name,v in inputs.items() if v['segments']]
 result={'inputs':{name:{k:v[k] for k in ('identity','capability','snapshot')} for name,v in inputs.items()},'findings':[{'message':'observed difference','facts':facts}] if facts else []}
-print(json.dumps({'protocol':1,'id':'compare','version':'1.0.0','result':result}))
+print(json.dumps({'protocol':2,'request':r['request'],'export':r['export'],'id':'compare','version':'1.0.0','result':result}))
 ").unwrap();
         fixture
     }
@@ -179,13 +179,13 @@ async fn invalid_ranges_preserve_independent_native_findings() {
     fs::write(fixture.path("input.txt"), "café text").unwrap();
     fs::write(fixture.path("terms.txt"), "terms").unwrap();
     fs::write(fixture.path("worker.py"), r"import json,sys
-r=json.load(sys.stdin)
+r=json.loads(sys.stdin.readline())
 f=r['inputs']['left']
 ref={'input':'left','identity':f['identity'],'fact':f['segments'][0]['id']}
 good={'message':'valid','facts':[dict(ref,span={'start':0,'end':5})]}
 bad={'message':'invalid UTF-8 boundary','facts':[dict(ref,span={'start':3,'end':4})]}
 forged={'message':'forged','facts':[dict(ref,identity='incorrect')]}
-print(json.dumps({'protocol':1,'id':'compare','version':'1.0.0','result':{'inputs':{n:{k:v[k] for k in ('identity','snapshot','capability')} for n,v in r['inputs'].items()},'findings':[good,bad,forged]}}))
+print(json.dumps({'protocol':2,'request':r['request'],'export':r['export'],'id':'compare','version':'1.0.0','result':{'inputs':{n:{k:v[k] for k in ('identity','snapshot','capability')} for n,v in r['inputs'].items()},'findings':[good,bad,forged]}}))
 ").unwrap();
     let report = fixture.run("input.txt").await;
     assert_eq!(report.gate(), Gate::Error);

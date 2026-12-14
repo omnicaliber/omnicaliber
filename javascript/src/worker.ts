@@ -1,6 +1,15 @@
 export { LocatedText } from './located-text.ts';
 export { WorkerDecisions } from './worker/decisions.ts';
 export {
+  Document,
+  type DocumentEdit,
+  DocumentFinding,
+  type DocumentFix,
+  type DocumentOutput,
+  type DocumentRule,
+  documentRule,
+} from './worker/document.ts';
+export {
   type CalendarDate,
   Evidence,
   Field,
@@ -18,5 +27,6 @@ export {
   inputRule,
   scalarRule,
   Worker,
+  type WorkerResponse,
   type WorkerRule,
 } from './worker/runtime.ts';

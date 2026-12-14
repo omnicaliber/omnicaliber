@@ -1,13 +1,15 @@
 //! Source code and adapter-read formats in the main command.
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test fixtures")]
+#[path = "../../tests/common/mod.rs"]
+mod common;
+
 use serde_json::{Value, json};
 use std::{fs, io::Write as _, path::Path, process::Command, process::Stdio};
 
 /// Reads the text after `text: ` on each line, and records that it ran.
 const ADAPTER: &str = r#"
-import json, pathlib, sys
 pathlib.Path("ran").touch()
-request = json.load(sys.stdin)
+request = r
 source = request["source"]
 if "fail" in source:
     sys.exit("adapter failed")
@@ -37,7 +39,6 @@ else:
         }
         for text, start, end, line in spans()
     ]
-print(json.dumps({"protocol": 1, "id": "notes", "version": "1.0.0", "result": result}))
 "#;
 
 struct Project(tempfile::TempDir);
@@ -53,13 +54,13 @@ impl Project {
         project.write(
             "notes.json",
             &json!({
-                "protocol": 1, "id": "notes", "version": "1.0.0",
+                "protocol": 2, "id": "notes", "version": "1.0.0",
                 "command": ["python3", "./adapter.py"],
                 "adapters": {"text": {"provides": provides, "options_schema": {"type": "object"}}}
             })
             .to_string(),
         );
-        project.write("adapter.py", ADAPTER);
+        project.write("adapter.py", &common::worker("notes", ADAPTER));
         project
     }
 
@@ -270,7 +271,10 @@ fn accepted_findings_need_review_after_the_adapter_changes() {
     let (status, report) = project.report(&matched, "");
     assert_eq!(status, Some(0), "{report}");
 
-    project.write("adapter.py", &format!("{ADAPTER}# changed\n"));
+    project.write(
+        "adapter.py",
+        &common::worker("notes", &format!("{ADAPTER}# changed\n")),
+    );
     let (status, output, error) = project.run(&matched, "");
     assert_eq!(status, Some(1), "{error}");
     assert!(
@@ -472,4 +476,60 @@ fn mdx_supports_heading_and_front_matter_rules() {
     assert_eq!(status, Some(1), "{report}");
     let found = report["artifacts"][0]["findings"].as_array().unwrap();
     assert_eq!(found.len(), 2, "{report}");
+}
+
+#[test]
+fn line_limits_read_files_that_prose_rules_skip() {
+    let project = Project::new(&json!({"rules": {
+        "omnicaliber/max-lines": {"options": {"max": 1}},
+        "omnicaliber/no-em-dash": {"enabled": false},
+        "omnicaliber/unused-suppression": {"enabled": false},
+    }}));
+    project.write("a.jsonld", "{\n\"a\":\n");
+    project.write("b.toml", "a = 1\nb = 2\n");
+    project.write("c.txt", "One.\nTwo.\n");
+    // A parse error fails the run, and the finding stays beside it.
+    let (status, report) = project.report(&["a.jsonld", "b.toml", "c.txt"], "");
+    assert_eq!(status, Some(2), "{report}");
+    let expected = [
+        ("a.jsonld", "\"a\":"),
+        ("b.toml", "b = 2"),
+        ("c.txt", "Two."),
+    ];
+    let expected = expected.map(|(path, text)| (path.to_owned(), text.to_owned()));
+    assert_eq!(cited(&report), expected);
+    assert_eq!(
+        report["artifacts"][0]["failures"].as_array().unwrap().len(),
+        1
+    );
+
+    for (format, source) in [("text", "One.\nTwo.\n"), ("toml", "a = 1\nb = 2\n")] {
+        let (status, report) = project.report(&["--format", format, "-"], source);
+        assert_eq!(status, Some(0), "{report}");
+        assert_eq!(cited(&report).len(), 1, "{report}");
+    }
+}
+
+#[test]
+fn a_line_limit_starts_an_adapter_only_to_read_directives() {
+    let rules = json!({"omnicaliber/max-lines": {"options": {"max": 2}}});
+    let project = Project::adapted(&json!(["prose", "omnicaliber/code-comments@1"]), &rules);
+    let directive = "text: omnicaliber-disable omnicaliber/max-lines\n";
+    for (source, findings, started) in [
+        ("One.\nTwo.\n", 0, false),
+        ("One.\nTwo.\nThree.\n", 1, true),
+        (&format!("{directive}Two.\nThree.\n"), 0, true),
+    ] {
+        project.write("a.notes", source);
+        let (status, report) = project.report(&["--rule", "omnicaliber/max-lines", "a.notes"], "");
+        assert_eq!(status, Some(0), "{report}");
+        assert_eq!(cited(&report).len(), findings, "{report}");
+        assert_eq!(project.ran(), started, "{source}");
+    }
+
+    // Without its directives, the finding stays and the run fails.
+    project.write("a.notes", "fail\nTwo.\nThree.\n");
+    let (status, report) = project.report(&["--rule", "omnicaliber/max-lines", "a.notes"], "");
+    assert_eq!(status, Some(2), "{report}");
+    assert_eq!(cited(&report).len(), 1, "{report}");
 }

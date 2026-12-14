@@ -1,6 +1,6 @@
 # Plugin Communication Protocol
 
-This directory defines version 1 of the
+This directory defines version 2 of the
 [Plugin Communication Protocol](../../UBIQUITOUS_LANGUAGE.md#extension-vocabulary),
 the request/response contract between the host and plugin workers.
 
@@ -9,12 +9,16 @@ TypeSpec is the single source of truth for the protocol (ADR
 this directory is generated and checked in; a CI job regenerates and fails on
 drift.
 
+The schema describes the values in a message. They travel as lines of JSON, or as
+MessagePack when the plugin's manifest selects it
+([encodings](../../docs/requirements/rules.md#message-encodings)).
+
 ## Layout
 
 | Path                            | Generated from | Consumed by                                     |
 | ------------------------------- | -------------- | ----------------------------------------------- |
 | `main.tsp`                      | hand-authored  | the source of truth                             |
-| `worker-protocol-v1.json`       | `main.tsp`     | the downstream generators; the published schema |
+| `worker-protocol-v2.json`       | `main.tsp`     | the downstream generators; the published schema |
 | `src/plugins/protocol.rs`       | the schema     | the Rust host (serde types, via `typify`)       |
 | `python/worker_protocol.py`     | the schema     | Python workers (stdlib dataclasses)             |
 | `typescript/worker-protocol.ts` | the schema     | JavaScript/TypeScript workers                   |
@@ -25,13 +29,14 @@ holds and any language can implement a worker.
 
 ## Rust request authoring
 
-The host constructs the eight concrete generated request types and serializes
+The host constructs the concrete generated request types and serializes
 at dispatch. Use the operation enum and the worker's negotiated protocol value:
 
 ```rust,ignore
 let request = protocol::AdaptRequest {
     operation: protocol::AdaptRequestOperation::Adapt,
     protocol: worker.manifest.protocol.into(),
+    request: UNNUMBERED,
     export: local_name(&selection.id)?.into(),
     options: requests::object(&selection.options)?,
     source: source.into(),
@@ -42,7 +47,7 @@ self.call(worker, request, cancellation, None).await?;
 
 `requests::object` preserves arbitrary nested JSON in options and report content
 and rejects non-object values. Named inputs use `InputCheckRequestInputsValue`
-and its generated capability structs. The transport stamps the negotiated
+and its generated capability structs. The process that takes the request assigns its number. The transport stamps the negotiated
 protocol again and rejects unsupported versions before sending. The generated
 operation enums enforce tags, but integer and string fields do not enforce all
 schema constants or bounds. Debug builds retain schema validation for those
@@ -67,6 +72,33 @@ project is experimental; update workers and fixtures together when the contract
 changes. Version labels do not imply backward-compatibility guarantees. Consider
 future versioning without retaining parallel implementations now.
 
+## Messages
+
+Each message is one line of JSON. The host writes a request to the worker's
+standard input, and the worker writes its response to standard output. The worker
+then waits for the next request, and ends when its standard input closes.
+
+A `check` request has one document and the rules to check it with:
+
+```json
+{"protocol": 2, "request": 7, "operation": "check", "root": "/project",
+ "path": "skills/review/SKILL.md",
+ "snapshot": {"digest": "3f0c...", "byte_length": 0}, "source": "",
+ "checks": [{"export": "not-empty", "options": {}}]}
+```
+
+The worker writes one response for each entry of `checks`, in order:
+
+```json
+{"protocol": 2, "request": 7, "export": "not-empty", "id": "project",
+ "version": "1.0.0",
+ "result": {"findings": [{"location": {"kind": "file"}, "message": "Empty file."}]}}
+```
+
+A response has `result` or `error`. The examples wrap lines to fit this page. The
+[rules spec](../../docs/requirements/rules.md#document-rules) defines each field, the
+other finding locations, and what happens when a worker fails.
+
 ## Structural capabilities
 
 Exports requiring `omnicaliber/fact-inputs@1` receive `InputCheckRequest` with
@@ -90,7 +122,7 @@ and the [domain examples](../../examples/plugins/README.md#planning-contract).
 ## Host decision callbacks
 
 Named-input exports may declare `services: ["omnicaliber/decisions@1"]`.
-Their evaluation uses JSON lines over the existing pipes. After the initial
+Their evaluation uses the same pipes. After the initial
 `InputCheckRequest`, a worker sends a `DecisionCall` and reads a `DecisionReply`
 for each judgment, then writes its final `InputCheckResponse`. Input planning
 has no callbacks. Requests contain text and named yes/no questions; replies

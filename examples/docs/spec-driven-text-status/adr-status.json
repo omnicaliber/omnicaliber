@@ -1,5 +1,5 @@
 {
-  "protocol": 1,
+  "protocol": 2,
   "id": "adr",
   "version": "1.0.0",
   "command": ["python3", "./adr_status.py"],

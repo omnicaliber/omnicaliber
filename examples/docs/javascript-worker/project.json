@@ -1,5 +1,5 @@
 {
-  "protocol": 1,
+  "protocol": 2,
   "id": "project",
   "version": "1.0.0",
   "command": ["node", "./no-todo.mjs"],

@@ -1,0 +1,670 @@
+//! Worker rules that read a file's path and source, report the whole file, and
+//! share processes (ADR 0062).
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "test fixtures")]
+#[path = "../../tests/common/mod.rs"]
+mod common;
+
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::Path,
+    process::{Command, Stdio},
+};
+
+struct Project(tempfile::TempDir);
+
+struct Run {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl Run {
+    fn artifacts(&self) -> Vec<Value> {
+        let report: Value = serde_json::from_str(&self.stdout)
+            .unwrap_or_else(|_| panic!("{}\n{}", self.stdout, self.stderr));
+        report["artifacts"].as_array().unwrap().clone()
+    }
+    /// Each finding as `path: rule: message`.
+    fn findings(&self) -> Vec<String> {
+        self.list("findings", |finding| {
+            format!(
+                "{}: {}",
+                finding["rule_id"].as_str().unwrap(),
+                finding["message"].as_str().unwrap()
+            )
+        })
+    }
+    /// Each failure as `path: rule: message`.
+    fn failures(&self) -> Vec<String> {
+        self.list("failures", |failure| {
+            format!(
+                "{}: {}",
+                failure["extension"].as_str().unwrap(),
+                failure["message"].as_str().unwrap()
+            )
+        })
+    }
+    fn list(&self, key: &str, text: impl Fn(&Value) -> String) -> Vec<String> {
+        self.artifacts()
+            .iter()
+            .flat_map(|artifact| {
+                let path = artifact["path"].as_str().unwrap();
+                artifact[key]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|item| format!("{path}: {}", text(item)))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+}
+
+impl Project {
+    /// A project with these rules, each with what it requires. `body` runs for
+    /// each rule of each request.
+    fn new(rules: &[(&str, &[&str])], body: &str) -> Self {
+        Self::with_worker(rules, &common::worker("team", body))
+    }
+
+    fn with_worker(rules: &[(&str, &[&str])], worker: &str) -> Self {
+        let project = Self(tempfile::tempdir().unwrap());
+        let options = json!({"type": "object"});
+        let exports: serde_json::Map<_, _> = rules
+            .iter()
+            .map(|(name, requires)| {
+                let rule = json!({"requires": requires, "options_schema": options});
+                ((*name).to_owned(), rule)
+            })
+            .collect();
+        let selected: serde_json::Map<_, _> = rules
+            .iter()
+            .map(|(name, _)| (format!("team/{name}"), json!({})))
+            .collect();
+        project.write(
+            "team.json",
+            &json!({
+                "protocol": 2, "id": "team", "version": "1.0.0",
+                "command": ["python3", "./worker.py"], "rules": exports,
+            })
+            .to_string(),
+        );
+        project.configure(&json!({"rules": selected}));
+        project.write("worker.py", worker);
+        project
+    }
+
+    fn configure(&self, config: &Value) {
+        let mut config = config.clone();
+        if config["plugins"].is_null() {
+            config["plugins"] = json!([{"manifest": "team.json", "version": "1.0.0"}]);
+        }
+        self.write("omnicaliber.json", &config.to_string());
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.0.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.0.path().join(path)).unwrap()
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command.current_dir(self.0.path()).args(args);
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Run {
+        finish(self.command(args))
+    }
+
+    fn json(&self, args: &[&str]) -> Run {
+        self.run(&[&["--output-format", "json"], args].concat())
+    }
+}
+
+fn finish(mut command: Command) -> Run {
+    let output = command.output().unwrap();
+    Run {
+        code: output.status.code(),
+        stdout: String::from_utf8(output.stdout).unwrap(),
+        stderr: String::from_utf8(output.stderr).unwrap(),
+    }
+}
+
+/// Reports the process that checked each file.
+const REPORT_PROCESS: &str = "
+import os
+result = {'findings': [{'location': {'kind': 'file'}, 'message': str(os.getpid())}]}
+";
+
+#[test]
+fn a_rule_checks_a_name_against_its_directory() {
+    let project = Project::new(
+        &[("skill-name", &["source"])],
+        "
+import re
+name = re.search(r'^name: (.+)$', r['source'], re.M)
+folder = pathlib.PurePosixPath(r['path']).parent.name
+found = []
+if name[1] != folder:
+    start, end = (len(r['source'][:at].encode()) for at in name.span(1))
+    at = {'kind': 'source', 'span': {'start': start, 'end': end}}
+    found = [{'location': at, 'message': f'expected {folder}'}]
+result = {'findings': found}
+",
+    );
+    project.write("skills/review/SKILL.md", "---\nname: review\n---\nText\n");
+    project.write("skills/café/SKILL.md", "---\nname: cafe\n---\nText\n");
+    let files = ["skills/review/SKILL.md", "skills/café/SKILL.md"];
+    let run = project.run(&files);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(
+        run.stdout
+            .contains("skills/café/SKILL.md:2:7: error: team/skill-name: expected café"),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("review/SKILL.md"), "{}", run.stdout);
+
+    // The path is relative to the configuration, wherever the command runs.
+    let mut command = project.command(&["--config", "../omnicaliber.json", "review/SKILL.md"]);
+    command.current_dir(project.0.path().join("skills"));
+    let nested = finish(command);
+    assert_eq!(nested.code, Some(0), "{}{}", nested.stdout, nested.stderr);
+}
+
+#[test]
+fn a_rule_reports_an_empty_file() {
+    let body = "
+found = [] if r['source'] else [{'location': {'kind': 'file'}, 'message': 'empty file'}]
+result = {'findings': found}
+";
+    let project = Project::new(&[("not-empty", &["source"])], body);
+    project.write("full.md", "Text\n");
+    for empty in ["empty.md", "empty.txt", "empty.rs"] {
+        project.write(empty, "");
+        let run = project.run(&[empty, "full.md"]);
+        assert_eq!(run.code, Some(1), "{}", run.stderr);
+        let expected = format!("{empty}:1:1: error: team/not-empty: empty file");
+        assert!(run.stdout.contains(&expected), "{}", run.stdout);
+        assert!(!run.stdout.contains("full.md:"), "{}", run.stdout);
+    }
+    let run = project.json(&["empty.md"]);
+    let fragment = &run.artifacts()[0]["findings"][0]["fragments"][0];
+    assert_eq!(
+        fragment["span"],
+        json!({"start": 0, "end": 0}),
+        "{fragment}"
+    );
+    assert_eq!(fragment["excerpt"], "");
+}
+
+#[test]
+fn a_rule_reports_a_path_in_a_code_block_at_its_line() {
+    let body = "
+import re
+found = []
+for match in re.finditer(r'^cat (.+)$', r['source'], re.M):
+    if not (pathlib.Path(r['root']) / match[1]).exists():
+        start, end = (len(r['source'][:at].encode()) for at in match.span(1))
+        at = {'kind': 'source', 'span': {'start': start, 'end': end}}
+        found.append({'location': at, 'message': 'missing file'})
+result = {'findings': found}
+";
+    let project = Project::new(&[("paths", &["source"])], body);
+    project.write("present.txt", "");
+    project.write(
+        "guide.md",
+        "# Café\n\n```sh\ncat present.txt\ncat missing.txt\n```\n",
+    );
+    let run = project.run(&["guide.md"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(
+        run.stdout
+            .contains("guide.md:5:5: error: team/paths: missing file\n  \"missing.txt\""),
+        "{}",
+        run.stdout
+    );
+}
+
+/// The second rule fails on `b.md`. The others report every file.
+fn fails_on_b(failure: &str) -> String {
+    format!(
+        "
+if r['export'] == 'second' and r['path'] == 'b.md':
+    {failure}
+result = {{'findings': [{{'location': {{'kind': 'file'}}, 'message': 'checked'}}]}}
+"
+    )
+}
+
+#[test]
+fn a_failure_names_its_rule_and_file_and_keeps_every_other_finding() {
+    for (failure, reason) in [
+        ("sys.exit('worker broke')", "worker broke"),
+        ("time.sleep(60)", "timed out"),
+        ("print('not a response', flush=True); time.sleep(60)", ""),
+    ] {
+        let rules: [(&str, &[&str]); 3] = [
+            ("first", &["prose"]),
+            ("second", &["prose"]),
+            ("third", &["prose"]),
+        ];
+        let project = Project::new(&rules, &fails_on_b(failure));
+        project.configure(&json!({
+            "plugins": [{"manifest": "team.json", "version": "1.0.0", "timeout_seconds": 5}],
+            "rules": {"team/first": {}, "team/second": {}, "team/third": {}},
+        }));
+        for file in ["a.md", "b.md", "c.md"] {
+            project.write(file, "Text\n");
+        }
+        let run = project.json(&["--jobs", "1", "a.md", "b.md", "c.md"]);
+        assert_eq!(run.code, Some(2), "{failure}: {}", run.stderr);
+        let expected: Vec<_> = ["a.md", "b.md", "c.md"]
+            .iter()
+            .flat_map(|file| ["first", "second", "third"].map(|rule| (file, rule)))
+            .filter(|(file, rule)| (**file, *rule) != ("b.md", "second"))
+            .map(|(file, rule)| format!("{file}: team/{rule}: checked"))
+            .collect();
+        assert_eq!(run.findings(), expected, "{failure}: {}", run.stderr);
+        let failures = run.failures();
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            failures[0].starts_with("b.md: team/second: "),
+            "{failures:?}"
+        );
+        assert!(failures[0].contains(reason), "{failures:?}");
+    }
+}
+
+/// The parts of `MessagePack` that a small worker needs, from the standard
+/// library, because the Python that runs these tests may have no packages.
+const MSGPACK: &str = "
+import struct, sys
+def number(form):
+    return struct.unpack('>' + form, take(struct.calcsize('>' + form)))[0]
+def take(size):
+    global at
+    at += size
+    return data[at - size:at]
+def load():
+    tag = take(1)[0]
+    if tag < 0x80: return tag
+    if tag < 0x90: return {load(): load() for _ in range(tag & 15)}
+    if tag < 0xa0: return [load() for _ in range(tag & 15)]
+    if tag < 0xc0: return take(tag & 31).decode()
+    if tag in (0xc2, 0xc3): return tag == 0xc3
+    if tag in (0xcc, 0xcd, 0xce): return number('BHI'[tag - 0xcc])
+    if tag in (0xd9, 0xda, 0xdb): return take(number('BHI'[tag - 0xd9])).decode()
+    raise ValueError(hex(tag))
+def dump(value):
+    if isinstance(value, dict):
+        return bytes([0x80 + len(value)]) + b''.join(dump(k) + dump(v) for k, v in value.items())
+    if isinstance(value, list):
+        return bytes([0x90 + len(value)]) + b''.join(map(dump, value))
+    if isinstance(value, int):
+        return b'\\xce' + struct.pack('>I', value)
+    return b'\\xda' + struct.pack('>H', len(value.encode())) + value.encode()
+while prefix := sys.stdin.buffer.read(4):
+    data, at = sys.stdin.buffer.read(int.from_bytes(prefix, 'big')), 0
+    message = load()
+    for check in message['checks']:
+        BODY
+        answer = {'protocol': 2, 'request': message['request'], 'export': check['export'],
+                  'id': 'team', 'version': '1.0.0', 'result': {'findings': findings}}
+        answer = dump(answer)
+        sys.stdout.buffer.write(len(answer).to_bytes(4, 'big') + answer)
+        sys.stdout.buffer.flush()
+";
+
+/// A project whose manifest selects an encoding.
+fn encoded(encoding: &str, rules: &[(&str, &[&str])], worker: &str) -> Project {
+    let project = Project::with_worker(rules, worker);
+    let path = project.0.path().join("team.json");
+    let mut manifest: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["encoding"] = json!(encoding);
+    project.write("team.json", &manifest.to_string());
+    project
+}
+
+#[test]
+fn a_plugin_can_exchange_messagepack() {
+    let body = "if check['export'] == 'breaks' and message['path'] == 'a.md': sys.exit('broken')
+        start = message['source'].encode().index(b'TODO')
+        findings = [{'location': {'kind': 'source', 'span': {'start': start, 'end': start + 4}},
+                     'message': check['export']}]";
+    let project = encoded(
+        "msgpack",
+        &[("breaks", &["source"]), ("works", &["source"])],
+        &MSGPACK.replace("BODY", body),
+    );
+    project.write("a.md", "Café\u{2028} TODO\n");
+    project.write("b.md", &format!("{}TODO\n", "words ".repeat(50_000)));
+    let run = project.json(&["--jobs", "1", "a.md", "b.md"]);
+    assert_eq!(
+        run.findings(),
+        [
+            "a.md: team/works: works",
+            "b.md: team/breaks: breaks",
+            "b.md: team/works: works"
+        ],
+        "{}",
+        run.stderr
+    );
+    let failures = run.failures();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(
+        failures[0].starts_with("a.md: team/breaks") && failures[0].contains("broken"),
+        "{failures:?}"
+    );
+}
+
+#[test]
+fn a_worker_must_write_the_format_that_its_manifest_names() {
+    let rules: &[(&str, &[&str])] = &[("rule", &["prose"])];
+    let json_worker = "print('{\"protocol\": 2}', flush=True)\nimport time\ntime.sleep(30)\n";
+    let project = encoded("msgpack", rules, json_worker);
+    project.write("a.md", "Text\n");
+    let failures = project.json(&["a.md"]).failures();
+    assert!(
+        failures[0].contains("aren't a MessagePack response") && failures[0].contains("protocol"),
+        "{failures:?}"
+    );
+    let run = encoded("cbor", rules, json_worker).run(&["a.md"]);
+    assert_eq!(run.code, Some(2));
+    assert!(
+        run.stderr.contains("expected `json` or `msgpack`"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn rules_and_files_share_a_process() {
+    let project = Project::new(
+        &[
+            ("one", &["prose"]),
+            ("two", &["prose"]),
+            ("three", &["source"]),
+        ],
+        REPORT_PROCESS,
+    );
+    for file in ["a.md", "b.md", "c.md"] {
+        project.write(file, "Text\n");
+    }
+    let run = project.json(&["--jobs", "1", "a.md", "b.md", "c.md"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    let findings = run.findings();
+    assert_eq!(findings.len(), 9);
+    let processes: BTreeSet<_> = findings
+        .iter()
+        .map(|finding| finding.rsplit(' ').next().unwrap())
+        .collect();
+    assert_eq!(processes.len(), 1, "{findings:?}");
+}
+
+#[test]
+fn a_worker_that_stops_after_each_request_still_checks_every_file() {
+    let worker = format!("{}    break\n", common::worker("team", REPORT_PROCESS));
+    let project = Project::with_worker(&[("rule", &["prose"])], &worker);
+    for file in ["a.md", "b.md", "c.md"] {
+        project.write(file, "Text\n");
+    }
+    let run = project.json(&["--jobs", "1", "a.md", "b.md", "c.md"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    let processes: BTreeSet<_> = run.findings().into_iter().collect();
+    assert_eq!(processes.len(), 3, "{processes:?}");
+}
+
+#[test]
+fn output_that_arrives_late_does_not_fail_the_next_file() {
+    let worker = format!(
+        "{}        time.sleep(0.02)\n        print('a late log', flush=True)\n",
+        common::worker("team", "result = {'findings': []}")
+    );
+    let project = Project::with_worker(&[("rule", &["prose"])], &worker);
+    let names: Vec<_> = (0..5).map(|index| format!("{index}.md")).collect();
+    for name in &names {
+        project.write(name, "Text\n");
+    }
+    let mut args = vec!["--jobs", "1"];
+    args.extend(names.iter().map(String::as_str));
+    let run = project.json(&args);
+    assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+}
+
+#[test]
+fn an_answer_to_another_request_is_a_failure() {
+    for (field, value) in [
+        ("request", "r['request'] - 1"),
+        ("export", "'other'"),
+        ("protocol", "1"),
+        ("id", "'other'"),
+    ] {
+        let worker = common::worker("team", "result = {'findings': []}").replace(
+            "print(",
+            &format!("response['{field}'] = {value}\n        print("),
+        );
+        let project = Project::with_worker(&[("rule", &["prose"])], &worker);
+        project.write("a.md", "Text\n");
+        let run = project.json(&["a.md"]);
+        assert_eq!(run.code, Some(2), "{field}: {}", run.stdout);
+        assert_eq!(run.failures().len(), 1, "{field}: {}", run.stdout);
+    }
+}
+
+#[test]
+fn a_location_must_fit_what_the_rule_requires() {
+    let span = json!({"start": 0, "end": 1});
+    for (requires, finding) in [
+        (
+            "prose",
+            json!({"location": {"kind": "source", "span": span}}),
+        ),
+        (
+            "source",
+            json!({"location": {"kind": "prose", "span": span}}),
+        ),
+        // An empty span, a split character, and one that runs past the end.
+        (
+            "source",
+            json!({"location": {"kind": "source", "span": {"start": 0, "end": 0}}}),
+        ),
+        (
+            "source",
+            json!({"location": {"kind": "source", "span": {"start": 0, "end": 4}}}),
+        ),
+        (
+            "source",
+            json!({"location": {"kind": "source", "span": {"start": 0, "end": 99}}}),
+        ),
+        ("source", json!({})),
+        ("source", json!({"span": span})),
+    ] {
+        let mut finding = finding;
+        finding["message"] = json!("found");
+        let project = Project::new(
+            &[("rule", &[requires])],
+            &format!("result = {{'findings': [{finding}]}}"),
+        );
+        project.write("a.md", "Café\n");
+        let run = project.json(&["a.md"]);
+        assert_eq!(run.code, Some(2), "{finding}: {}", run.stdout);
+        assert!(run.findings().is_empty(), "{finding}: {}", run.stdout);
+        assert_eq!(run.failures().len(), 1, "{finding}");
+    }
+}
+
+#[test]
+fn a_whole_file_finding_can_be_accepted_or_suppressed() {
+    let project = Project::new(&[("rule", &["source"])], REPORT_PROCESS);
+    project.write(
+        "worker.py",
+        &common::worker(
+            "team",
+            "result = {'findings': [{'location': {'kind': 'file'}, 'message': 'no owner'}]}",
+        ),
+    );
+    project.write("a.md", "Text\n");
+    let written = project.run(&["--write-baseline", "accepted.json", "a.md"]);
+    assert_eq!(written.code, Some(0), "{}", written.stderr);
+    let accepted = project.run(&["--baseline", "accepted.json", "a.md"]);
+    assert_eq!(accepted.code, Some(0), "{}", accepted.stdout);
+
+    let directive = "<!-- omnicaliber-disable-line team/rule -->\n";
+    project.write("first.md", &format!("{directive}\nText\n"));
+    assert_eq!(project.run(&["first.md"]).code, Some(0));
+    project.write("later.md", &format!("Text\n\n{directive}"));
+    assert_eq!(project.run(&["later.md"]).code, Some(1));
+}
+
+#[test]
+fn a_baseline_tells_whole_file_findings_apart_by_message() {
+    let project = Project::new(
+        &[("rule", &["source"])],
+        "
+found = [{'location': {'kind': 'file'}, 'message': 'no ' + name}
+         for name in ('owner', 'license', 'title') if name not in r['source']]
+result = {'findings': found}
+",
+    );
+    project.write("a.md", "The title\n");
+    let written = project.run(&["--write-baseline", "accepted.json", "a.md"]);
+    assert_eq!(written.code, Some(0), "{}", written.stderr);
+    for source in ["The title\n", "The title\n\nMore text\n"] {
+        project.write("a.md", source);
+        let accepted = project.run(&["--baseline", "accepted.json", "a.md"]);
+        assert_eq!(accepted.code, Some(0), "{source:?}: {}", accepted.stdout);
+    }
+    project.write("a.md", "More text\n");
+    let changed = project.run(&["--baseline", "accepted.json", "a.md"]);
+    assert_eq!(changed.code, Some(1), "{}", changed.stderr);
+    assert!(changed.stdout.contains("no title"), "{}", changed.stdout);
+    assert!(!changed.stdout.contains("no owner"), "{}", changed.stdout);
+}
+
+#[test]
+fn a_whole_file_finding_can_insert_text() {
+    let project = Project::new(
+        &[("final-newline", &["source"])],
+        "
+end = len(r['source'].encode())
+edit = {'span': {'start': end, 'end': end}, 'replacement': '\\n'}
+found = [{'location': {'kind': 'file'}, 'message': 'no final newline',
+          'fix': {'safety': 'safe', 'edits': [edit]}}]
+result = {'findings': [] if r['source'].endswith('\\n') else found}
+",
+    );
+    project.write("a.md", "Café");
+    let fixed = project.run(&["--fix", "a.md"]);
+    assert_eq!(fixed.code, Some(0), "{}{}", fixed.stdout, fixed.stderr);
+    assert_eq!(project.read("a.md"), "Café\n");
+}
+
+#[test]
+fn standard_input_has_no_path() {
+    let project = Project::new(
+        &[("rule", &["source"])],
+        "
+message = f\"{r.get('path')} {r['source']}\"
+result = {'findings': [{'location': {'kind': 'file'}, 'message': message}]}
+",
+    );
+    let mut child = project
+        .command(&["--output-format", "json", "--format", "md", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"typed").unwrap();
+    let output = child.wait_with_output().unwrap();
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.contains("None typed"), "{report}");
+}
+
+#[test]
+fn a_rule_gets_only_the_inputs_that_it_requires() {
+    let project = Project::new(
+        &[
+            ("prose", &["prose"]),
+            ("source", &["source"]),
+            ("both", &["source", "prose"]),
+        ],
+        "
+inputs = ' '.join(key for key in ('prose', 'source') if key in r)
+result = {'findings': [{'location': {'kind': 'file'}, 'message': inputs}]}
+",
+    );
+    project.write("a.md", "Text\n");
+    let mut findings = project.json(&["a.md"]).findings();
+    findings.sort();
+    assert_eq!(
+        findings,
+        [
+            "a.md: team/both: prose source",
+            "a.md: team/prose: prose",
+            "a.md: team/source: source",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_source_rule_reads_every_text_format() {
+    let project = Project::new(
+        &[("rule", &["source"])],
+        "result = {'findings': [{'location': {'kind': 'file'}, 'message': r['source']}]}",
+    );
+    for (name, source) in [
+        ("a.csv", "name,size\na,1\n"),
+        ("a.eml", "Subject: Hello\n\nText\n"),
+        ("a.html", "<p>Text</p>\n"),
+        ("a.json", "{}\n"),
+        ("a.jsonl", "{}\n"),
+        ("a.mdx", "Text\n"),
+        ("a.py", "x = 1\n"),
+        ("a.rs", "fn main() {}\n"),
+        (
+            "a.svg",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>\n",
+        ),
+        ("a.toml", "x = 1\n"),
+        ("a.txt", "Text\n"),
+        ("a.yaml", "x: 1\n"),
+    ] {
+        project.write(name, source);
+        let run = project.json(&[name]);
+        assert_eq!(run.code, Some(1), "{name}: {}{}", run.stdout, run.stderr);
+        assert_eq!(run.findings(), [format!("{name}: team/rule: {source}")]);
+    }
+}
+
+#[test]
+fn a_path_keeps_the_name_that_the_user_gave() {
+    let project = Project::new(
+        &[("rule", &["source"])],
+        "result = {'findings': [{'location': {'kind': 'file'}, 'message': r['path']}]}",
+    );
+    project.write("real.md", "Text\n");
+    std::os::unix::fs::symlink("real.md", project.0.path().join("link.md")).unwrap();
+    assert_eq!(
+        project.json(&["link.md"]).findings(),
+        ["link.md: team/rule: link.md"]
+    );
+    // A file outside the configuration's directory has an absolute path.
+    let outside = tempfile::tempdir().unwrap();
+    let file = outside.path().canonicalize().unwrap().join("other.md");
+    fs::write(&file, "Text\n").unwrap();
+    let name = file.to_str().unwrap();
+    let findings = project.json(&[name]).findings();
+    assert!(findings[0].ends_with(name), "{findings:?}");
+    assert!(Path::new(name).is_absolute());
+}

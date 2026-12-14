@@ -1,4 +1,4 @@
-//! Shared helpers for the demo and tests: protocol-1 request builders, the
+//! Shared helpers for the demo and tests: protocol-2 request builders, the
 //! trusted process-worker runner used as the parity and timing baseline, and
 //! the supply-chain checksum enforcement from ADR 0010.
 
@@ -42,7 +42,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         })
 }
 
-/// A protocol-1 `check` request for the phrase rule over the given prose.
+/// A protocol-2 `check` request for the phrase rule over the given prose.
 #[must_use]
 pub fn phrase_check_request(text: &str, phrase: &str) -> String {
     check_request(text, &serde_json::json!({"phrase": phrase}))
@@ -60,21 +60,23 @@ pub fn phrase_fix_request(text: &str, phrase: &str, replacement: &str) -> String
 fn check_request(text: &str, options: &serde_json::Value) -> String {
     let words = text.split_whitespace().count();
     serde_json::json!({
-        "protocol": 1,
+        "protocol": 2,
+        "request": 1,
         "operation": "check",
-        "export": "avoid",
-        "options": options,
+        "root": "/project",
+        "checks": [{"export": "avoid", "options": options}],
         "prose": {"text": text, "words": words},
         "snapshot": {"digest": sha256_hex(text.as_bytes()), "byte_length": text.len()},
     })
     .to_string()
 }
 
-/// A protocol-1 `adapt` request for the `.notes` adapter over a source document.
+/// A protocol-2 `adapt` request for the `.notes` adapter over a source document.
 #[must_use]
 pub fn adapt_request(source: &str) -> String {
     serde_json::json!({
-        "protocol": 1,
+        "protocol": 2,
+        "request": 1,
         "operation": "adapt",
         "export": "text",
         "options": {},
@@ -84,15 +86,16 @@ pub fn adapt_request(source: &str) -> String {
     .to_string()
 }
 
-/// A protocol-1 `check` request carrying a test-only `stress` directive that
+/// A protocol-2 `check` request carrying a test-only `stress` directive that
 /// drives one capability bound in the guest.
 #[must_use]
 pub fn stress_request(stress: &str) -> String {
     serde_json::json!({
-        "protocol": 1,
+        "protocol": 2,
+        "request": 1,
         "operation": "check",
-        "export": "avoid",
-        "options": {"phrase": "unused"},
+        "root": "/project",
+        "checks": [{"export": "avoid", "options": {"phrase": "unused"}}],
         "prose": {"text": "unused", "words": 1},
         "snapshot": {"digest": sha256_hex(b"unused"), "byte_length": 6},
         "stress": stress,
@@ -101,7 +104,7 @@ pub fn stress_request(stress: &str) -> String {
 }
 
 /// Run a trusted process worker (`examples/plugins/<script>`) over a request,
-/// returning its protocol-1 JSON response. This is the baseline the sandboxed
+/// returning its protocol-2 JSON response. This is the baseline the sandboxed
 /// tier is measured and compared against.
 ///
 /// # Errors
@@ -133,7 +136,7 @@ pub fn run_process_worker(script: &str, request: &str) -> Result<String> {
     String::from_utf8(output.stdout).context("worker stdout was not UTF-8")
 }
 
-/// Whether two protocol-1 JSON responses are semantically equal (field order
+/// Whether two protocol-2 JSON responses are semantically equal (field order
 /// and whitespace independent).
 ///
 /// # Errors

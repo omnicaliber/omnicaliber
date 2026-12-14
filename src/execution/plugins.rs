@@ -12,7 +12,7 @@ use crate::{
     plugins::{Cancellation, Host, protocol},
 };
 use serde_json::Value;
-use std::path::Path;
+use std::{collections::BTreeMap, ops::Range, path::Path};
 // An envelope failure invalidates the response; item failures preserve siblings.
 pub(super) type RuleFindings = Result<Vec<Result<Diagnostic, String>>, String>;
 /// A file's prose for worker rules, with the extraction errors beside it.
@@ -32,132 +32,209 @@ impl Host {
         )
     }
 
-    /// Run one worker rule on captured content. `prose` keeps the file's prose
-    /// view between rules.
-    pub(super) async fn check_worker_rule(
+    /// Run the rules that check the document itself. A plugin receives the
+    /// document once for all its rules that read the same inputs. `prose` keeps
+    /// the file's prose view for the caller.
+    pub(super) async fn check_document_rules(
+        &self,
+        config: &Config,
+        (path, source): (&Path, Option<&str>),
+        facts: &mut crate::plugins::FactCache,
+        prose: &mut Option<WorkerProse>,
+        cancellation: &Cancellation,
+    ) -> BTreeMap<String, RuleFindings> {
+        let mut results = BTreeMap::new();
+        let mut snapshot = None;
+        let mut groups: BTreeMap<_, Vec<(&str, &Value)>> = BTreeMap::new();
+        for (id, settings) in &config.rules {
+            let inputs = match self.rule_definition(id) {
+                Ok(rule) => rule.document(),
+                Err(error) => {
+                    results.insert(id.clone(), Err(error));
+                    continue;
+                }
+            };
+            let Some(inputs) = inputs else { continue };
+            let Some(source) = source else {
+                let needs = if inputs.source { "source" } else { "prose" };
+                results.insert(id.clone(), Err(format!("{needs} checks require UTF-8")));
+                continue;
+            };
+            let snapshot =
+                snapshot.get_or_insert_with(|| evidence::Snapshot::new(source.as_bytes()));
+            record_primary(facts, id, path, snapshot);
+            let plugin = id.split_once('/').map_or(id.as_str(), |(plugin, _)| plugin);
+            groups
+                .entry((plugin, inputs))
+                .or_default()
+                .push((id, &settings.options));
+        }
+        let Some(source) = source else { return results };
+        let captured = super::capture::Fragments::new(source);
+        for ((_, inputs), rules) in groups {
+            if inputs.prose && prose.is_none() {
+                *prose = Some(self.worker_prose(path, source, facts, cancellation).await);
+            }
+            let (view, errors) = match prose.as_ref().filter(|_| inputs.prose) {
+                None => (None, [].as_slice()),
+                Some(Ok((view, errors))) => (Some(view), errors.as_slice()),
+                Some(Err(error)) => {
+                    results.extend(
+                        rules
+                            .iter()
+                            .map(|(id, _)| ((*id).into(), Err(error.clone()))),
+                    );
+                    continue;
+                }
+            };
+            let checked = self
+                .check_document(&rules, (path, source), view, cancellation, |id, finding| {
+                    self.ground(id, finding, source, &captured, view, inputs.source)
+                })
+                .await;
+            for ((id, _), findings) in rules.into_iter().zip(checked) {
+                let findings = findings.map(|mut findings| {
+                    findings.extend(errors.iter().cloned().map(Err));
+                    findings
+                });
+                results.insert(id.into(), findings);
+            }
+        }
+        results
+    }
+
+    /// Run one rule that reads declared or planned facts.
+    pub(super) async fn check_fact_rule(
         &self,
         id: &str,
         settings: &crate::config::RuleConfig,
         (path, source): (&Path, Option<&str>),
         facts: &mut crate::plugins::FactCache,
-        prose: &mut Option<WorkerProse>,
         cancellation: &Cancellation,
     ) -> RuleFindings {
         if cancellation.cancelled() {
             return Err("cancelled".into());
         }
-        let options = &settings.options;
-        if let Some(prepared) = self
+        let prepared = self
             .prepare_rule_facts(id, path, source, facts, settings, cancellation)
-            .await?
-        {
-            let (findings, outcomes) = self
-                .check_fact_inputs(id, options, &prepared, cancellation)
-                .await?;
-            facts.outcomes.extend(outcomes);
-            return Ok(findings
-                .into_iter()
-                .map(|finding| {
-                    finding
-                        .and_then(|finding| fact_diagnostic(id, finding, self.rule_producer(id)?))
-                })
-                .collect());
-        }
-        let source = source.ok_or("prose checks require UTF-8")?;
-        record_primary(facts, id, path, source);
-        if prose.is_none() {
-            *prose = Some(self.worker_prose(path, source, facts, cancellation).await);
-        }
-        let (view, errors) = prose
-            .as_ref()
-            .ok_or("prose extraction was not attempted")?
-            .as_ref()
-            .map_err(Clone::clone)?;
-        let findings = self.check(id, options, source, view, cancellation).await?;
-        Ok(findings
-            .into_iter()
-            .map(Ok)
-            .chain(errors.iter().cloned().map(Err))
-            .collect())
+            .await?;
+        let (findings, outcomes) = self
+            .check_fact_inputs(id, &settings.options, &prepared, cancellation, |finding| {
+                fact_diagnostic(id, finding, self.rule_producer(id)?)
+            })
+            .await?;
+        facts.outcomes.extend(outcomes);
+        Ok(findings)
     }
 
-    async fn check(
+    /// Anchor a document rule's finding to the file's bytes.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a finding is checked against everything that its rule was sent"
+    )]
+    fn ground(
         &self,
         id: &str,
-        options: &Value,
+        finding: protocol::Finding,
         source: &str,
-        prose: &ProseView,
-        cancellation: &Cancellation,
-    ) -> Result<Vec<Diagnostic>, String> {
-        let findings = self
-            .check_worker(id, options, source, prose, cancellation)
-            .await?;
-        let captured = super::capture::Fragments::new(source);
-        findings
+        captured: &super::capture::Fragments<'_>,
+        prose: Option<&ProseView>,
+        reads_source: bool,
+    ) -> Result<Diagnostic, String> {
+        let whole_file = matches!(finding.location, protocol::FindingLocation::FileLocation(_));
+        let (spans, fix) = match finding.location {
+            protocol::FindingLocation::ProseLocation(location) => {
+                let prose = prose.ok_or("a prose location requires the prose input")?;
+                let spans = prose
+                    .occurrence(offsets(&location.span)?)
+                    .map_err(|e| e.to_string())?
+                    .spans;
+                (spans, map_fix(finding.fix, |span| prose.edit_target(span))?)
+            }
+            protocol::FindingLocation::SourceLocation(location) => {
+                if !reads_source {
+                    return Err("a source location requires the source input".into());
+                }
+                let span = offsets(&location.span)?;
+                if span.is_empty() || source.get(span.clone()).is_none() {
+                    return Err(format!(
+                        "source span {}..{} must cover whole characters of the file; use a file location for a problem that no text shows",
+                        span.start, span.end
+                    ));
+                }
+                (
+                    vec![span],
+                    map_fix(finding.fix, |span| source_edit(source, span))?,
+                )
+            }
+            // The evidence for a whole file is the empty span at its start.
+            protocol::FindingLocation::FileLocation(_) => (
+                std::iter::once(0..0).collect(),
+                map_fix(finding.fix, |span| source_edit(source, span))?,
+            ),
+        };
+        let mut fragments = spans
             .into_iter()
-            .map(|finding| {
-                let start = usize::try_from(finding.span.start)
-                    .map_err(|_| format!("{id}: span offset overflow"))?;
-                let end = usize::try_from(finding.span.end)
-                    .map_err(|_| format!("{id}: span offset overflow"))?;
-                let occurrence = prose
-                    .occurrence(start..end)
-                    .map_err(|e| format!("{id}: invalid finding mapping: {e}"))?;
-                let fragments = occurrence
-                    .spans
-                    .into_iter()
-                    .map(|span| captured.capture(span))
-                    .collect::<Result<Vec<_>, String>>()?;
-                let fix = Self::map_fix(prose, finding.fix)?;
-                let mut diagnostic = Diagnostic::new(
-                    self.rule_producer(id)?,
-                    crate::rule_id::RuleId::new(id)?,
-                    finding.message,
-                    fragments,
-                )?;
-                diagnostic.fix = fix;
-                Ok(diagnostic)
-            })
-            .collect()
+            .map(|span| captured.capture(span))
+            .collect::<Result<Vec<_>, String>>()?;
+        if whole_file {
+            for fragment in &mut fragments {
+                fragment.context.clear();
+                fragment.context_occurrences = 1;
+            }
+        }
+        let mut diagnostic = Diagnostic::new(
+            self.rule_producer(id)?,
+            crate::rule_id::RuleId::new(id)?,
+            finding.message,
+            fragments,
+        )?;
+        diagnostic.fix = fix;
+        diagnostic.whole_file = whole_file;
+        Ok(diagnostic)
     }
+}
 
-    /// Remap a worker-declared fix from analyzed-representation spans to original
-    /// source spans (ADR 0019). Each edit, including a zero-width insertion, is
-    /// mapped by [`ProseView::edit_target`], which yields a byte-exact source
-    /// range or nothing. A fix is dropped (returns `Ok(None)`) when any edit has
-    /// no such target, since an edit must address source bytes and must not
-    /// overwrite more than the worker intended. Only a span-offset overflow is a
-    /// hard error.
-    fn map_fix(
-        prose: &ProseView,
-        declared: Option<protocol::Fix>,
-    ) -> Result<Option<fix::Fix>, String> {
-        let Some(declared) = declared else {
+fn offsets(span: &protocol::Span) -> Result<Range<usize>, String> {
+    let offset = |value| usize::try_from(value).map_err(|_| "span offset overflow");
+    Ok(offset(span.start)?..offset(span.end)?)
+}
+
+/// An edit must fall on character boundaries of the file. It may be an insertion.
+fn source_edit(source: &str, span: Range<usize>) -> Option<Range<usize>> {
+    source.get(span.clone()).map(|_| span)
+}
+
+/// Map a worker-declared fix to source spans (ADR 0019). `target` maps one edit,
+/// including a zero-width insertion, to a byte-exact source range or nothing. A
+/// fix is dropped (returns `Ok(None)`) when any edit has no such target, since an
+/// edit must address source bytes and must not overwrite more than the worker
+/// intended. Only a span-offset overflow is a hard error.
+fn map_fix(
+    declared: Option<protocol::Fix>,
+    target: impl Fn(Range<usize>) -> Option<Range<usize>>,
+) -> Result<Option<fix::Fix>, String> {
+    let Some(declared) = declared else {
+        return Ok(None);
+    };
+    let mut edits = Vec::with_capacity(declared.edits.len());
+    for edit in declared.edits {
+        let Some(span) = target(offsets(&edit.span)?) else {
             return Ok(None);
         };
-        let mut edits = Vec::with_capacity(declared.edits.len());
-        for edit in declared.edits {
-            let start = usize::try_from(edit.span.start)
-                .map_err(|_| "fix span offset overflow".to_owned())?;
-            let end = usize::try_from(edit.span.end)
-                .map_err(|_| "fix span offset overflow".to_owned())?;
-            let Some(span) = prose.edit_target(start..end) else {
-                return Ok(None);
-            };
-            edits.push(fix::Edit {
-                span,
-                replacement: edit.replacement,
-            });
-        }
-        Ok(Some(fix::Fix {
-            safety: match declared.safety {
-                protocol::FixSafety::Safe => fix::FixSafety::Safe,
-                protocol::FixSafety::Unsafe => fix::FixSafety::Unsafe,
-                protocol::FixSafety::Display => fix::FixSafety::Display,
-            },
-            edits,
-        }))
+        edits.push(fix::Edit {
+            span,
+            replacement: edit.replacement,
+        });
     }
+    Ok(Some(fix::Fix {
+        safety: match declared.safety {
+            protocol::FixSafety::Safe => fix::FixSafety::Safe,
+            protocol::FixSafety::Unsafe => fix::FixSafety::Unsafe,
+            protocol::FixSafety::Display => fix::FixSafety::Display,
+        },
+        edits,
+    }))
 }
 pub(super) fn fact_diagnostic(
     id: &str,
@@ -221,14 +298,19 @@ pub(super) fn fact_diagnostic(
     )
 }
 
-fn record_primary(facts: &mut crate::plugins::FactCache, id: &str, path: &Path, source: &str) {
+fn record_primary(
+    facts: &mut crate::plugins::FactCache,
+    id: &str,
+    path: &Path,
+    snapshot: &evidence::Snapshot,
+) {
     facts.dependencies.entry(id.into()).or_default().insert(
         "primary".into(),
         super::run_results::InputSource {
             evaluation: None,
             source: "primary".into(),
             path: path.display().to_string(),
-            snapshot: Some(evidence::Snapshot::new(source.as_bytes())),
+            snapshot: Some(snapshot.clone()),
             error: None,
         },
     );
@@ -431,9 +513,11 @@ mod tests {
 
     #[test]
     fn maps_a_worker_insertion_to_a_source_point() {
-        let fix = Host::map_fix(&prose(), Some(declared(&[(0, 0, "Z")])))
-            .unwrap()
-            .unwrap();
+        let fix = map_fix(Some(declared(&[(0, 0, "Z")])), |span| {
+            prose().edit_target(span)
+        })
+        .unwrap()
+        .unwrap();
         assert_eq!(
             fix.edits,
             vec![fix::Edit {
@@ -445,9 +529,11 @@ mod tests {
 
     #[test]
     fn maps_a_literal_replacement_to_its_source_span() {
-        let fix = Host::map_fix(&prose(), Some(declared(&[(0, 2, "AB")])))
-            .unwrap()
-            .unwrap();
+        let fix = map_fix(Some(declared(&[(0, 2, "AB")])), |span| {
+            prose().edit_target(span)
+        })
+        .unwrap()
+        .unwrap();
         assert_eq!(
             fix.edits,
             vec![fix::Edit {
@@ -462,7 +548,9 @@ mod tests {
         // Prose range 2..3 covers only "X" of the two-char entity, so the edit has
         // no byte-exact source target and the fix is dropped, keeping the finding.
         assert_eq!(
-            Host::map_fix(&prose(), Some(declared(&[(2, 3, "z")]))).unwrap(),
+            map_fix(Some(declared(&[(2, 3, "z")])), |span| prose()
+                .edit_target(span))
+            .unwrap(),
             None
         );
     }
@@ -470,7 +558,9 @@ mod tests {
     #[test]
     fn one_unmappable_edit_drops_the_whole_atomic_fix() {
         assert_eq!(
-            Host::map_fix(&prose(), Some(declared(&[(0, 2, "AB"), (2, 3, "z")]))).unwrap(),
+            map_fix(Some(declared(&[(0, 2, "AB"), (2, 3, "z")])), |span| prose()
+                .edit_target(span))
+            .unwrap(),
             None
         );
     }

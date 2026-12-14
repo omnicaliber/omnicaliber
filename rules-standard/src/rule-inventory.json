@@ -146,6 +146,11 @@
   },
   {
     "definition": "Definition",
+    "module": "max_lines",
+    "source": "rules-standard/src/max_lines.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "numeric_bound",
     "source": "rules-standard/src/numeric_bound.rs"
   },

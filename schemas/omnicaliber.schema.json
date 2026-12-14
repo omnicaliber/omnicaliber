@@ -1225,6 +1225,23 @@
       "title": "Options",
       "type": "object"
     },
+    "options:omnicaliber/max-lines": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "max": {
+          "description": "Most lines the file may have.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
     "options:omnicaliber/no-em-dash": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3287,6 +3304,54 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/options:omnicaliber~1json-schema"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/max-lines": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1max-lines"
                 },
                 {
                   "type": "null"
@@ -5694,6 +5759,48 @@
             },
             "options": {
               "$ref": "#/$defs/options:omnicaliber~1json-schema"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "required": [
+            "options"
+          ],
+          "type": "object"
+        },
+        "omnicaliber/max-lines": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1max-lines"
             },
             "requires": {
               "anyOf": [

@@ -10,7 +10,7 @@ async fn browser_policy_shares_options_overrides_and_selection_but_not_file_exec
     let dir = tempfile::tempdir().unwrap();
     let module = dir.path().join("scanner.mjs");
     fs::write(&module, "throw new Error('planning must not import me');").unwrap();
-    let manifest = json!({"id":"scanner", "version":"1.0.0", "protocol":1,
+    let manifest = json!({"id":"scanner", "version":"1.0.0", "protocol":2,
         "browser_module":"scanner.mjs", "rules":{"check":{"requires":["omnicaliber/live-page@1"],
         "options_schema":{"type":"object","additionalProperties":false,"properties":{"exclude":{"type":"array","items":{"type":"string"}}}}}}});
     let manifest_path = dir.path().join("manifest.json");
@@ -76,7 +76,7 @@ fn browser_manifest_requires_one_entry_and_a_live_page_contract() {
         (json!(["node", "scanner.mjs"]), "omnicaliber/live-page@1"),
         (json!([]), "prose"),
     ] {
-        fs::write(dir.path().join("manifest.json"), json!({"id":"scanner","version":"1.0.0","protocol":1,"command":command,
+        fs::write(dir.path().join("manifest.json"), json!({"id":"scanner","version":"1.0.0","protocol":2,"command":command,
             "browser_module":"scanner.mjs","rules":{"check":{"requires":[capability],"options_schema":{"type":"object"}}}}).to_string()).unwrap();
         assert!(Host::load(common::registry(), &path).is_err());
     }

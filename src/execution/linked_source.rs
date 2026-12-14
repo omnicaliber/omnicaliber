@@ -343,7 +343,7 @@ pub fn source_facts(path: &str, source: &str) -> Result<Option<SourceFacts>, Str
     Format::from_extension(extension).map_or(Ok(None), |format| format_facts(format, source))
 }
 
-fn format_facts(format: Format, source: &str) -> Result<Option<SourceFacts>, String> {
+pub(super) fn format_facts(format: Format, source: &str) -> Result<Option<SourceFacts>, String> {
     match format {
         Format::Mdx => mdx_facts(source).map(Some),
         Format::Markdown => Ok(Some(SourceFacts {
@@ -436,6 +436,15 @@ fn code_facts(extension: &str, source: &str) -> Option<SourceFacts> {
 /// YAML and TOML `#` lines. A line inside a value, such as a multi-line string
 /// or a YAML block scalar, is never a comment.
 fn hash_comments(source: &str, declarations: &Declarations) -> Vec<SourceComment> {
+    let mut values: Vec<_> = declarations
+        .declarations
+        .iter()
+        .filter_map(|declaration| declaration.value_span.as_ref())
+        .collect();
+    values.sort_by_key(|span| span.start);
+    let mut values = values.into_iter().peekable();
+    // The furthest end of the values that start before the current line's text.
+    let mut value_end = 0;
     let mut comments = Vec::new();
     let mut offset = 0;
     for line in source.split_inclusive('\n') {
@@ -445,13 +454,10 @@ fn hash_comments(source: &str, declarations: &Declarations) -> Vec<SourceComment
         let Some(body) = line.trim_start().strip_prefix('#') else {
             continue;
         };
-        let inside_value = declarations.declarations.iter().any(|declaration| {
-            declaration
-                .value_span
-                .as_ref()
-                .is_some_and(|span| span.start < start && start < span.end)
-        });
-        if !inside_value {
+        while let Some(value) = values.next_if(|value| value.start < start) {
+            value_end = value_end.max(value.end);
+        }
+        if start >= value_end {
             comments.push(SourceComment {
                 start,
                 text: body.trim().to_owned(),
@@ -462,17 +468,32 @@ fn hash_comments(source: &str, declarations: &Declarations) -> Vec<SourceComment
 }
 
 /// The checked file's original bytes as a sized text source.
-struct Text<'a>(&'a str);
+pub(super) struct Text<'a> {
+    source: &'a str,
+    index: crate::artifacts::text::SourceIndex,
+}
+
+impl<'a> Text<'a> {
+    pub(super) fn new(source: &'a str) -> Self {
+        Self {
+            source,
+            index: crate::artifacts::text::SourceIndex::default(),
+        }
+    }
+}
 
 impl crate::artifacts::text::TextSource for Text<'_> {
     fn source(&self) -> &str {
-        self.0
+        self.source
+    }
+    fn position(&self, offset: usize) -> Option<crate::artifacts::text::Position> {
+        self.index.position(self.source, offset)
     }
     fn resolve_evidence(
         &self,
         span: std::ops::Range<usize>,
     ) -> Result<crate::artifacts::evidence::Evidence, String> {
-        crate::artifacts::evidence::source(self.0, span)
+        self.index.evidence(self.source, span)
     }
 }
 
@@ -618,7 +639,7 @@ pub fn lint_linked_source(
     match run.poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
         std::task::Poll::Ready(report) => report,
         std::task::Poll::Pending => {
-            let document = &Text(file.source);
+            let document = &Text::new(file.source);
             let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
                 .with_identities(super::evaluation_identities(rules));
             for rule in distinct(rules) {
@@ -656,7 +677,7 @@ async fn run(
     cancel: &crate::cancellation::Cancellation,
     asynchronous: bool,
 ) -> RunReport {
-    let document = &Text(file.source);
+    let document = &Text::new(file.source);
     let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
         .with_finding_policy(super::capture::rule_policy(rules))
         .with_identities(super::identity::run_identities(rules, services.provider));

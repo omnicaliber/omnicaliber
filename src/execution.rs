@@ -37,6 +37,8 @@ pub mod run_results;
 pub use identity::{Identities, evaluation_identities};
 pub mod sdk;
 #[cfg(not(target_arch = "wasm32"))]
+mod source_text;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod views;
 #[cfg(not(target_arch = "wasm32"))]
 mod worker_stage;

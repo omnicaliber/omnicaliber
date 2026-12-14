@@ -969,6 +969,7 @@ mod tests {
             Analysis::ImagePixels,
             Analysis::ImageAlt,
             Analysis::LinkedSource,
+            Analysis::SourceText,
         ] {
             assert!(!analysis.id().is_empty());
         }

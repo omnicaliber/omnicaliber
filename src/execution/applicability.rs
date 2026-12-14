@@ -186,6 +186,7 @@ impl Runner {
                                 Analysis::LinkedSource => {
                                     "linked-source rules require the host source stage"
                                 }
+                                Analysis::SourceText => "source-text rules require a whole file",
                             }
                         }
                     }

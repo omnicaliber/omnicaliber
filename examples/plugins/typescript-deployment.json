@@ -1,5 +1,5 @@
 {
-  "protocol": 1,
+  "protocol": 2,
   "id": "typescript-deployment",
   "version": "1.0.0",
   "command": [

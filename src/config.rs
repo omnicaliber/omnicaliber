@@ -1,5 +1,7 @@
 //! JSON/JSON5 rule configuration and path-scoped selection.
 pub(crate) mod plugins;
+mod unmatched;
+pub use unmatched::{UnmatchedOverride, UnmatchedPattern};
 
 use std::{
     collections::BTreeMap,
@@ -1088,6 +1090,28 @@ impl ScopedConfig {
     /// Overrides, exclusions, and type signals all match this path.
     pub(crate) fn relative(&self, path: &Path) -> Option<PathBuf> {
         relative(&self.root, path)
+    }
+
+    /// `path` for a worker: relative to the configuration's directory with `/`
+    /// separators, or absolute outside it. Symbolic links aren't resolved.
+    ///
+    /// # Errors
+    /// Rejects a relative path, and one that isn't UTF-8.
+    pub(crate) fn wire_path(&self, path: &Path) -> Result<String, String> {
+        let path = normalized(path)?;
+        let named = |path: &Path| {
+            path.to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{}: workers need a UTF-8 path", path.display()))
+        };
+        match self.relative(&path) {
+            Some(relative) => Ok(relative
+                .iter()
+                .map(|part| named(Path::new(part)))
+                .collect::<Result<Vec<_>, _>>()?
+                .join("/")),
+            None => named(&path),
+        }
     }
 
     pub(crate) fn effective(&self, path: Option<&Path>) -> Result<Config, String> {

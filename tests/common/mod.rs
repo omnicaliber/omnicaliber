@@ -12,6 +12,24 @@ use omnicaliber_core::{
     rules::Rule,
 };
 
+/// A Python worker that runs `body` for each rule of each request, with the
+/// request and the rule's options in `r`. The body sets `result`.
+pub(crate) fn worker(id: &str, body: &str) -> String {
+    let body = body.replace('\n', "\n        ");
+    format!(
+        "import json, pathlib, sys, time
+for line in sys.stdin:
+    message = json.loads(line)
+    for check in message.get('checks', [{{}}]):
+        r = {{**message, **check}}
+        {body}
+        response = {{'protocol': 2, 'request': r['request'], 'export': r['export']}}
+        response.update(id='{id}', version='1.0.0', result=result)
+        print(json.dumps(response), flush=True)
+"
+    )
+}
+
 /// Findings of a run with no failures, or every failure message.
 pub(crate) type Findings = Result<Vec<Diagnostic>, Vec<String>>;
 

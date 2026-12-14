@@ -8,6 +8,9 @@ visibility: public
 
 > [ADR 0058](0058-worker-plugins-in-the-main-run.md) replaces the separate plugin
 > command in this record. Worker rules run in `omnicaliber FILE...`.
+>
+> [ADR 0062](0062-worker-protocol-2.md) replaces version 1 of the protocol. Worker
+> processes now serve many requests, and a rule can read a file's path and source.
 
 ## Context
 

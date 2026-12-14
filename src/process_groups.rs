@@ -94,6 +94,15 @@ impl Program {
         Ok(status)
     }
 
+    /// Reap the program if it has exited.
+    pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        let status = self.child.try_wait()?;
+        if status.is_some() {
+            self.release();
+        }
+        Ok(status)
+    }
+
     /// Kill the program and its descendants, and reap the program.
     pub(crate) async fn kill(&mut self) -> std::io::Result<()> {
         if let Some(leader) = self.group {

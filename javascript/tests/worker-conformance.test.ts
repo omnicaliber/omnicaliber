@@ -175,7 +175,9 @@ if (process.argv[2] === '--serve-case') {
         );
         assert.equal(child.status, 0, child.stderr);
         assert.deepEqual(JSON.parse(child.stdout), {
-          protocol: 1,
+          protocol: 2,
+          request: 1,
+          export: 'check',
           id: 'conformance',
           version: '1',
           error: entry.expected.error,

@@ -2,14 +2,14 @@
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::OnceLock};
 
-const SCHEMA_PATH: &str = "schemas/worker-protocol/worker-protocol-v1.json";
+const SCHEMA_PATH: &str = "schemas/worker-protocol/worker-protocol-v2.json";
 static VALIDATORS: OnceLock<Result<BTreeMap<String, jsonschema::Validator>, String>> =
     OnceLock::new();
 
 pub(super) fn validate(request: &Value) -> Result<(), String> {
     let validators = VALIDATORS.get_or_init(|| {
         let schema: Value = serde_json::from_str(include_str!(
-            "../../schemas/worker-protocol/worker-protocol-v1.json"
+            "../../schemas/worker-protocol/worker-protocol-v2.json"
         ))
         .map_err(|error| format!("{SCHEMA_PATH}: {error}"))?;
         let definitions = schema["$defs"]
@@ -52,21 +52,23 @@ pub(super) fn validate(request: &Value) -> Result<(), String> {
 mod tests {
     #![allow(clippy::expect_used, reason = "test fixtures")]
     use super::*;
+    use crate::config::plugins::Encoding;
 
     #[test]
     fn rejects_missing_nested_field_at_serialization_boundary() {
         let mut request = json!({
-            "operation": "check", "protocol": 1, "export": "example", "options": {},
+            "operation": "check", "protocol": 2, "request": 1, "root": "/project",
+            "checks": [{"export": "example", "options": {}}],
             "snapshot": {"digest": "abc", "byte_length": 2},
             "prose": {"text": "hi", "words": 1}
         });
-        assert!(crate::adapter_process::serialize_request(&request).is_ok());
+        assert!(crate::adapter_process::serialize_request(Encoding::Json, &request).is_ok());
         request["prose"]
             .as_object_mut()
             .expect("object")
             .remove("words");
-        let error =
-            crate::adapter_process::serialize_request(&request).expect_err("invalid request");
+        let error = crate::adapter_process::serialize_request(Encoding::Json, &request)
+            .expect_err("invalid request");
         assert!(error.contains(SCHEMA_PATH), "{error}");
         assert!(error.contains("/prose"), "{error}");
         assert!(error.contains("words"), "{error}");
@@ -75,8 +77,11 @@ mod tests {
 
     #[test]
     fn rejects_unknown_operation() {
-        let error = crate::adapter_process::serialize_request(&json!({"operation": "typo"}))
-            .expect_err("unknown operation");
+        let error = crate::adapter_process::serialize_request(
+            Encoding::Json,
+            &json!({"operation": "typo"}),
+        )
+        .expect_err("unknown operation");
         assert!(error.contains("unknown or missing operation"), "{error}");
     }
 }

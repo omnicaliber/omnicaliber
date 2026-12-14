@@ -30,6 +30,7 @@ fn configured(id: &str) -> Rule {
         "omnicaliber/html-title-length" | "omnicaliber/html-description-length" => {
             json!({"max_chars": 100})
         }
+        "omnicaliber/max-lines" => json!({"max": 100}),
         "omnicaliber/ubiquitous-language-jev" => {
             json!({"language": {"glossary": "Use customer for a buyer.", "threshold": 0.9}})
         }
@@ -149,6 +150,9 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
                 | "omnicaliber/todo-world-claim"
         ) {
             // The host source stage runs it beside every format runner (ADR 0052).
+            &[]
+        } else if id == "omnicaliber/max-lines" {
+            // The source-text stage runs it beside the views of every text file.
             &[]
         } else if id == "omnicaliber/heading-increment" {
             &[Markdown, Html]

@@ -381,7 +381,7 @@ fn map_finding(
     Ok(finding)
 }
 
-fn map(
+pub(super) fn map(
     mappings: &[(Range<usize>, Range<usize>)],
     span: Range<usize>,
 ) -> Result<Range<usize>, String> {

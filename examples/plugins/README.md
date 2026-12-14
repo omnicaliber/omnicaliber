@@ -6,8 +6,8 @@ make no network calls and need no published packages.
 
 Plugins communicate with the host through the
 [Plugin Communication Protocol](../../schemas/worker-protocol/README.md), currently
-version 1. Its JSON requests select an `adapt`, `check`, or `report` operation;
-workers return a result or an error. The `protocol` field identifies the contract
+version 2. Its requests select an `adapt`, `check`, or `report` operation;
+workers return a result or an error. A worker process answers many requests. The `protocol` field identifies the contract
 version separately from the plugin package version.
 
 These are the **trusted** tier ([ADR 0008](../../docs/decisions/0008-worker-plugins.md)):
@@ -27,6 +27,10 @@ The JSON reporter receives three findings and the process exits 1. Each finding
 matches `Café & tea`. Markdown and HTML decode `&amp;` and join text across
 emphasis; their evidence retains the entity spelling and separate source
 fragments. The `.notes` adapter exposes only lines beginning with `text:` followed by a space.
+
+If a worker returns an invalid finding, such as one with an empty span, the host
+reports a failure that gives the finding's index and message. It keeps the other
+findings and exits 2.
 
 Use `--output-format text` for the built-in text reporter, `omnicaliber describe`
 to see plugin versions and effective rule options, or `--plan` to report selected
@@ -53,9 +57,8 @@ manifest if you set `CARGO_TARGET_DIR`. A missing file beside a valid input
 produces a partial report, retains the valid input's findings, and exits 2.
 
 `rule.mjs` is the same phrase check in plain JavaScript, run by `node` through
-`js-policy.json`. It reads a `check` request from stdin and writes the response
-to stdout. It uses native string matching and `LocatedText.span()` to produce
-UTF-8 byte offsets. It needs Node.js 24.12 or later on `PATH` and no installed
+`js-policy.json`. It uses the worker SDK's `documentRule`, with native string
+matching. It needs Node.js 24.12 or later on `PATH` and no installed
 packages.
 
 ```sh
@@ -71,9 +74,43 @@ to declare scalar inputs, collect findings and inconclusive outcomes, and reques
 host-managed decisions. The deployment example shares the Python release fixture;
 the prose comparison uses separately captured statement and reference inputs.
 
+## Document rules
+
+A rule that requires `prose`, `source`, or both receives a `Document`. Python rules
+use `DocumentRule` from `omnicaliber_worker`, and JavaScript rules use `documentRule`
+from `omnicaliber-javascript/worker`. [rule.py](rule.py) and [rule.mjs](rule.mjs) are
+the same rule in both languages.
+
+| Python                                     | JavaScript                                | Meaning                                                                           |
+| ------------------------------------------ | ----------------------------------------- | --------------------------------------------------------------------------------- |
+| `document.path`                            | `document.path`                           | The path relative to the configuration's directory. Absent for standard input.    |
+| `document.root`                            | `document.root`                           | The directory of the configuration.                                               |
+| `document.prose`                           | `document.prose`                          | Decoded prose, for a rule that requires `prose`.                                  |
+| `document.source`                          | `document.source`                         | The exact text, for a rule that requires `source`.                                |
+| `document.prose_finding(start, end, ...)`  | `document.proseFinding(start, end, ...)`  | A finding at that prose.                                                          |
+| `document.source_finding(start, end, ...)` | `document.sourceFinding(start, end, ...)` | A finding at that source, such as a path in a code block or a front matter field. |
+| `document.file_finding(...)`               | `document.fileFinding(...)`               | A finding about the whole file, such as an empty file or a wrong name.            |
+
+Positions are string indexes, and the SDK converts them to bytes. The same process
+checks many files, so don't let one document change the findings of the next. Caching
+something that doesn't depend on the document, such as a compiled pattern, is fine.
+
+Anything that a rule prints goes to standard error, because standard output carries
+the protocol. If a TypeScript rule starts another program, don't pass
+`stdio: 'inherit'`. That program would write to the protocol, and the rule would fail.
+
+Messages are lines of JSON. For rules that read large documents, add
+`"encoding": "msgpack"` to the manifest. Document requests then take about a tenth of
+the time to parse, and the rule stays the same. The worker needs the `msgpack` package
+in Python or `@msgpack/msgpack` in JavaScript. JavaScript rules that read many facts
+are faster with JSON.
+
+A baseline recognizes a whole-file finding by its message. Leave out details that
+change with each edit, such as a line count.
+
 ## Native string ranges
 
-Python workers can import `LocatedText` from `omnicaliber_worker.prose` with
+Rules that work with the wire types can convert positions themselves. Python workers can import `LocatedText` from `omnicaliber_worker.prose` with
 `python/` on their import path. JavaScript workers import it from
 `javascript/src/located-text.ts`. Neither helper loads the native parser.
 Construct one helper for the decoded prose that the host supplies, then pass
@@ -179,13 +216,13 @@ policies, dogfood results, and current limitations.
 
 ## Author a plugin
 
-A manifest declares `protocol: 1`, `id`, `version` as `MAJOR.MINOR.PATCH`, and a
+A manifest declares `protocol: 2`, `id`, `version` as `MAJOR.MINOR.PATCH`, and a
 nonempty `command` array. It exports any combination of `rules`, `adapters`, and
 `reporters`. See `phrases.json`, `notes.json`, and `reports.json`. Export names
 and plugin IDs use ASCII letters, digits, dots, underscores, or hyphens. A
 qualified identity is `plugin-id/export-name`.
 
-Rules declare `requires: ["prose"]` and `options_schema`. Adapters declare
+Rules declare `requires` as `["prose"]`, `["source"]`, or both, and `options_schema`. Adapters declare
 `provides: ["prose"]` and `options_schema`. Reporter entries are option schemas.
 Schemas use the host's JSON Schema validator; external references are not
 fetched. Unknown manifest fields and invalid schemas fail during loading.
@@ -230,28 +267,37 @@ the base options for a path.
 
 ## Wire messages
 
-The host writes one UTF-8 JSON object to stdin and closes it. The worker writes
-one JSON response to stdout, closes its pipes, and exits 0. Logs belong on
-stderr. Async implementations must await their work before responding; see
-`rule.py`. Every request contains `protocol`, `operation`, `export`, and
-`options`. Every response contains `protocol`, `id`, `version`, and `result`.
-The host checks response metadata against the pinned manifest. An `error` field,
-nonzero exit, invalid JSON, or missing result is a failed invocation.
+The SDKs handle these messages. [The schema guide](../../schemas/worker-protocol/README.md#messages)
+shows them in full for other languages, and `plugin_rule.rs` is a worker without an SDK.
 
-| Operation | Request data                                | Result                                                       |
-| --------- | ------------------------------------------- | ------------------------------------------------------------ |
-| `check`   | `prose: {text, words}`, original `snapshot` | `findings: [{span: {start, end}, message, fix?}]`            |
-| `adapt`   | original UTF-8 `source`, `snapshot`         | echoed `snapshot`, `fragments: [{text, span: {start, end}}]` |
-| `report`  | completed `report`                          | `text` string                                                |
+The host writes one request to a line of stdin. The worker writes each response to a
+line of stdout and flushes it, then reads the next line. It ends when stdin closes.
+A worker that waits for stdin to close before it answers will run out of time. Logs
+belong on stderr. Every request contains `protocol`, `request`, and `operation`. Every
+response repeats `protocol` and `request`, and contains the `export`, the plugin's
+`id` and `version`, and either a `result` or an `error`. The host checks them against
+the request and the pinned manifest.
 
-Rule spans are nonempty, half-open UTF-8 byte ranges in decoded prose. Python
+A `check` request lists the rules to run in `checks: [{export, options}]`, and the
+worker writes one response for each, in order. Other requests have one `export` and
+its `options`.
+
+| Operation | Request data                                                              | Result                                                       |
+| --------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `check`   | `root`, `path?`, `snapshot`, `prose?: {text, words}`, `source?`, `checks` | `findings: [{location, message, fix?}]`                      |
+| `adapt`   | original UTF-8 `source`, `snapshot`                                       | echoed `snapshot`, `fragments: [{text, span: {start, end}}]` |
+| `report`  | completed `report`                                                        | `text` string                                                |
+
+A `location` is `{"kind": "prose", "span": {start, end}}`, the same with `"source"`,
+or `{"kind": "file"}`. Spans are nonempty, half-open UTF-8 byte ranges. Python
 string indices count Unicode code points, so the example searches encoded
 bytes. Rust string indices already count UTF-8 bytes. The host rejects ranges
-that split a code point, exceed the prose, or have no source evidence.
+that split a code point, exceed the text, or have no source evidence.
 
 A finding may also carry an optional `fix: {safety, edits}` (ADR 0019): a
 `safety` of `safe`, `unsafe`, or `display`, and `edits` of `{span, replacement}`
-whose spans are prose byte ranges like the finding's own. The host remaps each
+whose spans are ranges in the same text as the finding's own. An edit for a
+whole-file finding is a range of the source. The host remaps each prose
 edit to a contiguous original-source span and drops the fix, keeping the finding,
 when an edit cannot be mapped. `rule.py` emits one when a `replacement` option is
 configured; see the next section.
@@ -283,8 +329,10 @@ host's gate through their response.
 ## Lifecycle, trust, and compatibility
 
 Each `plugins` entry takes `timeout_seconds`, which defaults to 30 and allows 1
-through 86,400. Each invocation has
-its own deadline, including pipe I/O. Ctrl-C cancels pending checks and returns
+through 86,400. Each answer has
+its own deadline, including pipe I/O. When a process crashes, runs out of time, or
+writes something that isn't a response, the host stops it, fails the rule that was
+running on that file, and starts a new process for the rest. Ctrl-C cancels pending checks and returns
 partial results. Library callers can use `Cancellation` for the same behavior.
 The host kills the direct worker process; detached descendants are outside this
 guarantee. Report rendering has a separate deadline so cancellation does not
@@ -300,8 +348,7 @@ workers themselves.
 The protocol number is the host compatibility declaration. Breaking message or
 completion semantics require a new number, author migration instructions, and
 updated contract tests and examples. Release versions identify plugin changes;
-the configuration must explicitly accept a new version. Existing Python and JavaScript
-`check(document)` SDK contracts remain synchronous and unchanged.
+the configuration must explicitly accept a new version.
 
 ## Structural facts
 
@@ -481,8 +528,8 @@ operands, extraction errors, timeouts, and cancellation remain errors, with exit
 2\. Independent successful rules retain their findings.
 
 Each plan allows 32 inputs and 128 total scalar selectors, with 16384 selector
-bytes and 64 bytes per name. Source captures use `source_memory_mib`; each request,
-stdout, and stderr is limited to 8 MiB. Workers are trusted local programs, not
+bytes and 64 bytes per name. Source captures use `source_memory_mib`; each request
+and each answer is limited to 8 MiB. Workers are trusted local programs, not
 sandboxed plugins. `omnicaliber describe` and `--plan` do not launch them, so dynamic
 requirements remain unresolved in those modes. See the
 [golden contract](../../docs/requirements/rules.md#bounded-worker-planning).
@@ -720,7 +767,7 @@ cargo test --locked -p omnicaliber-core --test worker_models
 
 Worker manifests declare `services: ["omnicaliber/decisions@1"]`. Python rules
 call `facts.decide(text, questions)`; TypeScript workers can use `WorkerDecisions`
-with their JSON-lines transport. Credentials stay out of messages. The host owns
+with their transport. Credentials stay out of messages. The host owns
 attribution and the shared budget, but trusted workers still have ambient network
 and environment access. Only host-managed calls appear in this account.
 

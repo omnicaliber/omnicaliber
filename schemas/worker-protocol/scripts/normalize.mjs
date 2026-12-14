@@ -33,6 +33,9 @@ const CLOSED = new Set([
   "Span",
   "Snapshot",
   "Prose",
+  "ProseLocation",
+  "SourceLocation",
+  "FileLocation",
   "Finding",
   "Checked",
   "MappedText",
@@ -81,7 +84,7 @@ const rewrite = (node) => {
     node.additionalProperties = node.unevaluatedProperties;
     delete node.unevaluatedProperties;
   }
-  // TypeSpec emits numeric literals (e.g. `protocol: 1`) as number/const, which
+  // TypeSpec emits numeric literals (e.g. `protocol: 2`) as number/const, which
   // typify maps to f64. An integer-valued const is conceptually an integer, so
   // narrow it to keep the generated Rust honest.
   if (node.type === "number" && Number.isInteger(node.const)) {
@@ -95,9 +98,17 @@ for (const name of CLOSED) {
   if (defs[name]) defs[name].additionalProperties = false;
 }
 
+// typify reads a string const as any string. Finding locations differ only by
+// `kind`, so spell it as a one-value enum, which the generated type enforces.
+for (const { $ref } of defs.Finding.properties.location.anyOf) {
+  const { kind } = defs[$ref.replace("#/$defs/", "")].properties;
+  kind.enum = [kind.const];
+  delete kind.const;
+}
+
 const normalized = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
-  $id: src.$id ?? "worker-protocol-v1.json",
+  $id: src.$id ?? "worker-protocol-v2.json",
   $defs: defs,
 };
 writeFileSync(output, `${JSON.stringify(normalized, null, 2)}\n`);

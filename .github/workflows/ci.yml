@@ -34,9 +34,10 @@ jobs:
           for commit in $commits; do
             email="$(git show -s --format=%ae "$commit" | tr '[:upper:]' '[:lower:]')"
             # Compare the last <email> of each sign-off exactly, like import_pr.py.
-            if ! git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$commit" \
-              | tr '[:upper:]' '[:lower:]' | sed -n 's/.*<\([^<>]*\)>[[:space:]]*$/\1/p' \
-              | grep -Fxq "$email"; then
+            if ! grep -Fxq "$email" < <(
+              git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$commit" \
+                | tr '[:upper:]' '[:lower:]' | sed -n 's/.*<\([^<>]*\)>[[:space:]]*$/\1/p'
+            ); then
               echo "::error::Commit $commit needs 'Signed-off-by: <name> <$email>'. See CONTRIBUTING.md."
               status=1
             fi
@@ -72,6 +73,9 @@ jobs:
       - run: bash tools/rule-codegen/generate.sh --check
       - run: cargo build --locked -p omnicaliber-core --example plugin_rule
       - run: cargo test --locked --workspace
+      # The documented MessagePack workers need a package in each language.
+      - run: npm --prefix javascript ci --ignore-scripts
+      - run: uv run --locked --only-group dev cargo test --locked --package omnicaliber-cli --test docs_examples -- --ignored
 
   python:
     runs-on: ubuntu-24.04

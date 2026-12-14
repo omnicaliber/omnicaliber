@@ -51,7 +51,8 @@ class WorkerSdkTests(unittest.TestCase):
 
                     worker = Worker("test", "1", {"check": Rule(inputs, lambda *_: [])})
                     request = {
-                        "protocol": 1,
+                        "protocol": 2,
+                        "request": 1,
                         "operation": operation,
                         "export": "check",
                         "options": {},
@@ -65,7 +66,9 @@ class WorkerSdkTests(unittest.TestCase):
                     self.assertEqual(
                         json.loads(stdout.getvalue()),
                         {
-                            "protocol": 1,
+                            "protocol": 2,
+                            "request": 1,
+                            "export": "check",
                             "id": "test",
                             "version": "1",
                             "error": f"{type(error).__name__}: {error}",
@@ -81,7 +84,13 @@ class WorkerSdkTests(unittest.TestCase):
                     raise error_type()
 
                 worker = Worker("test", "1", {"check": Rule(inputs, lambda *_: [])})
-                request = {"protocol": 1, "export": "check", "options": {}}
+                request = {
+                    "protocol": 2,
+                    "request": 1,
+                    "operation": "plan-inputs@1",
+                    "export": "check",
+                    "options": {},
+                }
                 stdout = io.StringIO()
                 with (
                     patch("sys.stdin", io.StringIO(json.dumps(request) + "\n")),
@@ -223,7 +232,8 @@ class WorkerSdkTests(unittest.TestCase):
 
         worker = Worker("test", "1", {"check": Rule(lambda _: self.declared, check)})
         request = {
-            "protocol": 1,
+            "protocol": 2,
+            "request": 1,
             "export": "check",
             "options": {"limit": 4},
             "operation": "check-inputs@1",
@@ -245,7 +255,8 @@ class WorkerSdkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires structured"):
             worker.handle(
                 {
-                    "protocol": 1,
+                    "protocol": 2,
+                    "request": 1,
                     "export": "check",
                     "options": {},
                     "operation": "plan-inputs@1",
@@ -286,7 +297,8 @@ class WorkerSdkTests(unittest.TestCase):
         worker = Worker("test", "1", {"check": Rule(lambda _: self.declared, check)})
         result = worker.handle(
             {
-                "protocol": 1,
+                "protocol": 2,
+                "request": 1,
                 "export": "check",
                 "options": {},
                 "operation": "check-inputs@1",
@@ -307,7 +319,8 @@ class WorkerSdkTests(unittest.TestCase):
         worker = Worker("test", "1", {"check": Rule(lambda _: self.declared, check)})
         return worker.handle(
             {
-                "protocol": 1,
+                "protocol": 2,
+                "request": 1,
                 "export": "check",
                 "options": {},
                 "operation": "check-inputs@1",
@@ -540,7 +553,8 @@ class InvocationTests(unittest.TestCase):
         worker = Worker("test", "1", {"check": InputRule(check)})
         result = worker.handle(
             {
-                "protocol": 1,
+                "protocol": 2,
+                "request": 1,
                 "export": "check",
                 "options": {},
                 "operation": "check-inputs@1",

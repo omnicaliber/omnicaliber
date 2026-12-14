@@ -201,7 +201,7 @@ impl Fixture {
         fs::create_dir_all(&path).unwrap();
         let fixture = Self(path);
         fixture.write("policy.json", &json!({"plugins":[{"manifest":"plugin.json","version":"1.0.0"}],"rules":{"fixture/check":{}},"formats":{"notes":{"id":"fixture/adapt","options":{}}}}));
-        fixture.write("plugin.json", &json!({"protocol":1,"id":"fixture","version":"1.0.0","command":["python3","./worker.py"],"rules":{"check":{"requires":["prose"],"options_schema":{"type":"object","additionalProperties":false}}},"adapters":{"adapt":{"provides":["prose"],"options_schema":{"type":"object"}}},"reporters":{"json":{"type":"object"}}}));
+        fixture.write("plugin.json", &json!({"protocol":2,"id":"fixture","version":"1.0.0","command":["python3","./worker.py"],"rules":{"check":{"requires":["prose"],"options_schema":{"type":"object","additionalProperties":false}}},"adapters":{"adapt":{"provides":["prose"],"options_schema":{"type":"object"}}},"reporters":{"json":{"type":"object"}}}));
         fixture.worker("result = {'findings': []}");
         fs::write(fixture.0.join("a.md"), "Café & tea").unwrap();
         fs::write(fixture.0.join("a.notes"), "Café & tea").unwrap();
@@ -217,7 +217,7 @@ impl Fixture {
         self.write(file, &value);
     }
     fn worker(&self, body: &str) {
-        fs::write(self.0.join("worker.py"), format!("import sys, json, time, pathlib\nr = json.load(sys.stdin)\n{body}\nprint(json.dumps({{'protocol': 1, 'id': 'fixture', 'version': '1.0.0', 'result': result}}))\n")).unwrap();
+        fs::write(self.0.join("worker.py"), common::worker("fixture", body)).unwrap();
     }
     fn load(&self) -> Result<Host, String> {
         Host::load(common::registry(), &self.0.join("policy.json"))
@@ -237,7 +237,7 @@ fn preflight_rejects_versions_duplicates_options_and_capabilities_without_spawni
     for (file, edit, expected) in [
         (
             "plugin.json",
-            (|v: &mut Value| v["protocol"] = json!(2)) as fn(&mut Value),
+            (|v: &mut Value| v["protocol"] = json!(3)) as fn(&mut Value),
             "protocol",
         ),
         ("plugin.json", |v| v["version"] = json!("2.0.0"), "version"),
@@ -283,13 +283,13 @@ fn preflight_rejects_versions_duplicates_options_and_capabilities_without_spawni
 #[test]
 fn preflight_names_the_supported_protocol_range_for_an_out_of_range_manifest() {
     let fixture = Fixture::new();
-    fixture.edit("plugin.json", |v| v["protocol"] = json!(2));
+    fixture.edit("plugin.json", |v| v["protocol"] = json!(3));
     let error = fixture
         .load()
         .err()
         .expect("a manifest outside the supported range should fail preflight");
-    assert!(error.contains("protocol 2"), "{error}");
-    assert!(error.contains("host supports protocol 1..=1"), "{error}");
+    assert!(error.contains("protocol 3"), "{error}");
+    assert!(error.contains("host supports protocol 2..=2"), "{error}");
 }
 
 #[tokio::test]
@@ -359,7 +359,7 @@ async fn invalid_mappings_and_edits_fail_explicitly() {
         assert!(report.artifacts()[0].completed().is_empty());
     }
     for body in [
-        "result = {'findings': [{'span': {'start': 3, 'end': 4}, 'message': 'split Unicode'}]}",
+        "result = {'findings': [{'location': {'kind': 'prose', 'span': {'start': 3, 'end': 4}}, 'message': 'split Unicode'}]}",
         "result = {'findings': [], 'edits': []}",
         "raise RuntimeError('rule exploded')",
         "print('bad json'); result = {}",
@@ -412,7 +412,7 @@ async fn delayed_completion_deadlines_and_cancellation_preserve_finished_work() 
     let paths = vec![fixture.0.join("b.md"), fixture.0.join("a.md")];
     // The first call completes; a marker proves the second call is in flight.
     let marker = fixture.0.join("started");
-    fixture.worker(&format!("if 'Café & tea' == r['prose']['text']:\n    pathlib.Path({:?}).touch()\n    time.sleep(10)\nresult = {{'findings': [{{'span': {{'start': 0, 'end': 1}}, 'message': 'found'}}]}}", marker.to_str().unwrap()));
+    fixture.worker(&format!("if 'Café & tea' == r['prose']['text']:\n    pathlib.Path({:?}).touch()\n    time.sleep(10)\nresult = {{'findings': [{{'location': {{'kind': 'prose', 'span': {{'start': 0, 'end': 1}}}}, 'message': 'found'}}]}}", marker.to_str().unwrap()));
     let execution = host.run(&paths, &[], false, &cancellation);
     let cancel = async {
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -441,7 +441,7 @@ fn a_failed_reporter_falls_back_to_text_and_fails_the_run() {
     fixture.edit("policy.json", |v| {
         v["reporter"] = json!({"id":"fixture/json","options":{}});
     });
-    fixture.worker("if r['operation'] == 'report':\n    raise RuntimeError('reporter exploded')\nresult = {'findings': [{'span': {'start': 0, 'end': 1}, 'message': 'retained'}]}");
+    fixture.worker("if r['operation'] == 'report':\n    raise RuntimeError('reporter exploded')\nresult = {'findings': [{'location': {'kind': 'prose', 'span': {'start': 0, 'end': 1}}, 'message': 'retained'}]}");
     let command = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
         command
@@ -579,7 +579,7 @@ fn check_cli_cancellation(reporting: bool) {
             .to_vec()
     };
     fixture.worker(&format!(
-        "if {condition}:\n    import os\n    pathlib.Path({:?}).write_text(str(os.getpid()))\n    time.sleep(30)\nresult = {{'findings': [{{'span': {{'start': 0, 'end': 1}}, 'message': 'completed finding'}}]}}",
+        "if {condition}:\n    import os\n    pathlib.Path({:?}).write_text(str(os.getpid()))\n    time.sleep(30)\nresult = {{'findings': [{{'location': {{'kind': 'prose', 'span': {{'start': 0, 'end': 1}}}}, 'message': 'completed finding'}}]}}",
         marker.to_str().unwrap()
     ));
     let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
@@ -647,7 +647,7 @@ fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
         value["rules"]["omnicaliber/no-em-dash"] = json!({});
     });
     fixture.worker(
-        "result = {'findings': [{'message': 'worker finding', 'span': {'start': 0, 'end': 2}}]}",
+        "result = {'findings': [{'message': 'worker finding', 'location': {'kind': 'prose', 'span': {'start': 0, 'end': 2}}}]}",
     );
     let command = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
@@ -731,7 +731,7 @@ fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
 fn baseline_generation_uses_final_fix_results_and_ignores_display_filters() {
     let fixture = Fixture::new();
     fs::write(fixture.0.join("a.md"), "bad text").unwrap();
-    fixture.worker("result = {'findings': [{'message': 'replace bad', 'span': {'start': 0, 'end': 3}, 'fix': {'safety': 'safe', 'edits': [{'span': {'start': 0, 'end': 3}, 'replacement': 'good'}]}}]} if r['prose']['text'].startswith('bad') else {'findings': []}");
+    fixture.worker("result = {'findings': [{'message': 'replace bad', 'location': {'kind': 'prose', 'span': {'start': 0, 'end': 3}}, 'fix': {'safety': 'safe', 'edits': [{'span': {'start': 0, 'end': 3}, 'replacement': 'good'}]}}]} if r['prose']['text'].startswith('bad') else {'findings': []}");
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .current_dir(&fixture.0)
         .args([
@@ -823,7 +823,7 @@ fn semantic_selection_requires_budget_but_local_selection_does_not() {
 fn surviving_worker_findings_keep_baseline_acceptance_across_fix_modes() {
     let fixture = Fixture::new();
     fs::write(fixture.0.join("a.md"), "bad text").unwrap();
-    fixture.worker("result = {'findings':[{'message':'review text','span':{'start':0,'end':3}}]}");
+    fixture.worker("result = {'findings':[{'message':'review text','location': {'kind': 'prose', 'span': {'start':0,'end':3}}}]}");
     for (write_fix, read_fix) in [(false, true), (true, false)] {
         for (write, fix) in [(true, write_fix), (false, read_fix)] {
             let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
@@ -871,7 +871,7 @@ fn surviving_worker_findings_keep_baseline_acceptance_across_fix_modes() {
 async fn fix_mode_preserves_findings_and_reports_worker_implementation_changes() {
     let fixture = Fixture::new();
     fs::write(fixture.0.join("a.md"), "bad text").unwrap();
-    fixture.worker("p=pathlib.Path(__file__)\np.write_text(p.read_text()+'\\n# changed')\nresult = {'findings':[{'message':'review text','span':{'start':0,'end':3}}]}");
+    fixture.worker("p=pathlib.Path(__file__)\np.write_text(p.read_text()+'\\n# changed')\nresult = {'findings':[{'message':'review text','location': {'kind': 'prose', 'span': {'start':0,'end':3}}}]}");
     let outcome = fixture
         .load()
         .unwrap()
@@ -896,8 +896,12 @@ async fn fix_mode_preserves_findings_and_reports_worker_implementation_changes()
 #[tokio::test]
 async fn artifact_semantics_do_not_depend_on_other_artifacts_rule_implementations() {
     let fixture = Fixture::new();
-    fixture.write("other.json", &json!({"protocol":1,"id":"other","version":"1.0.0","command":["python3","./other.py"],"rules":{"check":{"requires":["prose"],"options_schema":{"type":"object"}}}}));
-    fs::write(fixture.0.join("other.py"), "import json,sys\njson.load(sys.stdin)\nprint(json.dumps({'protocol':1,'id':'other','version':'1.0.0','result':{'findings':[]}}))\n").unwrap();
+    fixture.write("other.json", &json!({"protocol":2,"id":"other","version":"1.0.0","command":["python3","./other.py"],"rules":{"check":{"requires":["prose"],"options_schema":{"type":"object"}}}}));
+    fs::write(
+        fixture.0.join("other.py"),
+        common::worker("other", "result = {'findings': []}"),
+    )
+    .unwrap();
     fixture.edit("policy.json", |policy| {
         policy["plugins"]
             .as_array_mut()
@@ -951,7 +955,7 @@ fn fix_writeback_preserves_intervening_changes_and_independent_results() {
             fs::write(fixture.0.join(name), "bad text").unwrap();
         }
         fixture.worker(&format!(
-            "marker = pathlib.Path('changed')\nif not marker.exists():\n    p = pathlib.Path('a.md')\n    {action}\n    marker.touch()\nresult = {{'findings': [{{'message': 'replace bad', 'span': {{'start': 0, 'end': 3}}, 'fix': {{'safety': 'safe', 'edits': [{{'span': {{'start': 0, 'end': 3}}, 'replacement': 'good'}}]}}}}]}} if r['prose']['text'].startswith('bad') else {{'findings': [{{'message': 'review result', 'span': {{'start': 0, 'end': 4}}}}]}}"
+            "marker = pathlib.Path('changed')\nif not marker.exists():\n    p = pathlib.Path('a.md')\n    {action}\n    marker.touch()\nresult = {{'findings': [{{'message': 'replace bad', 'location': {{'kind': 'prose', 'span': {{'start': 0, 'end': 3}}}}, 'fix': {{'safety': 'safe', 'edits': [{{'span': {{'start': 0, 'end': 3}}, 'replacement': 'good'}}]}}}}]}} if r['prose']['text'].startswith('bad') else {{'findings': [{{'message': 'review result', 'location': {{'kind': 'prose', 'span': {{'start': 0, 'end': 4}}}}}}]}}"
         ));
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .current_dir(&fixture.0)
@@ -993,7 +997,7 @@ async fn worker_entries_take_the_common_settings() {
             json!([{"files": ["a.md"], "rules": {"fixture/check": {"severity": "warning"}}}]);
     });
     fixture.worker(
-        "assert r['options'] == {'phrase': 'Café'}\nresult = {'findings': [{'message': 'found', 'span': {'start': 0, 'end': 5}}]}",
+        "assert r['options'] == {'phrase': 'Café'}\nresult = {'findings': [{'message': 'found', 'location': {'kind': 'prose', 'span': {'start': 0, 'end': 5}}}]}",
     );
     let report = fixture
         .load()

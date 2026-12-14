@@ -3,15 +3,17 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 /**
- * Worker wire protocol, version 1 (ADR 0008). Language-agnostic workers speak
- * this JSON over stdin/stdout. The host builds requests and deserializes the
- * result payloads; a worker may still emit raw JSON, but these types are the
- * authoritative contract. Field names match the bytes on the wire exactly.
+ * Worker wire protocol, version 2 (ADR 0062). Language-agnostic workers speak
+ * this over stdin/stdout, as lines of JSON or as MessagePack (ADR 0063). A worker
+ * answers requests until its input ends, and sends only responses to stdout. The
+ * host builds requests and deserializes the result payloads; a worker may still
+ * emit raw values, but these types are the authoritative contract. Field names match the
+ * bytes on the wire exactly.
  */
 @jsonSchema
 namespace WorkerProtocol;
 
-/** Half-open UTF-8 byte range `[start, end)` within the analyzed text. */
+/** Half-open UTF-8 byte range `[start, end)` within the text that its owner names. */
 model Span {
   /** Inclusive start, as a UTF-8 byte offset. */
   @minValue(0)
@@ -46,9 +48,16 @@ model Prose {
 /** Common request envelope; `operation` discriminates the concrete request. */
 @discriminator("operation")
 model Request {
-  /** Protocol version; always 1 for this schema. */
-  protocol: 1;
+  /** Protocol version; always 2 for this schema. */
+  protocol: 2;
 
+  /** Numbers this process's requests from 1. Every response repeats it. */
+  @minValue(1)
+  request: integer;
+}
+
+/** A request for one export, which takes one response. */
+model ExportRequest extends Request {
   /** Exported adapter, rule, or reporter name within the worker. */
   export: string;
 
@@ -57,7 +66,7 @@ model Request {
 }
 
 /** Decode a source document into mapped prose fragments. */
-model AdaptRequest extends Request {
+model AdaptRequest extends ExportRequest {
   operation: "adapt";
   source: string;
 
@@ -65,15 +74,48 @@ model AdaptRequest extends Request {
   snapshot: Snapshot;
 }
 
-/** Run a rule over decoded prose and return findings. */
-model CheckRequest extends Request {
-  operation: "check";
-  prose: Prose;
-  snapshot: Snapshot;
+/** One rule to run on a document. */
+model RuleCheck {
+  /** Exported rule name within the worker. */
+  export: string;
+
+  /** Caller-supplied options, validated against the rule's own schema. */
+  options: Record<unknown>;
 }
 
-/** Render a completed run report. The report payload is opaque in protocol 1. */
-model ReportRequest extends Request {
+/**
+ * Run rules on one document. The worker writes one response for each entry of
+ * `checks`, in order, as soon as that rule finishes. The host can then keep the
+ * finished rules' findings when a later rule crashes or runs out of time.
+ */
+model CheckRequest extends Request {
+  operation: "check";
+
+  /** Absolute path of the configuration's directory. */
+  root: string;
+
+  /**
+   * The checked file's path, relative to `root` and separated by `/`. It's
+   * absolute when the file is outside `root`, so joining it to `root` always
+   * names the file. Symbolic links aren't resolved. Absent for standard input.
+   */
+  path?: string;
+
+  snapshot: Snapshot;
+
+  /** Present when the rules require `prose`. */
+  prose?: Prose;
+
+  /** The file's exact text, present when the rules require `source`. */
+  source?: string;
+
+  /** Rules that require the same inputs. */
+  @minItems(1)
+  checks: RuleCheck[];
+}
+
+/** Render a completed run report. The report payload is opaque. */
+model ReportRequest extends ExportRequest {
   operation: "report";
   report: Record<unknown>;
 }
@@ -92,10 +134,10 @@ enum FixSafety {
 }
 
 /**
- * One machine-applicable edit: replace the source bytes in `span` with
- * `replacement`. Offsets are source bytes on the analyzed snapshot, never decoded
- * or normalized prose indices. An empty `replacement` is a deletion; a zero-width
- * span is an insertion.
+ * One machine-applicable edit: replace the text in `span` with `replacement`.
+ * `span` addresses the decoded prose when the finding's location is `prose`, and
+ * the source otherwise. The host maps prose edits to source bytes. An empty
+ * `replacement` is a deletion; a zero-width span is an insertion.
  */
 model Edit {
   span: Span;
@@ -112,16 +154,36 @@ model Fix {
   edits: Edit[];
 }
 
-/** One rule finding over a span of the analyzed representation. */
-model Finding {
+/** A nonempty range of the request's `prose.text`. */
+model ProseLocation {
+  kind: "prose";
   span: Span;
+}
+
+/** A nonempty range of the request's `source`. */
+model SourceLocation {
+  kind: "source";
+  span: Span;
+}
+
+/**
+ * The whole file, for a problem that no text shows, such as a wrong file name
+ * or missing content. It works on an empty file.
+ */
+model FileLocation {
+  kind: "file";
+}
+
+/** One rule finding. The location is required, so a lost span can't pass as a whole-file finding. */
+model Finding {
+  location: ProseLocation | SourceLocation | FileLocation;
   message: string;
 
   /** Optional machine-applicable remedy; absent when the rule only diagnoses. */
   fix?: Fix;
 }
 
-/** `check` result: every finding the rule produced. */
+/** `check` result: every finding that one rule produced. */
 model Checked {
   findings: Finding[];
 }
@@ -155,7 +217,15 @@ model ReportResult {
  * A response carries either a `result` or an `error`.
  */
 model Response {
-  protocol: 1;
+  protocol: 2;
+
+  /** The number of the request that this answers. */
+  @minValue(1)
+  request: integer;
+
+  /** The export that this answers for. */
+  export: string;
+
   id: string;
   version: string;
 }
@@ -257,7 +327,7 @@ model StructuredRecords {
 }
 
 /** Manifest opt-in: `omnicaliber/fact-inputs@1`. Input names are rule-local. */
-model InputCheckRequest extends Request {
+model InputCheckRequest extends ExportRequest {
   operation: "check-inputs@1";
   plan?: string;
   inputs: Record<HeadingFacts | StructuredFields | StructuredRecords | CodeComments | Declarations | RelationshipFacts | DependencyFacts | CodeDiagnostics | MappedProse>;
@@ -364,7 +434,7 @@ model PlanLimits {
   selector_bytes: integer;
   name_bytes: integer;
 }
-model InputPlanRequest extends Request {
+model InputPlanRequest extends ExportRequest {
   operation: "plan-inputs@1";
   request_identity: string;
   snapshot: Snapshot;
@@ -410,7 +480,7 @@ model DecisionReply {
 }
 
 /** Comment extraction uses original UTF-8 spans; the host supplies all source text. */
-model ExtractCommentsRequest extends Request {
+model ExtractCommentsRequest extends ExportRequest {
   operation: "extract-comments@1";
   source: string;
   snapshot: Snapshot;
@@ -460,7 +530,7 @@ union DeclarationValue { StringValue, NumberValue, BooleanValue, NullValue, NotE
 enum DeclarationKind { constant: "constant", static: "static", variable: "variable", key: "key" }
 
 /** Declaration extraction uses original UTF-8 spans; the host supplies all source text. */
-model ExtractDeclarationsRequest extends Request {
+model ExtractDeclarationsRequest extends ExportRequest {
   operation: "extract-declarations@1";
   source: string;
   snapshot: Snapshot;
@@ -508,7 +578,7 @@ model Declarations {
 
 /** Dependency extraction operates only on immutable captured files. */
 model DependencySource { source: string; snapshot: Snapshot; }
-model ExtractDependenciesRequest extends Request {
+model ExtractDependenciesRequest extends ExportRequest {
   operation: "extract-dependencies@1";
   request_identity: string;
   files: Record<DependencySource>;
@@ -549,7 +619,7 @@ model DependencyFacts {
 }
 
 /** Compiler/scanner results retain their own scope instead of asserting a graph. */
-model ExtractCodeDiagnosticsRequest extends Request {
+model ExtractCodeDiagnosticsRequest extends ExportRequest {
   operation: "extract-code-diagnostics@1";
   request_identity: string;
   files: Record<DependencySource>;

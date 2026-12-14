@@ -40,28 +40,34 @@ test('rejects invalid ranges, split pairs, and malformed text', () => {
   }
 });
 
+const at = (start: number, end: number) => ({
+  location: { kind: 'prose', span: { start, end } },
+  message: 'Avoid this phrase',
+});
+
 test('bare node phrase worker finds nonoverlapping matches and rejects empty phrases', () => {
   const request = {
-    protocol: 1,
+    protocol: 2,
+    request: 1,
     operation: 'check',
-    prose: { text: 'é 😀 aaaa' },
-    options: { phrase: 'aa' },
+    root: '/project',
+    prose: { text: 'é 😀 aaaa', words: 3 },
+    checks: [
+      { export: 'avoid', options: { phrase: 'aa' } },
+      { export: 'avoid', options: { phrase: '' } },
+    ],
   };
   const command = new URL('../../examples/plugins/rule.mjs', import.meta.url);
-  const run = () =>
-    spawnSync(process.execPath, [command.pathname], {
-      input: JSON.stringify(request),
-      encoding: 'utf8',
-      timeout: 5000,
-    });
-  const result = run();
+  const result = spawnSync(process.execPath, [command.pathname], {
+    input: `${JSON.stringify(request)}\n`,
+    encoding: 'utf8',
+    timeout: 5000,
+  });
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout).result.findings, [
-    { span: { start: 8, end: 10 }, message: 'Avoid this phrase' },
-    { span: { start: 10, end: 12 }, message: 'Avoid this phrase' },
-  ]);
-  request.options.phrase = '';
-  const empty = run();
-  assert.notEqual(empty.status, 0);
-  assert.match(empty.stderr, /phrase must not be empty/u);
+  const [found, empty] = result.stdout
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(found.result.findings, [at(8, 10), at(10, 12)]);
+  assert.match(empty.error, /phrase must not be empty/u);
 });

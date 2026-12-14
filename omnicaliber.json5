@@ -113,8 +113,7 @@
     },
     {
       "files": [
-        ".github/workflows/*.yml",
-        ".github/workflows/*.yaml",
+        ".github/workflows/*.{yml,yaml}",
         ".pre-commit-config.yaml"
       ],
       "structured": {

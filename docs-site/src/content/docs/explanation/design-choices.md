@@ -56,8 +56,9 @@ agent writes it.
 
 OmniCaliber runs worker plugins in separate processes, allowing workers to use
 different language runtimes. ESLint loads custom rules within its host process.
-Separate workers add startup and serialization costs and retain operating-system
-permissions. Built-in rules and SDK rules have their own execution paths.
+Separate workers add serialization costs and retain operating-system permissions.
+OmniCaliber sends many files to each process. Thus a run starts the language
+runtime only a few times. Built-in rules and SDK rules have their own execution paths.
 
 ### Asynchronous work
 

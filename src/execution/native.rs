@@ -198,11 +198,7 @@ impl Host {
             if input.records.is_some()
                 && let Ok(prepared) = &prepared
             {
-                for error in prepared
-                    .extraction_errors()
-                    .into_iter()
-                    .filter_map(Result::err)
-                {
+                for error in prepared.extraction_errors() {
                     check.fail(error);
                 }
             }

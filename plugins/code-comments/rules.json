@@ -1,5 +1,5 @@
 {
-  "protocol": 1,
+  "protocol": 2,
   "id": "comment-policy",
   "version": "0.2.0",
   "command": [

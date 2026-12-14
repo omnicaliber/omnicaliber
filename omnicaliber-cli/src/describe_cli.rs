@@ -85,6 +85,7 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
     // Given paths are expanded like `check`'s inputs so overrides resolve per
     // concrete file; a literal path passes through even if it does not exist
     // yet, which serves the "read the rules before writing the file" case.
+    let mut unmatched = Vec::new();
     let files = if requested.is_empty() {
         vec![FileDescription {
             path: None,
@@ -92,7 +93,7 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
             facets: config.describe_facets(None, &selected)?,
         }]
     } else {
-        crate::discovery::resolve(
+        let paths = crate::discovery::resolve(
             &requested,
             &crate::discovery::Filters {
                 respect_ignore: !no_ignore,
@@ -103,22 +104,26 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
                 force_exclude: false,
                 baselines: &[],
             },
-        )?
-        .iter()
-        .map(|path| {
-            let absolute = cwd.join(path);
-            let (rules, facets) =
-                applicability.describe(&host, path, &absolute, format.as_deref(), &selected)?;
-            Ok::<_, String>(FileDescription {
-                path: Some(path.display().to_string()),
-                rules,
-                facets,
+        )?;
+        if crate::unmatched_overrides::covers_project(&requested, &root) {
+            unmatched = crate::unmatched_overrides::report(&config, &paths, &cwd);
+        }
+        paths
+            .iter()
+            .map(|path| {
+                let absolute = cwd.join(path);
+                let (rules, facets) =
+                    applicability.describe(&host, path, &absolute, format.as_deref(), &selected)?;
+                Ok::<_, String>(FileDescription {
+                    path: Some(path.display().to_string()),
+                    rules,
+                    facets,
+                })
             })
-        })
-        .collect::<Result<Vec<_>, _>>()?
+            .collect::<Result<Vec<_>, _>>()?
     };
     applicability.require(&selected)?;
-    for line in applicability.summary() {
+    for line in applicability.summary().iter().chain(&unmatched) {
         eprintln!("{line}");
     }
     let document = Description::new(host.run_settings()?, files);

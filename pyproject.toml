@@ -10,6 +10,10 @@ requires-python = ">=3.15"
 license = "Apache-2.0"
 description = "Python rules over the OmniCaliber Rust Markdown parser"
 
+[project.optional-dependencies]
+# For worker plugins whose manifest sets `encoding` to `msgpack`.
+msgpack = ["msgpack>=1.2"]
+
 [tool.maturin]
 # Preserve the full workspace so the packaged Cargo.lock stays valid.
 sdist-generator = "git"
@@ -38,6 +42,7 @@ build-args = "--profile dev"
 [dependency-groups]
 dev = [
     "grimp==3.20",
+    "msgpack>=1.2",
     "ruff>=0.17.6",
     "ty>=0.0.108",
 ]

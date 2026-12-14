@@ -25,7 +25,7 @@ impl Fixture {
             serde_json::from_str(&fs::read_to_string(boundary).unwrap()).unwrap();
         manifest["command"] = json!(["python3", repo.join("plugins/dependencies/boundary.py")]);
         fixture.json("boundary.json", &manifest);
-        fixture.json("extractor.json", &json!({"protocol":1,"id":"fixture","version":"1.0.0","command":["python3","./extract.py"],"adapters":{"imports":{"provides":["omnicaliber/code-dependencies@1"],"options_schema":{"type":"object"}}}}));
+        fixture.json("extractor.json", &json!({"protocol":2,"id":"fixture","version":"1.0.0","command":["python3","./extract.py"],"adapters":{"imports":{"provides":["omnicaliber/code-dependencies@1"],"options_schema":{"type":"object"}}}}));
         fixture.json("policy.json", &json!({"plugins":[{"manifest":"boundary.json","version":"1.0.0"},{"manifest":"extractor.json","version":"1.0.0"}],"adapters":{"omnicaliber/code-dependencies@1":{"id":"fixture/imports","options":{"mode":mode}}},"sources":{"code":"source.py","other":"other.py"},"rules":{"dependency-boundary/standalone":{"options":{"roots":["pkg"],"forbidden":["native"]}}}}));
         fixture.json("inventory.json", &json!({"files":{"pkg/__init__.py":"code","pkg/other.py":"other"},"terminals":["native"]}));
         fixture.write("source.py", "# café\nimport native\n");
@@ -43,7 +43,7 @@ if mode=='invalid': edges[0]['span']['start']=6
 if mode=='unknown': edges[0]['target']='not-a-node'
 scanned=list(files) if mode!='omitted' else []
 result={'request_identity':r['request_identity'],'producer':'fixture/1','scanned':scanned,'nodes':nodes,'imports':edges,'outcomes':outcomes}
-print(json.dumps({'protocol':1,'id':'fixture','version':'1.0.0','result':result}))
+print(json.dumps({'protocol':2,'request':r['request'],'export':r['export'],'id':'fixture','version':'1.0.0','result':result}))
 ");
         fixture
     }
@@ -177,7 +177,7 @@ async fn scanner_diagnostics_preserve_evidence_and_failures() {
     fixture.write("extract.py", r"import json,sys
 r=json.loads(sys.stdin.readline())
 result={'request_identity':r['request_identity'],'producer':'fixture/1','coverage':'named library checks','scanned':list(r['files']),'diagnostics':[{'file':'pkg/__init__.py','span':{'start':8,'end':21},'message':'ownership violation'}],'outcomes':[{'target':'pkg/__init__.py','status':'failed','reason':'compiler failed'}]}
-print(json.dumps({'protocol':1,'id':'fixture','version':'1.0.0','result':result}))
+print(json.dumps({'protocol':2,'request':r['request'],'export':r['export'],'id':'fixture','version':'1.0.0','result':result}))
 ");
     let report = fixture.run().await;
     assert_eq!(report.gate(), Gate::Error);

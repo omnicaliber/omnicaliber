@@ -39,6 +39,7 @@ mod plugin_cli;
 mod server_context;
 mod signals;
 mod suggest;
+mod unmatched_overrides;
 mod watch;
 mod website_inputs;
 use inputs::Format;
@@ -172,6 +173,11 @@ struct Arguments {
     /// in hooks that pass changed files by name.
     #[arg(long)]
     force_exclude: bool,
+    /// Exit with status 2 when an override's `files` pattern matches no checked
+    /// file, instead of only warning. Requires a directory input that contains
+    /// the configuration's directory.
+    #[arg(long, conflicts_with = "enabled")]
+    error_on_unmatched_overrides: bool,
     /// Maximum files checked in parallel; defaults to available CPUs, capped at 8.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=256))]
     jobs: Option<u16>,
@@ -246,6 +252,7 @@ fn analysis_label(analysis: omnicaliber_core::rules::catalog::Analysis) -> &'sta
         Analysis::ImagePixels => "raster image",
         Analysis::ImageAlt => "website image occurrences",
         Analysis::LinkedSource => "source declarations and linked files",
+        Analysis::SourceText => "file text as written",
     }
 }
 
@@ -329,13 +336,13 @@ impl Arguments {
 
 async fn run(mut args: Arguments) -> Result<u8, String> {
     if let Some(command) = args.command.take() {
-        return run_subcommand(command, &args).await;
+        return Box::pin(run_subcommand(command, &args)).await;
     }
     let network = network(&args)?;
     if let Some(result) = rule_query(&args) {
         return result;
     }
-    let loaded = prepare_inputs(&mut args)?;
+    let (loaded, whole_project) = prepare_inputs(&mut args)?;
     validate_fix(&args)?;
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     if let Some(notice) = config_file::find(args.config.as_deref(), &cwd)?.notice {
@@ -362,7 +369,8 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
         &model_services::SharedCache::default(),
     )
     .await?;
-    for line in applicability.summary() {
+    let unmatched = args.unmatched_overrides(whole_project, &host, &cwd);
+    for line in applicability.summary().iter().chain(&unmatched) {
         eprintln!("{line}");
     }
     let references = read_project_inputs(&args, host.configuration())?;
@@ -421,7 +429,8 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
             baseline::write(generated, &path)?;
         }
     }
-    Ok(if reporter_failed || interrupted {
+    let unmatched_failed = args.error_on_unmatched_overrides && !unmatched.is_empty();
+    Ok(if reporter_failed || interrupted || unmatched_failed {
         2
     } else {
         finalized.exit_code()
@@ -429,6 +438,20 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
 }
 
 impl Arguments {
+    /// What to say about stale overrides. Other runs normally leave some unmatched.
+    fn unmatched_overrides(
+        &self,
+        whole_project: bool,
+        host: &omnicaliber_core::plugins::Host,
+        cwd: &std::path::Path,
+    ) -> Vec<String> {
+        if whole_project {
+            unmatched_overrides::report(host.configuration(), &self.files, cwd)
+        } else {
+            Vec::new()
+        }
+    }
+
     /// The tier of fixes that the user asked for.
     const fn fix_tier(&self) -> fix::Tier {
         if self.unsafe_fixes {
@@ -490,7 +513,7 @@ async fn run_inputs(
         }
     }))
     .buffered(jobs);
-    let mut report = RunReport::new(Vec::new(), false);
+    let mut reports = Vec::new();
     while let Some(result) = pending.next().await {
         for error in result.errors() {
             eprintln!("{error}");
@@ -501,9 +524,9 @@ async fn run_inputs(
                 .write_all(&result.output)
                 .map_err(|error| error.to_string())?;
         }
-        report = report.merge(result.report);
+        reports.push(result.report);
     }
-    Ok(report)
+    Ok(RunReport::merge_all(reports))
 }
 
 /// Run [`run_fix`] on a blocking worker. Built-in fixes never yield, so on this
@@ -561,14 +584,14 @@ async fn run_fix(
     dry_run: bool,
 ) -> Result<RunReport, String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let mut report = RunReport::new(Vec::new(), false);
+    let mut reports = Vec::new();
     for (path, key, rules) in inputs {
         if context.cancel.cancelled() {
             let skipped = FileResult::failed(&key, "cancelled".into());
             for error in skipped.errors() {
                 eprintln!("{error}");
             }
-            report = report.merge(skipped.report);
+            reports.push(skipped.report);
             continue;
         }
         let Ok(format) = context.format(&path) else {
@@ -576,7 +599,7 @@ async fn run_fix(
             for error in failed.errors() {
                 eprintln!("{error}");
             }
-            report = report.merge(failed.report);
+            reports.push(failed.report);
             continue;
         };
         // Model rules declare no fixes and cost budget per pass; loop only the
@@ -628,7 +651,7 @@ async fn run_fix(
                     .lock()
                     .write_all(&failed.output)
                     .map_err(|error| error.to_string())?;
-                report = report.merge(failed.report);
+                reports.push(failed.report);
                 continue;
             }
         };
@@ -660,9 +683,9 @@ async fn run_fix(
             .lock()
             .write_all(&result.output)
             .map_err(|error| error.to_string())?;
-        report = report.merge(result.report);
+        reports.push(result.report);
     }
-    Ok(report)
+    Ok(RunReport::merge_all(reports))
 }
 
 /// Files that a rule skipped once the file's type was known, then text that
@@ -1785,11 +1808,14 @@ fn validate_baseline_output(args: &Arguments) -> Result<(), String> {
 /// extension filter so every discovered file is treated as that format. Without
 /// `--force-exclude`, literal paths need no configuration here, so `--watch` on
 /// named files can start while the configuration is invalid and report it each
-/// cycle. Returns the configuration when discovery read it.
-fn prepare_inputs(args: &mut Arguments) -> Result<Option<(Config, PathBuf)>, String> {
+/// cycle. Returns the configuration when discovery read it, and whether the
+/// arguments cover the whole project.
+fn prepare_inputs(args: &mut Arguments) -> Result<(Option<(Config, PathBuf)>, bool), String> {
     let mut loaded = None;
+    let mut whole_project = false;
     if args.force_exclude || discovery::traverses(&args.files) {
         let (config, root) = read_config(args)?;
+        whole_project = unmatched_overrides::covers_project(&args.files, &root);
         args.files = discovery::resolve(
             &args.files,
             &discovery::Filters {
@@ -1809,8 +1835,14 @@ fn prepare_inputs(args: &mut Arguments) -> Result<Option<(Config, PathBuf)>, Str
         )?;
         loaded = Some((config, root));
     }
+    if args.error_on_unmatched_overrides && !whole_project {
+        return Err(
+            "--error-on-unmatched-overrides requires a directory input that contains the configuration's directory"
+                .into(),
+        );
+    }
     validate_inputs(args)?;
-    Ok(loaded)
+    Ok((loaded, whole_project))
 }
 
 fn validate_inputs(args: &Arguments) -> Result<(), String> {

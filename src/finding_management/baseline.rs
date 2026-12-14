@@ -566,7 +566,11 @@ fn diagnostic_fingerprint(
         let normalize = |text: &str| text.replace("\r\n", "\n").replace('\r', "\n");
         fragments.push(Evidence {
             source: fragment.source.clone(),
-            context: normalize(&fragment.context),
+            context: normalize(if finding.whole_file {
+                &finding.message
+            } else {
+                &fragment.context
+            }),
             start: normalize(&fragment.context[..span.start]).len(),
             end: normalize(&fragment.context[..span.end]).len(),
         });

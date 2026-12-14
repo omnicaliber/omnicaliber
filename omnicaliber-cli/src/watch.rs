@@ -24,7 +24,11 @@ use std::{
     time::Duration,
 };
 
-use futures_util::{StreamExt, stream};
+use futures_util::{
+    FutureExt, StreamExt,
+    future::{BoxFuture, Shared},
+    stream,
+};
 use notify::{
     Config, EventKind, PollWatcher, RecursiveMode, Watcher,
     event::{AccessKind, AccessMode, ModifyKind},
@@ -41,6 +45,24 @@ type Events = UnboundedReceiver<notify::Result<notify::Event>>;
 /// Watched directories mapped to the file names we care about inside them.
 type Targets = HashMap<PathBuf, HashSet<OsString>>;
 
+/// Resolves for every clone once Ctrl-C arrives.
+type Interrupt = Shared<BoxFuture<'static, Result<(), String>>>;
+
+/// Listen for the whole session. A listener that starts only when the loop waits
+/// misses a Ctrl-C that arrives while a cycle prepares or prints.
+fn interrupt() -> Interrupt {
+    let signal = tokio::spawn(tokio::signal::ctrl_c());
+    async move {
+        signal
+            .await
+            .map_err(io::Error::from)
+            .flatten()
+            .map_err(|error| format!("cannot listen for interrupt: {error}"))
+    }
+    .boxed()
+    .shared()
+}
+
 /// Run the watch session until the user interrupts it with Ctrl-C.
 pub(crate) async fn run(args: Arguments, network: super::Network) -> Result<u8, String> {
     let budget = Budget::open(&args)?;
@@ -52,6 +74,7 @@ pub(crate) async fn run(args: Arguments, network: super::Network) -> Result<u8, 
     );
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let mut session = Session {
+        interrupt: interrupt(),
         active: super::config_file::find(args.config.as_deref(), &cwd)?.path,
         args,
         network,
@@ -115,6 +138,7 @@ impl Budget {
 
 /// What lasts from one cycle to the next.
 struct Session {
+    interrupt: Interrupt,
     /// The configuration file that the last cycle used, or `None` for the defaults.
     active: Option<PathBuf>,
     args: Arguments,
@@ -139,10 +163,7 @@ impl Session {
                 Outcome::Completed => tokio::select! {
                     () = observed.change() => refreshing = false,
                     () = self.idle_refresh() => refreshing = true,
-                    signal = tokio::signal::ctrl_c() => {
-                        return signal
-                            .map_err(|error| format!("cannot listen for interrupt: {error}"));
-                    }
+                    signal = self.interrupt.clone() => return signal,
                 },
                 Outcome::Superseded => refreshing = false,
                 Outcome::Interrupted => return Ok(()),
@@ -215,8 +236,8 @@ impl Session {
                 () = observed.change() => {
                     return Ok(discard(&cancel, driver, Outcome::Superseded).await);
                 }
-                signal = tokio::signal::ctrl_c() => {
-                    signal.map_err(|error| format!("cannot listen for interrupt: {error}"))?;
+                signal = self.interrupt.clone() => {
+                    signal?;
                     return Ok(discard(&cancel, driver, Outcome::Interrupted).await);
                 }
             }
