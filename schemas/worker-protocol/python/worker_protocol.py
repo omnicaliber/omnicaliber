@@ -27,10 +27,36 @@ class Prose:
 
 
 @dataclass
+class FrontMatterLocation:
+    pointer: str
+    key: Span | None = None
+    value: Span | None = None
+
+
+@dataclass
 class Request:
     protocol: Literal[2]
     request: int
     operation: str
+
+
+class Status(Enum):
+    collected = "collected"
+    failed = "failed"
+
+
+@dataclass
+class CollectedFile:
+    path: str
+    status: Status
+    facts: list[Any]
+    reason: str | None = None
+
+
+@dataclass
+class CollectedSet:
+    complete: bool
+    files: list[CollectedFile]
 
 
 @dataclass
@@ -75,6 +101,54 @@ class FileLocation:
 
 
 @dataclass
+class Fact:
+    value: Any
+    location: ProseLocation | SourceLocation | None = None
+
+
+@dataclass
+class Collected:
+    facts: list[Fact]
+    errors: list[str] | None = None
+
+
+class Kind3(Enum):
+    fact = "fact"
+
+
+@dataclass
+class FactReference:
+    kind: Kind3
+    set: str
+    path: str
+    index: int
+
+
+class Kind4(Enum):
+    file = "file"
+
+
+@dataclass
+class FileReference:
+    kind: Kind4
+    path: str
+
+
+@dataclass
+class SetFinding:
+    message: str
+    primary: FactReference | FileReference
+    related: list[FactReference | FileReference] | None = None
+    requires_complete: list[str] | None = None
+
+
+@dataclass
+class Compared:
+    findings: list[SetFinding]
+    errors: list[str] | None = None
+
+
+@dataclass
 class MappedText:
     text: str
     span: Span
@@ -98,6 +172,16 @@ class Response:
     export: str
     id: str
     version: str
+
+
+@dataclass
+class CollectResponse(Response):
+    result: Collected
+
+
+@dataclass
+class CompareResponse(Response):
+    result: Compared
 
 
 @dataclass
@@ -143,6 +227,29 @@ class HeadingFacts:
     snapshot: Snapshot
     complete: Literal[True]
     headings: list[HeadingFact]
+
+
+class EmailAddressForm(Enum):
+    autolink = "autolink"
+    mailto = "mailto"
+    text = "text"
+
+
+class EmailAddressContext(Enum):
+    prose = "prose"
+    code = "code"
+
+
+class Status1(Enum):
+    failed = "failed"
+    inconclusive = "inconclusive"
+
+
+@dataclass
+class ExtractionOutcome:
+    target: str
+    status: Status1
+    reason: str
 
 
 @dataclass
@@ -241,19 +348,7 @@ class RelationshipEdge:
     evidence: str
 
 
-class Status(Enum):
-    failed = "failed"
-    inconclusive = "inconclusive"
-
-
-@dataclass
-class ExtractionOutcome:
-    target: str
-    status: Status
-    reason: str
-
-
-class Kind3(Enum):
+class Kind5(Enum):
     module = "module"
     stdlib = "stdlib"
     terminal = "terminal"
@@ -263,7 +358,7 @@ class Kind3(Enum):
 @dataclass
 class DependencyNode:
     id: str
-    kind: Kind3
+    kind: Kind5
     file: str | None = None
 
 
@@ -288,6 +383,7 @@ class Capability(Enum):
     omnicaliber_mapped_prose_1 = "omnicaliber/mapped-prose@1"
     omnicaliber_relationships_1 = "omnicaliber/relationships@1"
     omnicaliber_headings_1 = "omnicaliber/headings@1"
+    omnicaliber_email_addresses_1 = "omnicaliber/email-addresses@1"
     omnicaliber_structured_fields_1 = "omnicaliber/structured-fields@1"
     omnicaliber_code_comments_1 = "omnicaliber/code-comments@1"
     omnicaliber_declarations_1 = "omnicaliber/declarations@1"
@@ -319,7 +415,7 @@ class TargetOutcome:
     input: str
     identity: str
     target: str
-    status: Status
+    status: Status1
     reason: str
 
 
@@ -365,7 +461,7 @@ class DependencySource:
     snapshot: Snapshot
 
 
-class Kind4(Enum):
+class Kind6(Enum):
     runtime = "runtime"
     type_only = "type-only"
 
@@ -376,7 +472,7 @@ class DependencyImport:
     target: str
     file: str
     span: Span
-    kind: Kind4
+    kind: Kind6
 
 
 @dataclass
@@ -419,6 +515,9 @@ class ExtractCodeDiagnosticsResponse(Response):
 RecordUnknown: TypeAlias = dict[str, Any]
 
 
+RecordCollectedSet: TypeAlias = dict[str, CollectedSet]
+
+
 RecordString: TypeAlias = dict[str, str]
 
 
@@ -432,6 +531,12 @@ RecordFloat64: TypeAlias = dict[str, float]
 
 
 RecordDependencySource: TypeAlias = dict[str, DependencySource]
+
+
+@dataclass
+class FrontMatter:
+    fields: RecordUnknown | None
+    locations: list[FrontMatterLocation]
 
 
 @dataclass
@@ -462,6 +567,26 @@ class CheckRequest(Request):
     path: str | None = None
     prose: Prose | None = None
     source: str | None = None
+    front_matter: FrontMatter | None = None
+
+
+@dataclass
+class CollectRequest(ExportRequest):
+    operation: Literal["collect"]
+    set: str
+    root: str
+    path: str
+    snapshot: Snapshot
+    prose: Prose | None = None
+    source: str | None = None
+    front_matter: FrontMatter | None = None
+
+
+@dataclass
+class CompareRequest(ExportRequest):
+    operation: Literal["compare"]
+    root: str
+    sets: RecordCollectedSet
 
 
 @dataclass
@@ -491,6 +616,27 @@ class Checked:
 @dataclass
 class CheckResponse(Response):
     result: Checked
+
+
+@dataclass
+class EmailAddressFact:
+    id: str
+    address: str
+    form: EmailAddressForm
+    context: EmailAddressContext
+    valid: bool
+    span: Span
+
+
+@dataclass
+class EmailAddresses:
+    source: SourceIdentity
+    identity: str
+    capability: Literal["omnicaliber/email-addresses@1"]
+    snapshot: Snapshot
+    complete: bool
+    addresses: list[EmailAddressFact]
+    outcomes: list[ExtractionOutcome]
 
 
 @dataclass
@@ -758,6 +904,7 @@ class InputCheckRequest(ExportRequest):
     inputs: dict[
         str,
         HeadingFacts
+        | EmailAddresses
         | StructuredFields
         | StructuredRecords
         | CodeComments

@@ -7,6 +7,19 @@ visibility: public
 The ownership matrix assigns responsibilities
 across the Rust core, native bindings, standalone worker SDKs, and rule code.
 
+## Supported Python versions
+
+The Python package, which includes the worker SDK, shall support Python 3.14 and
+later. The native module shall use the stable ABI of the oldest supported version,
+so one wheel per platform serves every supported version of standard CPython.
+Free-threaded 3.14 cannot load that wheel. Python CI shall run the test suite on
+the development version in `.python-version`, then on the oldest supported version
+with the same wheel.
+
+Evidence: [package metadata](../../pyproject.toml),
+[binding manifest](../../bindings/python/Cargo.toml), and
+Python workflow.
+
 ## Documents and rules
 
 Both SDKs shall expose an immutable document snapshot with original source,
@@ -141,8 +154,10 @@ A baseline that can't apply to the run becomes a baseline-stage failure in the
 report, as in `check`; matching and generation together are rejected.
 Findings carry `producer: {"runner": "builtin"}` and, on derived routes, their
 `derivations`. Route failures and extraction outcomes stay in the report beside
-valid findings. Bindings have no CLI source stage, so each linked-source rule
-fails by name on an artifact that selects it, for every format. They pass no model provider, URL retrieval, or project
+valid findings. Bindings supply no linked files, so `lint_file` fails each linked-source rule
+by name, for every format, and leaves the
+[directives it might have used](finding-management.md#directives-and-linked-source-rules)
+unjudged. They pass no model provider, URL retrieval, or project
 inventory. The call is synchronous: Python releases the GIL while it runs, and
 Node blocks its thread until extractors finish.
 
@@ -212,8 +227,10 @@ adds no audio, OCR, or PDF bindings; `check_file` reaches those formats
 The dedicated `omnicaliber-browser` Wasm binding shall compose the first-party suites
 and run the shared Rust parser and rules. The static page shall run this binding
 in a module Worker. The catalog determines browser availability from the required
-analysis and provider capability. The Markdown entry point accepts prose rules
-with local execution or a decision model. URL fetching remains unavailable.
+analysis and provider capability. The text entry points accept rules that read prose,
+headings, email addresses, front matter, linked files, or
+[source text](rules.md#line-limit). Prose rules can use a decision model. URL fetching
+remains unavailable.
 Browser fact-checking shall support the ungrounded decision verifier through
 OpenRouter or Chrome Decisions API. Selecting the Parallel
 verifier shall return an explicit unsupported error.
@@ -224,19 +241,50 @@ shall apply to the supported subset.
 The page shall preload an example and offer one example dropdown labeled by
 format and purpose, one file uploader with drag-and-drop, and a shared file queue.
 It shall accept at most 10 files. UTF-8 text and structured records shall be limited
-to 256 KiB per file; binary inputs shall be limited to 10 MiB. Text files shall use
-the CLI's Markdown interpretation. The uploader doesn't accept `.mdx`. A host that
-passes the engine an `.mdx` path shall get [MDX](markdown.md#mdx) for every rule, and an
-error when the file is malformed. Rust, JavaScript, TypeScript, TSX, and Python files shall
+to 256 KiB per file; binary inputs shall be limited to 10 MiB. The extension
+shall select the same reader as in the CLI. `.md` and `.markdown` files are
+Markdown. `.mdx` files are [MDX](markdown.md#mdx) for every rule, and a malformed one
+fails. `.txt` files are [plain text](cli.md#plain-text). Prose rules shall show as
+inapplicable to TOML. Rules that read headings, email addresses, or front matter shall
+show as inapplicable to every file except Markdown and MDX. `omnicaliber/max-lines`
+shall apply to every text and record file, and show as inapplicable to text extracted
+from images, audio, PDF, and DOCX files. The CLI command that the page exports shall leave out `--format`,
+so the extension selects the reader there too. Rust, JavaScript, TypeScript, TSX, and Python files shall
 use the same linked grammars as the CLI's worker host: checks run on comment bodies with
 findings mapped to the source file, and checks that do not support comment bodies
 shall show as inapplicable. An example loads a Rust file whose comments and string
-literal both contain em dashes; only the comments produce findings. Unsupported formats, invalid UTF-8, oversized
+literal both contain em dashes; only the comments produce findings. An MDX example
+checks prose nested in components, and another example shows a
+[misspelled suppression comment](finding-management.md#mistakes-in-directives).
+"Markdown · Front matter, headings, addresses, and length" has one finding for each of
+`omnicaliber/front-matter-schema`, `omnicaliber/heading-increment`,
+`omnicaliber/email-address-policy`, and `omnicaliber/max-lines`.
+
+For the same file and rules, these four rules shall give the same findings as the CLI,
+including the effect of [suppression comments](finding-management.md#directives-and-source-text-rules).
+Both hosts run the same [source-text stage](../../src/execution/source_text.rs) and
+[linked-source stage](../../src/execution/linked_source.rs), so the same shall hold for
+linked-source rules whose targets are loaded. If a
+file doesn't parse, the result shall keep the findings of both stages and report the rules
+that need the parsed file as failed. This shall hold with and without an AI provider.
+`BrowserRun.execute` shall read a record file as records, chosen by its path, so that
+its record rules run beside rules that use the provider. [Parity tests](../../bindings/browser/tests/cli_parity.rs)
+compare the engine with `lint_file`.
+
+Local checks shall start enabled with example settings, with three exceptions.
+`omnicaliber/no-em-dash` overlaps `omnicaliber/em-dash-frequency`.
+`omnicaliber/front-matter-schema` and `omnicaliber/email-address-policy` need settings
+from the project, and any example settings would report most uploaded documents.
+
+A parser crash [can't be caught in WebAssembly](markdown.md#mdx). The page shall report
+the file as failed and use a new Worker for the next request. The Worker shall parse an
+`.mdx` file, checked or linked by a sync directive, before the Chrome provider's
+engine does, because that engine runs on the page's thread. Unsupported formats, invalid UTF-8, oversized
 inputs, and per-file failures shall remain visible. Results from an older input
 or configuration snapshot shall not replace current results.
 
 [`omnicaliber/sync`](rules.md#synced-values) shall run its existence and value
-checks on loaded code, JSON, YAML, TOML, and Markdown files. The host passes the other
+checks on loaded code, JSON, YAML, TOML, Markdown, and MDX files. The host passes the other
 loaded text and record files to the engine by name, and the queue acts as the
 checkout: a target resolves to the loaded file whose name equals its
 root-relative path. A target that isn't loaded is an execution failure saying so, not `missing-file`, because the playground doesn't hold the repository. When two loaded files share a name, neither is a target. Each linked file
@@ -686,9 +734,18 @@ Both worker SDKs shall supply a class for rules that check a whole document:
 function of a `Document` and its options that returns or yields findings. A rule may
 be asynchronous in TypeScript.
 
-- `Document` shall have the path, root, prose, and source of the
-  [request](rules.md#document-rules). Reading prose or source that the manifest
-  doesn't require shall raise an error that names the missing requirement.
+- `Document` shall have the path, root, prose, source, and front matter of the
+  [request](rules.md#document-rules). Reading an input that the manifest doesn't
+  require shall raise an error that names the missing requirement.
+- Front matter shall be a new copy of the decoded fields in source order, or
+  `None` or `undefined` for a document without any. JavaScript puts keys such as `1`
+  before the others.
+- A finding constructor for fields shall take a JSON Pointer and report the value.
+  For a list, a mapping, or an empty value, it shall report the nearest key. A field
+  that doesn't exist shall raise an error, so a mistyped pointer can't report the
+  wrong place.
+- Field ranges shall give a value's string indexes in `source`, so that a fix can
+  replace it. A list, a mapping, or an empty value has none.
 - Finding constructors for prose, source, and the whole file shall take string
   indexes and return UTF-8 byte locations. The edits of a fix shall use the same
   indexes as their finding.
@@ -699,7 +756,7 @@ be asynchronous in TypeScript.
   the `msgpack` package in Python and `@msgpack/msgpack` in TypeScript. The SDKs shall
   load it only for a plugin that selects MessagePack, and an error shall name the
   missing package. Other workers shall need no package. In TypeScript, a MessagePack
-  request fails if its options have a key named `__proto__`, which the library rejects.
+  request fails if its options or front matter have a key named `__proto__`, which the library rejects.
 - While `serve()` runs, output that a rule prints shall go to standard error. In
   Python that includes the output of programs that the rule starts. Node can't
   redirect those, so a TypeScript rule must not let a program inherit standard
@@ -711,6 +768,25 @@ Evidence: [Python documents](../../python/omnicaliber_worker/document.py) and
 [tests](../../javascript/tests/worker-channel.test.ts), and
 [TypeScript documents](../../javascript/src/worker/document.ts) and
 [tests](../../javascript/tests/worker-document.test.ts).
+
+## File-set rule authoring
+
+Both worker SDKs shall supply a class for [rules over file sets](rules.md#rules-over-file-sets):
+`FileSetRule` in Python and `fileSetRule` in TypeScript. The rule shall have two functions.
+
+- `collect` shall take a `Member` and the options, and return or yield facts. A `Member`
+  shall be a [`Document`](#document-rule-authoring) that also names its set. Its fact
+  constructors shall take the same positions as the finding constructors.
+- `compare` shall take the sets by name and the options, and return or yield findings. Each
+  set shall have its files, its facts, and whether it's complete. A finding shall be made
+  from a fact or a file, so a rule can't point at one that the host didn't send.
+- Either function may return or yield `Incomplete` with a reason, which becomes an entry in
+  `errors`. An exception shall become one too. Results from before it shall stay.
+
+Evidence: [Python file sets](../../python/omnicaliber_worker/file_sets.py) and
+[tests](../../python/tests/test_worker_file_sets.py), and
+[TypeScript file sets](../../javascript/src/worker/file-sets.ts) and
+[tests](../../javascript/tests/worker-file-sets.test.ts).
 
 ## Python structural worker authoring
 

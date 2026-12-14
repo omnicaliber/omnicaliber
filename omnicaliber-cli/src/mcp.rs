@@ -174,7 +174,8 @@ struct LintParams {
 /// Structured result of a `lint` call.
 #[derive(Debug, Serialize, JsonSchema)]
 struct LintToolResult {
-    /// Findings in the inspected files, after the severity display filter.
+    /// Findings after the severity display filter. A rule that compares files can
+    /// also report a file that the call didn't name.
     findings: Vec<LintFinding>,
     /// Per-file failures (unreadable input, parse errors, unresolved extraction
     /// targets, and remote-rule
@@ -208,7 +209,7 @@ struct SkippedRules {
     reason: String,
     /// Stable rule identifiers. Each one was skipped for every path in `paths`.
     rules: Vec<String>,
-    /// Workspace-relative paths of the files.
+    /// Workspace-relative paths of the files. Empty when the rules skipped the whole call.
     paths: Vec<String>,
 }
 
@@ -278,7 +279,8 @@ struct BudgetStatus {
 /// One structured diagnostic.
 #[derive(Debug, Serialize, JsonSchema)]
 struct LintFinding {
-    /// Workspace-relative path as supplied in the request.
+    /// Workspace-relative path, as supplied in the request if it was there. A file
+    /// outside the workspace has an absolute path.
     path: String,
     /// Stable rule identifier (see `list_rules`).
     rule: String,
@@ -453,6 +455,11 @@ struct EffectiveRule {
     /// Configured selectors for a plugin rule's inputs.
     #[serde(skip_serializing_if = "Option::is_none")]
     projections: Option<serde_json::Value>,
+    /// The files in each set that a plugin rule compares, as glob patterns relative
+    /// to the configuration's directory. A change to one file can add a finding to
+    /// another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sets: Option<serde_json::Value>,
     /// Why this server can't run the rule.
     #[serde(skip_serializing_if = "Option::is_none")]
     unavailable: Option<String>,
@@ -495,6 +502,7 @@ impl EffectiveRule {
                 .plugin
                 .map(|plugin| format!("{} {}", plugin.id, plugin.version)),
             projections: rule.projections,
+            sets: rule.sets,
             unavailable: rule.unavailable,
             summary: rule.summary,
             rationale: rule.rationale,
@@ -730,6 +738,7 @@ impl LintServer {
             config,
             self.trusted.programs(&self.workspace_root, path.as_deref()),
         )?;
+        let file_sets = host.file_sets(&params.rules)?;
         let mut applicability = crate::applicability::Applicability::default();
         let project = |rules: Vec<omnicaliber_core::describe::RuleDescription>| {
             rules
@@ -759,8 +768,13 @@ impl LintServer {
             for raw in &params.paths {
                 let relative = validate_path(raw)?;
                 let absolute = self.workspace_root.join(&relative);
-                let (rules, _) =
-                    applicability.describe(&host, &relative, &absolute, None, &params.rules)?;
+                let (rules, _) = applicability.describe(
+                    &host,
+                    &file_sets,
+                    (&relative, &absolute),
+                    None,
+                    &params.rules,
+                )?;
                 files.push(FileRules {
                     path: Some(raw.clone()),
                     rules: project(rules),
@@ -960,6 +974,7 @@ mod tests {
             Analysis::MarkdownMetadata,
             Analysis::MarkdownStructure,
             Analysis::Headings,
+            Analysis::EmailAddresses,
             Analysis::Structured,
             Analysis::Html,
             Analysis::Email,
@@ -971,7 +986,7 @@ mod tests {
             Analysis::LinkedSource,
             Analysis::SourceText,
         ] {
-            assert!(!analysis.id().is_empty());
+            assert_ne!(analysis.id(), "");
         }
     }
 

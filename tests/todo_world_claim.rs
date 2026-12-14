@@ -12,9 +12,10 @@ use omnicaliber_core::{
     decisions::{Dialect, OpenRouter, OpenRouterConfig},
     execution::{
         RelatedLocation, Services,
-        linked_source::{Linked, LinkedFiles, SourceFile, lint_linked_source_async, source_facts},
+        linked_source::{Linked, LinkedFiles, LinkedInputs, lint_linked_source_async},
         run_results::RunReport,
     },
+    formats::Format,
 };
 use serde_json::{Value, json};
 use std::{
@@ -188,24 +189,28 @@ impl LinkedFiles for NoFiles {
 }
 
 async fn run(provider: &OpenRouter, today: &str) -> RunReport {
-    let facts = source_facts("src/polyfill.ts", SOURCE).unwrap().unwrap();
-    let file = SourceFile {
-        path: "src/polyfill.ts",
-        source: SOURCE,
-        facts: &facts,
-    };
+    run_on(SOURCE, provider, today).await
+}
+
+async fn run_on(source: &str, provider: &OpenRouter, today: &str) -> RunReport {
+    let path = "src/polyfill.ts";
     let rules = [common::rule(
         "omnicaliber/todo-world-claim",
         json!({"todo_world_claim": {"today": today}}),
     )];
-    lint_linked_source_async(
-        &file,
+    let (report, _) = lint_linked_source_async(
+        Format::from_path(path).unwrap(),
+        source,
         &rules,
-        &NoFiles,
+        LinkedInputs {
+            path,
+            files: &NoFiles,
+        },
         Services::new(Some(provider)),
         &Cancellation::default(),
     )
-    .await
+    .await;
+    report.unwrap()
 }
 
 /// Each finding as `check-id:subject`, naming the TODO by its subject.
@@ -291,7 +296,7 @@ async fn without_web_evidence_conditions_are_not_checked() {
     // No web-grounded verifier: the gate runs, but nothing is verified.
     let (gate_url, _) = gate();
     let report = run(&local(&gate_url), "2026-12-10").await;
-    assert!(checks(&report).is_empty());
+    assert_eq!(checks(&report), [""; 0]);
     let failed = errors(&report);
     assert_eq!(failed.len(), 3, "{failed:?}");
     assert!(
@@ -305,7 +310,7 @@ async fn without_web_evidence_conditions_are_not_checked() {
     let (gate_url, _) = gate();
     let (web_url, _) = verifier(false);
     let report = run(&local(&gate_url).with_verifier(web(&web_url)), "2026-12-10").await;
-    assert!(checks(&report).is_empty());
+    assert_eq!(checks(&report), [""; 0]);
     let failed = errors(&report);
     assert_eq!(failed.len(), 3, "{failed:?}");
     assert!(
@@ -378,7 +383,7 @@ async fn an_exhausted_budget_leaves_conditions_not_checked() {
     .unwrap();
     let provider = local(&gate_url).with_verifier(web.with_account(account.clone()).unwrap());
     let report = run(&provider, "2026-12-10").await;
-    assert!(checks(&report).is_empty());
+    assert_eq!(checks(&report), [""; 0]);
     let failed = errors(&report);
     assert_eq!(failed.len(), 3, "{failed:?}");
     assert!(
@@ -389,4 +394,24 @@ async fn an_exhausted_budget_leaves_conditions_not_checked() {
     );
     assert!(web_requests.lock().unwrap().is_empty());
     assert_eq!(account.report().unwrap().budget_skipped, 3);
+}
+
+#[tokio::test]
+async fn a_suppressed_todo_makes_no_model_call() {
+    let (gate_url, gate_requests) = gate();
+    let (web_url, web_requests) = verifier(true);
+    let provider = local(&gate_url).with_verifier(web(&web_url));
+    let todo = "// TODO: remove this polyfill once Safari supports the Popover API.\n";
+    let directive = "// omnicaliber-disable-next-line omnicaliber/todo-world-claim\n";
+    let report = run_on(&format!("{directive}{todo}"), &provider, "2026-12-10").await;
+    assert_eq!(checks(&report), Vec::<String>::new());
+    assert!(errors(&report).is_empty(), "{:?}", errors(&report));
+    assert!(gate_requests.lock().unwrap().is_empty());
+    assert!(web_requests.lock().unwrap().is_empty());
+
+    // The same TODO without the directive reaches both models.
+    let report = run_on(todo, &provider, "2026-12-10").await;
+    assert_eq!(checks(&report), ["condition-met:Safari"]);
+    assert_eq!(gate_requests.lock().unwrap().len(), 1);
+    assert_eq!(web_requests.lock().unwrap().len(), 1);
 }

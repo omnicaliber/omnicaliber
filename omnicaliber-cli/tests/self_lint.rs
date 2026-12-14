@@ -13,6 +13,33 @@ use std::{
 const CASE: &str =
     "{\"name\":\"case-1\",\"text\":\"Deliberately wrong terminology.\",\"violation\":true}\n";
 
+/// Repository files that the script and the configuration read.
+const COPIED: &[(&str, &str)] = &[
+    (
+        "scripts/adr_inventory.py",
+        include_str!("../../scripts/adr_inventory.py"),
+    ),
+    (
+        "examples/adr-numbering.json",
+        include_str!("../../examples/adr-numbering.json"),
+    ),
+    (
+        "omnicaliber-project.json",
+        include_str!("../../omnicaliber-project.json"),
+    ),
+    (
+        "examples/file-sets/project.json",
+        include_str!("../../examples/file-sets/project.json"),
+    ),
+    (
+        "examples/file-sets/rules.py",
+        include_str!("../../examples/file-sets/rules.py"),
+    ),
+    ("pyproject.toml", include_str!("../../pyproject.toml")),
+    ("uv.lock", include_str!("../../uv.lock")),
+    (".python-version", include_str!("../../.python-version")),
+];
+
 fn write(root: &Path, path: &str, source: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -30,6 +57,11 @@ fn run_with_build_exit(root: &Path, build_exit: u8) -> Output {
         .arg(root.join("scripts/lint-self.sh"))
         .current_dir(root.join("schemas"))
         .env("PATH", std::env::join_paths(paths).unwrap())
+        // The plugin's script looks for the SDK beside it, and the fixture has none.
+        .env(
+            "PYTHONPATH",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../python"),
+        )
         .env("SELF_LINT_TEST_BINARY", env!("CARGO_BIN_EXE_omnicaliber"))
         .env("SELF_LINT_TEST_BUILD_EXIT", build_exit.to_string())
         .output()
@@ -75,23 +107,7 @@ shift
 exec "$SELF_LINT_TEST_BINARY" "$@"
 "#,
     );
-    for (path, source) in [
-        (
-            "scripts/adr_inventory.py",
-            include_str!("../../scripts/adr_inventory.py"),
-        ),
-        (
-            "examples/adr-numbering.json",
-            include_str!("../../examples/adr-numbering.json"),
-        ),
-        (
-            "omnicaliber-project.json",
-            include_str!("../../omnicaliber-project.json"),
-        ),
-        ("pyproject.toml", include_str!("../../pyproject.toml")),
-        ("uv.lock", include_str!("../../uv.lock")),
-        (".python-version", include_str!("../../.python-version")),
-    ] {
+    for (path, source) in COPIED {
         write(&root, path, source);
     }
     write(
@@ -105,7 +121,7 @@ exec "$SELF_LINT_TEST_BINARY" "$@"
     write(
         &root,
         "schemas/project schema.json",
-        r#"{"description":"A schema.","pattern":"literal—pattern"}"#,
+        r#"{"title":"Project","description":"A schema.","pattern":"literal—pattern"}"#,
     );
     write(
         &root,
@@ -152,7 +168,7 @@ fn self_lint_checks_project_fields_and_dataset_without_linting_negative_fixtures
     write(
         &root,
         "schemas/project schema.json",
-        r#"{"description":"A schema—description."}"#,
+        r#"{"title":"Project","description":"A schema—description."}"#,
     );
     let output = run(&root);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
@@ -162,7 +178,7 @@ fn self_lint_checks_project_fields_and_dataset_without_linting_negative_fixtures
     write(
         &root,
         "schemas/project schema.json",
-        r#"{"description":"A schema."}"#,
+        r#"{"title":"Project","description":"A schema."}"#,
     );
 
     let repeated = "// Read the whole file before the checks start.\n";
@@ -238,6 +254,31 @@ fn self_lint_checks_project_fields_and_dataset_without_linting_negative_fixtures
 
     let output = run_with_build_exit(&root, 37);
     assert_eq!(output.status.code(), Some(37), "{output:?}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn self_lint_compares_action_versions_across_workflows_and_mirror_templates() {
+    let root = fixture("versions");
+    write(
+        &root,
+        ".github/workflows/check.yml",
+        "name: Check project\njobs:\n  lint:\n    steps:\n      - uses: actions/checkout@v5\n",
+    );
+    let template = "scripts/publication/workflows/ci.yml";
+    for (version, expected) in [("v4", 1), ("v5", 0)] {
+        let uses = format!("      - uses: actions/checkout@{version}\n");
+        write(
+            &root,
+            template,
+            &format!("name: Check mirror\njobs:\n  lint:\n    steps:\n{uses}"),
+        );
+        let output = run(&root);
+        assert_eq!(output.status.code(), Some(expected), "{output:?}");
+        let reported =
+            String::from_utf8_lossy(&output.stdout).contains("project/one-action-version");
+        assert_eq!(reported, expected == 1, "{output:?}");
+    }
     fs::remove_dir_all(root).unwrap();
 }
 

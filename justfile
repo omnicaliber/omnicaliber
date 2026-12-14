@@ -77,11 +77,12 @@ test-rust: javascript-deps
     PYTHONPATH="{{justfile_directory()}}/python" cargo test --locked --workspace
     uv run --locked --only-group dev cargo test --locked --package omnicaliber-cli --test docs_examples -- --ignored
 
-# Python binding tests against a freshly built wheel.
+# Python binding tests on the pinned Python, then on 3.14 with the built wheel.
 test-python:
-    uv build --config-setting=build-args="--profile dev"
+    uv build --clear --config-setting=build-args="--profile dev"
     uv sync --locked
     uv run --locked python -m unittest discover -s python/tests -v
+    uv run --isolated --python 3.14 --locked --only-group dev --with dist/*.whl python -m unittest discover -s python/tests -v
 
 # TypeScript tests under Node and Bun.
 test-ts: javascript-build

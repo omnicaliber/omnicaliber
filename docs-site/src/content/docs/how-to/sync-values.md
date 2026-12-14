@@ -54,11 +54,17 @@ TOML, Markdown, and MDX files. In MDX, write a directive as `{/* omnicaliber-syn
 2. Run this command from the repository root:
 
    ```sh
-   omnicaliber --config sync-rules.json worker/settings.py deploy/worker.toml
+   omnicaliber --config sync-rules.json .
    ```
 
-   Write the name of each code file and configuration file. A directory in the
-   command gives only document files.
+   The command checks the links in all the files of the repository that the rule can
+   read. This includes hidden files, such as the workflows in `.github`. It does not
+   check files that Git ignores. To check only some files, write their names
+   in the command.
+
+   The command fails if it cannot read a file. Examples are a JSON file with
+   comments and a YAML file with more than one document. Add these files to the
+   `exclude` array in `sync-rules.json`.
 
 3. Read the findings. A value that is different gives an error, for example:
 

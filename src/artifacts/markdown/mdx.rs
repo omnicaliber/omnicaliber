@@ -18,14 +18,15 @@ use markdown::{
     to_mdast,
 };
 use omnicaliber_syntax::{
-    BracketCounter, Brackets, Embedded, has_separate_statements, holds_text, is_complete_javascript,
+    BracketCounter, Brackets, Embedded, Language, extract_comments, has_separate_statements,
+    holds_jsx, holds_text, is_complete_javascript,
 };
 
 use super::{
-    Document, Jsx, Link, LinkKind, Node, NodeId, NodeKind, Position, ReferenceDefinition, Syntax,
-    front_matter, parser,
+    Document, Href, Jsx, Link, LinkKind, Node, NodeId, NodeKind, Position, ReferenceDefinition,
+    Syntax, front_matter, parser,
 };
-use crate::artifacts::text::SourceIndex;
+use crate::artifacts::text::{Mappings, SourceIndex, line_starts};
 
 /// Marks messages about JavaScript that the grammar rejected.
 const JAVASCRIPT: &str = "omnicaliber-javascript";
@@ -123,6 +124,84 @@ pub(crate) fn expression_code(document: &Document<'_>) -> Vec<(usize, String)> {
             Some((node.span().start, format!("({code})")))
         })
         .collect()
+}
+
+/// The text of each JavaScript comment, without its delimiters, with the source
+/// range of each line. Comments in component props are left out.
+pub(crate) fn comment_bodies(document: &Document<'_>) -> Vec<(String, Mappings)> {
+    document
+        .nodes()
+        .iter()
+        .filter_map(|node| {
+            let source = document.source_text(node.span())?;
+            let code = match node.kind() {
+                NodeKind::Esm(_) => source.to_owned(),
+                NodeKind::ExpressionBlock(_) | NodeKind::InlineExpression(_) => {
+                    let code = source.strip_prefix('{')?.strip_suffix('}')?;
+                    let code = blank_quotes(code, quotes(document, node));
+                    // Parentheses that hold only comments are a syntax error.
+                    if super::comments::expression(document, node).is_empty() {
+                        format!("({code})")
+                    } else {
+                        format!(" {code} ")
+                    }
+                }
+                _ => return None,
+            };
+            Some((node.span().start, code))
+        })
+        .flat_map(|(offset, code)| {
+            // The parser accepted this code with the same substitution for a bare
+            // `&` in JSX, so extraction has no syntax errors to report.
+            extract_comments(&code.replace('&', "|"), Language::JavaScript, 0)
+                .comments
+                .into_iter()
+                .map(|comment| {
+                    let block = code[comment.span.clone()].starts_with("/*");
+                    let lines = comment.fragments.into_iter().map(|line| line.span);
+                    comment_body(&code, offset, lines.collect(), block)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Join a comment's lines. A block comment in nested JSX is indented with the
+/// code around it, so drop the indentation that its lines share. Markdown would
+/// otherwise read the text as indented code.
+fn comment_body(
+    code: &str,
+    offset: usize,
+    lines: Vec<Range<usize>>,
+    block: bool,
+) -> (String, Mappings) {
+    let indent = |line: &Range<usize>| {
+        let text = &code[line.clone()];
+        text.len() - text.trim_start_matches([' ', '\t']).len()
+    };
+    let shared = lines
+        .iter()
+        .skip(1)
+        .filter(|line| !code[(*line).clone()].trim().is_empty())
+        .map(indent)
+        .min()
+        .unwrap_or_default();
+    let mut body = String::new();
+    let mut mappings = Vec::new();
+    for (index, mut line) in lines.into_iter().enumerate() {
+        if block {
+            // The first line follows the opening delimiter.
+            let limit = if index == 0 { usize::MAX } else { shared };
+            line.start += indent(&line).min(limit);
+        }
+        if index > 0 {
+            body.push('\n');
+        }
+        let start = body.len();
+        body.push_str(&code[line.clone()]);
+        mappings.push((start..body.len(), offset + line.start..offset + line.end));
+    }
+    (body, mappings)
 }
 
 /// How many block quotes hold `node`.
@@ -490,7 +569,7 @@ impl<'a> Tree<'a> {
                     .collect::<Vec<_>>();
                 let block = NodeKind::CodeBlock(Some(info.join(" ").into()));
                 let id = self.push(block, span.clone(), parent);
-                self.push(NodeKind::Text(code.value.into()), span, id);
+                self.add_code(&code.value, span, id);
                 self.nodes[id].subtree_end = self.nodes.len();
                 return;
             }
@@ -506,6 +585,43 @@ impl<'a> Tree<'a> {
             _ => unreachable!("node from a disabled construct"),
         };
         self.push(kind, span, parent);
+    }
+
+    /// Add each line of a fenced block's content, without the fences or the
+    /// indentation and quote markers before it.
+    fn add_code(&mut self, value: &str, block: Range<usize>, parent: NodeId) {
+        if value.is_empty() {
+            return;
+        }
+        let ranges = |text: &str| {
+            let mut starts = line_starts(text);
+            starts.push(text.len());
+            starts
+                .windows(2)
+                .map(|pair| pair[0]..pair[1])
+                .collect::<Vec<_>>()
+        };
+        let source = self.source;
+        // The opening fence is the block's first line.
+        let lines = ranges(&source[block.clone()]).into_iter().skip(1);
+        for (text, line) in ranges(value).into_iter().zip(lines) {
+            let text = &value[text];
+            let line = block.start + line.start..block.start + line.end;
+            let written = source[line.clone()].trim_end_matches(['\r', '\n']);
+            let content = text.trim_end_matches(['\r', '\n']);
+            // A tab that is partly indentation becomes spaces in the value.
+            let length = [content, content.trim_start_matches([' ', '\t'])]
+                .into_iter()
+                .find(|content| written.ends_with(content))
+                .map_or(written.trim_start().len(), str::len);
+            let end = line.start + written.len();
+            let ending = text.len() - content.len();
+            self.push(
+                NodeKind::Text(text.to_owned().into()),
+                end - length..end + ending,
+                parent,
+            );
+        }
     }
 
     /// Split decoded text into the parts that spell it. Text that can't be
@@ -607,7 +723,11 @@ fn jsx<'a>(name: Option<String>, attributes: &[AttributeContent]) -> Jsx<'a> {
         // An expression can make the element visible, as in `hidden={false}`.
         hidden: property("hidden")
             .is_some_and(|hidden| !matches!(hidden.value, Some(AttributeValue::Expression(_)))),
-        links: property("href").is_some(),
+        href: property("href").map(|href| match &href.value {
+            Some(AttributeValue::Expression(code)) => Href::Expression(code.value.clone().into()),
+            Some(AttributeValue::Literal(text)) => Href::Text(text.clone().into()),
+            None => Href::Text(Cow::Borrowed("")),
+        }),
         holds_text: attributes.iter().any(|attribute| match attribute {
             AttributeContent::Expression(spread) => holds_text(&spread.value, Embedded::Spread),
             AttributeContent::Property(property) => matches!(
@@ -615,6 +735,20 @@ fn jsx<'a>(name: Option<String>, attributes: &[AttributeContent]) -> Jsx<'a> {
                 Some(AttributeValue::Expression(value)) if holds_text(&value.value, Embedded::Value)
             ),
         }),
+        scripts: attributes
+            .iter()
+            .filter_map(|attribute| match attribute {
+                AttributeContent::Expression(spread) => Some((&spread.value, Embedded::Spread)),
+                AttributeContent::Property(property) => match &property.value {
+                    Some(AttributeValue::Expression(code)) if property.name != "href" => {
+                        Some((&code.value, Embedded::Value))
+                    }
+                    _ => None,
+                },
+            })
+            .filter(|(script, kind)| holds_jsx(script, *kind))
+            .map(|(script, _)| script.clone().into())
+            .collect(),
         name: name.unwrap_or_default().into(),
     }
 }

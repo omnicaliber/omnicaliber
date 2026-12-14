@@ -202,7 +202,7 @@ impl Host {
     }
 
     /// A plugin's version and command, without its other rules or adapters.
-    fn plugin_facts(&self, worker: &Worker, cancellation: &Cancellation) -> Value {
+    pub(super) fn plugin_facts(&self, worker: &Worker, cancellation: &Cancellation) -> Value {
         let digests: Vec<_> = worker
             .files_named_by_path()
             .iter()

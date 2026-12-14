@@ -76,6 +76,14 @@ package reads the requests and writes the findings. This example rule finds each
    }
    ```
 
+   An argument that starts with `./` is relative to the directory of the manifest.
+   The CLI does not change other arguments. Without `./`, the worker looks for
+   `no-todo.mjs` in the current directory. If you run the CLI from a different
+   directory, the worker does not start.
+
+   The path of the program is also relative to the directory of the manifest if it
+   contains a slash.
+
 4. Write the configuration in `policy.json`. The configuration selects the
    manifest and the rule:
 
@@ -107,8 +115,10 @@ package reads the requests and writes the findings. This example rule finds each
    Café. TODO: add the release date.
    ```
 
-2. Run the rule on your files. Give the path of each file. This command does
-   not find the files in a directory.
+2. Run the rule on your files. Give the path of a file or a directory. In a
+   directory, the CLI finds the documents and code files that Git does not ignore. It
+   also obeys the [`exclude` array](/omnicaliber/docs/reference/configuration/#excluded-files).
+   If the rule cannot check a type of file, the CLI reports the skip.
 
    ```sh
    omnicaliber --config policy.json notes.md
@@ -127,14 +137,24 @@ package reads the requests and writes the findings. This example rule finds each
    The exit code is 1 when there are error findings. The exit code is 2 when
    the worker or another part of the check fails.
 
-## Check the name or the source of a file
+   If the start and end of a finding contain no text, the rule fails for that file.
+   The CLI then shows no findings from that rule for the file.
 
-A rule can also read the path and the full source of a file. Add `source` to
-`requires` in the manifest to get the source. The rule then finds text that is not
-prose, such as code blocks and frontmatter.
+   If the worker fails, the message includes the text that the worker wrote to
+   standard error. This text can come from a different rule in the same worker.
 
-This example contains two rules. One rule compares the `name` field of a skill with
-its directory. The other rule gives an error for an empty file:
+## Check the name, the source, or the frontmatter
+
+A rule can also read the path, the full source, and the frontmatter of a file. Add
+the names of the inputs to `requires` in the manifest:
+
+- `source` gives the full text, which includes code blocks and comments.
+- `front_matter` gives the values of the YAML fields. The CLI does not run this rule
+  on files that are not Markdown or MDX.
+
+This example contains two rules. The `skill-name` rule requires `front_matter`. It
+compares the `name` field of a skill with its directory. The `not-empty` rule requires
+`source`. It gives an error for an empty file:
 
 ```js
 import { documentRule, Worker } from 'omnicaliber-javascript/worker';
@@ -143,13 +163,11 @@ function* skillName(document) {
   // Text from standard input has no path.
   if (document.path === undefined) return;
   const directory = document.path.split('/').at(-2);
-  const name = /^name: (.+)$/mu.exec(document.source);
-  if (!name) {
+  const fields = document.frontMatter ?? {};
+  if (!('name' in fields)) {
     yield document.fileFinding('The skill has no name.');
-  } else if (name[1] !== directory) {
-    const start = name.index + 'name: '.length;
-    const end = start + name[1].length;
-    yield document.sourceFinding(start, end, `Use the name ${directory}.`);
+  } else if (fields.name !== directory) {
+    yield document.fieldFinding('/name', `Use the name ${directory}.`);
   }
 }
 
@@ -170,12 +188,180 @@ Use the method that agrees with the location of the error:
 
 - `document.proseFinding` is for text in the prose.
 - `document.sourceFinding` is for text in the source.
+- `document.fieldFinding` is for a field in the frontmatter.
 - `document.fileFinding` is for the full file.
 
 The start and end are string positions. The package converts them to byte offsets.
 
+A field path starts with `/`, for example `/name` or `/tags/0`. If the frontmatter is
+not correct YAML, the CLI does not run the rule and the exit code is 2.
+
 A rule must give the same findings for a document each time. Do not keep results from
 one document for the next document.
+
+## Compare files
+
+A rule can also compare files with each other. For example, all workflows must use the
+same version of an action. Such a rule has two functions. The first function collects
+facts from each file. The second function runs one time and compares all the facts.
+
+1. In the manifest, replace `requires` with `sets`. Give each set a name and the inputs
+   that the rule reads:
+
+   ```json
+   {
+     "rules": {
+       "one-action-version": {
+         "sets": { "workflows": { "requires": ["source"] } },
+         "options_schema": { "type": "object", "additionalProperties": false }
+       }
+     }
+   }
+   ```
+
+2. In the configuration, give the files of each set. The patterns are relative to the
+   directory of the configuration:
+
+   ```json
+   {
+     "rules": {
+       "project/one-action-version": {
+         "sets": { "workflows": { "files": [".github/workflows/*.yml"] } }
+       }
+     }
+   }
+   ```
+
+3. Write the two functions:
+
+   ```js
+   import { fileSetRule, Incomplete, Worker } from 'omnicaliber-javascript/worker';
+
+   function* collect(workflow) {
+     for (const match of workflow.source.matchAll(/uses: *([^\s@]+)(?:@(\S+))?/g)) {
+       const [text, action, version] = match;
+       if (version === undefined) {
+         yield new Incomplete(`${action} has no version`);
+       } else {
+         const end = match.index + text.length;
+         yield workflow.sourceFact(match.index, end, [action, version]);
+       }
+     }
+   }
+
+   function* compare({ workflows }) {
+     const first = new Map();
+     for (const use of workflows.facts) {
+       const [action, version] = use.value;
+       const example = first.get(action) ?? use;
+       first.set(action, example);
+       if (version !== example.value[1]) {
+         const message = `${action} is at ${version} here and at ${example.value[1]} elsewhere.`;
+         yield use.finding(message, { related: [example] });
+       }
+     }
+   }
+
+   const options = (value) => value;
+   await new Worker('project', '1.0.0', {
+     'one-action-version': fileSetRule({ options, collect, compare }),
+   }).serve();
+   ```
+
+The CLI runs this rule if you give it a minimum of one file from a set. It always reads
+all the files in the sets. Thus it can show findings in files that you did not name.
+
+A file is incomplete if the CLI cannot read it, or if the rule gives `Incomplete` for
+it. The CLI does not show findings that this file can change. The exit code is 2. To name the
+sets that a finding needs, use `requiresComplete`.
+
+Do not keep data from `collect` for `compare`. The CLI can run them in different
+processes.
+
+The [file-set example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md)
+also has a rule with two sets.
+
+## Read shared data one time
+
+Some rules compare each document with the same data, such as a list of decision
+records. A worker process can check many documents, and it stops when the run ends.
+Thus a rule can read the data one time and keep it in memory:
+
+```js
+import { readdirSync, readFileSync } from 'node:fs';
+
+const directory = new URL('./docs/adr/', import.meta.url);
+let records;
+
+function decisionRecords() {
+  if (records) return records;
+  const files = readdirSync(directory).filter((name) => name.endsWith('.md'));
+  if (files.length === 0) throw new Error('docs/adr has no decision records');
+  records = new Map(
+    files.map((name) => [name, readFileSync(new URL(name, directory), 'utf8')]),
+  );
+  return records;
+}
+```
+
+The CLI can start one process for each file that it checks at the same time. The
+default maximum is eight files. Each process reads the data. Thus this method helps
+most when a run contains many files. To change the maximum, use `--jobs`.
+
+The data does not stay in memory for the next run:
+
+- With `--fix`, the CLI starts new processes after it writes fixes. The rule then
+  reads the data again.
+- With `--watch`, each cycle is a new run. A change to an input, the configuration,
+  the manifest, or the worker file starts a cycle. The CLI does not know
+  which other files a rule reads. Thus it also starts a cycle after 30 seconds without
+  a change. To change this time, use `--watch-refresh-seconds`.
+
+## Test a rule
+
+`omnicaliber plugins test` runs a rule on example documents and compares the findings
+with the findings that you expect.
+
+1. Write the test cases in `no-todo.cases.json`. Each suite must have a minimum of
+   one case that expects no findings:
+
+   ```json
+   {
+     "config": "policy.json",
+     "rule": "project/no-todo",
+     "cases": [
+       {
+         "name": "no TODO",
+         "path": "docs/release.md",
+         "text": "The release date is 1 May.\n",
+         "expect": []
+       },
+       {
+         "name": "one TODO",
+         "path": "docs/release.md",
+         "text": "TODO: add the release date.\n",
+         "expect": [{ "finding": "project/no-todo", "substring": "TODO" }]
+       }
+     ]
+   }
+   ```
+
+   `path` is relative to the directory of the configuration. The rule and the
+   `overrides` in the configuration use this path. The file does not have to exist,
+   and the command does not write it. To test a rule that reads the path, such as
+   `skill-name`, use a path such as `skills/a/SKILL.md`.
+
+2. Run the tests:
+
+   ```sh
+   omnicaliber plugins test no-todo.cases.json
+   ```
+
+The exit code is 1 when a case fails. A case also fails when the configuration does not
+enable the rule for its path.
+
+The [test reference](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/README.md#test-a-rule)
+shows how to use files as examples and how to test fixes.
 
 ## Read large documents faster
 

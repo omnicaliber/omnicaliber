@@ -1,5 +1,5 @@
 //! JavaScript bridge. The callback owns credentials, fetch, and `AbortController`.
-use super::{lint_config, lint_local_json, lint_remote_prepared, prepare};
+use super::{lint_config, lint_local_json, lint_remote_config};
 use core::cell::RefCell;
 use omnicaliber_core::config::Config;
 use omnicaliber_core::{
@@ -277,10 +277,9 @@ impl BrowserRun {
             serde_wasm_bindgen::from_value(config).map_err(|_| "invalid configuration")?;
         let assumptions: Assumptions = serde_wasm_bindgen::from_value(assumptions)
             .map_err(|_| "invalid budget assumptions")?;
-        let (parsed, rules, policy) = prepare(&source, config)?;
         let account = Account::new(assumptions, planning)?;
-        if parsed.decisions.provider != omnicaliber_core::decisions::Provider::Openrouter
-            || parsed.decisions.endpoint.is_some()
+        if config.decisions.provider != omnicaliber_core::decisions::Provider::Openrouter
+            || config.decisions.endpoint.is_some()
         {
             return Err("browser transport supports only the default OpenRouter endpoint".into());
         }
@@ -288,18 +287,16 @@ impl BrowserRun {
         CALLBACKS.with(|callbacks| callbacks.borrow_mut().insert(id, callback));
         let transport = Arc::new(BrowserTransport(id));
         let provider = OpenRouter::with_transport(
-            parsed.decisions.settings.clone(),
+            config.decisions.settings.clone(),
             transport,
             "browser-session",
         )?
         .with_account(account.clone())?
         .with_cancellation(self.0.clone());
         let issues = session_issues();
-        let mut result = lint_remote_prepared(
+        let mut result = lint_remote_config(
             &source,
-            &parsed,
-            &rules,
-            &policy,
+            config,
             &provider,
             issues.as_deref(),
             &self.0,

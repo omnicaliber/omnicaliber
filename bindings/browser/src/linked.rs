@@ -2,16 +2,19 @@
 use std::collections::BTreeMap;
 
 use omnicaliber_core::{
-    config::Config,
+    cancellation::Cancellation,
     execution::{
+        Services,
         linked_source::{
-            Limited, Linked, LinkedFiles, SourceFile, linked_file, lint_linked_source,
-            lint_linked_source_async, source_facts,
+            Linked, LinkedFiles, LinkedInputs, has_source_facts, linked_file, lint_linked_source,
+            lint_linked_source_async,
         },
-        run_results::RunReport,
     },
+    formats::Format,
     rules::{Rule, catalog::Analysis},
 };
+
+use super::stages::Stage;
 
 /// The host's other loaded files, keyed by slash-separated path relative to
 /// the playground's root.
@@ -33,7 +36,7 @@ impl LinkedFiles for Loaded<'_> {
     }
 }
 
-/// Split rules into those the source stage runs and those a format runner runs.
+/// Split rules into those that read links and the others.
 pub(super) fn split(rules: &[Rule]) -> (Vec<Rule>, Vec<Rule>) {
     rules
         .iter()
@@ -41,87 +44,52 @@ pub(super) fn split(rules: &[Rule]) -> (Vec<Rule>, Vec<Rule>) {
         .partition(|rule| rule.metadata().analysis() == Analysis::LinkedSource)
 }
 
-/// `config` without the source stage's rules, for format runners that select
-/// rules from configuration.
-pub(super) fn without(config: &Config, linked: &[Rule]) -> Config {
-    let mut config = config.clone();
-    config
-        .rules
-        .retain(|id, _| !linked.iter().any(|rule| rule.id() == id));
-    config
+/// Run the linked-source rules among `rules`, and return the others. Rules run
+/// only when a first-party provider reads the file's comments; other files are
+/// outside their scope, so the rules stay out of the file's coverage.
+pub(super) fn run(
+    format: Format,
+    source: &str,
+    rules: &[Rule],
+    options: &super::RunOptions,
+) -> (Stage, Vec<Rule>) {
+    let (linked, others) = split(rules);
+    let path = checked_path(options);
+    if !has_source_facts(path) {
+        return (Stage::default(), others);
+    }
+    let files = Loaded(&options.files);
+    let inputs = LinkedInputs {
+        path,
+        files: &files,
+    };
+    let (report, others) = lint_linked_source(format, source, rules, inputs);
+    (Stage::new(report, linked), others)
 }
 
-/// Run deterministic `linked` rules over the checked file and fold their
-/// results into the format runner's `report`. Rules join `evaluated` only when
-/// a first-party provider reads the file's comments; other files are outside
-/// their scope.
-///
-/// # Errors
-/// Reports malformed MDX, which no rule can check.
-pub(super) fn combine(
-    report: RunReport,
+/// [`run`] for linked rules that may await `services`, such as a decision
+/// provider or issue lookups.
+pub(super) async fn run_with(
+    format: Format,
     source: &str,
-    linked: Vec<Rule>,
-    evaluated: &mut Vec<Rule>,
+    rules: &[Rule],
     options: &super::RunOptions,
-) -> Result<RunReport, String> {
-    if linked.is_empty() {
-        return Ok(report);
-    }
+    services: Services<'_>,
+    cancel: &Cancellation,
+) -> (Stage, Vec<Rule>) {
+    let (linked, others) = split(rules);
     let path = checked_path(options);
-    // Like the CLI's `Checkout::lint`, a file no first-party provider reads is
-    // outside the rules' scope, so they stay out of its coverage.
-    let Some(facts) = source_facts(path, source)? else {
-        return Ok(report);
-    };
-    let files = Loaded(&options.files);
-    let stage = lint_linked_source(
-        &SourceFile {
-            path,
-            source,
-            facts: &facts,
-        },
-        &linked,
-        &Limited::new(&files),
-    );
-    Ok(merge(report, stage, linked, evaluated))
-}
-
-/// [`combine`] for a run whose linked rules may await `services`, such as a
-/// decision provider or issue lookups.
-///
-/// # Errors
-/// Reports malformed MDX, which no rule can check.
-pub(super) async fn combine_with(
-    report: RunReport,
-    source: &str,
-    linked: Vec<Rule>,
-    evaluated: &mut Vec<Rule>,
-    options: &super::RunOptions,
-    services: omnicaliber_core::execution::Services<'_>,
-    cancel: &omnicaliber_core::cancellation::Cancellation,
-) -> Result<RunReport, String> {
-    let path = checked_path(options);
-    if linked.is_empty() {
-        return Ok(report);
+    if !has_source_facts(path) {
+        return (Stage::default(), others);
     }
-    let Some(facts) = source_facts(path, source)? else {
-        return Ok(report);
-    };
     let files = Loaded(&options.files);
-    let stage = lint_linked_source_async(
-        &SourceFile {
-            path,
-            source,
-            facts: &facts,
-        },
-        &linked,
-        &Limited::new(&files),
-        services,
-        cancel,
-    )
-    .await;
-    Ok(merge(report, stage, linked, evaluated))
+    let inputs = LinkedInputs {
+        path,
+        files: &files,
+    };
+    let (report, others) =
+        lint_linked_source_async(format, source, rules, inputs, services, cancel).await;
+    (Stage::new(report, linked), others)
 }
 
 fn checked_path(options: &super::RunOptions) -> &str {
@@ -130,14 +98,4 @@ fn checked_path(options: &super::RunOptions) -> &str {
         .as_deref()
         .unwrap_or("<input>")
         .trim_start_matches('/')
-}
-
-fn merge(
-    report: RunReport,
-    stage: RunReport,
-    linked: Vec<Rule>,
-    evaluated: &mut Vec<Rule>,
-) -> RunReport {
-    evaluated.extend(linked);
-    report.combine(stage)
 }

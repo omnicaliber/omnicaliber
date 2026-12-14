@@ -33,7 +33,7 @@ impl RuleDefinition for Definition {
             locality: omnicaliber_core::rules::Locality::Document,
             confidence_threshold: None,
             supports_confidence_threshold: false,
-            available_in_browser: false,
+            available_in_browser: true,
             supports_comment_bodies: false,
             semantics: "1".into(),
         }

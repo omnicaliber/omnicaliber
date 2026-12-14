@@ -54,7 +54,7 @@ fn bbox(pages: &[&str]) -> String {
 fn native_words_preserve_unicode_line_breaks_and_original_page_evidence() {
     let extracted =
         Document::from_bbox(b"original PDF bytes", &bbox(&[WORDS, WORDS]), &[0, 0]).unwrap();
-    assert!(extracted.errors.is_empty());
+    assert_eq!(extracted.errors, [""; 0]);
     let document = extracted.document;
     assert!(
         document
@@ -253,7 +253,7 @@ fn cli_reports_extraction_warnings_and_keeps_independent_findings() {
             .unwrap();
         assert_eq!(output.status.code(), Some(2));
         assert!(String::from_utf8_lossy(&output.stdout).contains("omnicaliber/pdf-covered-text"));
-        assert!(!output.stderr.is_empty());
+        assert_ne!(output.stderr.len(), 0);
     }
 }
 
@@ -293,7 +293,7 @@ fn real_poppler_examples_recover_hidden_text_and_preserve_rendered_page_identity
     let removed = backend
         .extract(&std::fs::read(example("removed-text.pdf")).unwrap())
         .unwrap();
-    assert!(removed.errors.is_empty());
+    assert_eq!(removed.errors, [""; 0]);
     assert!(!removed.document.source().contains("CONFIDENTIAL"));
     let mixed = backend
         .extract(&std::fs::read(example("mixed-pages.pdf")).unwrap())
@@ -303,7 +303,7 @@ fn real_poppler_examples_recover_hidden_text_and_preserve_rendered_page_identity
     let rotated = backend
         .extract(&std::fs::read(example("rotated.pdf")).unwrap())
         .unwrap();
-    assert!(rotated.errors.is_empty());
+    assert_eq!(rotated.errors, [""; 0]);
     let word = &rotated.document.words()[0];
     assert!((word.page_size[0] - 792.0).abs() < f64::EPSILON);
     assert!((word.page_size[1] - 612.0).abs() < f64::EPSILON);
@@ -311,7 +311,7 @@ fn real_poppler_examples_recover_hidden_text_and_preserve_rendered_page_identity
     let columns = backend
         .extract(&std::fs::read(example("two-columns.pdf")).unwrap())
         .unwrap();
-    assert!(columns.errors.is_empty());
+    assert_eq!(columns.errors, [""; 0]);
     assert!(
         columns
             .document
@@ -327,7 +327,7 @@ fn real_poppler_examples_recover_hidden_text_and_preserve_rendered_page_identity
     let pages = PdfPages::new("pdftoppm")
         .extract(&unsafe_bytes, Format::Pdf)
         .unwrap();
-    assert!(pages.errors.is_empty());
+    assert_eq!(pages.errors, [""; 0]);
     assert_eq!(pages.coverage, Coverage::RenderedPages);
     assert_eq!(pages.images.len(), 1);
     assert_eq!(pages.images[0].location, Location::PdfPage { page: 1 });

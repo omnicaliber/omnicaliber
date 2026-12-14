@@ -62,6 +62,10 @@ export default defineConfig({
               label: 'Check files before each commit',
               slug: 'how-to/pre-commit',
             },
+            {
+              label: 'Check pull requests in GitHub Actions',
+              slug: 'how-to/github-pull-requests',
+            },
             { label: 'Write a rule in Python', slug: 'how-to/python-rule' },
             {
               label: 'Write a rule in JavaScript',

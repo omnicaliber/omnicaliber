@@ -11,7 +11,7 @@ pub(crate) fn format_help() -> String {
         .map(Format::name)
         .collect();
     format!(
-        "Override input format detection, including for stdin (Markdown by default): {}, or an extension from the configuration's `formats`",
+        "Override input format detection, including for stdin (Markdown by default): {}, or an extension from the configuration's `formats`. Doesn't change which files a directory or glob selects",
         names.join(", ")
     )
 }

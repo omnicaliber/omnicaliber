@@ -1,4 +1,4 @@
-"""Rules that check one document's path, source, or decoded prose."""
+"""Rules that check one document's path, source, decoded prose, or front matter."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from .prose import LocatedText
 
@@ -96,6 +96,18 @@ class Document:
         self._require("source")
         return self._request["source"]
 
+    @property
+    def front_matter(self) -> dict | None:
+        """The decoded YAML fields in source order, or `None` without front matter.
+
+        Empty front matter gives an empty dictionary. Each use returns a new copy.
+        The rule must require `front_matter`.
+        """
+        self._require("front_matter")
+        fields = self._request["front_matter"]["fields"]
+        order = {pointer: index for index, pointer in enumerate(self._locations)}
+        return cast("dict | None", _ordered(fields, "", order))
+
     def _require(self, name: str) -> None:
         if name not in self._request:
             raise ValueError(f"the manifest's `requires` must list {name!r}")
@@ -107,6 +119,11 @@ class Document:
     @cached_property
     def _located_source(self) -> LocatedText:
         return LocatedText(self.source)
+
+    @cached_property
+    def _locations(self) -> dict[str, dict]:
+        locations = self._request["front_matter"]["locations"]
+        return {location["pointer"]: location for location in locations}
 
     def prose_finding(
         self, start: int, end: int, message: str, fix: Fix | None = None
@@ -124,6 +141,44 @@ class Document:
         location = {"kind": "source", "span": text.span(start, end)}
         return DocumentFinding(location, message, _fix(fix, text))
 
+    def _location(self, pointer: str) -> dict:
+        self._require("front_matter")
+        location = self._locations.get(pointer)
+        if location is None:
+            raise ValueError(f"the front matter has no field at {pointer!r}")
+        return location
+
+    def field_range(self, pointer: str) -> tuple[int, int] | None:
+        """The start and end of a field's value in `source`, with any quotes.
+
+        It's `None` for a list, a mapping, and an empty value. The rule must require
+        `source` and `front_matter`.
+        """
+        source = self.source.encode()
+        span = self._location(pointer).get("value")
+        if span is None:
+            return None
+        start = len(source[: span["start"]].decode())
+        return start, start + len(source[span["start"] : span["end"]].decode())
+
+    def field_finding(
+        self, pointer: str, message: str, fix: Fix | None = None
+    ) -> DocumentFinding:
+        """Report a front matter field by its JSON Pointer, such as `/tags/0`.
+
+        The finding covers the value. For a list, a mapping, or an empty value, it
+        covers the nearest key. A field that doesn't exist is an error, so use
+        `file_finding` for a missing one. A fix edits `source`, so it needs the
+        rule to require that. `field_range` gives the indexes to edit.
+        """
+        location = self._location(pointer)
+        while "value" not in location and "key" not in location:
+            pointer = pointer.rpartition("/")[0]
+            location = self._locations[pointer]
+        span = location.get("value") or location["key"]
+        edits = None if fix is None else _fix(fix, self._located_source)
+        return DocumentFinding({"kind": "source", "span": span}, message, edits)
+
     def file_finding(self, message: str, fix: Fix | None = None) -> DocumentFinding:
         """Report the whole file, for a problem that no text shows.
 
@@ -131,6 +186,25 @@ class Document:
         """
         edits = None if fix is None else _fix(fix, self._located_source)
         return DocumentFinding({"kind": "file"}, message, edits)
+
+
+def _ordered(value: object, pointer: str, order: Mapping[str, int]) -> object:
+    """Copy a value, with each mapping's keys in source order."""
+    if isinstance(value, list):
+        return [
+            _ordered(item, f"{pointer}/{index}", order)
+            for index, item in enumerate(value)
+        ]
+    if not isinstance(value, dict):
+        return value
+    names = {
+        f"{pointer}/{name.replace('~', '~0').replace('/', '~1')}": name
+        for name in value
+    }
+    return {
+        names[child]: _ordered(value[names[child]], child, order)
+        for child in sorted(names, key=order.__getitem__)
+    }
 
 
 def _fix(fix: Fix | None, text: LocatedText) -> dict | None:
@@ -150,7 +224,10 @@ def _fix(fix: Fix | None, text: LocatedText) -> dict | None:
 
 @dataclass(frozen=True)
 class DocumentRule:
-    """A predicate over one document, for rules that require `prose` or `source`."""
+    """A predicate over one document.
+
+    It's for rules that require any of `prose`, `source`, and `front_matter`.
+    """
 
     check: Callable[[Document, dict], Iterable[DocumentFinding] | None]
 

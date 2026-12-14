@@ -311,6 +311,30 @@
       ],
       "type": "object"
     },
+    "fileSet": {
+      "additionalProperties": false,
+      "properties": {
+        "exclude": {
+          "$ref": "#/$defs/exclude",
+          "description": "Files and directories that stay out of the set."
+        },
+        "files": {
+          "description": "Globs relative to this configuration. Each one must match a file.",
+          "items": {
+            "$ref": "#/$defs/glob",
+            "not": {
+              "pattern": "^!"
+            }
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    },
     "glob": {
       "description": "Relative glob. The config compiler also checks glob syntax.",
       "minLength": 1,
@@ -943,6 +967,42 @@
         "max_per_1000_words"
       ],
       "title": "FrequencyOptions",
+      "type": "object"
+    },
+    "options:omnicaliber/email-address-policy": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The addresses that documents may use. At least one list is required.",
+      "properties": {
+        "allowlist": {
+          "description": "The only addresses that documents may use. An entry is a domain\n(`acme.com`), all its subdomains (`*.acme.com`), or one address\n(`help@acme.com`). Without this list, every address that the denylist\ndoesn't match is allowed.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "denylist": {
+          "description": "Addresses that documents must not use, even when the allowlist matches\nthem. Entries have the same forms.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "include_code": {
+          "default": false,
+          "description": "Also check addresses in inline code and code blocks.",
+          "type": "boolean"
+        }
+      },
+      "title": "Options",
       "type": "object"
     },
     "options:omnicaliber/email-address-valid": {
@@ -2104,6 +2164,54 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/options:omnicaliber~1em-dash-frequency"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/email-address-policy": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1email-address-policy"
                 },
                 {
                   "type": "null"
@@ -4792,6 +4900,45 @@
           ],
           "type": "object"
         },
+        "omnicaliber/email-address-policy": {
+          "additionalProperties": false,
+          "properties": {
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1email-address-policy"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/email-address-valid": {
           "additionalProperties": false,
           "properties": {
@@ -6886,6 +7033,13 @@
               "type": "null"
             }
           ]
+        },
+        "sets": {
+          "additionalProperties": {
+            "$ref": "#/$defs/fileSet"
+          },
+          "description": "The files of each set that a rule compares. The rule's manifest names the sets.",
+          "type": "object"
         },
         "severity": {
           "$ref": "#/$defs/severityPatch"

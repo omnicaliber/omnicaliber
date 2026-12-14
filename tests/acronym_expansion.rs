@@ -108,5 +108,5 @@ fn a_suppressed_first_use_moves_the_finding_to_the_next_use() {
     let findings = lint(source, serde_json::json!({}));
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].span().start, source.rfind("SARIF").unwrap());
-    assert!(findings[0].related.is_empty());
+    assert_eq!(findings[0].related, []);
 }

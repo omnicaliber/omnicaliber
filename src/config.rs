@@ -1,6 +1,12 @@
 //! JSON/JSON5 rule configuration and path-scoped selection.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "no plugin runs"))]
+mod file_sets;
 pub(crate) mod plugins;
 mod unmatched;
+pub(crate) use file_sets::CompiledSet;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use file_sets::SetPattern;
+pub use file_sets::VERSION_CONTROL;
 pub use unmatched::{UnmatchedOverride, UnmatchedPattern};
 
 use std::{
@@ -14,7 +20,7 @@ use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::{plugins::Plugins, rule_definition::Registry, rule_id::RuleId, rules::Rule};
-use plugins::{Pin, Projections, Selection, unique_map};
+use plugins::{FileSets, Pin, Projections, Selection, unique_map};
 
 /// Common policy and rule-owned options. Omitted `enabled` means true.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -44,6 +50,9 @@ pub struct RuleConfig {
     /// takes a complete selector map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) projections: Option<Projections>,
+    /// The files in each set of a worker rule that compares files (ADR 0064).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sets: Option<FileSets>,
 }
 
 fn empty_options() -> serde_json::Value {
@@ -60,6 +69,7 @@ impl Default for RuleConfig {
             requires: None,
             derivations: None,
             projections: None,
+            sets: None,
         }
     }
 }
@@ -277,6 +287,11 @@ impl Config {
                     "{id}: projections are for worker rules; set this rule's selectors in options"
                 ));
             }
+            if settings.sets.is_some() {
+                return Err(format!(
+                    "{id}: sets are for worker rules that compare files"
+                ));
+            }
             if let Some(names) = &settings.derivations {
                 crate::extractors::validate_names(names)
                     .map_err(|error| format!("{id}: derivations: {error}"))?;
@@ -319,25 +334,34 @@ impl Config {
         selected: &[String],
     ) -> Result<Selected, String> {
         self.validate(registry, plugins)?;
+        let compares_files = |id: &str| plugins.is_some_and(|plugins| plugins.compares_files(id));
         for id in selected {
-            if !self.rules.get(id).is_some_and(|settings| settings.enabled) {
-                return Err(format!(
-                    "selected rule is unknown, disabled, or unconfigured: {id}"
-                ));
+            // An override turns off a file-set rule only for findings in this file, so
+            // the run can still name the rule. `ScopedConfig::select` checks the base.
+            if !compares_files(id) && !self.enables(id) {
+                return Err(unselectable(id));
             }
         }
         let mut rules = Selected::default();
+        let known = Arc::new(registry.known_rules(plugins));
         for (id, settings) in &self.rules {
             if !settings.enabled || !(selected.is_empty() || selected.contains(id)) {
                 continue;
             }
             if registry.get(id).is_none() {
-                rules.workers.push(WorkerRule {
+                let rule = WorkerRule {
                     id: RuleId::new(id)?,
-                });
+                };
+                if compares_files(id) {
+                    rules.file_sets.push(rule);
+                } else {
+                    rules.workers.push(rule);
+                }
                 continue;
             }
-            let rule = registry.configure(id, settings.options.clone())?;
+            let rule = registry
+                .configure(id, settings.options.clone())?
+                .with_known_rules(&known);
             rules.builtin.push(match &settings.derivations {
                 Some(names) => rule.with_derivations(
                     crate::extractors::validate_names(names)
@@ -349,6 +373,11 @@ impl Config {
         Ok(rules)
     }
 
+    /// Whether a rule is configured and enabled.
+    pub(crate) fn enables(&self, id: &str) -> bool {
+        self.rules.get(id).is_some_and(|settings| settings.enabled)
+    }
+
     /// This configuration with only the rules that `keep` accepts.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn with_rules(&self, keep: impl Fn(&str) -> bool) -> Self {
@@ -358,14 +387,21 @@ impl Config {
     }
 }
 
-/// The enabled rules for one input. Built-in and worker rules are separate
-/// lists, so a host can't overlook the rules it doesn't run.
+fn unselectable(id: &str) -> String {
+    format!("selected rule is unknown, disabled, or unconfigured: {id}")
+}
+
+/// The enabled rules for one input. Each kind of rule has its own list, so a host
+/// can't overlook the rules it doesn't run.
 #[derive(Clone, Debug, Default)]
 pub struct Selected {
     /// Prepared built-in rules.
     pub builtin: Vec<Rule>,
-    /// Rules that plugin workers supply.
+    /// Rules that plugin workers supply and that check one file.
     pub workers: Vec<WorkerRule>,
+    /// Rules that plugin workers supply and that compare sets of files. They run once
+    /// for the whole run, and the input may not be in their sets.
+    pub file_sets: Vec<WorkerRule>,
     /// Rules that apply to the input but that this host won't run. A bare
     /// directive may hide one of their findings, so it can't be judged unused.
     pub left_out: Vec<RuleId>,
@@ -376,8 +412,13 @@ impl Selected {
     #[must_use]
     pub fn ids(&self) -> Vec<String> {
         let builtin = self.builtin.iter().map(|rule| rule.id().to_owned());
-        let workers = self.workers.iter().map(|rule| rule.id().to_string());
+        let workers = self.plugin_rules().map(|rule| rule.id().to_string());
         builtin.chain(workers).collect()
+    }
+
+    /// Every rule that a plugin worker supplies.
+    pub fn plugin_rules(&self) -> impl Iterator<Item = &WorkerRule> {
+        self.workers.iter().chain(&self.file_sets)
     }
 }
 
@@ -413,6 +454,19 @@ pub struct RuleOverride {
     pub derivations: Option<Vec<String>>,
     /// Replace a worker rule's selectors; omitted or null inherits them.
     pub(crate) projections: Option<Projections>,
+}
+
+impl RuleOverride {
+    /// Whether the patch changes only the findings of the files that it matches. A
+    /// file-set rule runs once, so nothing else can differ between files.
+    const fn suits_file_sets(&self) -> bool {
+        !matches!(self.enabled, Some(true))
+            && self.options.is_none()
+            && self.confidence_threshold.is_none()
+            && self.requires.is_none()
+            && self.derivations.is_none()
+            && self.projections.is_none()
+    }
 }
 
 /// One ordered override selected relative to the configuration directory.
@@ -591,6 +645,9 @@ pub struct ScopedConfig {
     overrides: Vec<CompiledOverride>,
     registry: Registry,
     plugins: Arc<Plugins>,
+    /// The compiled sets of each file-set rule, including disabled rules.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "no plugin runs"))]
+    file_sets: BTreeMap<String, BTreeMap<String, CompiledSet>>,
 }
 
 /// Compile one relative glob with the matcher semantics shared by path-scoped
@@ -753,11 +810,33 @@ impl Config {
     pub fn compile(self, registry: &Registry, root: &Path) -> Result<ScopedConfig, String> {
         let plugins = Plugins::load(&self, root)?;
         self.validate(registry, Some(&plugins))?;
+        let mut file_sets = BTreeMap::new();
+        for (id, settings) in &self.rules {
+            let Some(FileSets(sets)) = &settings.sets else {
+                continue;
+            };
+            let sets = sets
+                .iter()
+                .map(|(name, set)| {
+                    CompiledSet::new(set, root)
+                        .map(|set| (name.clone(), set))
+                        .map_err(|error| format!("{id}: sets.{name}: {error}"))
+                })
+                .collect::<Result<BTreeMap<_, _>, _>>()?;
+            file_sets.insert(id.clone(), sets);
+        }
         let mut overrides = Vec::new();
         for (index, entry) in self.overrides.iter().enumerate() {
             let compile = || -> Result<CompiledOverride, String> {
                 if entry.files.is_empty() {
                     return Err("files must not be empty".into());
+                }
+                for (id, patch) in &entry.rules {
+                    if plugins.compares_files(id) && !patch.suits_file_sets() {
+                        return Err(format!(
+                            "{id}: an override of a rule that compares files may set only severity and \"enabled\": false"
+                        ));
+                    }
                 }
                 let mut config = self.clone();
                 apply(&mut config.rules, &entry.rules);
@@ -781,6 +860,7 @@ impl Config {
             overrides,
             registry: registry.clone(),
             plugins: Arc::new(plugins),
+            file_sets,
         })
     }
 }
@@ -1086,6 +1166,19 @@ impl ScopedConfig {
         &self.plugins
     }
 
+    /// The enabled rules that compare files, with their sets. `selected` restricts
+    /// them, unless it's empty.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn file_set_rules<'a>(
+        &'a self,
+        selected: &'a [String],
+    ) -> impl Iterator<Item = (&'a str, &'a BTreeMap<String, CompiledSet>)> {
+        self.file_sets.iter().filter_map(move |(id, sets)| {
+            (self.base.enables(id) && (selected.is_empty() || selected.contains(id)))
+                .then_some((id.as_str(), sets))
+        })
+    }
+
     /// `path` relative to the configuration's directory, when it's below it.
     /// Overrides, exclusions, and type signals all match this path.
     pub(crate) fn relative(&self, path: &Path) -> Option<PathBuf> {
@@ -1150,6 +1243,12 @@ impl ScopedConfig {
     /// # Errors
     /// Rejects relative paths, invalid merged rules, and disabled or unknown selections.
     pub fn select(&self, path: Option<&Path>, selected: &[String]) -> Result<Selected, String> {
+        if let Some(id) = selected
+            .iter()
+            .find(|id| self.plugins.compares_files(id) && !self.base.enables(id))
+        {
+            return Err(unselectable(id));
+        }
         self.effective(path)?
             .prepare(&self.registry, Some(&self.plugins), selected)
     }

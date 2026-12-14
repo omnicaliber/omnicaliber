@@ -8,8 +8,8 @@ This page lists the available integrations and their access requirements.
 
 ## Browser playground
 
-The [playground](/omnicaliber/) accepts UTF-8 text, Markdown, code,
-structured records, and TOML, as well as images, audio, PDF, and DOCX files. It
+The [playground](/omnicaliber/) accepts UTF-8 text, Markdown, MDX,
+code, structured records, and TOML, as well as images, audio, PDF, and DOCX files. It
 accepts a maximum of 10 files. Each text file can contain a maximum of 256 KiB.
 
 Deterministic checks run in a Web Worker. Model checks use Chrome's on-device model or
@@ -37,8 +37,16 @@ programs. They support synchronous custom rules. See
 ## pre-commit
 
 The `omnicaliber` hook for pre-commit checks the changed files in each commit. It
-uses the CLI on your `PATH`. See
+installs the CLI. A second hook uses the CLI on your `PATH`. See
 [Check files before each commit](/omnicaliber/docs/how-to/pre-commit/).
+
+## GitHub Actions
+
+The GitHub action shows the findings of a SARIF report from the CLI. It writes
+review comments on the lines that a pull request adds, or annotations on the
+workflow run. The job summary also gives the findings. The action does not install
+the CLI. See
+[Check pull requests in GitHub Actions](/omnicaliber/docs/how-to/github-pull-requests/).
 
 ## Agent and editor protocols
 
@@ -50,6 +58,7 @@ The Language Server Protocol, or LSP, server gives diagnostics for editors.
 These documents are in the source repository:
 
 - [Obsidian installation](https://github.com/omnicaliber/omnicaliber/blob/main/obsidian/README.md)
+- [GitHub action](https://github.com/omnicaliber/omnicaliber/blob/main/github/README.md)
 - [SDK specification](https://github.com/omnicaliber/omnicaliber/blob/main/docs/requirements/bindings.md)
 - [MCP specification](https://github.com/omnicaliber/omnicaliber/blob/main/docs/requirements/mcp.md)
 - [LSP specification](https://github.com/omnicaliber/omnicaliber/blob/main/docs/requirements/lsp.md)

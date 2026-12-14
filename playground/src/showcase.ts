@@ -187,16 +187,17 @@ export const walkthroughs = {
       'Illustrative comparison\n\nSupport article: “Refunds are available for 30 days.”\nApproved terms: “Refunds are available for 14 days.”',
     policy: comparisonPolicy,
     observation:
-      'The native comparison example demonstrates this contradiction. If the reference is missing, the comparison is incomplete. A finding supported by available text can survive an unrelated extraction omission.',
+      'The worker reports a clear contradiction as a finding and leaves an ambiguous answer undetermined. If the reference is missing, the comparison is incomplete. A finding supported by available text can survive an unrelated extraction omission.',
     evidence: [
       'Primary and related captured passages',
       'Tracked dependencies, including clean results',
       'Target outcomes that preserve uncertainty',
     ],
     requirement:
-      'Available through native Rust rules and process workers. Bounded relationship inventories support coverage checks; worker watch mode reruns checks when dependencies change. Comparisons need configured extraction and model services.',
-    command: 'cargo test --test native_prose',
-    path: 'examples/native/README.md',
+      'Runs a Python worker rule. Extraction needs Xberg for DOCX and Poppler for PDF, and the comparison needs OPENROUTER_API_KEY. Set the paths in the configuration for your files. Native Rust rules can compare files too.',
+    command:
+      'omnicaliber --config examples/plugins/compare-docx-pdf-policy.json --budget examples/budget.json5 /path/to/statement.docx',
+    path: 'examples/plugins/compare-prose.md',
   },
   todos: {
     label: 'TODOs',

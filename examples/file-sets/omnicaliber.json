@@ -1,0 +1,14 @@
+{
+  "plugins": [{ "manifest": "project.json", "version": "1.0.0" }],
+  "rules": {
+    "project/one-action-version": {
+      "sets": { "workflows": { "files": ["workflows/*.yml"] } }
+    },
+    "project/flag-has-entry": {
+      "sets": {
+        "usages": { "files": ["src/**/*.ts"], "exclude": ["src/**/*.test.ts"] },
+        "registry": { "files": ["flags.json"] }
+      }
+    }
+  }
+}

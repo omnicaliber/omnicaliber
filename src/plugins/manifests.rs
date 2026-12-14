@@ -207,6 +207,7 @@ impl Plugins {
                     || !rule.inputs.is_empty()
                     || !rule.services.is_empty()
                     || !rule.configurable_inputs.is_empty()
+                    || rule.compares_files()
                 {
                     return Err(format!(
                         "{name}: browser modules require live-page@1 without worker inputs or services"
@@ -264,6 +265,16 @@ impl Plugins {
         Ok(&self.rule_worker(id)?.manifest.rules[local_name(id)?])
     }
 
+    /// Whether a plugin rule compares sets of files.
+    pub(crate) fn compares_files(&self, id: &str) -> bool {
+        self.rule(id).is_ok_and(Rule::compares_files)
+    }
+
+    /// The ID of every rule that a pinned plugin declares.
+    pub(crate) fn rule_ids(&self) -> std::collections::BTreeSet<String> {
+        self.rules.keys().cloned().collect()
+    }
+
     pub(crate) fn adapter(&self, id: &str) -> Result<&config::Adapter, String> {
         Ok(&self.adapter_worker(id)?.manifest.adapters[local_name(id)?])
     }
@@ -292,8 +303,41 @@ impl Plugins {
                 "{id}: derivations are not supported; worker rules read native views or named inputs"
             ));
         }
+        self.validate_sets(id, settings)?;
         if settings.projections.is_some() {
             self.resolve_inputs(id, settings.projections.as_ref())?;
+        }
+        Ok(())
+    }
+
+    /// Check that an entry gives files for exactly the sets that its rule declares.
+    fn validate_sets(&self, id: &str, settings: &RuleConfig) -> Result<(), String> {
+        let rule = self.rule(id)?;
+        if !rule.compares_files() {
+            return match settings.sets {
+                Some(_) => Err(format!("{id}: the rule's manifest declares no sets")),
+                None => Ok(()),
+            };
+        }
+        if settings.projections.is_some() || settings.requires.is_some() {
+            return Err(format!(
+                "{id}: projections and requires are not supported for a rule that compares files"
+            ));
+        }
+        let configured = settings.sets.as_ref().map(|sets| &sets.0);
+        for name in rule.sets.keys() {
+            if configured.is_none_or(|sets| !sets.contains_key(name)) {
+                return Err(format!(
+                    "{id}: sets.{name}: the rule needs the files of this set"
+                ));
+            }
+        }
+        for name in configured.into_iter().flat_map(BTreeMap::keys) {
+            if !rule.sets.contains_key(name) {
+                return Err(format!(
+                    "{id}: sets.{name}: the rule's manifest declares no such set"
+                ));
+            }
         }
         Ok(())
     }

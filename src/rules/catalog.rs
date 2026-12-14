@@ -9,6 +9,8 @@ pub const MARKDOWN_PROSE_LIMITATION: &str = "In Markdown, prose rules don't chec
 pub enum Analysis {
     /// Complete ordered heading facts.
     Headings,
+    /// Email addresses with how each is written.
+    EmailAddresses,
     /// Decoded prose with source mappings.
     Prose,
     /// Markdown block structure and inline literal boundaries.
@@ -46,6 +48,7 @@ impl Analysis {
     pub const fn id(self) -> &'static str {
         match self {
             Self::Headings => "headings",
+            Self::EmailAddresses => "email-addresses",
             Self::Prose => "prose",
             Self::MarkdownMetadata => "markdown-metadata",
             Self::MarkdownStructure => "markdown-structure",

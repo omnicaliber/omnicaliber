@@ -92,12 +92,12 @@ fn absent_or_empty_inventory_sources_fail_without_emitting_records() {
         Directory(std::env::temp_dir().join(format!("adr-numbering-empty-{}", std::process::id())));
     let missing = inventory(&directory.0);
     assert_eq!(missing.status.code(), Some(2));
-    assert!(missing.stdout.is_empty());
+    assert_eq!(missing.stdout, b"");
     std::fs::create_dir_all(&directory.0).unwrap();
     std::fs::write(directory.0.join("README.md"), "# Index\n").unwrap();
     let empty = inventory(&directory.0);
     assert_eq!(empty.status.code(), Some(2));
-    assert!(empty.stdout.is_empty());
+    assert_eq!(empty.stdout, b"");
     assert!(
         String::from_utf8(empty.stderr)
             .unwrap()

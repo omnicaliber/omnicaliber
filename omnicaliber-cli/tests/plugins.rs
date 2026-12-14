@@ -184,7 +184,7 @@ async fn reporters_receive_identical_clean_failed_planned_and_partial_results() 
         }
         if plan {
             assert!(report.artifacts()[0].snapshot().is_none());
-            assert!(report.artifacts()[0].completed().is_empty());
+            assert_eq!(report.artifacts()[0].completed(), [""; 0]);
         }
     }
 }
@@ -356,7 +356,7 @@ async fn invalid_mappings_and_edits_fail_explicitly() {
             .await
             .unwrap();
         assert_eq!(report.gate(), Gate::Error);
-        assert!(report.artifacts()[0].completed().is_empty());
+        assert_eq!(report.artifacts()[0].completed(), [""; 0]);
     }
     for body in [
         "result = {'findings': [{'location': {'kind': 'prose', 'span': {'start': 3, 'end': 4}}, 'message': 'split Unicode'}]}",
@@ -498,7 +498,12 @@ fn ctrl_c_stops_runs_that_use_only_built_in_rules() {
     use std::io::{BufRead, BufReader};
     // Many short files: the run outlasts the signal, and no one file takes long.
     let text = "The quick brown fox jumps over the lazy dog \u{2014} twice.\n\n".repeat(200);
-    for mode in ["--fix", "--fix-dry-run", "--write-baseline=accepted.json"] {
+    for mode in [
+        "--fix",
+        "--fix-dry-run",
+        "--write-baseline=accepted.json",
+        "--output-format=json",
+    ] {
         let directory = tempfile::tempdir().unwrap();
         let files: Vec<_> = (0..400).map(|index| format!("{index}.md")).collect();
         for file in &files {
@@ -520,7 +525,7 @@ fn ctrl_c_stops_runs_that_use_only_built_in_rules() {
             .current_dir(directory.path())
             .args(["--jobs", "1", mode, "first.md"])
             .args(&files)
-            .stdout(std::process::Stdio::null())
+            .stdout(fs::File::create(directory.path().join("output")).unwrap())
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
@@ -552,6 +557,16 @@ fn ctrl_c_stops_runs_that_use_only_built_in_rules() {
             text
         );
         assert!(!directory.path().join("accepted.json").exists(), "{mode}");
+        if mode == "--output-format=json" {
+            let report: serde_json::Value =
+                serde_json::from_slice(&fs::read(directory.path().join("output")).unwrap())
+                    .unwrap();
+            assert_eq!(
+                report["command"],
+                json!({"outcome": "failed", "notifications": [
+                    {"level": "error", "kind": "interrupted", "message": "the run was interrupted"}]})
+            );
+        }
     }
 }
 

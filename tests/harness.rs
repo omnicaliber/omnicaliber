@@ -114,6 +114,18 @@ fn load_rejects_a_case_that_sets_both_fixture_and_text() {
 }
 
 #[test]
+fn load_rejects_a_format_beside_a_fixture_without_a_path() {
+    let suite = Scratch::new(&json!({
+        "config": examples().join("policy.json"),
+        "rule": "phrases/avoid",
+        "cases": [{"name": "named", "fixture": examples().join("clean.md"), "format": "md",
+                   "expect": []}]
+    }));
+    let error = Suite::load(&suite.path).unwrap_err();
+    assert!(error.contains("sets format"), "{error}");
+}
+
+#[test]
 fn load_rejects_an_inline_format_that_is_not_a_bare_suffix() {
     let suite = Scratch::new(&json!({
         "config": examples().join("policy.json"),
@@ -124,6 +136,197 @@ fn load_rejects_an_inline_format_that_is_not_a_bare_suffix() {
     }));
     let error = Suite::load(&suite.path).unwrap_err();
     assert!(error.contains("invalid format"), "{error}");
+}
+
+/// A rule that compares a skill's name with its directory, and with the names that
+/// a neighboring file reserves. Only an override turns it on.
+const SKILL_NAME: &str = r#"
+import pathlib, re, sys
+sys.path.insert(0, SDK)
+from omnicaliber_worker import DocumentRule, Edit, Fix, Worker
+
+def name(document, _options):
+    directory = pathlib.PurePosixPath(document.path).parent.name
+    found = re.search(r"^name: (.+)$", document.source, re.M)
+    reserved = (pathlib.Path(document.root) / "reserved.txt").read_text().split()
+    if found[1] != directory or found[1] in reserved:
+        fix = Fix("safe", (Edit(*found.span(1), directory),))
+        yield document.source_finding(*found.span(1), "wrong name", fix)
+
+Worker("skills", "1.0.0", {"name": DocumentRule(name)}).serve()
+"#;
+
+/// A project whose suite is in a directory of its own.
+struct Skills(tempfile::TempDir);
+
+impl Skills {
+    fn new() -> Self {
+        let project = Self(tempfile::tempdir().unwrap());
+        let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("python");
+        project.write(
+            "worker.py",
+            &SKILL_NAME.replace("SDK", &format!("{:?}", sdk.to_str().unwrap())),
+        );
+        let manifest = json!({
+            "protocol": 2, "id": "skills", "version": "1.0.0",
+            "command": ["python3", "./worker.py"],
+            "rules": {"name": {
+                "requires": ["source"],
+                "options_schema": {"type": "object", "additionalProperties": false},
+            }},
+        });
+        project.write("plugin.json", &manifest.to_string());
+        let config = json!({
+            "plugins": [{"manifest": "plugin.json", "version": "1.0.0"}],
+            "rules": {"skills/name": {"enabled": false}},
+            "overrides": [
+                {"files": ["skills/**"], "rules": {"skills/name": {"enabled": true}}},
+                {"files": ["skills/draft/**"], "rules": {"skills/name": {"enabled": false}}},
+            ],
+        });
+        project.write("omnicaliber.json", &config.to_string());
+        project.write("reserved.txt", "admin");
+        project.write("tests/broken.md", "name: b\n");
+        project
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.0.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// Why each case failed, if it did.
+    async fn run(&self, cases: serde_json::Value) -> Vec<Option<String>> {
+        let suite = json!({
+            "config": "../omnicaliber.json", "rule": "skills/name", "cases": cases,
+        });
+        self.write("tests/suite.cases.json", &suite.to_string());
+        Suite::load(&self.0.path().join("tests/suite.cases.json"))
+            .unwrap()
+            .run(common::registry(), None, &Cancellation::default())
+            .await
+            .unwrap()
+            .cases
+            .into_iter()
+            .map(|case| case.failure)
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_case_path_selects_overrides_and_reaches_the_rule() {
+    let project = Skills::new();
+    project.write("skills/a/SKILL.md", "name: on-disk\n");
+    let wrong = |name: &str| json!([{"finding": "skills/name", "substring": name}]);
+    let failures = project
+        .run(json!([
+            {"name": "in memory", "path": "skills/a/SKILL.md", "text": "name: a\n", "expect": []},
+            {"name": "no such file", "path": "./skills/b/SKILL.md", "text": "name: a\n",
+             "expect": wrong("a")},
+            {"name": "reads a neighbor", "path": "skills/admin/SKILL.md", "text": "name: admin\n",
+             "expect": wrong("admin")},
+            {"name": "fixture", "path": "skills/a/SKILL.md", "fixture": "broken.md",
+             "expect": wrong("b")},
+            {"name": "named format", "path": "skills/a/SKILL.rst", "format": "md", "text": "name: a\n",
+             "expect": []},
+            {"name": "fixture in a named format", "path": "skills/b/SKILL.rst", "format": "md",
+             "fixture": "broken.md", "expect": []},
+        ]))
+        .await;
+    assert_eq!(failures, vec![None; 6]);
+    let kept = fs::read_to_string(project.0.path().join("skills/a/SKILL.md")).unwrap();
+    assert_eq!(kept, "name: on-disk\n");
+    assert!(!project.0.path().join("skills/b").exists());
+}
+
+#[tokio::test]
+async fn a_case_fails_when_its_path_leaves_the_rule_off() {
+    let failures = Skills::new()
+        .run(json!([
+            {"name": "override", "path": "skills/draft/SKILL.md", "text": "name: x\n", "expect": []},
+            {"name": "base", "path": "docs/a.md", "text": "name: x\n", "expect": []},
+            {"name": "no path", "format": "md", "text": "name: x\n", "expect": []},
+            {"name": "no extension", "path": "skills/a/SKILL", "text": "name: a\n", "expect": []},
+        ]))
+        .await;
+    for (failure, reason) in
+        failures
+            .iter()
+            .zip(["disabled", "disabled", "disabled", "no file extension"])
+    {
+        let failure = failure.as_ref().unwrap();
+        assert!(failure.contains(reason), "{failure}");
+    }
+}
+
+#[tokio::test]
+async fn a_case_fails_when_its_path_gives_a_type_that_the_rule_skips() {
+    let project = Skills::new();
+    let config = json!({
+        "plugins": [{"manifest": "plugin.json", "version": "1.0.0"}],
+        "facets": {"doc": {"signals": [
+            {"type": "doc/skill@1", "paths": ["skills/**"]},
+            {"type": "doc/guide@1", "paths": ["guides/**"]},
+        ]}},
+        "rules": {"skills/name": {"requires": "doc/skill@1"}},
+    });
+    project.write("omnicaliber.json", &config.to_string());
+    let failures = project
+        .run(json!([
+            {"name": "skill", "path": "skills/a/SKILL.md", "text": "name: a\n", "expect": []},
+            {"name": "guide", "path": "guides/a/SKILL.md", "text": "name: a\n", "expect": []},
+        ]))
+        .await;
+    assert_eq!(failures[0], None);
+    let failure = failures[1].as_ref().unwrap();
+    assert!(failure.contains("skills/name didn't run"), "{failure}");
+}
+
+#[tokio::test]
+async fn a_fixed_case_uses_its_path_for_every_pass() {
+    let project = Skills::new();
+    let failures = project
+        .run(json!([
+            {"name": "fixed", "path": "skills/b/SKILL.md", "text": "name: a\n",
+             "expect": [{"finding": "skills/name", "substring": "a"}], "fixed": "name: b\n"},
+            {"name": "silent", "path": "skills/b/SKILL.md", "text": "name: b\n", "expect": []},
+        ]))
+        .await;
+    assert_eq!(failures, vec![None; 2]);
+    assert!(!project.0.path().join("skills").exists());
+}
+
+#[test]
+fn load_rejects_a_path_that_names_no_file_in_the_project() {
+    for path in [
+        "/etc/a.md",
+        "../a.md",
+        "skills/../a.md",
+        "skills/a.md/",
+        "",
+        ".",
+        "skills/..",
+    ] {
+        let suite = Scratch::new(&json!({
+            "config": examples().join("policy.json"),
+            "rule": "phrases/avoid",
+            "cases": [{"name": "outside", "text": "x", "path": path, "expect": []}]
+        }));
+        let error = Suite::load(&suite.path).unwrap_err();
+        assert!(error.contains("invalid path"), "{path}: {error}");
+    }
+}
+
+#[test]
+fn load_rejects_inline_text_with_neither_a_path_nor_a_format() {
+    let suite = Scratch::new(&json!({
+        "config": examples().join("policy.json"),
+        "rule": "phrases/avoid",
+        "cases": [{"name": "untyped", "text": "x", "expect": []}]
+    }));
+    let error = Suite::load(&suite.path).unwrap_err();
+    assert!(error.contains("requires a path or a format"), "{error}");
 }
 
 /// A scratch case file in a process-unique temp dir, removed on drop. Fixtures

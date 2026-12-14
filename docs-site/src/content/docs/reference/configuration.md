@@ -1,7 +1,7 @@
 ---
 documentation-type: reference
 title: Configuration
-description: Configuration files, rule selection, and em dash settings.
+description: Configuration files, rule selection, structured records, suppression comments, and em dash settings.
 ---
 
 The command-line interface, or CLI, accepts JSON and JSON5 configuration files.
@@ -85,13 +85,17 @@ tells you if the pattern matches only files that the CLI skips.
 Put each directory in its own pattern. The CLI does not find an old name in a
 pattern such as `{docs,old-docs}/**` if `docs` matches.
 
-The CLI also writes the warning if an item is only for files that it does not
-find in a directory, such as hidden files. To prevent this, give these files by
+The CLI also writes the warning if an item is only for files that Git ignores
+and for other files that the CLI skips. To prevent this, give these files by
 name together with the directory.
 
 The warning does not change the exit code. With the
 `--error-on-unmatched-overrides` option, the exit code is 2. This option needs a
 directory that contains the configuration file. You cannot use it with `--watch`.
+
+JSON and SARIF reports also contain each pattern and the reason. In JSON, read
+`command.notifications`. With the option, such a pattern makes the value of
+`command.outcome` `failed`. In SARIF, read `toolConfigurationNotifications` and `executionSuccessful`.
 
 ## Rule selection
 
@@ -101,6 +105,129 @@ object are disabled.
 Some rules cannot check some types of file. The CLI skips such a rule for
 such a file, and it reports the skip. If `--rule` selects a rule that cannot check
 any of the files, the CLI gives an error.
+
+## Structured records
+
+Some rules check records in JSON, JSONL, YAML, and CSV files. For example,
+`omnicaliber/unique-values` finds records that have the same value. The
+`structured` object selects the records and their text:
+
+| Setting         | Default | Behavior                                                                                         |
+| --------------- | ------- | ------------------------------------------------------------------------------------------------ |
+| `records`       | `"$"`   | Selects the records.                                                                             |
+| `fields`        | `[]`    | Selects the strings in each record that prose rules check.                                       |
+| `record_id`     | None    | Selects the ID that findings show for each record.                                               |
+| `require_match` | `false` | If `true`, each file must have a record. Each item in `fields` must find a value in each record. |
+
+A check fails if `fields` selects a value that is not a string. It also fails if
+`record_id` does not select one string in each record. An ID must not be empty. Two
+records in a file must not have the same ID.
+
+Each item in `fields` must find a value in one or more records of each file. If it
+finds no value in all the records, the prose rules fail and the exit code is 2.
+Some records can be without the field. If some files do not have the field, use
+`overrides` to set `fields` only for the files that have it.
+
+Each selector is a [JSONPath](https://www.rfc-editor.org/rfc/rfc9535) expression.
+The `records` selector starts at the root of a JSON or YAML file. In a JSONL file, it
+starts at each line. In a CSV file, it starts at each row. The other selectors start
+at the record.
+
+By default, a full JSON or YAML file is one record. If the root of the file is a
+list, set `records` to `"$[*]"` to make each item a record. For a list below a
+`services` key, use `"$.services[*]"`.
+
+For example, two items in `services.yaml` have the same ID:
+
+```yaml
+- id: billing
+- id: search
+- id: billing
+```
+
+This configuration in `omnicaliber.json` checks that each ID occurs only one time:
+
+```json
+{
+  "rules": {},
+  "overrides": [
+    {
+      "files": ["services.yaml"],
+      "structured": { "records": "$[*]" },
+      "rules": {
+        "omnicaliber/unique-values": {
+          "options": { "unique": { "key": "$.id" } }
+        }
+      }
+    }
+  ]
+}
+```
+
+The command `omnicaliber services.yaml` gives an error for the two items:
+
+```text
+services.yaml:1:7: error: omnicaliber/unique-values: $.id has the same value in 2 records
+  field "/0/id"
+  "billing"
+  services.yaml:3:7: field "/2/id": "billing"
+```
+
+Without the `structured` object, the full list is one record. The rule does not find
+`id` in that record, and the exit code is 2.
+
+A `structured` object that is not in `overrides` applies to all JSON, JSONL, YAML,
+and CSV files. This includes the configuration file if the CLI checks it. An object
+in `overrides` replaces the full object for the files that the item selects. Settings
+that it does not contain get their default values.
+
+The path in `records` must be in each file. If it is not, all the rules for
+structured records fail for that file, and the exit code is 2. For example,
+`"$.entries[*]"` fails if the file has only an `items` list. If some files do not have
+the list, use `overrides` to set `records` only for the files that have it.
+
+An empty list is not an error. The file has no records to check and gives no
+findings. To make an empty list an error, set `require_match` to `true`. The CLI
+does not find an incorrect name in a filter, such as `"$.items[?@.knid == 'a']"`.
+
+The CLI skips prose rules for a structured file without `fields`.
+
+The [structured data specification](https://github.com/omnicaliber/omnicaliber/blob/main/docs/requirements/structured.md)
+in the source repository gives the full contract.
+
+## Suppression comments
+
+A suppression comment in a document hides the findings of a rule for a part of the
+file. The comment contains a directive and the rule IDs, with spaces between them:
+
+```markdown
+<!-- omnicaliber-disable-next-line omnicaliber/no-em-dash -->
+```
+
+| Directive                       | Effect                                                                        |
+| ------------------------------- | ----------------------------------------------------------------------------- |
+| `omnicaliber-disable`           | Hides findings from this line to `omnicaliber-enable` or the end of the file. |
+| `omnicaliber-enable`            | Stops the effect of `omnicaliber-disable`.                                    |
+| `omnicaliber-disable-line`      | Hides findings on this line.                                                  |
+| `omnicaliber-disable-next-line` | Hides findings on the subsequent line.                                        |
+
+A directive without rule IDs applies to all rules. In an MDX file, use
+`{/* omnicaliber-disable-line */}`.
+
+The CLI can report a misspelled directive or an unknown rule ID as an execution
+failure with exit code 2:
+
+```text
+notes.md:3:6: suppressions: unknown suppression directive "omnicaliber-enabel", which has no effect; use omnicaliber-disable, omnicaliber-enable, omnicaliber-disable-line, or omnicaliber-disable-next-line
+```
+
+The CLI does not report a rule that the configuration disables. No setting stops
+these reports.
+
+The CLI does not find all mistakes. For example, it does not report a comment in a
+file that no rule checks, or an incorrect `omnicaliber-` prefix. The
+[specification](https://github.com/omnicaliber/omnicaliber/blob/main/docs/requirements/finding-management.md#mistakes-in-directives)
+gives the conditions.
 
 ## Em dash rules
 

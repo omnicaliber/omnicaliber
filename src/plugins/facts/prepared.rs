@@ -244,6 +244,10 @@ impl PreparedFacts {
         Ok(match self.data.capability {
             Capability::OmnicaliberHeadings1 => input!(HeadingFacts, "omnicaliber/headings@1",
                 headings: self.wire_field("headings")?),
+            Capability::OmnicaliberEmailAddresses1 => {
+                input!(EmailAddresses, "omnicaliber/email-addresses@1",
+                addresses: self.wire_field("addresses")?, outcomes: outcomes()?)
+            }
             Capability::OmnicaliberStructuredFields1 => {
                 input!(StructuredFields, "omnicaliber/structured-fields@1",
                 fields: self.wire_cells()?)
@@ -410,6 +414,10 @@ mod tests {
                 json!({"headings":[{"id":"h","scope":"document","level":1,"span":{"start":0,"end":2}}]}),
             ),
             (
+                "email-addresses",
+                json!({"addresses":[{"id":"a","address":"a@example.com","form":"text","context":"code","valid":true,"span":{"start":0,"end":2}}],"outcomes":[{"target":"1:1","status":"inconclusive","reason":"dynamic"}]}),
+            ),
+            (
                 "structured-fields",
                 json!({"fields":[{"id":"x","selector":"$.x","value":{"kind":"missing"}}]}),
             ),
@@ -450,7 +458,7 @@ mod tests {
             original["source"] = json!({"role":"primary","path":"input.md"});
             original["complete"] = json!(!matches!(
                 capability,
-                "code-comments" | "code-dependencies" | "code-diagnostics"
+                "email-addresses" | "code-comments" | "code-dependencies" | "code-diagnostics"
             ));
             let facts = PreparedFacts::new(original, BTreeMap::new()).unwrap();
             let typed = facts.to_protocol().unwrap();

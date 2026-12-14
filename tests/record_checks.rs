@@ -291,6 +291,109 @@ async fn absence_policies_do_not_hide_invalid_present_values() {
 }
 
 #[tokio::test]
+async fn unusable_operands_name_the_record_and_suggest_list_items() {
+    let hint = ". Its root is a list, so set structured.records to \"$[*]\" to check each item.";
+    for (id, valid, wrong, expected) in [
+        (
+            "omnicaliber/numeric-bound",
+            json!(1),
+            json!(true),
+            "expected a number (numeric strings require explicit conversion)",
+        ),
+        (
+            "omnicaliber/date-interval",
+            json!("2024-01-01"),
+            json!(1),
+            "expected a date string",
+        ),
+    ] {
+        for (item, problem) in [
+            (json!({"upper":valid}), ": $.lower is missing".to_owned()),
+            (
+                json!({"lower":null,"upper":valid}),
+                ": $.lower is null".to_owned(),
+            ),
+            (
+                json!({"lower":wrong,"upper":valid}),
+                format!(": $.lower: {expected}"),
+            ),
+        ] {
+            let source = json!([{"lower":valid,"upper":valid}, item]).to_string();
+            let input = Input::from_document(Document::parse_json(&source).unwrap());
+            let selection = Selection {
+                records: "$[*]".into(),
+                ..Selection::default()
+            };
+            let report = execution::lint_structured(
+                &input,
+                &selection.compile().unwrap(),
+                &[configured(id, json!({}))],
+                None,
+            )
+            .await
+            .into_artifacts()
+            .remove(0);
+            let messages: Vec<_> = report
+                .execution_errors()
+                .iter()
+                .map(|error| error.message.as_str())
+                .collect();
+            assert_eq!(messages, [format!("record \"/1\"{problem}")]);
+        }
+        let input = Input::from_document(Document::parse_yaml("- lower: 1\n").unwrap());
+        for (patch, problem) in [
+            (json!({}), ": $.lower is missing"),
+            (json!({"lower":"$[0]"}), ": $[0] selected a collection"),
+        ] {
+            let report = check(&input, configured(id, patch)).await;
+            assert_eq!(report.execution_errors().len(), 1);
+            assert_eq!(
+                report.execution_errors()[0].message,
+                format!("the document{problem}{hint}")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn findings_for_another_rule_fail_with_the_record_named() {
+    struct Foreign(FieldSelector);
+    impl RecordCheck for Foreign {
+        fn id(&self) -> &'static str {
+            "custom/foreign"
+        }
+        fn check(&self, record: &Record<'_>) -> CheckResult {
+            let cell = self.0.select(record).unwrap().unwrap();
+            CheckResult {
+                findings: vec![finding(
+                    omnicaliber_core::rule_id::RuleId::from_static("custom/other"),
+                    "wrong rule",
+                    &cell,
+                    &[],
+                )],
+                ..CheckResult::default()
+            }
+        }
+    }
+    let report = execution::lint_structured_with(
+        &Input::parse_jsonl("{\"a\":1}\n"),
+        &Selection::default().compile().unwrap(),
+        &[],
+        &[&Foreign(FieldSelector::new("$.a").unwrap())],
+        None,
+    )
+    .await
+    .into_artifacts()
+    .remove(0);
+    assert!(report.findings().is_empty());
+    assert_eq!(report.execution_errors().len(), 1);
+    assert_eq!(
+        report.execution_errors()[0].message,
+        "record at JSONL line 1: evaluator emitted a finding for another rule: custom/other"
+    );
+}
+
+#[tokio::test]
 async fn unsupported_yaml_numeric_spelling_is_incomplete_not_rounded() {
     let input = Input::from_document(
         Document::parse_yaml(
@@ -327,7 +430,7 @@ impl RecordCheck for CodeRule {
     }
     fn check(&self, record: &Record<'_>) -> CheckResult {
         let mut report = CheckResult::default();
-        report.evaluate(self.id(), record.address(String::new(), false), |report| {
+        report.evaluate("bounds", |report| {
             let lower = self.lower.select(record)?.ok_or("missing lower")?;
             let upper = self.upper.select(record)?.ok_or("missing upper")?;
             if lower.decimal(true)? == upper.decimal(true)? {
@@ -363,6 +466,10 @@ async fn code_rules_keep_record_identity_after_skips_and_errors() {
     assert!(!report.planned());
     let report = report.into_artifacts().remove(0);
     assert_eq!(report.execution_errors().len(), 2);
+    assert_eq!(
+        report.execution_errors()[1].message,
+        "record (ID \"error\") at JSONL line 3: bounds: expected a number (numeric strings require explicit conversion)"
+    );
     assert!(
         report
             .execution_errors()

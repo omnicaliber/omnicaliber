@@ -102,6 +102,80 @@ class DocumentTests(unittest.TestCase):
             },
         )
 
+    def test_front_matter_keeps_source_order_and_is_a_copy(self):
+        # The host sorts the keys of `fields`, and the locations give the order.
+        locations = ["/z", "/a", "/a/y~1", "/a/b", "/a/b/0"]
+        front_matter = {
+            "fields": {"a": {"b": [1], "y/": None}, "z": "last"},
+            "locations": [{"pointer": pointer} for pointer in locations],
+        }
+        document = Document(request(1, [], front_matter=front_matter))
+        fields = document.front_matter or {}
+        self.assertEqual(fields, front_matter["fields"])
+        self.assertEqual(list(fields), ["z", "a"])
+        self.assertEqual(list(fields["a"]), ["y/", "b"])
+        fields["a"]["b"].append(2)
+        self.assertEqual(document.front_matter, front_matter["fields"])
+
+    def test_missing_front_matter_differs_from_empty(self):
+        for fields in (None, {}):
+            front_matter = {"fields": fields, "locations": []}
+            document = Document(request(1, [], front_matter=front_matter))
+            self.assertEqual(document.front_matter, fields)
+        with self.assertRaisesRegex(ValueError, "must list 'front_matter'"):
+            _ = Document(request(1, [])).front_matter
+
+    def test_a_field_finding_covers_the_value_or_the_nearest_key(self):
+        # ---\ntags: [[a]]\n---
+        key, value = {"start": 4, "end": 8}, {"start": 12, "end": 13}
+        front_matter = {
+            "fields": {"tags": [["a"]]},
+            "locations": [
+                {"pointer": "/tags", "key": key},
+                {"pointer": "/tags/0"},
+                {"pointer": "/tags/0/0", "value": value},
+            ],
+        }
+        document = Document(request(1, [], front_matter=front_matter))
+        for pointer, span in (
+            ("/tags", key),
+            ("/tags/0", key),
+            ("/tags/0/0", value),
+        ):
+            self.assertEqual(
+                document.field_finding(pointer, "message").encode()["location"],
+                {"kind": "source", "span": span},
+            )
+        for pointer in ("", "/name", "/tags/1"):
+            with self.assertRaisesRegex(ValueError, "no field"):
+                document.field_finding(pointer, "message")
+        with self.assertRaisesRegex(ValueError, "must list 'source'"):
+            document.field_finding("/tags", "message", Fix("safe", (Edit(0, 1, ""),)))
+
+    def test_a_fix_can_replace_a_value(self):
+        source = "\ufeff---\né: '😀 b'\nn:\n---\n"
+        # The host counts bytes, and the range counts characters.
+        front_matter = {
+            "fields": {"é": "😀 b", "n": None},
+            "locations": [
+                {
+                    "pointer": "/é",
+                    "key": {"start": 7, "end": 9},
+                    "value": {"start": 11, "end": 19},
+                },
+                {"pointer": "/n", "key": {"start": 20, "end": 21}},
+            ],
+        }
+        document = Document(request(1, [], source=source, front_matter=front_matter))
+        start, end = document.field_range("/é") or (0, 0)
+        self.assertEqual(source[start:end], "'😀 b'")
+        self.assertIsNone(document.field_range("/n"))
+        fix = Fix("safe", (Edit(start, end, "c"),))
+        encoded = document.field_finding("/é", "message", fix).encode()
+        self.assertEqual(
+            encoded["fix"]["edits"][0]["span"], encoded["location"]["span"]
+        )
+
     def test_empty_text_has_no_span(self):
         document = Document(request(1, [], source=""))
         with self.assertRaises(ValueError):

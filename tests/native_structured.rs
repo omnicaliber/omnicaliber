@@ -69,7 +69,7 @@ async fn example_retains_findings_and_independent_record_and_input_failures() {
         offers.records()[0].fields["price"].value,
         ScalarValue::Decimal("9.000000000000000001".into())
     );
-    assert!(!offers.records()[1].errors.is_empty());
+    assert_ne!(offers.records()[1].errors.len(), 0);
     assert!(offers.records()[1].fields["price"].evidence().is_none());
     let snapshot = offers.snapshot().clone();
     fs::write(dir.path().join("offers.json"), "{}").unwrap();

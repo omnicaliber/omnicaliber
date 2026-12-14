@@ -556,7 +556,7 @@ mod tests {
     #[test]
     fn parse_errors_keep_recovered_declarations() {
         let result = extract_declarations("const A: u8 = 1;\nfn f( {", Language::Rust);
-        assert!(!result.errors.is_empty());
+        assert_ne!(result.errors.len(), 0);
         assert_eq!(result.declarations[0].name, "A");
     }
 }

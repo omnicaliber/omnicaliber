@@ -42,6 +42,10 @@ pub fn check(
     builder.node(referrer.clone());
     let mut record_links = Vec::new();
     for reference in project.references.occurrences() {
+        // This rule doesn't check comments in source files either.
+        if reference.in_comment {
+            continue;
+        }
         if document.source_text(reference.span.clone()).is_none() {
             report.errors.push("invalid reference source span".into());
             continue;

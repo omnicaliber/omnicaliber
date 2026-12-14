@@ -32,14 +32,14 @@ pub(crate) async fn evaluate_markdown(
     let scoped = services.provider.map(OpenRouter::for_artifact);
     let provider = scoped.as_ref();
     let suppressions = Suppressions::new(document);
-    for error in suppressions.errors() {
-        sink.error(error.clone().into());
+    let mistakes = crate::execution::capture::mistakes_for(document, &suppressions, rules);
+    let mut complete = mistakes.is_empty() && !provider.is_some_and(OpenRouter::planning);
+    for error in mistakes {
+        sink.error(error);
     }
     let prose = document.prose();
     sink.unread(&prose, rules);
     let prepared = crate::execution::synchronous::prepare_occurrences(document, rules, &prose);
-    let mut complete =
-        suppressions.errors().is_empty() && !provider.is_some_and(OpenRouter::planning);
     for rule in crate::execution::rule_executor::distinct(rules) {
         let result = match rule.executor() {
             Executor::Prose(check) => crate::execution::synchronous::evaluate_prose_check(
@@ -50,6 +50,11 @@ pub(crate) async fn evaluate_markdown(
                 &suppressions,
             ),
             Executor::Headings(check) => check(document, document, &suppressions),
+            Executor::EmailAddresses(check) => crate::execution::rule_executor::email_addresses(
+                check.as_ref(),
+                document,
+                &suppressions,
+            ),
             Executor::Markdown(check) => check(document, &suppressions),
             Executor::AsyncProse(check) => check(document, provider, &suppressions).await,
             Executor::AsyncMarkdown(check) => {
@@ -165,10 +170,11 @@ pub(crate) async fn lint_prose_async_with(
     let prose = document.prose();
     sink.unread(&prose, rules);
     let prepared = crate::execution::synchronous::prepare_occurrences(document, rules, &prose);
-    for error in suppressions.errors() {
-        sink.error(error.clone().into());
+    let mistakes = crate::execution::capture::mistakes_for(document, suppressions, rules);
+    let mut complete = mistakes.is_empty();
+    for error in mistakes {
+        sink.error(error);
     }
-    let mut complete = suppressions.errors().is_empty();
     for rule in crate::execution::rule_executor::distinct(rules) {
         let result = match rule.executor() {
             Executor::Prose(check) => crate::execution::synchronous::evaluate_prose_check(

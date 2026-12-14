@@ -228,14 +228,14 @@ pub(crate) fn begin(
     artifact
 }
 
-/// Record text that the prose view left out, when a selected rule reads prose.
+/// Record text that an adapter left out of a selected rule's input.
 pub(super) fn unread(
     artifact: &mut super::run_results::ArtifactAccumulator,
     source: &str,
-    prose: &crate::artifacts::prose::ProseView,
+    regions: &[crate::artifacts::prose::UnreadRegion],
 ) {
     let index = SourceIndex::default();
-    artifact.extend_unread(prose.unread().iter().filter_map(|region| {
+    artifact.extend_unread(regions.iter().filter_map(|region| {
         let position = index.position(source, region.span.start)?;
         Some(super::run_results::UnreadText {
             location: super::run_results::FailureLocation {
@@ -276,16 +276,71 @@ pub(super) fn errors(
     artifact: &mut super::run_results::ArtifactAccumulator,
     errors: impl IntoIterator<Item = super::ExecutionError>,
 ) {
-    errors_in(artifact, "", errors);
+    errors_in(artifact, &Fragments::new(""), errors);
 }
 
-/// Record errors whose spans, when present, are positions in `source`.
+/// Execution errors for mistakes in the document's suppression comments, from
+/// [`Suppressions::errors`](crate::finding_management::suppressions::Suppressions::errors).
+pub(crate) fn directive_errors(
+    document: &(impl TextSource + ?Sized),
+    mistakes: Vec<crate::finding_management::suppressions::DirectiveError>,
+) -> Vec<super::ExecutionError> {
+    mistakes
+        .into_iter()
+        .map(|error| super::ExecutionError {
+            local: Some(super::LocalFailureContext {
+                artifact: document
+                    .original_snapshot()
+                    .unwrap_or_else(|_| evidence::Snapshot::new(document.source().as_bytes())),
+                stage: super::AnalysisStage::Suppressions,
+                rule_ids: Vec::new(),
+            }),
+            stopped: Some(Box::new(super::results::Stopped {
+                span: error.span,
+                status: super::run_results::OutcomeStatus::Failed,
+                detail: None,
+                related: Vec::new(),
+            })),
+            ..super::ExecutionError::from(error.message)
+        })
+        .collect()
+}
+
+/// Mistakes in the suppression comments that `rules` read. Without a rule,
+/// nothing reads them, and they hide nothing.
+pub(crate) fn mistakes_for(
+    document: &(impl TextSource + ?Sized),
+    suppressions: &crate::finding_management::suppressions::Suppressions,
+    rules: &[crate::rule_definition::ConfiguredRule],
+) -> Vec<super::ExecutionError> {
+    if rules.is_empty() {
+        return Vec::new();
+    }
+    let known = crate::rule_definition::known_rules(rules);
+    directive_errors(document, suppressions.errors(known))
+}
+
+/// Record errors whose spans, when present, are positions in the source of
+/// `fragments`.
 fn errors_in(
     artifact: &mut super::run_results::ArtifactAccumulator,
-    source: &str,
+    fragments: &Fragments<'_>,
     errors: impl IntoIterator<Item = super::ExecutionError>,
 ) {
     for error in errors {
+        if let Some(local) = &error.local
+            && local.stage == super::AnalysisStage::Suppressions
+        {
+            artifact.fail(
+                super::run_results::Failure::stage(
+                    super::run_results::FailureSubject::Suppressions,
+                    error.message.clone(),
+                )
+                .stopped_by(&error, fragments),
+            );
+            artifact.extend_execution_errors([error]);
+            continue;
+        }
         let affected: Vec<_> = if let Some(local) = &error.local {
             local.rule_ids.clone()
         } else if let Some(context) = &error.context {
@@ -306,7 +361,7 @@ fn errors_in(
         for id in affected {
             artifact.fail(match crate::rule_id::RuleId::new(&id) {
                 Ok(id) => super::run_results::Failure::rule(id, error.to_string())
-                    .stopped_by(&error, source),
+                    .stopped_by(&error, fragments),
                 Err(invalid) => super::run_results::Failure::stage(
                     super::run_results::FailureSubject::Selection,
                     format!("{invalid}: {error}"),
@@ -323,8 +378,9 @@ pub(super) fn append(
     report: crate::rules::CheckResult,
 ) {
     artifact.extend_claim_analyses(report.claim_analyses);
-    errors_in(artifact, document.source(), report.errors);
+    unread(artifact, document.source(), &report.unread);
     let fragments = Fragments::new(document.source());
+    errors_in(artifact, &fragments, report.errors);
     capture_findings(artifact, &fragments, document, report.findings);
 }
 
@@ -451,7 +507,7 @@ impl<'a> CheckSink<'a> {
                 )
         });
         if reads_prose {
-            unread(self.artifact, self.document.source(), prose);
+            unread(self.artifact, self.document.source(), prose.unread());
         }
     }
     pub(crate) fn for_field(
@@ -483,7 +539,7 @@ impl<'a> CheckSink<'a> {
         {
             error.local = Some(scope.clone());
         }
-        errors_in(self.artifact, self.document.source(), [error]);
+        errors_in(self.artifact, &self.fragments, [error]);
     }
     /// Capture a batch before deciding whether dependent finalization is sound.
     pub(crate) fn append_complete(&mut self, result: crate::rules::CheckResult) -> bool {
@@ -508,6 +564,7 @@ impl<'a> CheckSink<'a> {
         for error in result.errors {
             self.error(error);
         }
+        unread(self.artifact, self.document.source(), &result.unread);
         self.findings(result.findings);
     }
 }

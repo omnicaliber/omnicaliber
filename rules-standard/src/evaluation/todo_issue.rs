@@ -104,10 +104,13 @@ pub(crate) async fn check(
     let mut report = CheckResult::default();
     let mut pending: BTreeMap<String, (IssueReference, Vec<Range<usize>>)> = BTreeMap::new();
     for todo in todos(file.source, &file.facts.comments) {
-        if suppressions.suppressed(file.source, ID, todo.span.start) {
+        let references = references(todo.tag, &todo.text);
+        // Asking marks the directive as used, so ask only where there is something
+        // to look up, and before the lookup.
+        if references.is_empty() || suppressions.suppressed(file.source, ID, todo.span.start) {
             continue;
         }
-        for written in references(todo.tag, &todo.text) {
+        for written in references {
             match written {
                 Written::Valid(reference) => {
                     pending

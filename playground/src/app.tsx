@@ -87,7 +87,7 @@ function App() {
               type="file"
               multiple
               disabled={model.busy}
-              accept=".txt,.md,.markdown,.rs,.js,.jsx,.mjs,.cjs,.ts,.mts,.cts,.tsx,.py,.pyi,.json,.jsonl,.yaml,.yml,.csv,.pdf,.docx,.png,.jpg,.jpeg,.wav,.mp3,.ogg,.m4a,.webm,.flac,.aac"
+              accept=".txt,.md,.markdown,.mdx,.rs,.js,.jsx,.mjs,.cjs,.ts,.mts,.cts,.tsx,.py,.pyi,.toml,.json,.jsonl,.yaml,.yml,.csv,.pdf,.docx,.png,.jpg,.jpeg,.wav,.mp3,.ogg,.m4a,.webm,.flac,.aac"
               onChange={(event) => {
                 if (event.currentTarget.files) {
                   void model.openFiles(event.currentTarget.files);

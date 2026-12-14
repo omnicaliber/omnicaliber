@@ -2,6 +2,8 @@ import path from 'node:path';
 import type {
   Checked,
   CheckRequest,
+  FrontMatterLocation,
+  Span,
   Finding as WireFinding,
   Fix as WireFix,
 } from '../../../schemas/worker-protocol/typescript/worker-protocol.ts';
@@ -42,14 +44,43 @@ export type DocumentOutput =
   | void;
 
 /**
+The parts of a request that describe one file.
+*/
+export type DocumentInputs = Pick<
+  CheckRequest,
+  'root' | 'path' | 'prose' | 'source' | 'front_matter'
+>;
+
+/**
 The checked file. Every rule of one request shares it, so it has no setters.
 */
 export class Document {
-  readonly #request: CheckRequest;
+  readonly #request: DocumentInputs;
   readonly #located = new Map<'prose' | 'source', LocatedText>();
 
-  constructor(request: CheckRequest) {
+  #byPointer: Map<string, FrontMatterLocation> | undefined;
+
+  constructor(request: DocumentInputs) {
     this.#request = request;
+  }
+
+  /**
+  The front matter's locations by JSON Pointer, in source order.
+  */
+  get #locations(): Map<string, FrontMatterLocation> {
+    const { locations } = required('front_matter', this.#request.front_matter);
+    this.#byPointer ??= new Map(
+      locations.map((location) => [location.pointer, location]),
+    );
+    return this.#byPointer;
+  }
+
+  #location(pointer: string): FrontMatterLocation {
+    const location = this.#locations.get(pointer);
+    if (!location) {
+      throw new RangeError(`the front matter has no field at "${pointer}"`);
+    }
+    return location;
   }
 
   #text(name: 'prose' | 'source'): LocatedText {
@@ -133,6 +164,40 @@ export class Document {
   }
 
   /**
+  The decoded YAML fields, absent for a document without front matter. Empty
+  front matter gives an object with no fields. Keys follow the source, except that
+  JavaScript puts keys such as `1` first. Each use returns a new copy. The rule
+  must require `front_matter`.
+  */
+  get frontMatter(): Record<string, unknown> | undefined {
+    const { fields } = required('front_matter', this.#request.front_matter);
+    if (fields === null) {
+      return undefined;
+    }
+    const order = new Map<string, number>();
+    for (const pointer of this.#locations.keys()) {
+      order.set(pointer, order.size);
+    }
+    return ordered(fields, '', order) as Record<string, unknown>;
+  }
+
+  /**
+  The start and end of a front matter field's value in `source`, with any quotes.
+  Absent for a list, a mapping, and an empty value. The rule must require `source`
+  and `front_matter`.
+  */
+  fieldRange(pointer: string): [start: number, end: number] | undefined {
+    const source = Buffer.from(this.source);
+    const span = this.#location(pointer).value;
+    if (!span) {
+      return undefined;
+    }
+    const start = source.toString('utf8', 0, span.start).length;
+    const { length } = source.toString('utf8', span.start, span.end);
+    return [start, start + length];
+  }
+
+  /**
   Report a nonempty UTF-16 range of `prose`.
   */
   proseFinding(
@@ -159,6 +224,31 @@ export class Document {
   }
 
   /**
+  Report a front matter field by its JSON Pointer, such as `/tags/0`. The finding
+  covers the value. For a list, a mapping, or an empty value, it covers the nearest
+  key. A field that doesn't exist is an error, so use `fileFinding` for a missing
+  one. A fix edits `source`, so it needs the rule to require that. `fieldRange`
+  gives the indexes to edit.
+  */
+  fieldFinding(
+    pointer: string,
+    message: string,
+    fix?: DocumentFix,
+  ): DocumentFinding {
+    const location = this.#location(pointer);
+    let span: Span | undefined = location.value ?? location.key;
+    let nearest = pointer;
+    while (nearest && !span) {
+      nearest = nearest.slice(0, nearest.lastIndexOf('/'));
+      span = this.#locations.get(nearest)?.key;
+    }
+    if (!span) {
+      throw new RangeError(`no source location for "${pointer}"`);
+    }
+    return this.#finding({ kind: 'source', span }, message, 'source', fix);
+  }
+
+  /**
   Report the whole file, for a problem that no text shows. A fix edits `source`,
   so it needs the rule to require that.
   */
@@ -175,7 +265,33 @@ function required<T>(name: string, value: T | undefined): T {
 }
 
 /**
-Checks one document's path, source, or decoded prose.
+Copy a value, with each object's keys in source order.
+*/
+function ordered(
+  value: unknown,
+  pointer: string,
+  order: ReadonlyMap<string, number>,
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item, index) =>
+      ordered(item, `${pointer}/${index}`, order),
+    );
+  }
+  if (typeof value !== 'object' || value === null) {
+    return value;
+  }
+  const entries = Object.entries(value).map(([name, item]) => {
+    const child = `${pointer}/${name.replaceAll('~', '~0').replaceAll('/', '~1')}`;
+    return { name, item, child, index: order.get(child) ?? 0 };
+  });
+  entries.sort((left, right) => left.index - right.index);
+  return Object.fromEntries(
+    entries.map(({ name, item, child }) => [name, ordered(item, child, order)]),
+  );
+}
+
+/**
+Checks one document's path, source, decoded prose, or front matter.
 */
 export class DocumentRule {
   readonly #check: (
@@ -209,7 +325,8 @@ export class DocumentRule {
 }
 
 /**
-Define a rule for a manifest entry that requires `prose`, `source`, or both.
+Define a rule for a manifest entry that requires any of `prose`, `source`, and
+`front_matter`.
 */
 export function documentRule<Options>(definition: {
   options: (value: Record<string, unknown>) => Options;

@@ -293,7 +293,7 @@ impl FinalizedRun {
     /// Baseline generation succeeds independently of whether the captured run has findings.
     #[must_use]
     pub fn exit_code(&self) -> u8 {
-        if self.baseline_error.is_some() {
+        if self.baseline_error.is_some() || self.report.command_failed() {
             2
         } else if self.baseline.is_some() {
             0
@@ -392,15 +392,17 @@ pub struct FileCheck<'a> {
 
 /// Check one file's bytes the way `check` does and finalize the run like
 /// [`finish_report`] (ADR 0055). The configuration's rules, overrides,
-/// severity policy, and extractors apply. Linked-source rules need the CLI's
-/// source stage and worker rules need its plugin host, so each fails by name. No model provider, URL retrieval, or
-/// project inventory is available, so rules that need them fail or plan.
+/// severity policy, and extractors apply. Linked-source rules need a checkout and
+/// worker rules need a plugin host, so each fails by name. No model provider, URL
+/// retrieval, or project inventory is available, so rules that need them fail or
+/// plan.
 ///
 /// # Errors
 /// Rejects an unknown format or file extension, invalid configuration, both `baseline` and
 /// `generate`, a relative `config_dir`,
 /// rules no route from the format reaches, and text input that can't be
-/// decoded or parsed. Other failures stay in the report.
+/// decoded or parsed when no source-text or linked-source rule is selected.
+/// Other failures stay in the report.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn check_file_json(
     registry: &crate::rule_definition::Registry,
@@ -412,7 +414,6 @@ pub fn check_file_json(
         run_results::Failure,
         views::{FileInput, FileRequest, HostServices, lint_file, validate},
     };
-    use crate::rules::catalog::Analysis;
     if baseline.is_some() && generate {
         return Err("baseline matching and generation are mutually exclusive".into());
     }
@@ -426,10 +427,15 @@ pub fn check_file_json(
         return Err("website captures are directories, not file bytes".into());
     }
     let selected = scoped.select(target, &[])?;
-    let (linked, rules): (Vec<_>, Vec<_>) = selected
-        .builtin
-        .into_iter()
-        .partition(|rule| rule.metadata().analysis() == Analysis::LinkedSource);
+    let rules = selected.builtin;
+    let plugin_rules: Vec<_> = selected
+        .workers
+        .iter()
+        .chain(&selected.file_sets)
+        .map(|rule| rule.id().clone())
+        .collect();
+    let mut left_out = selected.left_out;
+    left_out.extend(plugin_rules.iter().cloned());
     let selection = scoped.structured(target)?;
     validate(format, &rules, selection.has_fields())?;
     let extractors = scoped.extractors(file.programs)?;
@@ -449,8 +455,10 @@ pub fn check_file_json(
                 gate: None,
             }),
             project: None,
+            linked: Some(Err("linked-source rules run only in the CLI")),
             workers: None,
-            left_out: &[],
+            file_sets: None,
+            left_out: &left_out,
         },
         HostServices {
             extractors: Some(&extractors),
@@ -458,29 +466,9 @@ pub fn check_file_json(
         },
         &crate::cancellation::Cancellation::default(),
     ))?;
-    if !linked.is_empty() {
-        // Like the CLI's source stage, select the linked rules on the artifact
-        // that reports their failures.
-        let mut stage = ArtifactAccumulator::new(
-            "<input>".into(),
-            "unevaluated",
-            linked.iter().map(|rule| rule.rule_id().clone()).collect(),
-        )
-        .with_identities(super::evaluation_identities(&linked));
-        for rule in &linked {
-            stage.fail(Failure::rule(
-                rule.rule_id().clone(),
-                "linked-source rules run only in the CLI",
-            ));
-        }
-        report = report.combine(super::run_results::RunReport::new(
-            vec![stage.finish()],
-            false,
-        ));
-    }
     report = report.combine(super::run_results::RunReport::not_run(
         "<input>",
-        selected.workers.iter().map(|rule| rule.id().clone()),
+        plugin_rules,
         "worker rules run only in the CLI",
     ));
     report.identify(file.path);

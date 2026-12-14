@@ -41,16 +41,19 @@ outside the files selected for linting.
   targets while checks run.
 - A host may supply a `TargetSource`, which the index asks for the content of a
   file only when a link names a fragment in it. The index shall keep what it
-  learns from that content for its lifetime.
+  learns from that content for its lifetime. The index shall also tell the source
+  each path that a result depends on, including a missing one or one through a symlink, so a host such as
+  [watch mode](cli.md#watch-mode) knows when to check again.
 
 ## Rule-defined reference types
 
-A reference type shall contain a unique name, a regex for reference occurrences, and
-an `inline_code` flag. It shall also set exactly one of two fields, which says what
+A reference type shall contain a unique name and a regex for reference occurrences.
+The `inline_code` and `code_blocks` flags say which code the regex reads. The type
+shall also set exactly one of two fields, which says what
 its captures mean:
 
 - `definitions`, a regex over target paths, makes each capture an identifier.
-- `paths_from` makes each capture a [file path](#file-paths-in-inline-code).
+- `paths_from` makes each capture a [file path](#file-paths-in-code).
 
 Every pattern shall capture `id`; the reference pattern may capture `project`.
 Identifiers shall compare exactly, including case and leading zeros.
@@ -64,7 +67,7 @@ configuration. The [example configuration](../../examples/reference-types.json)
 defines this project's ADR convention explicitly; no ADR regex or filename
 layout shall be embedded in production Rust code.
 
-`ReferencePattern::new(name, pattern, inline_code)` shall compile a rule-defined
+`ReferencePattern::new(name, pattern, code)` shall compile a rule-defined
 reference type independently of any inventory or definition strategy. Its
 `extract` method shall return typed occurrences with original source spans.
 Rules may resolve those occurrences using any `ReferenceResolver`, including
@@ -84,8 +87,8 @@ reference types in the document are still checked, which disabling the rule with
 override would not allow.
 
 Extraction shall inspect literal source spelling in Markdown text nodes and,
-when configured, inline code. It shall exclude fenced and indented code blocks,
-raw HTML, and link destinations from symbolic matching. It shall not join
+when configured, inline code and [code blocks](#code-blocks). It shall exclude
+raw HTML and link destinations from symbolic matching. It shall not join
 matches across Markdown nodes or decode entities before symbolic matching.
 Each occurrence shall retain its original half-open UTF-8 byte span. Link
 labels may contain symbolic references independently of their destinations.
@@ -114,6 +117,9 @@ labels may contain symbolic references independently of their destinations.
   produce `Unavailable`. Queries shall not change the target file.
 - External URL schemes and protocol-relative URLs shall be outside extraction.
   There shall be no network request or external URL availability claim.
+- Email autolinks such as `<support@example.com>` shall be outside extraction. The
+  link syntax decides this, not an `@` in the destination, so an inline link to
+  `notes@example.md` is still a file reference.
 - A missing target shall produce `Missing`, also when the link has a fragment.
   Empty destinations shall refer to the source file, and an empty fragment shall
   require only file existence. Other fragments follow
@@ -187,7 +193,7 @@ gets a different anchor, because GitHub reads the URL as a link. So does a headi
 that contains an unescaped block tag, such as `## The <p> tag`, because GitHub ends
 the heading there.
 
-## File paths in inline code
+## File paths in code
 
 A path in inline code, such as `` `src/config.py` ``, shall be a reference only when a
 reference type with `paths_from` matches it. There shall be no built-in path pattern.
@@ -216,6 +222,96 @@ a link to that record.
 
 The [path example](../../examples/docs/path-references/project.json) has a pattern
 for Python files. The how-to guide documents it, and CLI tests run it.
+
+## Code blocks
+
+`"code_blocks": true` shall let a reference type match inside fenced and indented
+code blocks. The default is false. The option works with `definitions` and with
+`paths_from`, and it is independent of `inline_code`.
+
+- The pattern shall see one line of content at a time, without its line ending. `^`
+  and `$` match the ends of that line. A match can't span two lines, so a path that a
+  shell command splits with `\` isn't found.
+
+- The line shall not include the indentation or quote markers that belong to the
+  block's container. The fences and the info string are not content, so
+  ```` ```js title="src/app.js" ```` is no reference.
+
+- A finding shall cover the exact source bytes of the match, also in a block inside a
+  list, a block quote, or an MDX component.
+
+- The option applies to every language. The pattern decides what is a path, and
+  `documents` limits the files.
+
+- Each rule that reads configured references shall see these matches. That includes
+  `omnicaliber/stale-adr-reference`. A project that doesn't want an ADR pattern to
+  match in examples leaves `code_blocks` off for that type.
+
+- A comment inside a code block is content, not a directive. A region directive
+  around the block suppresses findings in it. `omnicaliber-disable-next-line` before
+  the block covers only the opening fence.
+
+  ````markdown
+  <!-- omnicaliber-disable omnicaliber/references-exist -->
+
+  ```sh
+  sh scripts/example.sh
+  ```
+
+  <!-- omnicaliber-enable omnicaliber/references-exist -->
+  ````
+
+### Code blocks in comparable tools
+
+We checked these on 2026-12-13 by running the named releases on small files and
+reading the source that each row links. We only read the Docusaurus source.
+
+| Tool                                                                                                                                                                                                                                                                                                                                                               | Where we align                                                                                                                                                 | Where we differ, and why                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [lychee 0.24.2](https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-lib/src/extract/markdown.rs)                                                                                                                                                                                                                                                      | Code is left out unless the user opts in with a Boolean, `--include-verbatim`. It has no language filter.                                                      | Its option covers inline code and blocks together. Ours are separate, because a path alone in backticks and a path inside a command need different patterns. Its option finds only URLs in code, and we look for paths.                                                    |
+| [remark-validate-links 13.1.0](https://github.com/remarkjs/remark-validate-links/blob/13.1.0/lib/index.js), [markdown-link-check 3.15.0](https://github.com/tcort/markdown-link-check/blob/v3.15.0/index.js), and [Docusaurus 3.10.2](https://github.com/facebook/docusaurus/blob/v3.10.2/packages/docusaurus-mdx-loader/src/remark/resolveMarkdownLinks/index.ts) | Link syntax inside a code block is never a link. `code_blocks` doesn't change that.                                                                            | They have no way to check a path in code. Commands in runbooks then go stale without a report.                                                                                                                                                                             |
+| [YawLabs ctxlint 0.31.0](https://github.com/YawLabs/ctxlint/blob/v0.31.0/src/core/parser.ts)                                                                                                                                                                                                                                                                       | It reads fenced and indented blocks, one line at a time.                                                                                                       | It reads them by default, and skips a fixed list of 24 languages that users can't change. We leave blocks out by default, because sample code often names files that don't exist. The project decides with its pattern and `documents`.                                    |
+| [agentslint 0.1.0](https://github.com/jyablonski/agentslint/blob/v0.1.0/src/agentslint/markdown.py)                                                                                                                                                                                                                                                                | It reads commands in shell and indented blocks.                                                                                                                | It knows certain commands, so it checks `python x.py` and not `cat x`. A built-in list hides what isn't checked. A pattern shows it. It also joins lines that end in `\`, which needs shell syntax. Our pattern reads any language, so it gets single lines.               |
+| [@ctxlint/ctxlint 1.1.3](https://github.com/ctxlint/Ctxlint/blob/0a6e86a4e4256816ce417b952063382e0dc45c60/src/rules/stale-file-ref.js)                                                                                                                                                                                                                             | It leaves out fenced blocks to avoid reports about example paths. Our default does the same.                                                                   | It has no option to read them, and it does read indented blocks. We treat both kinds of block alike.                                                                                                                                                                       |
+| [markdownlint 0.42.2](https://github.com/DavidAnson/markdownlint/blob/v0.42.2/doc/md010.md)                                                                                                                                                                                                                                                                        | The option name, `code_blocks`, and its type. `disable-next-line` before a block covers only the fence, and a disabled region covers the block.                | The default is true in MD010, MD013, and MD044. Those rules check characters and spelling, which matter in all code. MD010 can ignore a list of languages. We have no such list yet. A directive also works inside a block, where readers see it as part of the example.   |
+| [Vale 3.31.0](https://docs.vale.sh/topics/scopes)                                                                                                                                                                                                                                                                                                                  | Prose checks leave code out. Inline code and blocks have separate settings. A comment inside a block has no effect, and a region around it does.               | Its `raw` scope reads the whole file, and a match can span lines and include the fence. We give the pattern only content.                                                                                                                                                  |
+| [textlint 16.1.4](https://github.com/textlint/textlint/blob/v16.1.4/docs/txtnode.md)                                                                                                                                                                                                                                                                               | Inline code and blocks are separate. Each rule opts in to reading them.                                                                                        | A rule gets the whole block as one string. Our pattern gets a line, so that `^` and `$` are useful and a match can't join two commands.                                                                                                                                    |
+| [CSpell 10.7.0](https://github.com/streetsidesoftware/cspell/blob/v10.7.0/website/docs/Configuration/patterns.md)                                                                                                                                                                                                                                                  | A region around a block suppresses findings in it.                                                                                                             | It reads all code by default, and users exclude blocks with a regex. That suits spelling, but would report example paths here.                                                                                                                                             |
+| [@eslint/markdown 9.0.0](https://github.com/eslint/markdown/blob/v9.0.0/docs/processors/markdown.md)                                                                                                                                                                                                                                                               | Reading code blocks is opt-in.                                                                                                                                 | It parses each block as a file of its language, and skips indented blocks and blocks with no language. We match text, so these are read too. A disable comment before a block covers the whole block. Ours always cover lines, so one directive means the same everywhere. |
+| [eslint-plugin-mdx 3.10.2](https://github.com/mdx-js/eslint-mdx/blob/eslint-plugin-mdx@3.10.2/packages/eslint-plugin-mdx/src/processors/remark.ts)                                                                                                                                                                                                                 | It reads the JavaScript of an MDX page whether or not its code block option is on. [Our comment check](#comments-in-mdx) is also independent of `code_blocks`. | It lints all of that JavaScript. We read only its comments, because other tools already check imports.                                                                                                                                                                     |
+
+No tool that we checked has a user option to look for repository paths in code blocks.
+
+We have no language filter. lychee has none, and the path checkers have none that a
+user can set. A pattern such as `sh (?P<id>...)` already selects commands. If projects need a filter, MD010's list of languages is
+the model to consider.
+
+## Comments in MDX
+
+`omnicaliber/references-exist` shall check the JavaScript comments in an MDX file's
+expressions and in its import and export blocks, as it checks the comments in a
+`.js` file. Each comment is read as Markdown, so its links, configured references,
+and code count. `{/* See ADR-9999 */}` is a reference to that record.
+
+- The JavaScript itself holds no references. `import Tabs from './tabs'` isn't checked,
+  with or without `code_blocks`. A bundler or type checker already reports a missing
+  import, and it knows the aliases and extensions that a pattern doesn't.
+- Comments in component props aren't read, because the MDX tree has no
+  positions for props.
+- A relative link in a `/** */` comment starts from the MDX file. In a source file such
+  a link [needs a resolver](rules.md#code-comment-extraction), because a
+  documentation generator publishes the comment somewhere else. Nothing does that for
+  the exports of an MDX page.
+- A suppression shall be an MDX comment in the document, such as
+  `{/* omnicaliber-disable omnicaliber/references-exist */}`. A directive inside an
+  import or export block, or beside other code in an expression, has no effect on
+  these findings. They stay in the report. A `.js` file differs, because each of its
+  comments can hold its own `<!-- -->` directive.
+- The indentation that the lines of a block comment share is not part of its text.
+  Markdown would otherwise read a comment in nested JSX as indented code.
+- `omnicaliber/stale-adr-reference` shall leave these comments out, because it doesn't
+  check comments in source files. An HTML comment in Markdown remains
+  [raw HTML](#rule-defined-reference-types), so its text isn't read.
 
 ## Findings and completeness
 
@@ -290,7 +386,8 @@ not provide an atomic filesystem snapshot or prevent concurrent file changes.
 An optional `reference_types` array shall register explicit reference types.
 An omitted or empty array shall retain only file-reference checking. Each type shall
 use the fields `name` and `references`, one of `definitions` and `paths_from`, and the
-optional fields `documents` and `inline_code`. `inline_code` defaults to true.
+optional fields `documents`, `inline_code`, and `code_blocks`. `inline_code` defaults
+to true, and `code_blocks` to false.
 
 Named input files shall belong to one declared project. `--project` shall
 reject stdin. A selected `omnicaliber/references-exist` shall report an
@@ -431,14 +528,26 @@ not decide membership. Loading shall fail with
 exit code 2 for a reserved or wildcard type, or when no configured signal in the
 type's namespace assigns the type.
 
-For each record, the host shall read the top-level front-matter field. A string
-is used as written. An unquoted number keeps its source spelling, so `0050`
-stays `0050`. The value shall resolve as an identifier of the named reference
-type to exactly one record of the declared type, which supersedes the record
-that declares it. Invalid front matter, another value kind, and a value that
-names no record, several records, or a file of another type shall record an
-error against the declaring record and add no edge. An absent field adds no
-edge. Partial supersession stays in prose.
+For each record, the host shall read the top-level front-matter field:
+
+- A string matches only the identical identifier, so `"2"` doesn't match `0002`.
+- An unquoted integer written only with decimal digits matches every identifier
+  that differs only in leading zeros, so `2` and `0002` both match `0002`. If
+  records `2` and `0002` both exist, either number is ambiguous, and a string
+  selects one. An integer in another YAML notation, such as `0x2`, matches only
+  the identical identifier.
+- A list with one string or number means the same as that value alone.
+
+The value shall resolve as an identifier of the named reference type to exactly
+one record of the declared type, which supersedes the record that declares it.
+Invalid front matter, an empty list, a list with several items, another value
+kind, and a value that names no record, several records, or a file of another
+type shall record an error against the declaring record and add no edge. The
+error for several records shall name them. An absent field adds no edge. Partial
+supersession stays in prose.
+
+Leading zeros are ignored only in this field. Symbolic references in documents
+match identifiers exactly.
 
 A configuration's top-level `project` key names a project inputs file relative
 to the configuration directory. The CLI loads it when `--project` is not given,
@@ -501,6 +610,31 @@ cycles, missing context, configured inputs, and `gitignore`.
   checks local files and headings and leaves external URLs and undefined
   Markdown references to other checks. We similarly state the scope of file
   checking.
+- For [supersession values](#project-relationships), decision-record formats differ
+  in padding and in how many replacements they allow (checked 2026-12-14):
+  - [PEP headers](https://github.com/python/peps/blob/main/check-peps.py) use
+    unpadded numbers for files with padded names. We follow this for unquoted
+    numbers.
+  - [adr-tools](https://github.com/npryce/adr-tools/blob/master/src/_adr_file)
+    also accepts an unpadded number, but takes the first file name that contains
+    the text, so `2` can select `0012`. We compare whole numbers and report
+    ambiguity.
+  - [MADR](https://github.com/adr/madr/blob/develop/template/adr-template.md)
+    writes a padded ID in the status, as in `superseded by ADR-0123`. We read a
+    separate field and don't parse IDs out of text.
+  - PEP headers and
+    [Kubernetes enhancement proposals](https://github.com/kubernetes/enhancements/blob/master/api/proposal.go)
+    allow several replacements. We accept the list form but only one item, because
+    a finding names one current record at the end of a chain.
+- For supersession values, we also made these choices:
+  - A quoted ID matches exactly. A project that has both `2` and `0002` needs a way
+    to name one of them.
+  - An unquoted `0002` is ambiguous when record `2` also exists, although one
+    spelling is identical. YAML reads `2` and `0002` as the same integer, so
+    choosing the identical spelling would be a guess.
+  - An empty list is an error, like an empty field. The record declares a
+    replacement without naming it, so treating it as current could hide a stale
+    reference.
 - For [link fragments](#link-fragments), we follow these choices:
   - GitHub's heading anchors, as remark-validate-links,
     [lychee](https://github.com/lycheeverse/lychee/blob/master/lychee-lib/src/utils/fragment_checker/mod.rs),
@@ -557,7 +691,7 @@ cycles, missing context, configured inputs, and `gitignore`.
     path exists. We report it, because the image can't be shown. The usual cause is a
     missing file name.
 - Two open-source linters for agent instruction files check paths in prose, and are
-  the closest tools to [file paths in inline code](#file-paths-in-inline-code). We
+  the closest tools to [file paths in code](#file-paths-in-code). We
   read ctxlint's [extraction](https://github.com/YawLabs/ctxlint/blob/d638c95da6c678c46bf44410425889871d56452f/src/core/parser.ts) and
   [check](https://github.com/YawLabs/ctxlint/blob/d638c95da6c678c46bf44410425889871d56452f/src/core/checks/paths.ts), and
   driftwatch's [extraction](https://github.com/abr4xas/driftwatch/blob/20f3515a77513fbadda82b4548207455796c915c/src/extract/discard.ts) and
@@ -647,8 +781,9 @@ running a rule when the overlay's snapshot differs from the evaluated document.
 
 Two adapters shall produce overlays:
 
-- A Markdown view: links, images, and the configured reference types,
-  extracted with `ReferenceIndex::extract`.
+- A Markdown or MDX view: links, images, and the configured reference types,
+  extracted with `ReferenceIndex::extract`. Each occurrence shall say whether it is in a
+  [comment in MDX](#comments-in-mdx).
 - Code comment bodies: `execution::comments::lint` with `CommentReferences`
   extracts each comment body as Markdown, plus Rustdoc-style intra-doc links in
   documentation comments. That run's selected rules come from its
@@ -664,7 +799,8 @@ With the example ADR type configured, `ADR-0001` resolves to `docs/decisions/000
 not linted. A second `0001-*.md` makes the reference ambiguous. A reference to
 `platform:ADR-0002` searches only `platform`; an unavailable platform scope
 fails the check. A Unicode prefix shall not corrupt the occurrence's byte span.
-Code-block examples shall not create references. Removing a target shall
+Code-block examples shall not create references unless a reference type sets
+`code_blocks`. Removing a target shall
 produce a missing finding on the next run with a rebuilt inventory.
 
 [Resolver](../../src/references.rs), [symlinks](../../src/references/symlinks.rs), [overlay](../../src/references/overlay.rs),

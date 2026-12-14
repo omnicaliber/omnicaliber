@@ -198,12 +198,42 @@ fn unresolvable_replacements_are_errors_for_references_that_reach_them() {
         (
             "missing",
             "superseded_by: 0099\n",
-            "supersession value \"0099\" names no record",
+            "supersession value 0099 names no record",
         ),
         (
-            "list",
-            "superseded_by: [0003]\n",
-            "must be a string or number",
+            "quoted-unpadded",
+            "superseded_by: \"3\"\n",
+            "supersession value \"3\" names no record",
+        ),
+        (
+            "quoted-unpadded-item",
+            "superseded_by: [\"3\"]\n",
+            "supersession value \"3\" names no record",
+        ),
+        (
+            "hexadecimal",
+            "superseded_by: 0x3\n",
+            "supersession value \"0x3\" names no record",
+        ),
+        (
+            "null",
+            "superseded_by:\n",
+            "must be a string, a whole number",
+        ),
+        (
+            "nested-list",
+            "superseded_by: [[3]]\n",
+            "must be a string, a whole number",
+        ),
+        (
+            "empty-list",
+            "superseded_by: []\n",
+            "front-matter field superseded_by is an empty list",
+        ),
+        (
+            "several",
+            "superseded_by: [2, 3]\n",
+            "lists 2 records, but only one replacement is supported",
         ),
         ("invalid", "superseded_by: [\n", "invalid front matter"),
     ] {
@@ -227,6 +257,82 @@ fn unresolvable_replacements_are_errors_for_references_that_reach_them() {
         let output = fixture.check(&["CURRENT.md"]);
         assert_eq!(output.status.code(), Some(0), "{name}: {}", text(&output));
     }
+}
+
+#[test]
+fn a_replacement_can_be_a_string_a_number_or_a_list_with_one_item() {
+    let fixture = Fixture::new("forms");
+    fixture.adr("0008-eighth.md", "status: accepted\n");
+    fixture.write("README.md", "See ADR-0004.\n");
+    for (value, current) in [
+        ("\"0003\"", "0003-third.md"),
+        ("0003", "0003-third.md"),
+        ("3", "0003-third.md"),
+        ("00003", "0003-third.md"),
+        ("8", "0008-eighth.md"),
+        ("0008", "0008-eighth.md"),
+        ("[\"0003\"]", "0003-third.md"),
+        ("[0003]", "0003-third.md"),
+        ("[3]", "0003-third.md"),
+        ("\n  - 3", "0003-third.md"),
+    ] {
+        fixture.adr("0004-partial.md", &format!("superseded_by: {value}\n"));
+        let output = fixture.check(&["README.md"]);
+        assert_eq!(output.status.code(), Some(1), "{value}: {}", text(&output));
+        assert!(
+            stdout(&output).contains(&format!("current is docs/decisions/{current}")),
+            "{value}: {}",
+            text(&output)
+        );
+    }
+}
+
+/// Quotation marks select one of two IDs that are the same number.
+#[test]
+fn a_number_that_names_several_records_is_ambiguous() {
+    let fixture = Fixture::new("ambiguous-number");
+    fixture.write("project.json", &PROJECT.replace("[0-9]{4}", "[0-9]+"));
+    fixture.write(
+        "docs/decisions/3-short.md",
+        "---\ntype: adr\n---\n\n# Short\n",
+    );
+    fixture.write("README.md", "See ADR-0004.\n");
+    for value in ["3", "0003", "[3]"] {
+        fixture.adr("0004-partial.md", &format!("superseded_by: {value}\n"));
+        let output = fixture.check(&["README.md"]);
+        assert_eq!(output.status.code(), Some(2), "{value}: {}", text(&output));
+        assert!(
+            text(&output).contains(
+                "is ambiguous: it names docs/decisions/0003-third.md, docs/decisions/3-short.md"
+            ),
+            "{value}: {}",
+            text(&output)
+        );
+    }
+    for (value, current) in [("\"3\"", "3-short.md"), ("\"0003\"", "0003-third.md")] {
+        fixture.adr("0004-partial.md", &format!("superseded_by: {value}\n"));
+        let output = fixture.check(&["README.md"]);
+        assert_eq!(output.status.code(), Some(1), "{value}: {}", text(&output));
+        assert!(stdout(&output).contains(&format!("current is docs/decisions/{current}")));
+    }
+}
+
+/// A symlink that can't be followed could be the record that a number names.
+#[cfg(unix)]
+#[test]
+fn a_number_does_not_resolve_past_a_broken_symlink() {
+    let fixture = Fixture::new("broken-number");
+    fixture.write("project.json", &PROJECT.replace("[0-9]{4}", "[0-9]+"));
+    std::os::unix::fs::symlink("gone.md", fixture.path().join("docs/decisions/3-gone.md")).unwrap();
+    fixture.adr("0004-partial.md", "superseded_by: 0003\n");
+    fixture.write("README.md", "See ADR-0004.\n");
+    let output = fixture.check(&["README.md"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("supersession value 0003 cannot be resolved"),
+        "{}",
+        text(&output)
+    );
 }
 
 #[test]
@@ -485,4 +591,24 @@ fn a_path_in_inline_code_refers_to_the_record_that_it_names() {
     let findings = stdout(&output);
     assert_eq!(findings.matches("reference to superseded").count(), 1);
     assert!(findings.contains("current is docs/decisions/0003-third.md"));
+}
+
+#[test]
+fn code_blocks_count_but_mdx_comments_do_not() {
+    let fixture = Fixture::new("code-blocks");
+    fixture.write(
+        "project.json",
+        &PROJECT.replace(
+            r#""reference_types": ["#,
+            r#""reference_types": [{"name": "file", "references": "(?P<id>docs/decisions/[0-9a-z-]+\\.md)", "paths_from": "project", "code_blocks": true},"#,
+        ),
+    );
+    for (source, code) in [
+        ("```sh\ncat docs/decisions/0001-first.md\n```\n", 1),
+        ("{/* docs/decisions/0001-first.md */}\n", 0),
+    ] {
+        fixture.write("guide.mdx", source);
+        let output = fixture.check(&["guide.mdx"]);
+        assert_eq!(output.status.code(), Some(code), "{}", text(&output));
+    }
 }

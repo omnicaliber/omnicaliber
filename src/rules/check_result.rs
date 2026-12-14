@@ -12,6 +12,8 @@ pub struct CheckResult {
     pub errors: Vec<ExecutionError>,
     /// Claim evidence retained independently of visible findings.
     pub claim_analyses: Vec<crate::claims::ClaimAnalysis>,
+    /// Source that the check's input left out because it couldn't be read.
+    pub unread: Vec<crate::artifacts::prose::UnreadRegion>,
 }
 
 impl CheckResult {
@@ -20,19 +22,19 @@ impl CheckResult {
         self.findings.extend(additional.findings);
         self.errors.extend(additional.errors);
         self.claim_analyses.extend(additional.claim_analyses);
+        self.unread.extend(additional.unread);
     }
 
     /// Evaluate an independent target, preserving earlier findings on failure.
+    /// The error names the target; the runner attributes it to the rule.
     pub fn evaluate(
         &mut self,
-        rule_id: &str,
-        target: impl std::fmt::Debug,
+        target: impl std::fmt::Display,
         check: impl FnOnce(&mut Self) -> Result<(), Box<dyn std::error::Error + Send + Sync>>,
     ) {
         if let Err(error) = check(self) {
-            self.errors.push(ExecutionError::from(format!(
-                "{rule_id}: target {target:?}: {error}"
-            )));
+            self.errors
+                .push(ExecutionError::from(format!("{target}: {error}")));
         }
     }
 }

@@ -7,7 +7,7 @@ use crate::{
     execution::rule_executor::{Executor, PreparedExecutor},
     finding_management::suppressions::Suppressions,
     registry::OccurrencePolicy,
-    rule_id::RuleId,
+    rule_id::{KnownRules, RuleId},
     rules::{
         CheckResult, Locality,
         catalog::{Analysis, RuleDoc},
@@ -390,6 +390,7 @@ pub struct ConfiguredRule {
     options: Value,
     executor: Executor,
     derivations: Option<Arc<[&'static str]>>,
+    known: Option<Arc<KnownRules>>,
 }
 impl std::fmt::Debug for ConfiguredRule {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -447,6 +448,17 @@ impl ConfiguredRule {
         self.derivations = Some(derivations.into());
         self
     }
+    /// Every rule that the configuration this rule came from could name. `None`
+    /// for a rule prepared without a configuration.
+    #[must_use]
+    pub(crate) fn known_rules(&self) -> Option<&KnownRules> {
+        self.known.as_deref()
+    }
+    #[must_use]
+    pub(crate) fn with_known_rules(mut self, known: &Arc<KnownRules>) -> Self {
+        self.known = Some(Arc::clone(known));
+        self
+    }
     /// Let the suppression finalizer count directives that another stage used.
     /// Other rules are unchanged.
     #[must_use]
@@ -459,6 +471,12 @@ impl ConfiguredRule {
         }
         self
     }
+}
+
+/// What the configuration behind `rules` defines. One selection prepares them
+/// all, so they share it.
+pub(crate) fn known_rules(rules: &[ConfiguredRule]) -> Option<&KnownRules> {
+    rules.iter().find_map(ConfiguredRule::known_rules)
 }
 
 /// An immutable host assembly with a cache of immutable effective preparations.
@@ -614,6 +632,13 @@ impl Registry {
                 .collect(),
         )
     }
+    /// Every rule ID that this assembly or a configured plugin defines.
+    pub(crate) fn known_rules(&self, plugins: Option<&crate::plugins::Plugins>) -> KnownRules {
+        KnownRules::new(
+            self.definitions.keys().cloned(),
+            plugins.map(crate::plugins::Plugins::rule_ids),
+        )
+    }
     /// Find a definition without preparing it.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&Descriptor> {
@@ -680,6 +705,7 @@ impl Registry {
             options: validated.options,
             executor: (validated.prepare)()?,
             derivations: None,
+            known: None,
         };
         if !rule.executor.supports(rule.metadata.analysis)
             || (rule.metadata.requires_provider && !rule.executor.asynchronous())
@@ -741,6 +767,7 @@ pub fn configure_typed<D: RuleDefinition>(
         options: normalized,
         executor,
         derivations: None,
+        known: None,
     };
     validate_occurrence_policy(&rule)?;
     Ok(rule)

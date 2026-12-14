@@ -75,7 +75,7 @@ fn plain_commonmark_is_unchanged_and_empty_metadata_is_supported() {
     let source = "---\nTitle: Example\n---\nBody\n";
     let plain = Document::parse(source);
     assert!(plain.front_matter().is_none());
-    assert!(!plain.prose().find("Title").unwrap().is_empty());
+    assert_ne!(plain.prose().find("Title").unwrap().len(), 0);
     let absent = Document::parse_with_front_matter("# Just Markdown\n").unwrap();
     assert!(absent.front_matter().is_none());
     let empty = Document::parse_with_front_matter("---\n---\nBody\n").unwrap();

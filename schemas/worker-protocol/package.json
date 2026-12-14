@@ -12,7 +12,7 @@
     "generate": "bash generate.sh"
   },
   "devDependencies": {
-    "@typespec/compiler": "^1.18.0",
+    "@typespec/compiler": "^1.18.1",
     "@typespec/json-schema": "^1.18.0",
     "json-schema-to-typescript": "^16.0.0"
   }

@@ -44,15 +44,37 @@ pub fn is_complete_javascript(source: &str, kind: Embedded) -> bool {
     }
 }
 
+/// Wrap a fragment so that it parses on its own.
+fn standalone(source: &str, kind: Embedded) -> String {
+    match kind {
+        Embedded::Module => source.to_owned(),
+        Embedded::Spread => format!("({{\n{source}\n}})"),
+        Embedded::Expression | Embedded::Value => format!("(\n{source}\n)"),
+    }
+}
+
+/// Whether this code holds a JSX element or fragment.
+#[must_use]
+pub fn holds_jsx(source: &str, kind: Embedded) -> bool {
+    let Some(tree) = parse(&standalone(source, kind)) else {
+        return false;
+    };
+    let mut pending = vec![tree.root_node()];
+    while let Some(node) = pending.pop() {
+        if node.kind().starts_with("jsx_") {
+            return true;
+        }
+        let mut cursor = node.walk();
+        pending.extend(node.named_children(&mut cursor));
+    }
+    false
+}
+
 /// Whether a reader may see words from this code: JSX with words between its
 /// tags, or an expression that is only a string or template with words.
 #[must_use]
 pub fn holds_text(source: &str, kind: Embedded) -> bool {
-    let source = match kind {
-        Embedded::Module => source.to_owned(),
-        Embedded::Spread => format!("({{\n{source}\n}})"),
-        Embedded::Expression | Embedded::Value => format!("(\n{source}\n)"),
-    };
+    let source = standalone(source, kind);
     let Some(tree) = parse(&source) else {
         return false;
     };

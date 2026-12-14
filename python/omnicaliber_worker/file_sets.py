@@ -1,0 +1,219 @@
+"""Rules that collect facts from sets of files, then compare them."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from functools import cached_property
+from typing import Any
+
+from .document import Document
+
+
+@dataclass(frozen=True)
+class Incomplete:
+    """Something that a rule couldn't read or decide.
+
+    Yield one from `collect` for a file that the rule can't parse, because the host
+    can't tell that file from one without facts. Yield one from `compare` for a
+    question that the facts can't answer. The host keeps the other results.
+    """
+
+    reason: str
+
+
+@dataclass(frozen=True)
+class Fact:
+    """One fact in one file. `Member` methods create these."""
+
+    value: object
+    location: dict | None = None
+
+    def encode(self) -> dict:
+        encoded: dict = {"value": self.value}
+        if self.location is not None:
+            encoded["location"] = self.location
+        return encoded
+
+
+class Member(Document):
+    """One file of a set, while the rule collects its facts."""
+
+    @property
+    def set(self) -> str:
+        """The set's name in the manifest."""
+        return self._request["set"]
+
+    def prose_fact(self, start: int, end: int, value: object) -> Fact:
+        """Collect a fact from a nonempty character range of `prose`."""
+        return Fact(value, self.prose_finding(start, end, "").location)
+
+    def source_fact(self, start: int, end: int, value: object) -> Fact:
+        """Collect a fact from a nonempty character range of `source`."""
+        return Fact(value, self.source_finding(start, end, "").location)
+
+    def field_fact(self, pointer: str, value: object) -> Fact:
+        """Collect a fact from a front matter field, by its JSON Pointer.
+
+        `Document.field_finding` gives the text that it covers. The set must require
+        `source` and `front_matter`.
+        """
+        self._require("source")
+        return Fact(value, self.field_finding(pointer, "").location)
+
+    def file_fact(self, value: object) -> Fact:
+        """Collect a fact about the whole file."""
+        return Fact(value)
+
+
+@dataclass(frozen=True)
+class SetFinding:
+    """A problem that comparing files found. `finding` methods create these."""
+
+    primary: dict
+    message: str
+    related: tuple[dict, ...]
+    requires_complete: tuple[str, ...] | None
+
+    def encode(self) -> dict:
+        encoded: dict = {"primary": self.primary, "message": self.message}
+        if self.related:
+            encoded["related"] = list(self.related)
+        if self.requires_complete is not None:
+            encoded["requires_complete"] = list(self.requires_complete)
+        return encoded
+
+
+@dataclass(frozen=True)
+class _Place:
+    """Evidence that a finding can point at."""
+
+    _reference: dict
+
+    def finding(
+        self,
+        message: str,
+        *,
+        related: Iterable[CollectedFact | CollectedFile] = (),
+        requires_complete: Iterable[str] | None = None,
+    ) -> SetFinding:
+        """Report a problem here. `related` holds other facts and files that explain it.
+
+        The host withholds the finding when a set in `requires_complete` is
+        incomplete. The default is every set of the rule. Name fewer sets only when a
+        file that is missing from the others couldn't make the finding wrong.
+        """
+        names = None if requires_complete is None else tuple(requires_complete)
+        places = tuple(place._reference for place in related)
+        return SetFinding(self._reference, message, places, names)
+
+
+@dataclass(frozen=True)
+class CollectedFact(_Place):
+    """One fact, with the file that it came from."""
+
+    value: Any
+    set: str
+    path: str
+
+
+@dataclass(frozen=True)
+class CollectedFile(_Place):
+    """One file of a set."""
+
+    set: str
+    path: str
+    facts: tuple[CollectedFact, ...]
+    reason: str | None
+    """Why the file failed. A failed file can still have some facts."""
+
+
+@dataclass(frozen=True)
+class CollectedSet:
+    """One set with every file in it, in path order."""
+
+    complete: bool
+    """Whether the host found and read every file, and the rule collected from each."""
+    files: tuple[CollectedFile, ...]
+
+    @cached_property
+    def facts(self) -> tuple[CollectedFact, ...]:
+        """The facts of every file, in path order."""
+        return tuple(fact for file in self.files for fact in file.facts)
+
+
+class CollectedSets(Mapping[str, CollectedSet]):
+    """The sets of a rule by their names in the manifest."""
+
+    def __init__(self, sets: Mapping[str, Mapping]) -> None:
+        self._sets = {
+            name: CollectedSet(
+                given["complete"],
+                tuple(_collected(name, file) for file in given["files"]),
+            )
+            for name, given in sets.items()
+        }
+
+    def __getitem__(self, name: str) -> CollectedSet:
+        return self._sets[name]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._sets)
+
+    def __len__(self) -> int:
+        return len(self._sets)
+
+
+def _collected(name: str, file: Mapping) -> CollectedFile:
+    path = file["path"]
+    facts = tuple(
+        CollectedFact(
+            {"kind": "fact", "set": name, "path": path, "index": index},
+            value,
+            name,
+            path,
+        )
+        for index, value in enumerate(file["facts"])
+    )
+    reference = {"kind": "file", "path": path}
+    return CollectedFile(reference, name, path, facts, file.get("reason"))
+
+
+def _gather(returned: Callable[[], Iterable | None], kind: type) -> tuple[list, list]:
+    """Keep the results that came before an error."""
+    results: list[dict] = []
+    errors: list[str] = []
+    try:
+        for item in returned() or ():
+            if isinstance(item, Incomplete):
+                errors.append(item.reason)
+            elif isinstance(item, kind):
+                results.append(item.encode())
+            else:
+                raise TypeError(
+                    f"expected {kind.__name__} or Incomplete, not {type(item).__name__}"
+                )
+    except Exception as error:
+        errors.append(f"{type(error).__name__}: {error}")
+    return results, errors
+
+
+@dataclass(frozen=True)
+class FileSetRule:
+    """A rule over the sets of files that its manifest names.
+
+    The host calls `collect` once for each file and set, in no particular order and
+    maybe in several processes. It then calls `compare` once with every fact. Don't
+    pass anything between the two except facts.
+    """
+
+    collect: Callable[[Member, dict], Iterable[Fact | Incomplete] | None]
+    compare: Callable[[CollectedSets, dict], Iterable[SetFinding | Incomplete] | None]
+
+    def collected(self, member: Member, options: dict) -> dict:
+        facts, errors = _gather(lambda: self.collect(member, options), Fact)
+        return {"facts": facts, "errors": errors}
+
+    def compared(self, sets: CollectedSets, options: dict) -> dict:
+        findings, errors = _gather(lambda: self.compare(sets, options), SetFinding)
+        return {"findings": findings, "errors": errors}

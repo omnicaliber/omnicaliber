@@ -22,6 +22,22 @@ The Linux programs use glibc 2.28 or later. Debian 10, Ubuntu 20.04, and Red Hat
 Enterprise Linux 8 have it. Alpine Linux does not. There is no archive for Mac
 computers with Intel processors.
 
+## Install with uv
+
+If you have [uv](https://docs.astral.sh/uv/), one command installs the CLI on each
+of these targets. Git, Python 3.10 or later, and access to GitHub and PyPI are
+necessary. Replace `VERSION` with a
+version from the
+[list of tags](https://github.com/omnicaliber/omnicaliber-pre-commit/tags):
+
+```sh
+uv tool install git+https://github.com/omnicaliber/omnicaliber-pre-commit@vVERSION
+```
+
+The command downloads the archive and compares it with a SHA-256 hash. If your
+terminal does not find `omnicaliber`, run `uv tool update-shell` and open a new
+terminal. Then [make sure that the CLI starts](#make-sure-that-the-cli-starts).
+
 ## Install on Linux or macOS
 
 1. Set the version and the target. Replace `VERSION` with a version from the

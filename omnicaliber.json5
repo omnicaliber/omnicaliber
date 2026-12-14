@@ -1,6 +1,12 @@
 {
   "$schema": "./schemas/omnicaliber.schema.json",
   "project": "omnicaliber-project.json",
+  "plugins": [
+    {
+      "manifest": "examples/file-sets/project.json",
+      "version": "1.0.0"
+    }
+  ],
   // `just self-lint` checks the repository root, so these globs decide what it
   // leaves out. They apply to directory and glob inputs only.
   "exclude": [
@@ -25,6 +31,17 @@
     "omnicaliber/unused-suppression": {
       "enabled": true,
       "severity": "error"
+    },
+    "project/one-action-version": {
+      "sets": {
+        "workflows": {
+          // One pattern, because a pattern that matches no file fails the rule and the
+          // public repository has only the first directory.
+          "files": [
+            "{.github,scripts/publication}/workflows/*.{yml,yaml}"
+          ]
+        }
+      }
     }
   },
   "overrides": [
@@ -101,11 +118,24 @@
     },
     {
       "files": [
-        "schemas/**/*.json"
+        "schemas/*.json"
       ],
       "structured": {
         "fields": [
           "$..title",
+          "$..description"
+        ]
+      },
+      "rules": {}
+    },
+    {
+      // These have no titles, and the lockfile beside them has no prose.
+      "files": [
+        "schemas/worker-protocol/package.json",
+        "schemas/worker-protocol/worker-protocol-v2.json"
+      ],
+      "structured": {
+        "fields": [
           "$..description"
         ]
       },
@@ -549,6 +579,33 @@
               "roles": {
                 "prerequisites": "",
                 "actions": "Add the hook",
+                "results": "Read the result"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/how-to/github-pull-requests.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Add the workflow",
                 "results": "Read the result"
               }
             }

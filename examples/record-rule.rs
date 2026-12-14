@@ -21,7 +21,7 @@ impl RecordCheck for MarketPrices {
         let mut report = CheckResult::default();
         // Markets are independent; price and fee comparisons within a market share inputs.
         for market in &self.0 {
-            report.evaluate(self.id(), market.name, |report| {
+            report.evaluate(market.name, |report| {
                 let price = market.price.select(record)?.ok_or("missing price")?;
                 let cost = market.cost.select(record)?.ok_or("missing cost")?;
                 let price_value = price.decimal(false)?;
@@ -149,7 +149,7 @@ mod tests {
                 .contains("missing price")
         );
         assert_eq!(
-            report.findings()[0].fragments[0]
+            report.findings()[0].fragments()[0]
                 .structured
                 .as_ref()
                 .unwrap()

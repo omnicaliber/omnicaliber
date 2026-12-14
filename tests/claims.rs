@@ -12,7 +12,7 @@ fn a_claim_defaults_to_verifiable_with_unresolved_features() {
     assert_eq!(claim.kind.as_str(), "claim/Claim@1");
     assert!(claim.verifiable);
     assert_eq!(claim.span, 0..10);
-    assert!(claim.supporting_spans.is_empty());
+    assert_eq!(claim.supporting_spans, [] as [std::ops::Range<usize>; 0]);
     // No gate has run, so the claim is not cleared and carries no salience.
     assert!(!claim.open_world_cleared());
     assert_eq!(claim.salience_value(), 0.0);

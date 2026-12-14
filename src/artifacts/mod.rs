@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod declarations;
 pub mod email;
+pub mod email_addresses;
 pub mod evidence;
 pub mod headings;
 pub mod html;

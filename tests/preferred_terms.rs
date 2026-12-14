@@ -90,7 +90,7 @@ fn exclusions_entities_and_split_formatting_share_evaluation() {
         assert_eq!(found.len(), 3);
         assert!(found[0].fix.is_some());
         assert!(found[1].fix.is_none());
-        assert!(!found[1].related.is_empty());
+        assert_ne!(found[1].related.len(), 0);
         assert!(found[2].fix.is_none());
         let edit = &found[0].fix.as_ref().unwrap().edits[1];
         assert_eq!(&document.source()[edit.span.clone()], "&#117;tilize");
@@ -383,7 +383,7 @@ fn scoped_evidence_keeps_unicode_entities_and_inline_markup() {
         let found = lint_prose(doc, &[rule(policy.clone())]).unwrap();
         assert_eq!(found.len(), 4); // The heading is part of its section.
         assert_eq!(&doc.source()[found[1].span().clone()], "café");
-        assert!(!found[2].related.is_empty());
+        assert_ne!(found[2].related.len(), 0);
         let edits: Vec<_> = found
             .iter()
             .filter_map(|finding| finding.fix.as_ref())
@@ -450,7 +450,10 @@ fn reusable_selection_explains_overlap_empty_and_excluded_regions() {
         include: vec![ProseSelector::Section("Missing".into())],
         exclude: vec![],
     };
-    assert!(empty.select(&doc, &prose).unwrap().included().is_empty());
+    assert_eq!(
+        empty.select(&doc, &prose).unwrap().included(),
+        [] as [std::ops::Range<usize>; 0]
+    );
 }
 
 #[test]

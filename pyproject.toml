@@ -6,7 +6,9 @@ build-backend = "maturin"
 name = "omnicaliber"
 # The shared version comes from the workspace in Cargo.toml.
 dynamic = ["version"]
-requires-python = ">=3.15"
+# Change the minimum together with Ruff's target-version below, pyo3's abi3 feature in
+# bindings/python/Cargo.toml, and the `--python` test commands in CI and the justfiles.
+requires-python = ">=3.14"
 license = "Apache-2.0"
 description = "Python rules over the OmniCaliber Rust Markdown parser"
 
@@ -48,7 +50,7 @@ dev = [
 ]
 
 [tool.ruff]
-target-version = "py315"
+target-version = "py314"
 # The worker-protocol Python binding is generated code; its formatting is owned
 # by the generator and guarded by the codegen drift check, not by ruff here.
 # The sandboxed Wasm guest (ADR 0010) targets the componentize-py toolchain and

@@ -225,3 +225,50 @@ test('unavailable AI configuration cannot block local checks and is revalidated 
   await expect(page.locator('#run-checks')).toBeDisabled();
   await expect(page.locator('.checks-panel')).toContainText('Needs configuration');
 });
+test('the line limit reports with local AI on records and on MDX that does not parse',async({page})=>{
+  await mockChrome(page);await page.goto('./');
+  await expect(page.locator('.ai-provider-states')).toContainText('Local AI: Ready');
+  await page.locator('#files').setInputFiles([
+    {name:'values.yaml',mimeType:'text/plain',buffer:Buffer.from('id: 1\nstart: 2026-01-01\nend: 2026-01-02\nlower: 1\nupper: 2\n'+'# More.\n'.repeat(496))},
+    {name:'broken.yaml',mimeType:'text/plain',buffer:Buffer.from('a: [\n'.repeat(501))},
+    {name:'broken.mdx',mimeType:'text/plain',buffer:Buffer.from('Text.\n'.repeat(500)+'\n<Tab>\n')},
+  ]);
+  await expect(page.locator('.file-queue button')).toHaveCount(3);
+  await page.locator('#run-checks').click();
+  await expect(page.locator('.run-toolbar')).toContainText('Run finished',{timeout:30000});
+  for(const [name,fails] of [['values.yaml',false],['broken.yaml',true],['broken.mdx',true]]) {
+    await page.locator('.file-queue').getByRole('button',{name}).click();
+    await expect(page.locator('.finding').filter({hasText:'above the configured limit of 500'})).toHaveCount(1);
+    if(fails) await expect(page.locator('#errors')).not.toBeEmpty();
+    else await expect(page.locator('#errors')).toBeEmpty();
+  }
+});
+test('an MDX parser crash stops the worker and not the page that runs local AI',async({page})=>{
+  await mockChrome(page);await page.goto('./');
+  await expect(page.locator('.ai-provider-states')).toContainText('Local AI: Ready');
+  await page.locator('#files').setInputFiles([
+    // The same panicking input as in formats.spec.js.
+    {name:'crash.mdx',mimeType:'text/plain',buffer:Buffer.from('a\n\n[<>a](c)\n')},
+    {name:'next.mdx',mimeType:'text/plain',buffer:Buffer.from('The product saves every customer ten hours each week.\n')},
+  ]);
+  await expect(page.locator('.file-queue button')).toHaveCount(2);
+  await page.locator('#run-checks').click();
+  await expect(page.locator('.run-toolbar')).toContainText('Run finished',{timeout:30000});
+  await expect(page.locator('#errors')).toContainText('The engine failed to load, or stopped on this input');
+  await page.locator('.file-queue').getByRole('button',{name:/next\.mdx/}).click();
+  await expect(page.locator('#errors')).toBeEmpty();
+  expect(await page.evaluate(()=>chromeCalls.decided)).toBeGreaterThan(0);
+});
+test('a crash in a linked MDX file stops the worker and not the page that runs local AI',async({page})=>{
+  await mockChrome(page);await page.goto('./');
+  await expect(page.locator('.ai-provider-states')).toContainText('Local AI: Ready');
+  await page.locator('#files').setInputFiles([
+    {name:'guide.md',mimeType:'text/plain',buffer:Buffer.from('<!-- omnicaliber-sync-begin: /page.mdx#events -->\n- created\n<!-- omnicaliber-sync-end -->\n\nThe product saves every customer ten hours each week.\n')},
+    {name:'page.mdx',mimeType:'text/plain',buffer:Buffer.from('a\n\n[<>a](c)\n')},
+  ]);
+  await expect(page.locator('.file-queue button')).toHaveCount(2);
+  await page.locator('#run-checks').click();
+  await expect(page.locator('.run-toolbar')).toContainText('Run finished',{timeout:30000});
+  await page.locator('.file-queue').getByRole('button',{name:/guide\.md/}).click();
+  await expect(page.locator('#errors')).toContainText('The engine failed to load, or stopped on this input');
+});

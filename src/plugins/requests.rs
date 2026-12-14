@@ -17,8 +17,11 @@ pub(super) trait HostRequest: Serialize {
 /// A request for one export.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "no plugin runs"))]
 pub(super) trait ExportRequest: HostRequest {
-    /// Whether the request and its answer carry facts.
+    /// Whether the answer carries facts, which limits its size.
     const FACTS: bool = false;
+    /// Whether the request itself carries facts. One that carries a file's text has the
+    /// file's own limit.
+    const SENDS_FACTS: bool = false;
     /// Whether a rule may ask for decisions before it answers.
     const DECIDES: bool = false;
     fn export(&self) -> &str;
@@ -46,10 +49,12 @@ macro_rules! host_requests {
 host_requests!(
     AdaptRequest,
     ReportRequest,
-    InputCheckRequest[FACTS, DECIDES],
-    InputPlanRequest[FACTS],
-    ExtractCommentsRequest[FACTS],
-    ExtractDeclarationsRequest[FACTS],
+    InputCheckRequest[FACTS, SENDS_FACTS, DECIDES],
+    InputPlanRequest[FACTS, SENDS_FACTS],
+    CollectRequest[FACTS],
+    CompareRequest[FACTS, SENDS_FACTS],
+    ExtractCommentsRequest[FACTS, SENDS_FACTS],
+    ExtractDeclarationsRequest[FACTS, SENDS_FACTS],
     ExtractDependenciesRequest,
     ExtractCodeDiagnosticsRequest
 );
@@ -172,6 +177,10 @@ mod tests {
                     text: source.clone(),
                     words: 1,
                 }),
+                front_matter: Some(FrontMatter {
+                    fields: None,
+                    locations: Vec::new(),
+                }),
             },
             "CheckRequest",
             "check",
@@ -272,6 +281,61 @@ mod tests {
             },
             "ExtractCodeDiagnosticsRequest",
             "extract-code-diagnostics@1",
+        );
+    }
+
+    #[test]
+    fn file_set_requests_match_the_schema() {
+        let options = object(&json!({"custom": [null, {"nested": true}, 42]})).unwrap();
+        let snapshot: Snapshot = (&crate::artifacts::evidence::Snapshot::new(b"hello")).into();
+        check(
+            CollectRequest {
+                export: "example".into(),
+                operation: CollectRequestOperation::Collect,
+                options: options.clone(),
+                protocol: 99,
+                request: UNNUMBERED,
+                root: "/project".into(),
+                set: "all".into(),
+                path: "a.md".into(),
+                snapshot,
+                prose: Some(Prose {
+                    text: "hello".into(),
+                    words: 1,
+                }),
+                source: Some("hello".into()),
+                front_matter: None,
+            },
+            "CollectRequest",
+            "collect",
+        );
+        let collected = CollectedFile {
+            path: "a.md".into(),
+            status: CollectedFileStatus::Failed,
+            reason: Some("unreadable".into()),
+            facts: vec![json!({"any": [null, 1]})],
+        };
+        check(
+            CompareRequest {
+                export: "example".into(),
+                operation: CompareRequestOperation::Compare,
+                options,
+                protocol: 99,
+                request: UNNUMBERED,
+                root: "/project".into(),
+                sets: RecordCollectedSet(
+                    [(
+                        "all".to_owned(),
+                        CollectedSet {
+                            complete: false,
+                            files: vec![collected],
+                        },
+                    )]
+                    .into(),
+                ),
+            },
+            "CompareRequest",
+            "compare",
         );
     }
 

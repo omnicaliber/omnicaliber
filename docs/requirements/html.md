@@ -151,6 +151,21 @@ JavaScript-managed anchor can intentionally use `#`; users must suppress those
 cases. The parser does not inspect event handlers or run scripts to establish
 intent. See [slop tests](../../tests/slop.rs) and [CLI tests](../../omnicaliber-cli/tests/cli.rs).
 
+## Email addresses
+
+The [email address facts](rules.md#email-addresses) of an HTML document shall come
+from the `href` of any element, the [eligible prose](#eligible-prose), and the text
+in `code`, `pre`, `kbd`, and `samp` elements. Links and text inside those four
+elements shall have the `code` label. A link's evidence is its `href` attribute.
+
+Code that can't be mapped to the original source shall be reported as not read.
+
+These shall give no addresses, and nothing shall report them: hidden elements,
+comments, attributes other than `href`, and anything inside `template`,
+`script`, `style`, `title`, `textarea`, `iframe`, `noscript`, `noembed`, `noframes`,
+`xmp`, or `plaintext`. A `<wbr>` ends the text before it, so an address that holds one
+isn't found.
+
 ## Browser capture
 
 The [website host](websites.md) now supplies response HTML, serialized HTML after

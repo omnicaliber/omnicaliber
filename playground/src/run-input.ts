@@ -171,6 +171,41 @@ export async function runInput(
   }
   progress(`Checking ${input.name}…`);
   if (shouldUseChrome && native.some((rule) => rule.requires_decision_model)) {
+    const paths = [input.name, ...Object.keys(options.files ?? {})];
+    if (paths.some((path) => /\.mdx$/i.test(path))) {
+      // runChrome uses an engine on the page's own thread, where a parser crash
+      // can't be recovered. Parse the file in the worker first. The sync rule
+      // also parses the files that it links.
+      const parsed = await client.request({
+        type: 'local',
+        source,
+        config: {
+          ...config,
+          rules: { 'omnicaliber/no-em-dash': {}, 'omnicaliber/sync': {} },
+        },
+        options: { path: input.name, files: options.files },
+      });
+      if ('error' in parsed) {
+        // Rules that don't need the parsed file, such as the line limit, can
+        // still report. The others, including AI checks, are listed as failed.
+        const local = await client.request({
+          type: 'local',
+          source,
+          config,
+          options,
+        });
+        if (!('result' in local)) {
+          return { id: 0, media, error: parsed.error };
+        }
+        return {
+          ...local,
+          media,
+          error: local.result.errors.includes(parsed.error)
+            ? undefined
+            : parsed.error,
+        };
+      }
+    }
     const { runChrome } = await import('./chrome-run');
     const response = await runChrome(source, config, options, signal);
     return {

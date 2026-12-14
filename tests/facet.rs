@@ -552,7 +552,7 @@ async fn extracted_images_gate_visual_checks_and_preserve_parent_and_partial_fai
         report.completion(),
         omnicaliber_core::execution::run_results::Completion::Partial
     );
-    assert!(report.artifacts()[0].completed().is_empty());
+    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
     let details = report.details().unwrap();
     assert_eq!(details["parent"], json!(Snapshot::new(b"original PDF")));
     let artifact = &report.artifacts()[0];

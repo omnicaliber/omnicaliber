@@ -13,6 +13,8 @@ mod capability_tests;
 pub mod capture;
 pub mod claim_selection;
 pub mod comments;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod file_sets;
 pub mod fix;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod harness;
@@ -36,8 +38,8 @@ pub mod rule_executor;
 pub mod run_results;
 pub use identity::{Identities, evaluation_identities};
 pub mod sdk;
-#[cfg(not(target_arch = "wasm32"))]
 mod source_text;
+pub use source_text::lint_source_text;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod views;
 #[cfg(not(target_arch = "wasm32"))]

@@ -349,9 +349,14 @@ impl Session {
     fn stopped(&self, problem: &str) -> Stopped {
         let detail = String::from_utf8_lossy(&self.diagnostics);
         let detail = detail.trim();
-        let separator = if detail.is_empty() { "" } else { ": " };
+        // A request can carry several rules, so don't present this as one rule's.
+        let label = if detail.is_empty() {
+            ""
+        } else {
+            "; worker's standard error: "
+        };
         Stopped {
-            message: format!("{} {problem}{separator}{detail}", self.name),
+            message: format!("{} {problem}{label}{detail}", self.name),
             retry: false,
         }
     }

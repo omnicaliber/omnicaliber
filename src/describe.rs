@@ -188,6 +188,9 @@ pub struct RuleDescription {
     /// Configured selectors for a worker rule's inputs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projections: Option<serde_json::Value>,
+    /// The configured files of each set, for a worker rule that compares files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sets: Option<serde_json::Value>,
     /// Why the host can't run this rule. The rule fails if it's selected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
@@ -231,6 +234,7 @@ impl RuleDescription {
             options: rule.options().clone(),
             plugin: None,
             projections: None,
+            sets: None,
             unavailable: None,
             summary: Some(docs.summary.to_owned()),
             rationale: Some(docs.rationale.to_owned()),

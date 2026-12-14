@@ -78,7 +78,7 @@ fn worker_capabilities_do_not_overstate_runner_support() {
     }
     for format in [Format::Jsonl, Format::Csv, Format::Image] {
         assert!(!format.worker_supported());
-        assert!(format.capabilities().is_empty());
+        assert_eq!(format.capabilities(), [""; 0]);
     }
     for format in [Format::Text, Format::Audio] {
         assert!(format.worker_supported());

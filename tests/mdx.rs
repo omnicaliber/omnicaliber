@@ -216,7 +216,7 @@ fn comments_hold_suppressions() {
     let source = "{/* omnicaliber-disable-next-line a/b */}\nbad\n\nbad {/* omnicaliber-disable-line */}\n\n> {/*\n> omnicaliber-disable\n> */}\n>\n> bad\n\n{/* omnicaliber-enable */}\n\nbad {b /* omnicaliber-disable-line */}\n";
     let document = parse(source);
     let suppressions = Suppressions::new(&document);
-    assert_eq!(suppressions.errors(), &[] as &[String]);
+    assert_eq!(suppressions.errors(None), []);
     let suppressed: Vec<_> = source
         .match_indices("bad")
         .map(|(offset, _)| suppressions.suppressed(&document, "a/b", offset))

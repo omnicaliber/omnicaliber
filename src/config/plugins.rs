@@ -45,7 +45,15 @@ pub(crate) enum Encoding {
 pub(crate) struct Rule {
     #[serde(default)]
     pub services: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
+    /// The sets of files that the rule compares. Such a rule has no other inputs.
+    #[serde(
+        default,
+        deserialize_with = "unique_map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub sets: BTreeMap<String, SetInput>,
     #[serde(
         default,
         deserialize_with = "unique_map",
@@ -56,27 +64,60 @@ pub(crate) struct Rule {
     #[serde(default)]
     pub configurable_inputs: Vec<String>,
 }
+/// What a file-set rule reads from each file of one set.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SetInput {
+    pub requires: Vec<String>,
+}
+/// The files that a configuration puts in one set.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FileSet {
+    /// Globs relative to the configuration's directory.
+    pub files: Vec<String>,
+    /// Globs for files and directories that stay out of the set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+}
+/// Each set of a file-set rule by its name in the manifest.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(transparent)]
+pub(crate) struct FileSets(#[serde(deserialize_with = "unique_map")] pub BTreeMap<String, FileSet>);
 /// What the host sends a rule that checks one document.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct DocumentInputs {
     pub prose: bool,
     pub source: bool,
+    pub front_matter: bool,
+}
+impl DocumentInputs {
+    /// Read a `requires` array, which names each input at most once.
+    pub(crate) fn parse(requires: &[String]) -> Option<Self> {
+        let mut inputs = Self::default();
+        for name in requires {
+            let input = match name.as_str() {
+                "prose" => &mut inputs.prose,
+                "source" => &mut inputs.source,
+                "front_matter" => &mut inputs.front_matter,
+                _ => return None,
+            };
+            if std::mem::replace(input, true) {
+                return None;
+            }
+        }
+        (!requires.is_empty()).then_some(inputs)
+    }
 }
 impl Rule {
-    /// The document inputs that the rule requires, unless it reads facts.
+    /// The document inputs that the rule requires, unless it reads facts or file sets.
     pub(crate) fn document(&self) -> Option<DocumentInputs> {
-        let (prose, source) = match self.requires.as_slice() {
-            [only] => (only == "prose", only == "source"),
-            [one, two] if one != two => {
-                let both = |name: &str| one == name || two == name;
-                (
-                    both("prose") && both("source"),
-                    both("prose") && both("source"),
-                )
-            }
-            _ => (false, false),
-        };
-        (prose || source).then_some(DocumentInputs { prose, source })
+        DocumentInputs::parse(&self.requires)
+    }
+
+    /// Whether the rule compares sets of files.
+    pub(crate) fn compares_files(&self) -> bool {
+        !self.sets.is_empty()
     }
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]

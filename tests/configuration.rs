@@ -31,14 +31,20 @@ const CONFIG: &str = r"{
 
 #[test]
 fn matching_order_exclusions_and_lexical_paths() {
-    assert!(findings(CONFIG, Some("/project/docs/a.md")).is_empty());
-    assert!(findings(CONFIG, Some("/project/docs/deep/a.md")).is_empty());
-    assert!(findings(CONFIG, Some("/project/docs/strict/quoted.md")).is_empty());
+    assert_eq!(findings(CONFIG, Some("/project/docs/a.md")), [""; 0]);
+    assert_eq!(findings(CONFIG, Some("/project/docs/deep/a.md")), [""; 0]);
+    assert_eq!(
+        findings(CONFIG, Some("/project/docs/strict/quoted.md")),
+        [""; 0]
+    );
     assert_eq!(
         findings(CONFIG, Some("/project/docs/strict/a.md")),
         ["omnicaliber/no-em-dash"]
     );
-    assert!(findings(CONFIG, Some("/project/other/../docs/./a.md")).is_empty());
+    assert_eq!(
+        findings(CONFIG, Some("/project/other/../docs/./a.md")),
+        [""; 0]
+    );
     assert_eq!(findings(CONFIG, Some("/outside/docs/a.md")).len(), 2);
     assert_eq!(findings(CONFIG, None).len(), 2);
 }
@@ -63,7 +69,7 @@ fn omitted_fields_inherit_and_new_rules_can_be_added() {
     let source = r"{rules: {'omnicaliber/em-dash-frequency': { enabled: false, options: { max_per_1000_words: 0 } }},
       overrides: [{files: ['*.md'], rules: {'omnicaliber/em-dash-frequency': {enabled: true}, 'omnicaliber/no-em-dash': {}}}] }";
     assert_eq!(findings(source, Some("/project/a.md")).len(), 2);
-    assert!(findings(source, Some("/project/nested/a.md")).is_empty());
+    assert_eq!(findings(source, Some("/project/nested/a.md")), [""; 0]);
 }
 
 #[test]
@@ -291,7 +297,7 @@ fn unmatched_overrides_name_each_pattern_without_a_selected_file() {
         "/outside/nope/a.md",
     ];
     assert_eq!(
-        scoped.unmatched_overrides(files.map(Path::new)),
+        scoped.unmatched_overrides(files.map(Path::new), []),
         [
             UnmatchedOverride {
                 index: 1,

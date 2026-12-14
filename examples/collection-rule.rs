@@ -31,7 +31,7 @@ impl CollectionCheck for AtMostOnePrimary {
         let mut report = CheckResult::default();
         let mut primary = Vec::new();
         for record in records {
-            report.evaluate(self.id(), record.address(String::new(), false), |_report| {
+            report.evaluate(record.label(), |_report| {
                 if let Some(cell) = self.selected(record)? {
                     primary.push(cell);
                 }

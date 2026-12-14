@@ -28,6 +28,7 @@ browser. No installation or API key is necessary for this lesson.
 - [Find TODO comments that you can do now](/omnicaliber/docs/how-to/todo-conditions/)
 - [Use OmniCaliber in a Python or JavaScript project](/omnicaliber/docs/how-to/python-javascript-projects/)
 - [Check files before each commit](/omnicaliber/docs/how-to/pre-commit/)
+- [Check pull requests in GitHub Actions](/omnicaliber/docs/how-to/github-pull-requests/)
 - [Write a rule in Python](/omnicaliber/docs/how-to/python-rule/)
 - [Write a rule in JavaScript](/omnicaliber/docs/how-to/javascript-rule/)
 - [Run OmniCaliber from Python or JavaScript](/omnicaliber/docs/how-to/run-from-code/)

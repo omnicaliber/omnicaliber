@@ -108,11 +108,12 @@ fn references_and_worker_changes_refresh_clean_evaluations() {
     let missing = receive_until(&receiver, "missing reference", |report| {
         report["gate"] == "error"
     });
-    assert!(
-        !missing["artifacts"][0]["failures"]
+    assert_ne!(
+        missing["artifacts"][0]["failures"]
             .as_array()
             .unwrap()
-            .is_empty()
+            .len(),
+        0
     );
     fs::write(&reference, "# Restored\n").unwrap();
     assert_eq!(

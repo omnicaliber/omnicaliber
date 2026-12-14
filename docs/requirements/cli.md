@@ -51,8 +51,10 @@ independently of input discovery and lint configuration.
     `.gitignore`, `.ignore`, `.git/info/exclude`, global gitignore, and ignore
     files in parent directories, even outside a Git repository. `--no-ignore`
     shall disable all of these; it shall not change any other default.
-  - Discovery shall skip hidden files and directories (a dotfile name, including
-    `.git`) and shall not follow symbolic links, independently of `--no-ignore`.
+  - Discovery shall include hidden files and directories, such as `.github`. It
+    shall skip version-control metadata (`.git`, `.hg`, `.jj`, `.sl`, and `.svn`)
+    and shall not follow symbolic links, independently of `--no-ignore`. An input
+    that names a version-control directory itself, such as `.git`, shall be walked.
     The reference-inventory walker also skips `.git` and doesn't walk through
     symlinks, but it [records them](references.md#symlinks). Discovery leaves them
     out because selection is best-effort where inventory completeness is not.
@@ -73,11 +75,15 @@ independently of input discovery and lint configuration.
     because they hold the run's own results. Their paths are compared after
     resolving symlinks. [Baseline files](#baseline-files-in-discovery) compares
     this with other tools.
-  - Discovery shall keep only files whose extension the engine can lint
-    (Markdown, MDX, JSON, JSONL, CSV, YAML, HTML, SVG, EML, PDF, DOCX, PNG, JPEG,
-    WAV, MP3, M4A, FLAC, OGG). An
-    explicit `--format` shall disable this filter and apply that format to every
-    discovered file.
+  - Discovery shall keep only files whose extension the engine can lint: every
+    built-in [input format](#input-formats) except `.txt`, including source code
+    and TOML, and the configured [`formats`](rules.md#custom-formats). `--format`
+    shall set how the selected files are read and shall not select others, for the
+    reason in [A named format and discovery](#a-named-format-and-discovery).
+    `suggest` shall keep only Markdown and MDX.
+  - A discovered file shall get the same rules and findings as when it is named.
+    [File selection in comparable linters](#file-selection-in-comparable-linters)
+    gives the reasons for these defaults.
   - **A literal path shall always be checked**, bypassing ignore-file, `exclude`,
     and extension filtering, so naming a file explicitly overrides discovery, the
     same rule ripgrep and Ruff use for paths passed directly. Filtering applies
@@ -214,7 +220,7 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
   Each failure's `extension` field shall name what failed: a qualified rule ID
   contributed by core, a plugin, a callback, or the browser binding, or a bare
   host stage (`input`,
-  `output`, `selection`, `comments`, `implementation`, `fix`, or `baseline`).
+  `output`, `selection`, `comments`, `suppressions`, `implementation`, `fix`, or `baseline`).
   Rule IDs always contain `/`, so the two never collide. A malformed selected
   rule ID shall be a `selection` failure and shall not appear among selected
   checks. Each failure's `status` shall be `failed`, or `inconclusive` when the
@@ -226,6 +232,7 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
   line with `path:line:column` when a location is known and label the status
   `error` or `inconclusive`. Target outcomes shall have the same two statuses.
   Display filters shall project findings without changing completion or gate.
+  `command` shall hold the [command's outcome](#command-outcome).
   The former flat version-1 native finding document is replaced by this shared
   contract; no alternate serializer shall remain.
 - `sarif` shall emit a SARIF 2.1.0 log with one run. Severity shall map to
@@ -257,11 +264,77 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
   target outcome at level `error`, each inconclusive outcome at level `warning`,
   and each [skipped rule](rules.md#rules-that-cant-check-a-file) at level `note`.
   [Unread text](prose.md#text-that-isnt-read) shall also be a `note`, with its
-  location.
+  location. The [command's outcome](#command-outcome) shall add to this array, to
+  `toolConfigurationNotifications`, and to `executionSuccessful`.
 - In every format, `check` shall print one line to standard error for each piece
   of unread text, starting with `path:line:column`.
 - In [watch mode](#watch-mode), `json` and `sarif` shall write one complete
   document for each reported cycle.
+
+### Command outcome
+
+The `gate` describes only the checks, so a command can fail while its gate is
+`clean`. A consumer that keeps the report and loses the exit status and standard
+error shall still learn that the command failed, and why.
+
+The JSON report from `check` shall carry a `command` object with two fields:
+
+- `outcome` shall be `failed` when the gate is `error` or a notification has level
+  `error`, and `succeeded` otherwise. Exit status 2 shall follow from `failed`.
+  Blocking findings exit 1 and are a success, because the command did its work.
+- `notifications` shall list each condition that belongs to the command instead of
+  a file. Each shall have a `level` (`error` or `warning`), a `kind`, and a
+  one-line `message`. The array shall be empty when there are none.
+
+| `kind`                   | Level                                                         | Other fields                               | SARIF array                      |
+| ------------------------ | ------------------------------------------------------------- | ------------------------------------------ | -------------------------------- |
+| `unmatched_override`     | `error` with `--error-on-unmatched-overrides`, else `warning` | `override`, `applies`, `pattern`, `reason` | `toolConfigurationNotifications` |
+| `interrupted`            | `error`                                                       | None                                       | `toolExecutionNotifications`     |
+| `baseline_not_generated` | `error`                                                       | None                                       | `toolExecutionNotifications`     |
+
+Each [unmatched pattern](rules.md#overrides-that-match-no-file) shall have its own
+notification. `override` is the position in `overrides`, counted from zero.
+`applies` says whether the override still applies through another pattern.
+`interrupted` is needed because every check can finish after Ctrl-C, which leaves
+`completion` as `complete`.
+
+In SARIF, the notification's `descriptor.id` shall be the `kind`, and `properties`
+shall hold the other fields. `executionSuccessful` shall be true only when the run
+is complete and the command didn't fail.
+
+Some output has no `command`:
+
+- SDK, browser, and MCP reports, because no command made them.
+- [Watch mode](#watch-mode) documents, because a cycle has no exit status.
+- `--plan`, which prints a cost estimate instead of a run report. Standard error
+  still names each unmatched pattern.
+
+A configured reporter shall receive `command`. If that reporter fails, `check`
+falls back to text, so no JSON or SARIF document exists to show the failure. The
+report also can't show a failure to write the baseline or accounting file, because
+`check` writes those files after the report. A command that fails before it checks
+any file writes no document. Standard error names all of these.
+
+`command` is a new field, so the report stays at version 4. Only a renamed field or
+a changed type raises the version ([ADR 0032](../decisions/0032-machine-readable-output.md)).
+
+#### Command outcomes in other tools
+
+We ran these tools on 2026-12-13, except for the SARIF standard.
+
+| Tool                                                                                                           | Behavior                                                                                                                                                                                                                                                           | What we follow                                                                                          | What we don't follow, and why                                                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html), sections 3.20.9-3.20.22 | Puts conditions for the people who configure a tool in `toolConfigurationNotifications`, and runtime conditions in `toolExecutionNotifications`. An `error` in either array means that the run failed. `executionSuccessful` can be true with a nonzero exit code. | Both arrays, the meaning of `error`, and success for a run that only has findings                       | `exitCode`, which the standard recommends. `executionSuccessful` and the run's `gate` already separate the exit codes, and a later failed write would make all of them wrong. |
+| Knip 6.56.0                                                                                                    | With `--reporter json`, prints no configuration hints in the report or on standard error. With `--treat-config-hints-as-errors` it then exits 1 and gives no reason.                                                                                               | Nothing                                                                                                 | The silence. It is the problem that this section prevents.                                                                                                                    |
+| ESLint 10.17.0, with `@microsoft/eslint-formatter-sarif` 3.1.0                                                 | When `--max-warnings` fails the command, only standard error says so. The JSON is an array of files, and the SARIF has no `invocations`.                                                                                                                           | Nothing                                                                                                 | An array of files as the whole document, because it has no place for a fact about the command.                                                                                |
+| Ruff 0.17.7                                                                                                    | Writes no `invocations` in SARIF, even for a file that it can't parse.                                                                                                                                                                                             | Nothing                                                                                                 | Leaving out `invocations`, for the same reason.                                                                                                                               |
+| golangci-lint 2.5.0                                                                                            | When `warn-unused` is true, lists an unused exclusion in the JSON report's `Report.Warnings`, apart from `Issues`. Each entry has a tag and text. The SARIF report leaves it out.                                                                                  | A list beside the findings                                                                              | Text as the only detail, because a consumer would have to parse the pattern out of it. Leaving it out of SARIF.                                                               |
+| PHPStan 2.4.0                                                                                                  | Reports an unmatched ignore pattern as an error in the configuration file, with the identifier `ignore.unmatched`. It exits 1.                                                                                                                                     | A stable identifier for the condition                                                                   | Reporting it as a finding. A baseline could then accept it, and `gate` would no longer describe only the checks.                                                              |
+| Semgrep 1.188.0                                                                                                | Lists a rule that it can't parse in a top-level JSON `errors` array, with a level and a type, and as a SARIF notification. It exits 2, but SARIF still says `executionSuccessful: true`.                                                                           | One list for conditions that belong to the command, with a level and type, and the type as `descriptor` | `executionSuccessful: true` beside an `error`, which contradicts the standard. JSON without an outcome, because a consumer would have to know which levels fail the command.  |
+
+[Report types](../../src/execution/run_results.rs),
+[unmatched-override tests](../../omnicaliber-cli/tests/unmatched_overrides.rs), and
+[interruption tests](../../omnicaliber-cli/tests/plugins.rs) cover this section.
 
 ## GitHub publishing adapter
 
@@ -308,13 +381,13 @@ to reuse SARIF and reviewdog's GitHub client.
   missing program fails the hook. pre-commit 4.4 renamed this language to
   `unsupported` and plans to deprecate `system`. We keep `system` because earlier
   versions accept only that name.
-- It shall offer the extensions of the text formats that the CLI supports. It
-  shall leave out PDF, DOCX, image, and audio files. Their text needs extractors
+- It shall offer the extensions of the text formats that discovery selects,
+  including source code and TOML. It shall leave out PDF, DOCX, image, and audio files. Their text needs extractors
   that a contributor may not have, and a missing extractor fails the run. A
   project can replace `files` to add them.
-- It shall leave out hidden files and directories, as discovery does. Many hold
-  editor settings, such as JSON with comments, that the CLI reports as invalid. A
-  project can replace the hook's `exclude` to check them.
+- It shall offer hidden files, as discovery does. The configuration's `exclude`
+  leaves out files that the CLI can't read, such as editor settings that hold JSON
+  with comments.
 - It shall set `require_serial`, so one commit runs as few processes as
   possible. Each process already checks files in parallel and has its own limit
   on model requests.
@@ -324,22 +397,52 @@ command on an excluded file.
 
 ### Comparable hooks
 
-These hook definitions were reviewed on 2026-12-11.
+These hook definitions were reviewed on 2026-12-11, and uv and shellcheck-py on
+2026-12-14.
 
 | Hook                                                                                           | What it does                                                                                                                             | What we follow                                                                                                            | What we don't follow, and why                                                                                                                                                                                                                                                                                                                                    |
 | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Ruff](https://github.com/astral-sh/ruff-pre-commit/blob/main/.pre-commit-hooks.yaml)          | Puts `--force-exclude` in `entry`, sets `require_serial`, and installs a prebuilt PyPI package from a separate hook repository           | The flag in `entry`, so a project that sets `args` keeps it, and `require_serial`                                         | The PyPI package and the separate repository. We publish no package yet.                                                                                                                                                                                                                                                                                         |
+| [Ruff](https://github.com/astral-sh/ruff-pre-commit/blob/main/.pre-commit-hooks.yaml)          | Puts `--force-exclude` in `entry`, sets `require_serial`, and installs a prebuilt PyPI package from a separate hook repository           | The flag in `entry`, so a project that sets `args` keeps it, and `require_serial`                                         | The PyPI package. We publish none yet, so [our separate repository](#hook-that-installs-the-cli) downloads the GitHub release.                                                                                                                                                                                                                                   |
+| [uv](https://github.com/astral-sh/uv-pre-commit/blob/main/.pre-commit-hooks.yaml)              | Installs an exact version of the PyPI package from a separate repository                                                                 | The separate repository, with tags that match the program's versions                                                      | The PyPI package, as for Ruff                                                                                                                                                                                                                                                                                                                                    |
+| [shellcheck-py](https://github.com/shellcheck-py/shellcheck-py/blob/main/setup.cfg)            | Downloads the ShellCheck release with setuptools-download and pinned hashes, from a separate repository                                  | The whole design, including a fourth version number for a fix to the package                                              | Publishing the package to PyPI too                                                                                                                                                                                                                                                                                                                               |
 | [typos](https://github.com/crate-ci/typos/blob/master/.pre-commit-hooks.yaml)                  | Puts `--force-exclude` and `--write-changes` in `args`. Offers PyPI, Docker, and Rust source installs                                    | Passing the flag                                                                                                          | The flag in `args`, which a project's own `args` would replace. `--write-changes`, because a hook that edits files is a choice for each project; add `--fix` to `args` for it. A `language: rust` install runs `cargo install --path .` at the repository root. Our root package is a library, so that installs no program, and a full build would take minutes. |
 | [Black](https://github.com/psf/black/blob/main/.pre-commit-hooks.yaml)                         | Passes no exclusion flag, so each project adds `--force-exclude` or pre-commit's `exclude`                                               | `require_serial`                                                                                                          | Leaving exclusion to each project. Excluded files would be checked until someone noticed.                                                                                                                                                                                                                                                                        |
 | [ESLint mirror](https://github.com/pre-commit/mirrors-eslint/blob/main/.pre-commit-hooks.yaml) | Installs from npm. Passes no `--no-warn-ignored`. Runs several processes at once                                                         | Nothing                                                                                                                   | Several processes at once would multiply the limit on model requests.                                                                                                                                                                                                                                                                                            |
 | [Biome](https://github.com/biomejs/pre-commit/blob/main/.pre-commit-hooks.yaml)                | Selects files with an extension pattern in `files`. Passes flags that accept unknown files and empty runs                                | Selecting by extension. Pre-commit has no file type for JSONL, EML, and some others, so `types_or` can't list our formats | Accepting any file. Our CLI fails on an unknown extension, so the hook must not pass one.                                                                                                                                                                                                                                                                        |
-| [lychee](https://github.com/lycheeverse/lychee/blob/master/.pre-commit-hooks.yaml)             | Offers a script that downloads a release, a Docker image, and `lychee-system`, which uses the program on `PATH`                          | The program on `PATH`                                                                                                     | The download, which [could follow](#someday-install-the-cli-with-the-hook) our releases. The `-system` suffix, because we have one hook to name.                                                                                                                                                                                                                 |
+| [lychee](https://github.com/lycheeverse/lychee/blob/master/.pre-commit-hooks.yaml)             | Offers a script that downloads a release, a Docker image, and `lychee-system`, which uses the program on `PATH`                          | The program on `PATH`                                                                                                     | The download script, which pins no hash and needs Bash. [Our separate repository](#hook-that-installs-the-cli) pins one. The `-system` suffix, because each repository has one hook, and its URL tells them apart.                                                                                                                                               |
 | [Gitleaks](https://github.com/gitleaks/gitleaks/blob/master/.pre-commit-hooks.yaml)            | `gitleaks` and `gitleaks-docker` pass no file names and read the staged changes themselves. `gitleaks-system` uses the program on `PATH` | The program on `PATH`                                                                                                     | Reading the staged changes. Pre-commit already selects the changed files and sets unstaged changes aside.                                                                                                                                                                                                                                                        |
 
-### Someday: install the CLI with the hook
+### Hook that installs the CLI
 
-A hook that installs a prebuilt CLI would let `rev` select its version. It needs
-tagged releases with a package or binaries for each platform.
+[`omnicaliber/omnicaliber-pre-commit`](https://github.com/omnicaliber/omnicaliber-pre-commit)
+shall publish the same hook with `language: python`, so that `rev` selects the CLI
+version. Its Python package contains no OmniCaliber source. When pre-commit or uv
+builds it, setuptools-download fetches the CLI archive from the GitHub release.
+
+- The package shall pin the SHA-256 hash of each release archive. A wrong hash, or
+  an operating system or processor without an archive, shall fail the installation.
+  The package doesn't check the C library, so on Alpine Linux it installs a CLI that
+  can't start.
+- Its tags shall match CLI versions. A fix to the package alone adds a fourth
+  number, such as `v0.3.0.1`. That isn't a semantic version, but the tag names a
+  Python package, and Python and Dependabot both sort it after `0.3.0`. The
+  alternatives are worse: in semantic versioning `0.3.0-1` is older than `0.3.0`
+  and `0.3.0+1` is equal to it. Dependabot skips the first as a prerelease and can't
+  parse the second. The package shall have no tags for release candidates, because
+  `pre-commit autoupdate` would select them.
+- The hook's fields other than `language` shall match this repository's hook at
+  the same CLI version. Its CI shall compare them.
+- Its CI shall install the CLI with pre-commit and uv on every release platform and
+  check the version that the CLI reports.
+
+It is a separate repository for two reasons. A tagged commit can't contain the
+hashes of archives that are built from it. Pre-commit also installs the package at
+the root of a hook's repository, and ours is the Python library, which compiles
+Rust and has no `omnicaliber` command. Publishing to PyPI would remove only the first
+reason.
+
+The hook on `PATH` stays for people who build the CLI or manage its version with
+another tool.
 
 ## Describe the effective ruleset
 
@@ -375,7 +478,8 @@ from what is enforced.
   ID and version, effective options and projections, and severity. Its manifest
   supplies no analysis or documentation text, so the entry shall omit `analysis`,
   `summary`, `rationale`, and `fix`. `describe` shall read manifests and start no
-  worker. `--explain` with a worker rule ID shall fail and name `describe`, and
+  worker. The entry of a [file-set rule](rules.md#rules-over-file-sets) shall also give the
+  patterns of its `sets`. `--explain` with a worker rule ID shall fail and name `describe`, and
   `--list-rules` shall list only built-in rules, because neither reads a
   configuration.
 - JSON shall also carry `settings`, which apply to the whole run: `formats`,
@@ -446,26 +550,26 @@ or home directories.
 
 `scripts/lint-self.sh` shall invoke the Rust CLI on the repository root with
 `omnicaliber.json5` and `lint-baseline.json`. Discovery, ignore files, and the
-configuration's `exclude` shall select the inputs. Discovery skips hidden paths,
-so the script shall also name `.agents`, `.github`, and
-`.pre-commit-config.yaml`. The configuration shall exclude vendored files,
+configuration's `exclude` shall select the inputs. The configuration shall exclude vendored files,
 fixtures and demos with intentional violations, formats that baselines don't
 support, and the baseline itself. The checks shall cover:
 
 - Markdown, HTML, and SVG outside the excluded paths.
-- Comments in the Rust sources of the core, CLI, rule, syntax, and code-generation
-  crates. Discovery leaves source code out, so the script shall name these files.
+- Comments in source code outside the excluded paths.
 - `schemas/**/*.json`, selecting titles and descriptions for prose checks.
 - `.github/workflows/*.yml`, `.github/workflows/*.yaml`, and
   `.pre-commit-config.yaml`, selecting names for prose checks.
 - `examples/ubiquitous-language-cases.jsonl`, selecting each record's `text`.
+- Workflows in `.github/workflows` and the templates in `scripts/publication/workflows`,
+  which shall pin each action to one version. The `one-action-version` rule of the
+  [file-set example](../../examples/file-sets/README.md) checks them.
 
 Discovery also selects other JSON, JSONL, CSV, and YAML files. An override shall
 disable the prose rules for them, because those rules need field selectors. The
 run parses these files and reports invalid syntax, but checks no prose in them.
 
 The repository configuration shall enable local `omnicaliber/no-em-dash` checks on those
-fields and comments, and `omnicaliber/repeated-sentence` on the comments. The
+fields and comments, and `omnicaliber/repeated-sentence` on Rust comments. The
 JSONL dataset shall also require unique nonempty string `name` IDs and schema validation of nonempty `name`/`text` strings and a boolean `violation`,
 with no extra properties. Intentional terminology violations shall not trigger
 semantic checks. Structured demonstration fixtures with intentional violations
@@ -599,8 +703,9 @@ Markdown can skip text, such as an indented line, and still report a clean file.
 
 To check a file with an unusual extension, a project can:
 
-- pass `--format markdown` or `--format text`, which applies to every file in the
-  run; or
+- name the file and pass `--format markdown` or `--format text`, which applies to
+  every file in the run. A directory or glob still
+  [leaves the file out](#a-named-format-and-discovery); or
 - add a [`formats`](rules.md#custom-formats) entry, which maps the extension to an
   adapter. Directory and glob inputs then include it.
 
@@ -638,32 +743,42 @@ remove that step.
 ## Linked source files
 
 `omnicaliber check`, the MCP server, and the language server run
-[`omnicaliber/sync`](rules.md#synced-values) in a source stage. The stage runs for
+[`omnicaliber/sync`](rules.md#synced-values) in a source stage of
+[`lint_file`](#format-views). The host supplies the file's path in the checkout and a
+reader for linked files. Core runs the stage before the file's views, so that
+[unused directives](finding-management.md#directives-and-linked-source-rules) are judged
+once, and combines the results. If a host supplies no linked files, each of these rules
+fails by name. The stage runs for
 each checked file with a first-party provider (code, JSON, YAML, TOML,
 Markdown, and MDX), whichever reader handles the file's other rules, and its results join
-the same artifact report. Other rules read a code file through
+the same artifact report. The stage's findings stay in the report even if the reader for
+the other rules can't parse the file. Other rules read a code file through
 [its comments](rules.md#code-comment-extraction). Malformed MDX
-[fails the file](markdown.md#mdx) instead. An explicit
+[fails the file](markdown.md#mdx) and each of these rules. An explicit
 `--format` decides the comment syntax too, whatever the extension, and also applies to
 linked Markdown and MDX files and to base revisions. A format without comments, such as
 `text`, skips the rules. This [follows Prettier and Vale](markdown.md#comments-in-comparable-tools).
 Apart from these, only [source-text rules](#format-views) read TOML, so each other
 rule is [skipped and reported](rules.md#rules-that-cant-check-a-file).
 
-Directory and glob inputs expand only to document formats and the extensions in
-[`formats`](rules.md#custom-formats). Name code and TOML
-files explicitly, for example with `git ls-files '*.rs' '*.ts'`, to check their
-directives.
+Directory and glob inputs include code, TOML, and hidden files such as
+`.github/workflows/ci.yml`, so `omnicaliber .` checks every directive in the
+project that ignore files and `exclude` don't cover.
 
 For `check`, the checkout root is the Git work tree that contains the working
 directory. The MCP server and the language server start from their workspace
 root instead. Outside Git, the root is that starting directory. A checked file
-outside the root is a failure for the rule, unless no provider reads it. Linked
+outside the root is a failure for the rule, unless no provider reads it. The file's
+other rules still report. Linked
 files are read only inside the root, after resolving symlinks, at most 32
 distinct files for one checked file, and at most 4 MiB each. Each run, including
-each watch cycle, reads them afresh. `--watch` doesn't
-[observe](#watch-mode) a linked target that isn't itself an input, so an edit to
-one shows on the next cycle.
+each watch cycle, reads them afresh, and `--fix` reads them again after it writes a file.
+A file that links itself is read from the text being checked, so a fix pass sees its own
+edits. These rules offer no fixes. `--fix` runs the ones that need no service on
+each pass, and one that fails doesn't stop the others from fixing. `--watch` shall
+[observe](#watch-mode) each linked path, including one that is missing, so an edit
+to a target starts a cycle. A new commit doesn't, so with `--base` its effect shows
+on the next cycle.
 
 ### Co-change base
 
@@ -809,17 +924,77 @@ because a check that passes under the wrong policy looks the same as a clean one
 These comparisons were reviewed on 2026-12-01. The linked sources describe
 other tools; the requirements above define this CLI's behavior.
 
-| Comparable implementation                                                                                  | Where we match                                                                                                                                                                                             | Where we differ and why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [ESLint multithread linting](https://eslint.org/blog/2025/08/multithread-linting/)                         | Complete files are worker jobs, with an explicit concurrency setting capped by file count.                                                                                                                 | ESLint defaults to concurrency off; its automatic mode uses half the available CPUs for sufficiently large projects. We enable file workers by default, capped at eight CPUs and the input count, and provide `--jobs 1`. Eight is an initial resource limit, not a measured optimum.                                                                                                                                                                                                                                                 |
-| [Ruff check implementation](https://github.com/astral-sh/ruff/blob/main/crates/ruff/src/commands/check.rs) | Resolve inputs and configuration before parallel file checks; combine diagnostics deterministically.                                                                                                       | Ruff uses Rayon and sorts combined diagnostics. We use Tokio blocking workers and preserve argument order with bounded buffering. A slow early file can delay later scheduling, which bounds the backlog of completed results. Ruff also persists caches; we cache remote decisions but not complete CLI file results.                                                                                                                                                                                                                |
-| [ripgrep traversal and filtering](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md)              | Keep file selection separate from checking; recurse directories, respect `.gitignore`/`.ignore` by default, skip hidden paths, and do not follow symlinks. Discovery runs on ripgrep's own `ignore` crate. | ripgrep applies this filtering only to recursive traversal and searches a path named explicitly even if ignored; we take the same rule, so a literal input is always checked and only directory/glob discovery is filtered. We additionally keep only lintable extensions, and an unmatched glob is an error. Reference inventories record symlinks as [other paths to their targets](references.md#symlinks) without walking through them; discovery skips them, since selection is best-effort where inventory completeness is not. |
-| [Ruff `force-exclude`](https://docs.astral.sh/ruff/settings/#force-exclude)                                | Explicitly passed paths are analyzed even when an exclude rule would drop them.                                                                                                                            | Ruff defaults to analyzing paths passed directly and added `force-exclude` so pre-commit (which passes explicit paths) can re-apply excludes. We match both behaviors. Ruff also accepts `force-exclude` in its configuration file; ours is only a flag, for the reason in [Exclusion format](#exclusion-format).                                                                                                                                                                                                                     |
+| Comparable implementation                                                                                  | Where we match                                                                                                                                                                          | Where we differ and why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ESLint multithread linting](https://eslint.org/blog/2025/08/multithread-linting/)                         | Complete files are worker jobs, with an explicit concurrency setting capped by file count.                                                                                              | ESLint defaults to concurrency off; its automatic mode uses half the available CPUs for sufficiently large projects. We enable file workers by default, capped at eight CPUs and the input count, and provide `--jobs 1`. Eight is an initial resource limit, not a measured optimum.                                                                                                                                                                                                                                                                                                                                                     |
+| [Ruff check implementation](https://github.com/astral-sh/ruff/blob/main/crates/ruff/src/commands/check.rs) | Resolve inputs and configuration before parallel file checks; combine diagnostics deterministically.                                                                                    | Ruff uses Rayon and sorts combined diagnostics. We use Tokio blocking workers and preserve argument order with bounded buffering. A slow early file can delay later scheduling, which bounds the backlog of completed results. Ruff also persists caches; we cache remote decisions but not complete CLI file results.                                                                                                                                                                                                                                                                                                                    |
+| [ripgrep traversal and filtering](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md)              | Keep file selection separate from checking; recurse directories, respect `.gitignore`/`.ignore` by default, and do not follow symlinks. Discovery runs on ripgrep's own `ignore` crate. | ripgrep skips hidden paths; we include them, [as linters do](#file-selection-in-comparable-linters). ripgrep applies its filtering only to recursive traversal and searches a path named explicitly even if ignored; we take the same rule, so a literal input is always checked and only directory/glob discovery is filtered. We additionally keep only lintable extensions, and an unmatched glob is an error. Reference inventories record symlinks as [other paths to their targets](references.md#symlinks) without walking through them; discovery skips them, since selection is best-effort where inventory completeness is not. |
+| [Ruff `force-exclude`](https://docs.astral.sh/ruff/settings/#force-exclude)                                | Explicitly passed paths are analyzed even when an exclude rule would drop them.                                                                                                         | Ruff defaults to analyzing paths passed directly and added `force-exclude` so pre-commit (which passes explicit paths) can re-apply excludes. We match both behaviors. Ruff also accepts `force-exclude` in its configuration file; ours is only a flag, for the reason in [Exclusion format](#exclusion-format).                                                                                                                                                                                                                                                                                                                         |
 
 Our additional remote workload requires a separate provider request limit.
 File-worker count controls local work and OCR processes; the shared provider
 semaphore controls requests across all files. The rule-level splitting contract
 is in [content splitting and parallel files](rules.md#content-splitting-and-parallel-files).
+
+### File selection in comparable linters
+
+A missed file looks the same as a clean one, so we compare with linters and static
+analyzers, whose users expect the whole project to be checked. We give less weight
+to search tools, which choose defaults that keep their output short. The versions
+shown were run on one project on 2026-12-13. The project had hidden, ignored, and
+version-control files. For the tools without a version, we read the source or
+documentation.
+
+| Tool                                                                                         | What a directory input selects                                                                                                                                                                  | What we follow                                                                   | What we reject, and why                                                                                                                                                                                                     |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Ruff](https://docs.astral.sh/ruff/configuration/#python-file-discovery) 0.17.7              | Python files, [including hidden ones](https://github.com/astral-sh/ruff/blob/main/crates/ruff_workspace/src/resolver.rs). Respects ignore files. A named file is checked even if it is ignored. | All three                                                                        | Its default `exclude` list, such as `dist` and `node_modules`. Ignore files normally cover these, and a built-in list can hide a project's own directory.                                                                   |
+| [Oxlint](https://oxc.rs/docs/guide/usage/linter/ignore-files.html) 1.97.0                    | Script files, including hidden ones. Respects `.gitignore`. Skips `.git` and `.jj`.                                                                                                             | Including hidden files, and skipping version-control metadata always             | Following symlinks, which can leave the project or check a file twice. Skipping file names that contain `.min.`, `-min.`, or `_min.`, because a project's own file can have such a name, and nothing would report the skip. |
+| [ESLint](https://eslint.org/docs/latest/use/configure/ignore) 10.17.0                        | Files that the configuration matches, including hidden ones. Skips `node_modules` and `.git`.                                                                                                   | Including hidden files, and running the same rules on named and discovered files | Reading `.gitignore` only on request. It checks build output until someone configures it.                                                                                                                                   |
+| [Prettier](https://prettier.io/docs/ignore) 3.10.2                                           | Every file it has a parser for, including hidden ones. Respects `.gitignore`. Skips version-control directories and `node_modules`.                                                             | Selecting every supported type, and its list of version-control directories      | The `node_modules` default, as for Ruff's list                                                                                                                                                                              |
+| [Semgrep](https://github.com/semgrep/semgrep/blob/develop/cli/src/semgrep/target_manager.py) | In a Git project, tracked files and untracked files that aren't ignored, including hidden ones. Then applies `.semgrepignore`.                                                                  | Including untracked files, so a new file is checked before it is staged          | Asking Git for the list. We read ignore files ourselves, so the result is the same outside Git. Also a separate ignore file for one tool, because `exclude` does that job.                                                  |
+| [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2#configuration)           | Files that its globs match, including hidden ones. Reads `.gitignore` only if configured.                                                                                                       | Including hidden files                                                           | Ignoring `.gitignore` by default, as for ESLint                                                                                                                                                                             |
+| [ifchange](https://github.com/slnc/ifchange/blob/main/src/cli.rs)                            | Every file, including hidden ones, for directives like `omnicaliber-sync`. Respects ignore files. Skips `.git`.                                                                                 | Finding directives in any file type that we can read, without naming it          | Skipping unreadable files without a message. We report them.                                                                                                                                                                |
+| [ifttt-lint](https://github.com/simonepri/ifttt-lint/blob/main/src/vcs_git.rs)               | Globs match tracked files only, including hidden ones                                                                                                                                           | Including hidden files, so directives in workflows are checked                   | Leaving out untracked files. A directive in a new file would pass until it is staged.                                                                                                                                       |
+| [typos](https://github.com/crate-ci/typos/blob/master/docs/reference.md)                     | All text files, but not hidden ones. Respects ignore files.                                                                                                                                     | Checking documents and source code in one run                                    | Skipping hidden files. It would miss directives in `.github` and report a clean run.                                                                                                                                        |
+| [ripgrep](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md)                        | All files that aren't hidden or ignored                                                                                                                                                         | Its ignore-file rules, through the same library                                  | Skipping hidden files. It suits a search, not a check.                                                                                                                                                                      |
+
+These defaults have costs:
+
+- Prose rules run on code comments in a directory, including model rules that cost
+  money. Use `overrides` or `exclude` to limit them, and
+  [`--plan`](accounting.md) to see the cost first.
+- Some hidden tool settings, such as `.vscode/settings.json`, are JSON with
+  comments. Our strict parser reports them as invalid, as it does for
+  `tsconfig.json`. Add them to `exclude`.
+- Other files that we can't read also make the run incomplete, with exit code 2.
+  Examples are a YAML file with several documents, a file that isn't UTF-8, and,
+  when a prose rule runs, source code that doesn't parse, such as a template. Add
+  them to `exclude`. Skipping them would hide that nothing checked them.
+
+We considered adding code files only for the rules that read directives and TODOs.
+The same file would then get different findings depending on how it was passed, and
+no linter in the table works that way.
+
+#### A named format and discovery
+
+`--format` doesn't change which files a directory or glob selects. Model rules can
+send a file's text to a provider that runs on another machine. If `--format text .`
+selected every file, it could send an `.env` file that nobody meant to check. To
+check a file with another extension, name it.
+
+We ran these tools on 2026-12-14, on directories that held `.env`, other unknown
+extensions, and hidden files with a known extension. All of them read the last group.
+
+| Tool                                                                 | With a language or parser named                                             | What we do                                                                                                                       |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| [Semgrep](https://semgrep.dev/docs/cli-reference) 1.189.0            | `--lang python` on a directory selects only Python files                    | Follow it: the extension filter stays on                                                                                         |
+| [ast-grep](https://ast-grep.github.io/reference/cli/run.html) 0.51.4 | `--lang python` on a directory selects only Python extensions               | Follow it, except that a named file with another extension is checked. ast-grep skipped it without a message.                    |
+| [Ruff](https://docs.astral.sh/ruff/settings/#extension) 0.17.7       | `--extension note:python` adds only that extension                          | Follow its narrow selection. We have [no such mapping](#someday-map-an-extension-to-a-built-in-format) for built-in formats yet. |
+| [Prettier](https://prettier.io/docs/options#parser) 3.10.2           | `--parser yaml` on a directory or glob selects every file, including `.env` | Reject it. Prettier reads files locally, so an unexpected file costs less there.                                                 |
+
+Skipping only hidden files under `--format` would still select visible files with
+unknown extensions, such as `credentials` or `server.key`. None of these tools has
+that exception.
 
 ### Exclusion format
 
@@ -968,21 +1143,55 @@ shall also observe the target of a symbolic link to any of these files. It shall
 neither misses an editor's write-temp-then-rename save nor exhausts the operating
 system's file-watch handles on a large tree. A missing file shall be observed
 through its nearest existing parent. A watch error shall start a new cycle,
-because the lost event may have been for an observed file. So shall a notice that
-the system dropped events. A directory that is removed and created again shall be
+because the lost event may have been for an observed file. Polling reports the same
+error again while it lasts, so a repeated error shall start no further cycle until
+that path reports a change. A notice that the system dropped events shall start a cycle. A directory that is removed and created again shall be
 watched again. A directory that can't
-be watched shall end the session with an error. The session shall re-read the
+be watched shall end the session with an error, except for the linked files below. The session shall re-read the
 configuration every cycle, so it never serves a stale ruleset, model, or provider.
 
+The watcher shall also observe what the built-in rules read in other files:
+
+- The [project inputs](references.md#cli-project-inputs) file, from `--project` or the
+  configuration, and a declared root that is a symlink, is missing, or isn't a directory.
+- Each path that a reference looks up in a project, whether or not it exists. For an
+  identifier, these are the files that define it. For a directory, one file below it
+  counts too, because an empty directory is missing.
+- Each record of a declared supersession type.
+- Each file that a [`sync` or `sync-consistency` directive](#linked-source-files) links.
+- The symlinks inside the project or checkout that lead to any of these paths.
+
+The code that reads these files shall record their paths. The session learns a path
+only after a check has read it, and the file could change before the session observes
+it. After a cycle that reads a path for the first time, the session shall therefore
+run a refresh, described below, at once.
+
+The text of a checked file decides which of these paths are read. One whose directory
+can't be watched shall therefore not end the session. At the system's limit on
+watches, the session shall stop watching every directory that only these paths need, so
+that it can still watch the others. In both cases it shall say so on standard error, and
+use timed refreshes until it ends.
+
 A worker can read files that the configuration doesn't name, such as modules that
-its script imports. When a cycle runs a worker rule or reads a file with a
-[format adapter](rules.md), the session shall therefore
+its script imports. The rest of a project's inventory can also matter. For example, a
+new file can define an identifier, a symlink whose path defines one can be removed, an edit to `.gitignore` can add or remove targets,
+and a directory that couldn't be read can become readable. The
+session doesn't observe the whole inventory, because a large tree could exhaust the
+file-watch handles. When a cycle runs a worker rule or a rule that reads project
+inputs, or reads a file with a [format adapter](rules.md), the session shall therefore
 run again after `--watch-refresh-seconds` without a change. The default is 30, from
 1 through 86,400. A refresh shall check every input and shall print only when the
 report differs from the last one. It shall reuse cached model decisions, so it
 repeats a paid request only with `--no-cache` or after the cache entry expires. A
-refresh shall not cancel a running cycle. Built-in rules on bundled formats alone
-shall not cause refreshes.
+refresh shall not cancel a running cycle. Other built-in rules on bundled formats
+shall not cause timed refreshes.
+
+Comparable tools also let the code that reads a file register it. Rollup has
+[`this.addWatchFile`](https://rollupjs.org/plugin-development/#this-addwatchfile),
+webpack has [`addDependency` and `addMissingDependency`](https://webpack.js.org/api/loaders/#thisadddependency),
+and Sphinx has [`note_dependency`](https://www.sphinx-doc.org/en/master/extdev/envapi.html).
+TypeScript's watcher also observes
+[files that appear to be missing](https://www.typescriptlang.org/docs/handbook/configuring-watch.html).
 
 `--watch` shall accept `--budget`. One account shall cover the whole session,
 including cancelled cycles, and the session shall print its ledger to standard
@@ -998,8 +1207,9 @@ once. Output shall be text unless `--output-format` names another format.
 `--git-baseline`, and `--write-baseline`. A read-only `--baseline` and `--project`
 remain supported and are re-read each cycle.
 
-[Watch loop](../../omnicaliber-cli/src/watch.rs), [CLI tests](../../omnicaliber-cli/tests/cli.rs), and
-[worker rule tests](../../omnicaliber-cli/tests/plugin_watch.rs) cover this behavior.
+[Watch loop](../../omnicaliber-cli/src/watch.rs), [CLI tests](../../omnicaliber-cli/tests/cli.rs),
+[worker rule tests](../../omnicaliber-cli/tests/plugin_watch.rs), and
+[tests of rules that read other files](../../omnicaliber-cli/tests/watch_reads.rs) cover this behavior.
 
 ## Live website inputs
 
@@ -1183,12 +1393,11 @@ These limits describe current behavior. Each names the issue that tracks it.
   `lint_file`.
 - **Mixed image runs report per route.** An image checked with OCR and pixel
   rules yields one artifact per route under the same path. Host-stage failures,
-  such as a failed fix pass or a source-stage failure, attach to the first
-  route's artifact.
+  such as a failed fix pass, attach to the first route's artifact.
 - **OCR text completes `omnicaliber/unused-suppression` unconditionally.**
   Recognized image text has no comments, so it can hold no suppression, and the
   finalizer reports complete even when a text rule failed.
-- **Bindings run no source stage or model provider.** `check_file` in the
+- **Bindings supply no linked files or model provider.** `check_file` in the
   Python and JavaScript bindings fails linked-source rules by name, passes no
   model provider, URL retrieval, or project inventory, and blocks until
   extractors finish ([checking file bytes](bindings.md#checking-file-bytes)).
@@ -1262,7 +1471,9 @@ severity, rule ID, and message, followed by indented lines for:
 - The excerpt, quoted and escaped so that it stays on one line. It shall be left
   out when it's empty, and for PDF and image observations, whose message already
   says what was observed. Evidence that covers a whole file of several lines shall
-  print `(whole file)` instead.
+  print `(whole file)` instead. An excerpt of more than 640 characters shall print its
+  first 512 and last 128, with the number left out between them. See
+  [excerpt length](#excerpt-length-in-comparable-tools).
 - `(approximate location)` after the excerpt, when the evidence is wider than the
   problem, such as a whole CSV row or a transformed YAML value.
 - Each related fragment in source text, with its own location, record ID, and
@@ -1279,6 +1490,29 @@ guide.md:1:3: warning: omnicaliber/no-em-dash: Avoid em dashes in prose; use a c
   "—"
 ```
 
+Rules, workers, and checked files supply some of this text, and so do file names. Text
+output shall escape what could change the terminal or imitate another finding:
+
+- Control characters, line and paragraph separators, and bidirectional controls
+  shall print as escapes such as `\n` and `\u{1b}`. This applies to file paths, finding
+  messages, citations, and audio speaker names, so each stays on its line. Other
+  Unicode shall print as it is. A backslash shall not be doubled, so an escape can
+  look the same as text that contained a backslash. JSON settles which it was.
+- Failures and unresolved targets, in text output and on standard error, shall
+  keep their line breaks, because a worker's traceback needs them. Each later line
+  shall be indented by two spaces. Tabs shall print as they are, and other control
+  characters shall be escaped.
+- JSON under `--verbose` shall escape the same characters as `\uXXXX`, so it parses to
+  the original value.
+
+The text output of `suggest` and `plugins test` shall follow the same rules. The diff
+that `--fix-dry-run` prints shall keep the original bytes, because it is a patch.
+
+Shortening and escaping shall affect only what is printed. Baselines shall match on the
+full excerpt, and JSON and SARIF shall keep the original messages and excerpts.
+`--verbose` shall print full excerpts. A configured reporter gets the original text
+and is responsible for what it prints.
+
 `--verbose` shall replace the record and excerpt lines with byte spans and full
 structured addresses, give related files their project, digest, and span, and add
 the evidence fragments as JSON with snapshot digests and every word location. `--output-format json`
@@ -1294,15 +1528,61 @@ See [evidence provenance](evidence.md) and the
 The sources were reviewed on 2026-12-11. For Ruff, Semgrep, ShellCheck, and
 Gitleaks, we also ran the installed release on a small file.
 
-| Tool                                                                                                                                    | Default text for one finding                                                                                         | What we follow                                                    | What we don't follow, and why                                                                                                                                             |
-| --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Ruff 0.17](https://docs.astral.sh/ruff/settings/#output-format)                                                                        | `full`: rule, message, location, and the source lines with a caret. `concise` prints one line.                       | Source text by default, with machine data only in the JSON format | The source frame. A Markdown paragraph is often one long line, and PDF, OCR, and audio have no source line to frame. A separate `concise` format, until someone needs it. |
-| [ESLint](https://eslint.org/docs/latest/use/formatters/)                                                                                | `stylish`: findings grouped under a path, without source text. Byte ranges are only in JSON.                         | Byte ranges stay out of the default                               | Grouping by path. A full location on each line works with editors and `grep`. Omitting the source text, because many of our messages don't quote it.                      |
-| [Vale](https://docs.vale.sh/topics/cli)                                                                                                 | A table for each file. The matched text and its span are only in JSON.                                               | Spans stay out of the default                                     | The table, for the same reason as ESLint's grouping, and leaving out the matched text.                                                                                    |
-| [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2/blob/main/formatter-default/markdownlint-cli2-formatter-default.js) | One line with location, severity, rule, and message, then a quoted `[Context: "..."]`                                | A full location on the first line and a quoted excerpt            | Putting the excerpt on that line. Ours can be a whole sentence.                                                                                                           |
-| [Semgrep 1.164](https://docs.semgrep.dev/cli-reference)                                                                                 | A path heading, the rule, the message, and numbered source lines. It limits a finding to 10 lines of 160 characters. | Source text by default                                            | The length limits. An excerpt is the finding's evidence, so shortening it could hide the reason for the finding.                                                          |
-| [ShellCheck](https://github.com/koalaman/shellcheck/blob/master/shellcheck.1.md)                                                        | `tty`: the source line with a caret, the message, and a suggested fix                                                | Source text by default                                            | The caret, for the same reason as Ruff's frame.                                                                                                                           |
-| [Gitleaks 8.30](https://github.com/gitleaks/gitleaks)                                                                                   | Only a count. `--verbose` prints each finding, including its fingerprint.                                            | Identity data belongs under `--verbose`                           | Hiding the findings. A failed check has to say what failed.                                                                                                               |
+| Tool                                                                                                                                    | Default text for one finding                                                                               | What we follow                                                    | What we don't follow, and why                                                                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Ruff 0.17](https://docs.astral.sh/ruff/settings/#output-format)                                                                        | `full`: rule, message, location, and the source lines with a caret. `concise` prints one line.             | Source text by default, with machine data only in the JSON format | The source frame. A Markdown paragraph is often one long line, and PDF, OCR, and audio have no source line to frame. A separate `concise` format, until someone needs it. |
+| [ESLint](https://eslint.org/docs/latest/use/formatters/)                                                                                | `stylish`: findings grouped under a path, without source text. Byte ranges are only in JSON.               | Byte ranges stay out of the default                               | Grouping by path. A full location on each line works with editors and `grep`. Omitting the source text, because many of our messages don't quote it.                      |
+| [Vale](https://docs.vale.sh/topics/cli)                                                                                                 | A table for each file. The matched text and its span are only in JSON.                                     | Spans stay out of the default                                     | The table, for the same reason as ESLint's grouping, and leaving out the matched text.                                                                                    |
+| [markdownlint-cli2](https://github.com/DavidAnson/markdownlint-cli2/blob/main/formatter-default/markdownlint-cli2-formatter-default.js) | One line with location, severity, rule, and message, then a quoted `[Context: "..."]`                      | A full location on the first line and a quoted excerpt            | Putting the excerpt on that line. Ours can be a whole sentence.                                                                                                           |
+| [Semgrep 1.164](https://docs.semgrep.dev/cli-reference)                                                                                 | A path heading, the rule, the message, and numbered source lines. It shows at most 10 lines for a finding. | Source text by default, with a limit                              | The size of its limit, and keeping only the start. See [excerpt length](#excerpt-length-in-comparable-tools).                                                             |
+| [ShellCheck](https://github.com/koalaman/shellcheck/blob/master/shellcheck.1.md)                                                        | `tty`: the source line with a caret, the message, and a suggested fix                                      | Source text by default                                            | The caret, for the same reason as Ruff's frame.                                                                                                                           |
+| [Gitleaks 8.30](https://github.com/gitleaks/gitleaks)                                                                                   | Only a count. `--verbose` prints each finding, including its fingerprint.                                  | Identity data belongs under `--verbose`                           | Hiding the findings. A failed check has to say what failed.                                                                                                               |
+
+### Unsafe text in comparable tools
+
+On 2026-12-13 we ran ESLint, Semgrep, rustc, Ruff, ShellCheck, and Cargo with escape
+codes or line breaks in their input. For rustc and Ruff we also read the source. For
+Bazel and Oxlint we read only the source or its tests.
+
+| Question                                       | What we follow                                                                                                                                                                                                                                                                                                                 | What we don't follow, and why                                                                                                                                                                                                                                                                                                                                                              |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| How does a message print control characters?   | [rustc 1.93](https://github.com/rust-lang/rust/blob/main/compiler/rustc_errors/src/emitter.rs) replaces ASCII control characters and most bidirectional ones in messages and source, whoever wrote them.                                                                                                                       | ESLint 10.17 and Semgrep 1.164 print a rule's message unchanged, so they changed the color of the terminal. rustc prints symbols such as `␛`. We print `\u{1b}`, as our excerpts do, because it can be searched for and needs no special font. rustc also removes zero-width joiners, which would split emoji, and prints the controls from U+0080 to U+009F, which some terminals obey.   |
+| How does a message print line breaks?          | rustc indents the later lines of a message. We do this for failures.                                                                                                                                                                                                                                                           | ESLint prints the later lines without indentation, which is how our test message passed as a finding. We escape line breaks in a finding's message, because we promise one line for each finding's location, rule, and message, so that `grep` and editors can read it.                                                                                                                    |
+| How does source text print control characters? | [Ruff 0.17](https://github.com/astral-sh/ruff/blob/main/crates/ruff_db/src/diagnostic/render.rs) and rustc replace them.                                                                                                                                                                                                       | ShellCheck 0.12 prints them unchanged. In a terminal, Semgrep lets color codes through. A checked file can then change how its own findings look.                                                                                                                                                                                                                                          |
+| How is a child process's standard error shown? | [Cargo 1.93](https://doc.rust-lang.org/cargo/reference/build-scripts.html) prints a build script's output under a `--- stderr` label and indents it. [Bazel](https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/worker/ErrorMessage.java) marks where a worker's log starts and ends. | In a terminal, Cargo passes color codes through. We escape them. Bazel names the log file. We keep no file, so the failure has to hold the text. [Oxlint](https://github.com/oxc-project/oxc/blob/main/apps/oxlint/test/fixtures/lint_visit_error/output.snap.md) shows the exception that a JavaScript rule threw. Our workers can be in any language, and often exit without a response. |
+
+### Excerpt length in comparable tools
+
+We follow pytest's limit. Most of the other tools show the source around a problem, so
+cutting it loses little. Our excerpt is the evidence for the finding, like pytest's
+comparison of two values, and both tools have an option that prints all of it.
+
+We ran each tool on 2026-12-13 with a line of at least 3,000 characters, except
+markdownlint, which had a heading of 300. We read the source for the default limits.
+
+| Tool                                                                                                       | Default limit                                                                                       | Its reason                                                                                                                                | What we follow               | What we don't follow, and why                                                                                                                                                                                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [pytest 9.2](https://docs.pytest.org/en/stable/reference/reference.html#confval-truncation_limit_chars)    | 8 lines or 640 characters, which is 8 lines of 80. It then names the option that prints everything. | Comparing large data would overload the console.                                                                                          | 640 characters               | Keeping only the start, because a [line limit](rules.md#line-limit) finding can have its only text at the end. The limit on lines, because our excerpt prints on one. Having no limit in CI: a 400 KB finding floods a CI log too, and `--verbose` and JSON have the full text. Settings for the limit, until someone needs them. |
+| [Semgrep 1.164](https://docs.semgrep.dev/cli-reference)                                                    | 10 lines, with the number it hid. It wraps long lines and prints all of them.                       | We found none for 10 lines. Its option to limit characters is off by default, and exists because minified files produced enormous output. | Saying how much was left out | Having no default limit on characters, because a Markdown paragraph is often one long line.                                                                                                                                                                                                                                       |
+| [rustc 1.93](https://github.com/rust-lang/annotate-snippets-rs/blob/main/src/renderer/mod.rs)              | The terminal's width, or 140 columns when it's unknown. It cuts the middle out of a long problem.   | We found none for 140. It draws a caret under the source line, so the line has to fit.                                                    | Keeping both ends            | The terminal's width, because output would differ between a terminal and a log. 140 characters would cut many single sentences.                                                                                                                                                                                                   |
+| [Ruff 0.17](https://github.com/astral-sh/ruff/blob/main/crates/ruff_annotate_snippets/src/renderer/mod.rs) | About 140 columns around the problem. It prints a fix in full.                                      | As for rustc.                                                                                                                             | Nothing more                 | Cutting to the text around the problem. Our excerpt holds only the problem.                                                                                                                                                                                                                                                       |
+| [Biome 2.6](https://github.com/biomejs/biome/blob/main/crates/biome_diagnostics/src/display/frame.rs)      | About 8 lines: with more than 10, it keeps 4 from each end. It also shortens a long line.           | We found none.                                                                                                                            | Keeping both ends            | A limit on lines, as for pytest.                                                                                                                                                                                                                                                                                                  |
+| [markdownlint 0.42](https://github.com/DavidAnson/markdownlint/blob/main/helpers/helpers.cjs)              | 30 characters in some rules: the start, the end, or 15 from each. Other rules print the whole line. | We found none. The text shares a line with the finding.                                                                                   | Keeping both ends            | 30 characters, which is a hint about where to look. A different limit for each rule.                                                                                                                                                                                                                                              |
+| ESLint 10.17                                                                                               | It prints no source text.                                                                           | None needed                                                                                                                               | Nothing                      | Leaving out the text, as [above](#text-layout-in-comparable-tools).                                                                                                                                                                                                                                                               |
+| ShellCheck 0.12                                                                                            | None                                                                                                | None stated                                                                                                                               | Nothing                      | Printing every line in full.                                                                                                                                                                                                                                                                                                      |
+
+We also measured the prose in this repository's Markdown files, which is the kind of text
+that rules quote: 24,883 sentences and 7,084 paragraphs.
+
+| Limit in characters | Sentences cut | Paragraphs cut |
+| ------------------- | ------------- | -------------- |
+| 140                 | 18.3%         | 83.7%          |
+| 500                 | 0.3%          | 19.6%          |
+| 640                 | 0.1%          | 9.1%           |
+| 1,000               | 0.03%         | 2.2%           |
+
+An earlier version of this spec rejected any limit, because shortening evidence could
+hide the reason for a finding. One finding then printed 400 KB.
 
 ## Rule preflight
 
@@ -1403,9 +1683,12 @@ Architecture: [ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md).
   so.
 - The host shall capture each file once. Built-in and worker rules shall read
   the same snapshot.
+- A [file-set rule](rules.md#rules-over-file-sets) shall run once when an input is in one of
+  its sets. It can report findings in files that the command didn't name, and it
+  [changes how some inputs fail](rules.md#when-the-rule-runs).
 - One run shall produce one report, baseline, and exit status. A failed worker
   shall fail its own rule and leave other rules' findings in the report.
-- `--jobs` shall bound concurrent files. Worker calls for one file shall run one
+- `--jobs` shall bound concurrent files, and the members that file-set rules collect from. Worker calls for one file shall run one
   at a time, so the same limit applies to running rule and adapter workers.
 - `--format` shall apply to worker rules too, but not to configured `sources`.
 - `source_memory_mib` shall bound the bytes retained for worker inputs. A file
@@ -1439,7 +1722,8 @@ reporter.
 
 ### Planning
 
-`--plan` shall start no worker and shall require `--budget`. It shall list each
+`--plan` shall start no worker and shall require `--budget`. It shall list the members of
+each [file-set rule](rules.md#rules-over-file-sets) in `file_sets`. It shall list each
 selected worker rule that calls models in `unpriced_worker_rules`, with the number
 of files and a null cost. When that list isn't empty, `estimated_usd` shall be
 null and `priced_estimated_usd` shall hold the sum of the known costs. The

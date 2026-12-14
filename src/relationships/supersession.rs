@@ -12,7 +12,7 @@ use serde::Deserialize;
 use super::{EdgeKind, NodeRef, RelationshipGraphBuilder};
 use crate::{
     facet::ConceptualType,
-    references::{ArtifactRef, ReferenceKind, ReferenceResolver, Resolution},
+    references::{ArtifactRef, ReferenceIndex, ReferenceKind, ReferenceResolver, Resolution},
 };
 
 /// Project configuration naming the records whose front matter declares whole
@@ -23,10 +23,51 @@ pub struct SupersessionDeclaration {
     /// Conceptual type of the records, assigned by deterministic facet signals.
     #[serde(rename = "type")]
     pub conceptual_type: ConceptualType,
-    /// Front-matter key whose string value identifies the replacing record.
+    /// Front-matter key whose value identifies the replacing record.
     pub field: String,
     /// Reference type whose definitions map the field value to a record.
     pub reference_type: String,
+}
+
+/// A record identifier in a supersession field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReplacementId {
+    /// Matches only the same identifier.
+    Exact(String),
+    /// Decimal digits as written, without quotation marks. Matches every
+    /// identifier that differs only in leading zeros.
+    Number(String),
+}
+
+impl ReplacementId {
+    fn resolve(
+        &self,
+        reference_type: &str,
+        index: &ReferenceIndex,
+        from: &ArtifactRef,
+    ) -> Resolution {
+        match self {
+            Self::Exact(id) => index.resolve(
+                &ReferenceKind::Symbol {
+                    reference_type: reference_type.to_owned(),
+                    id: id.clone(),
+                    project: None,
+                },
+                from,
+            ),
+            Self::Number(digits) => index.resolve_number(reference_type, digits, from),
+        }
+    }
+}
+
+impl std::fmt::Display for ReplacementId {
+    /// Quotes only an exact identifier, so a message shows which form was read.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Exact(id) => write!(formatter, "{id:?}"),
+            Self::Number(digits) => formatter.write_str(digits),
+        }
+    }
 }
 
 /// One record of the declared type, as the host read it.
@@ -35,8 +76,8 @@ pub struct SupersessionRecord {
     /// The record's project identity.
     pub target: ArtifactRef,
     /// The supersession field: `Ok(None)` when absent, `Err` when the host could
-    /// not read it (invalid front matter or a non-string value).
-    pub superseded_by: Result<Option<String>, String>,
+    /// not read it (invalid front matter or a value that isn't one identifier).
+    pub superseded_by: Result<Option<ReplacementId>, String>,
 }
 
 /// Records of one declared type and the supersession edges among them.
@@ -57,7 +98,7 @@ impl SupersessionOverlay {
     pub fn build(
         records: Vec<SupersessionRecord>,
         reference_type: &str,
-        resolver: &dyn ReferenceResolver,
+        index: &ReferenceIndex,
     ) -> Self {
         let mut overlay = Self {
             records: records.iter().map(|record| record.target.clone()).collect(),
@@ -72,33 +113,32 @@ impl SupersessionOverlay {
                     continue;
                 }
             };
-            let kind = ReferenceKind::Symbol {
-                reference_type: reference_type.to_owned(),
-                id: id.clone(),
-                project: None,
-            };
-            let error = match resolver.resolve(&kind, &record.target) {
+            let error = match id.resolve(reference_type, index, &record.target) {
                 Resolution::Resolved(successor) if overlay.records.contains(&successor) => {
                     overlay.edges.push((successor, record.target));
                     continue;
                 }
                 Resolution::Resolved(other) => {
                     format!(
-                        "supersession value {id:?} names {}, which is not a record of the declared type",
+                        "supersession value {id} names {}, which is not a record of the declared type",
                         other.path
                     )
                 }
                 Resolution::Directory { path, .. } => {
-                    format!("supersession value {id:?} names the directory {path:?}, not a record")
+                    format!("supersession value {id} names the directory {path:?}, not a record")
                 }
                 Resolution::Missing(_) | Resolution::MissingFragment(_) => {
-                    format!("supersession value {id:?} names no record")
+                    format!("supersession value {id} names no record")
                 }
                 Resolution::Ambiguous(targets) => {
-                    format!("supersession value {id:?} names {} records", targets.len())
+                    let paths: Vec<_> = targets.iter().map(|t| t.path.as_str()).collect();
+                    format!(
+                        "supersession value {id} is ambiguous: it names {}",
+                        paths.join(", ")
+                    )
                 }
                 Resolution::Unavailable(reason) => {
-                    format!("supersession value {id:?} cannot be resolved: {reason}")
+                    format!("supersession value {id} cannot be resolved: {reason}")
                 }
             };
             overlay.errors.insert(record.target, error);

@@ -20,6 +20,8 @@ const CLOSED = new Set([
   "PlannedInput",
   "HeadingFact",
   "HeadingFacts",
+  "EmailAddressFact",
+  "EmailAddresses",
   "StringValue",
   "DecimalValue",
   "BooleanValue",
@@ -33,11 +35,19 @@ const CLOSED = new Set([
   "Span",
   "Snapshot",
   "Prose",
+  "FrontMatter",
+  "FrontMatterLocation",
   "ProseLocation",
   "SourceLocation",
   "FileLocation",
   "Finding",
   "Checked",
+  "Fact",
+  "Collected",
+  "FactReference",
+  "FileReference",
+  "SetFinding",
+  "Compared",
   "MappedText",
   "Adapted",
   "ReportResult",
@@ -98,9 +108,12 @@ for (const name of CLOSED) {
   if (defs[name]) defs[name].additionalProperties = false;
 }
 
-// typify reads a string const as any string. Finding locations differ only by
-// `kind`, so spell it as a one-value enum, which the generated type enforces.
-for (const { $ref } of defs.Finding.properties.location.anyOf) {
+// typify reads a string const as any string. Finding locations and references differ
+// only by `kind`, so spell it as a one-value enum, which the generated type enforces.
+for (const { $ref } of [
+  ...defs.Finding.properties.location.anyOf,
+  ...defs.SetFinding.properties.primary.anyOf,
+]) {
   const { kind } = defs[$ref.replace("#/$defs/", "")].properties;
   kind.enum = [kind.const];
   delete kind.const;

@@ -128,6 +128,8 @@ pub enum AnalysisStage {
     Selection,
     /// Policy evaluation could not complete.
     Evaluation,
+    /// A suppression comment has a mistake.
+    Suppressions,
 }
 
 /// Content-free attribution for a local failure.

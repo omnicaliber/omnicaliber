@@ -1,40 +1,16 @@
-//! Bounded reading of the files that `omnicaliber-sync` directives link, and
-//! the source stage that uses them (ADR 0052).
+//! Bounded reading of the files that `omnicaliber-sync` directives link, for
+//! core's linked-source stage (ADR 0052).
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, OnceLock, PoisonError},
 };
 
-use omnicaliber_core::{
-    execution::{
-        linked_source::{
-            BaseFile, BaseRevision, Formats, Limited, Linked, LinkedFiles, SourceFacts, SourceFile,
-            has_source_comments, linked_facts, lint_linked_source_async,
-        },
-        run_results::RunReport,
-    },
-    rules::{Rule, catalog::Analysis},
+use omnicaliber_core::execution::linked_source::{
+    BaseFile, BaseRevision, Formats, Linked, LinkedFiles, LinkedInputs, SourceFacts, linked_facts,
 };
 
-use crate::inputs::Format;
-
-/// Split rules into those the source stage runs and those a format runner runs.
-pub(crate) fn split(rules: &[Rule]) -> (Vec<Rule>, Vec<Rule>) {
-    rules
-        .iter()
-        .cloned()
-        .partition(|rule| rule.metadata().analysis() == Analysis::LinkedSource)
-}
-
-/// Whether the source stage's rules, which start from comments, can check
-/// `path`. They need a path to resolve links and to pick a comment syntax, so
-/// they never check stdin.
-pub(crate) fn reads(path: &Path, format: Format) -> bool {
-    format.is_text()
-        && path.as_os_str() != "-"
-        && has_source_comments(&path.to_string_lossy(), format)
-}
+use crate::{inputs::Format, read_log::ReadLog};
 
 /// The checkout that linked paths resolve against. One value serves one run,
 /// so each run reads linked files afresh.
@@ -44,14 +20,15 @@ pub(crate) struct Checkout {
     root: OnceLock<Result<PathBuf, String>>,
     /// Open editor buffers by canonical path, read before the disk.
     buffers: HashMap<PathBuf, String>,
-    /// Linked files by path. A file that links itself is kept apart, because
-    /// `--format` can change how the checked file is read.
-    cache: Mutex<HashMap<(String, bool), Linked>>,
+    /// Linked files by path.
+    cache: Mutex<HashMap<String, Linked>>,
     /// The format that the user named for every file in the run.
     named: Option<Format>,
     /// The revision co-change compares with, when the caller supplied one.
     base: Option<String>,
     resolved_base: OnceLock<Result<GitBase, String>>,
+    /// Receives the path of each linked file, even a missing one.
+    log: ReadLog,
 }
 
 /// A resolved base commit and the renames between it and the work tree.
@@ -75,7 +52,14 @@ impl Checkout {
             named: None,
             base: None,
             resolved_base: OnceLock::new(),
+            log: ReadLog::default(),
         }
+    }
+
+    /// Log the linked files that the run reads.
+    pub(crate) fn with_log(mut self, log: ReadLog) -> Self {
+        self.log = log;
+        self
     }
 
     /// Compare blocks with their targets at the merge-base of `HEAD` and
@@ -187,41 +171,26 @@ impl Checkout {
             .map_err(Clone::clone)
     }
 
-    /// Run `rules` over one checked file. `None` when no rule is selected or
-    /// no first-party declarations provider reads the file.
+    /// Read linked files again, because the run wrote one.
+    pub(crate) fn refresh(&self) {
+        self.cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Access to the files that the file at `path` links.
     ///
     /// # Errors
-    /// Rejects malformed MDX, a file outside the checkout, or an unresolvable
-    /// checkout root.
-    pub(crate) async fn lint(
-        &self,
-        path: &Path,
-        format: Format,
-        source: &str,
-        rules: &[Rule],
-        services: omnicaliber_core::execution::Services<'_>,
-        cancel: &omnicaliber_core::cancellation::Cancellation,
-    ) -> Result<Option<RunReport>, String> {
-        if rules.is_empty() || path.as_os_str() == "-" {
-            return Ok(None);
-        }
-        // Files no provider reads are outside the rules' scope, wherever they are.
-        let shown = path.to_string_lossy();
-        let formats = Formats {
-            checked: &shown,
-            format,
-            named: self.named,
-        };
-        let Some(facts) = formats.facts(&shown, source)? else {
-            return Ok(None);
-        };
+    /// Rejects a file outside the checkout, or an unresolvable checkout root.
+    pub(crate) fn reader(&self, path: &Path, format: Format) -> Result<Reader<'_>, String> {
         let root = self.root()?;
         let absolute = canonical(
             &std::env::current_dir()
                 .map_err(|e| e.to_string())?
                 .join(path),
         );
-        let relative = absolute
+        let checked = absolute
             .strip_prefix(root)
             .map_err(|_| {
                 format!(
@@ -233,36 +202,39 @@ impl Checkout {
             .to_str()
             .ok_or_else(|| format!("{} is not UTF-8", path.display()))?
             .replace('\\', "/");
-        let reader = Reader {
+        Ok(Reader {
             checkout: self,
             root,
-            formats: Formats {
-                checked: &relative,
-                ..formats
-            },
-        };
-        Ok(Some(
-            lint_linked_source_async(
-                &SourceFile {
-                    path: &relative,
-                    source,
-                    facts: &facts,
-                },
-                rules,
-                &Limited::new(&reader),
-                services,
-                cancel,
-            )
-            .await,
-        ))
+            checked,
+            format,
+        })
     }
 }
 
-/// Cached linked-file access inside the checkout root.
-struct Reader<'a> {
+/// Cached linked-file access inside the checkout root, for one checked file.
+pub(crate) struct Reader<'a> {
     checkout: &'a Checkout,
     root: &'a Path,
-    formats: Formats<'a>,
+    /// The checked file's slash-separated path relative to the root.
+    checked: String,
+    format: Format,
+}
+
+impl Reader<'_> {
+    pub(crate) fn inputs(&self) -> LinkedInputs<'_> {
+        LinkedInputs {
+            path: &self.checked,
+            files: self,
+        }
+    }
+
+    fn formats(&self) -> Formats<'_> {
+        Formats {
+            checked: &self.checked,
+            format: self.format,
+            named: self.checkout.named,
+        }
+    }
 }
 
 impl LinkedFiles for Reader<'_> {
@@ -271,10 +243,13 @@ impl LinkedFiles for Reader<'_> {
             return Linked::Unreadable("linked-file cache is poisoned".into());
         };
         cache
-            .entry((path.to_owned(), path == self.formats.checked))
-            .or_insert_with(|| match load(self.root, &self.checkout.buffers, path) {
-                Ok(text) => linked_facts(path, &text, self.formats.facts(path, &text)),
-                Err(linked) => linked,
+            .entry(path.to_owned())
+            .or_insert_with(|| {
+                self.checkout.log.note_below(self.root, path);
+                match load(self.root, &self.checkout.buffers, path) {
+                    Ok(text) => linked_facts(path, &text, self.formats().facts(path, &text)),
+                    Err(linked) => linked,
+                }
             })
             .clone()
     }
@@ -308,7 +283,7 @@ impl LinkedFiles for Reader<'_> {
         earlier: &str,
         text: &str,
     ) -> Result<Option<SourceFacts>, String> {
-        self.formats.base_facts(path, earlier, text)
+        self.formats().base_facts(path, earlier, text)
     }
 
     fn base(&self, path: &str) -> BaseFile {

@@ -56,6 +56,8 @@ Its executable path assumes Cargo's default `target` directory; update the
 manifest if you set `CARGO_TARGET_DIR`. A missing file beside a valid input
 produces a partial report, retains the valid input's findings, and exits 2.
 
+[`examples/file-sets`](../file-sets/README.md) has rules that compare files with each other.
+
 `rule.mjs` is the same phrase check in plain JavaScript, run by `node` through
 `js-policy.json`. It uses the worker SDK's `documentRule`, with native string
 matching. It needs Node.js 24.12 or later on `PATH` and no installed
@@ -76,24 +78,31 @@ the prose comparison uses separately captured statement and reference inputs.
 
 ## Document rules
 
-A rule that requires `prose`, `source`, or both receives a `Document`. Python rules
+A rule that requires any of `prose`, `source`, and `front_matter` receives a `Document`. Python rules
 use `DocumentRule` from `omnicaliber_worker`, and JavaScript rules use `documentRule`
 from `omnicaliber-javascript/worker`. [rule.py](rule.py) and [rule.mjs](rule.mjs) are
 the same rule in both languages.
 
-| Python                                     | JavaScript                                | Meaning                                                                           |
-| ------------------------------------------ | ----------------------------------------- | --------------------------------------------------------------------------------- |
-| `document.path`                            | `document.path`                           | The path relative to the configuration's directory. Absent for standard input.    |
-| `document.root`                            | `document.root`                           | The directory of the configuration.                                               |
-| `document.prose`                           | `document.prose`                          | Decoded prose, for a rule that requires `prose`.                                  |
-| `document.source`                          | `document.source`                         | The exact text, for a rule that requires `source`.                                |
-| `document.prose_finding(start, end, ...)`  | `document.proseFinding(start, end, ...)`  | A finding at that prose.                                                          |
-| `document.source_finding(start, end, ...)` | `document.sourceFinding(start, end, ...)` | A finding at that source, such as a path in a code block or a front matter field. |
-| `document.file_finding(...)`               | `document.fileFinding(...)`               | A finding about the whole file, such as an empty file or a wrong name.            |
+| Python                                     | JavaScript                                | Meaning                                                                                                       |
+| ------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `document.path`                            | `document.path`                           | The path relative to the configuration's directory. Absent for standard input.                                |
+| `document.root`                            | `document.root`                           | The directory of the configuration.                                                                           |
+| `document.prose`                           | `document.prose`                          | Decoded prose, for a rule that requires `prose`.                                                              |
+| `document.source`                          | `document.source`                         | The exact text, for a rule that requires `source`.                                                            |
+| `document.front_matter`                    | `document.frontMatter`                    | The decoded YAML fields, for a rule that requires `front_matter`. Absent for a document without front matter. |
+| `document.prose_finding(start, end, ...)`  | `document.proseFinding(start, end, ...)`  | A finding at that prose.                                                                                      |
+| `document.source_finding(start, end, ...)` | `document.sourceFinding(start, end, ...)` | A finding at that source, such as a path in a code block.                                                     |
+| `document.field_finding("/name", ...)`     | `document.fieldFinding("/name", ...)`     | A finding at a front matter field, by its JSON Pointer.                                                       |
+| `document.field_range("/name")`            | `document.fieldRange("/name")`            | The start and end of that value in `source`, for a fix. The rule must also require `source`.                  |
+| `document.file_finding(...)`               | `document.fileFinding(...)`               | A finding about the whole file, such as an empty file or a wrong name.                                        |
 
 Positions are string indexes, and the SDK converts them to bytes. The same process
 checks many files, so don't let one document change the findings of the next. Caching
 something that doesn't depend on the document, such as a compiled pattern, is fine.
+
+Only Markdown and MDX files have front matter, so a rule that requires it skips other
+files. YAML dates arrive as strings. If the YAML is malformed, the host reports that
+the rule failed and doesn't run it.
 
 Anything that a rule prints goes to standard error, because standard output carries
 the protocol. If a TypeScript rule starts another program, don't pass
@@ -153,7 +162,7 @@ several source fragments; it must not become a contiguous replacement.
 worker's `check` through the real adapter and asserts its findings
 ([ADR 0012](../../docs/decisions/0012-rule-testing-harness.md)). A suite names a
 `config`, the qualified `rule` under test, and `cases`; each case gives either a
-`fixture` path or inline `text` with a `format`, plus the complete `expect`ed
+`fixture` path or inline `text` with a `format` or a `path`, plus the complete `expect`ed
 findings. An empty `expect` asserts silence, and every suite must declare at
 least one such negative case. Each expectation is a stable `finding` id and a
 `substring` the finding must cover; message text is never asserted.
@@ -174,6 +183,25 @@ Each case prints `ok` or `FAIL` with the rule and case name; a failure reports
 the missing and unexpected findings, and the command exits non-zero when any
 case fails. The harness tests a rule in isolation; the host-side contract tests
 in [`tests/plugins.rs`](../../omnicaliber-cli/tests/plugins.rs) remain the integration backstop.
+
+A configuration can enable a rule only for certain paths, and a rule can read its
+document's path. Give such a case a `path`, relative to the configuration's
+directory:
+
+```json
+{
+  "name": "silent when the name matches the directory",
+  "path": "skills/a/SKILL.md",
+  "text": "---\nname: a\n---\n",
+  "expect": []
+}
+```
+
+The harness checks the content in memory as if it were that file, so the file needn't
+exist and is never written. Path overrides apply, and the case fails if they leave
+the rule off. The extension selects the format, so `format` is optional. `path` also
+works beside a `fixture`, which lets a broken example stay in a test directory. The
+rule can read real files beside the path, but must get its own content from `source`.
 
 A case may also carry a `fixed` field: the expected source after the rule's fixes
 reach a fixed point (ADR 0019). The harness applies the rule's fixes and fails the
@@ -222,7 +250,7 @@ nonempty `command` array. It exports any combination of `rules`, `adapters`, and
 and plugin IDs use ASCII letters, digits, dots, underscores, or hyphens. A
 qualified identity is `plugin-id/export-name`.
 
-Rules declare `requires` as `["prose"]`, `["source"]`, or both, and `options_schema`. Adapters declare
+Rules declare `requires` as a list of `prose`, `source`, and `front_matter`, and `options_schema`. Adapters declare
 `provides: ["prose"]` and `options_schema`. Reporter entries are option schemas.
 Schemas use the host's JSON Schema validator; external references are not
 fetched. Unknown manifest fields and invalid schemas fail during loading.
@@ -321,6 +349,11 @@ from other rules or files. Planning has no original snapshot or completed rules.
 A reporter must display the supplied state rather than infer success from an
 empty findings list. See `src/execution/run_results.rs` for every field.
 
+Reports from the CLI's `check` also include `command`. Its `outcome` is `succeeded`
+or `failed`, and `notifications` gives conditions that belong to no file, such as
+an override that matches nothing. A command can fail when the gate is `clean`, so
+a reporter must display a failed outcome and its notifications too.
+
 Exit statuses are 0 for clean or planned, 1 for findings, and 2 for errors.
 Planning's `not_evaluated` gate distinguishes it from a clean evaluation.
 Reporter failures return 2 and fall back to text. Reporters cannot alter the
@@ -369,7 +402,8 @@ Fixed structural exports declare `"requires": ["omnicaliber/fact-inputs@1"]` and
 `inputs` map. The heading example names its input `document` with capability
 `omnicaliber/headings@1`. The date example uses the same input name with
 `omnicaliber/structured-fields@1` and a `fields` map such as
-`{"lower": "$.lower", "upper": "$.upper"}`. Field IDs are local to their input.
+`{"lower": "$.lower", "upper": "$.upper"}`. A rule can read the email addresses in
+Markdown, MDX, and HTML with `omnicaliber/email-addresses@1`. Field IDs are local to their input.
 Selectors may address nested scalar values within the single root record and
 are validated when loading the manifest. Predicate options do not change extraction.
 

@@ -69,12 +69,17 @@ impl Host {
             },
             callbacks: semantic,
         };
+        let sends = if Request::SENDS_FACTS {
+            FACT_BYTES
+        } else {
+            usize::MAX
+        };
         // A request holds its whole payload's fields, which makes a large future.
         Box::pin(self.exchange(
             worker,
             request,
             &[&export],
-            limits,
+            (limits, sends),
             decisions.as_ref(),
             cancellation,
         ))
@@ -105,17 +110,19 @@ impl Host {
             bytes: ANSWER_BYTES,
             callbacks: false,
         };
+        let limits = (limits, usize::MAX);
         Box::pin(self.exchange(worker, request, &exports, limits, None, cancellation)).await
     }
 
     /// Collect one answer for each export. A process that stops fails only the
-    /// export that it was working on, and a new process gets the rest.
+    /// export that it was working on, and a new process gets the rest. `limits` bound
+    /// each answer, and then the size of the request.
     async fn exchange(
         &self,
         worker: &Worker,
         mut request: impl HostRequest,
         exports: &[&str],
-        limits: Limits,
+        limits: (Limits, usize),
         decisions: Option<&Decisions>,
         cancellation: &Cancellation,
     ) -> Vec<Result<Value, String>> {
@@ -158,7 +165,7 @@ impl Host {
         worker: &Worker,
         request: &mut impl HostRequest,
         exports: &[&str],
-        limits: Limits,
+        (limits, sends): (Limits, usize),
         decisions: Option<&Decisions>,
         fresh: bool,
         answers: &mut Vec<Result<Value, String>>,
@@ -174,8 +181,8 @@ impl Host {
         request.number(NonZeroU64::new(number).unwrap_or(requests::UNNUMBERED));
         let encoding = worker.manifest.encoding.unwrap_or_default();
         let message = serialize_request(encoding, request).map_err(Stop::All)?;
-        if limits.bytes == FACT_BYTES && message.len() > FACT_BYTES {
-            return Err(Stop::All("planned request exceeds 8 MiB".into()));
+        if message.len() > sends {
+            return Err(Stop::All("the request's facts exceed 8 MiB".into()));
         }
         session.request(message);
         for (index, export) in exports.iter().enumerate() {

@@ -157,10 +157,15 @@ fn mdx_files_are_read_as_mdx() -> Result<(), String> {
     let end = "{/* omnicaliber-sync-end */}\n";
     let result = lint_json(end, SYNC, &options("page.mdx", &[]))?;
     assert_eq!(checks(&result), ["malformed"], "{result}");
-    let unclosed = lint_json(&format!("{end}\n<Tab>\n"), SYNC, &options("page.mdx", &[]));
+    let unclosed = lint_json(&format!("{end}\n<Tab>\n"), SYNC, &options("page.mdx", &[]))?;
+    assert_eq!(
+        unclosed["coverage"],
+        serde_json::json!([{"rule_id": "omnicaliber/sync", "status": "incomplete"}]),
+        "{unclosed}"
+    );
     assert!(
-        matches!(&unclosed, Err(error) if error.contains("invalid MDX")),
-        "{unclosed:?}"
+        unclosed["errors"].to_string().contains("invalid MDX"),
+        "{unclosed}"
     );
 
     // Markdown would read the indented dash as code.

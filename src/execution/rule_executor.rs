@@ -5,6 +5,7 @@ use crate::{
     artifacts::markdown::Document,
     artifacts::{
         email,
+        email_addresses::{EmailAddressArtifact, EmailAddressFacts},
         headings::HeadingArtifact,
         html, pdf,
         prose::ProseError,
@@ -26,6 +27,10 @@ pub type RuleFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 /// Complete heading facts and their original source.
 pub type HeadingsCheck =
     dyn Fn(&dyn HeadingArtifact, &dyn TextSource, &Suppressions) -> CheckResult + Send + Sync;
+/// A check over a document's email addresses. The host reports the facts'
+/// gaps and unread regions, so the check doesn't have to.
+pub type EmailAddressesCheck =
+    dyn Fn(&EmailAddressFacts, &dyn TextSource, &Suppressions) -> CheckResult + Send + Sync;
 /// A synchronous Markdown check with shared suppression bookkeeping.
 pub type MarkdownCheck = dyn for<'a> Fn(&Document<'a>, &Suppressions) -> CheckResult + Send + Sync;
 /// A check over one source file's facts and the files its comments link
@@ -134,6 +139,8 @@ pub enum Executor {
     Prose(Arc<dyn ProseCheck>),
     /// Ordered complete heading facts.
     Headings(Arc<HeadingsCheck>),
+    /// Email addresses in prose, links, and code.
+    EmailAddresses(Arc<EmailAddressesCheck>),
     /// Markdown structure or metadata.
     Markdown(Arc<MarkdownCheck>),
     /// Prose with asynchronous host services.
@@ -238,6 +245,15 @@ prepared_stage!(
     false,
     false,
     Analysis::Headings
+);
+prepared_stage!(
+    PreparedEmailAddresses,
+    EmailAddresses,
+    EmailAddressesCheck,
+    false,
+    false,
+    false,
+    Analysis::EmailAddresses
 );
 prepared_stage!(
     PreparedMarkdown,
@@ -446,6 +462,7 @@ impl Executor {
                 Self::Prose(_) | Self::AsyncProse(_) | Self::SuppressionFinalizer(_),
                 Analysis::Prose
             ) | (Self::Headings(_), Analysis::Headings)
+                | (Self::EmailAddresses(_), Analysis::EmailAddresses)
                 | (
                     Self::Markdown(_) | Self::AsyncMarkdown(_),
                     Analysis::MarkdownStructure | Analysis::MarkdownMetadata
@@ -524,6 +541,23 @@ pub(crate) fn distinct(rules: &[crate::rules::Rule]) -> impl Iterator<Item = &cr
     rules.iter().filter(move |rule| seen.insert(rule.id()))
 }
 
+/// Run a check over a document's email addresses and keep what the adapter
+/// couldn't read.
+pub(crate) fn email_addresses(
+    check: &EmailAddressesCheck,
+    document: &(impl EmailAddressArtifact + TextSource),
+    suppressions: &Suppressions,
+) -> CheckResult {
+    let facts = document.email_addresses();
+    let mut result = check(&facts, document, suppressions);
+    result.unread.extend_from_slice(facts.unread());
+    result.errors.extend(facts.gaps().iter().map(|gap| {
+        super::ExecutionError::from(format!("email addresses not read: {}", gap.reason))
+            .at(gap.span.clone())
+    }));
+    result
+}
+
 pub(crate) fn attribute(
     result: CheckResult,
     document: &(impl TextSource + ?Sized),
@@ -553,7 +587,7 @@ pub(crate) fn bind_identity(mut result: CheckResult, id: &str) -> CheckResult {
         } else {
             result.errors.push(
                 format!(
-                    "{id}: evaluator emitted a finding for another rule: {}",
+                    "evaluator emitted a finding for another rule: {}",
                     finding.rule_id
                 )
                 .into(),

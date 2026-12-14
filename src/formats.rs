@@ -50,10 +50,16 @@ impl InputKind {
                 Analysis::MarkdownMetadata,
                 Analysis::MarkdownStructure,
                 Analysis::Headings,
+                Analysis::EmailAddresses,
             ],
             Self::Prose => &[Analysis::Prose],
             Self::Structured => &[Analysis::Prose, Analysis::Structured],
-            Self::Html => &[Analysis::Prose, Analysis::Html, Analysis::Headings],
+            Self::Html => &[
+                Analysis::Prose,
+                Analysis::Html,
+                Analysis::Headings,
+                Analysis::EmailAddresses,
+            ],
             Self::Email => &[Analysis::Prose, Analysis::Email],
             Self::Pdf => &[Analysis::Pdf],
             Self::Svg => &[Analysis::Prose, Analysis::Svg, Analysis::SvgPixels],
@@ -349,7 +355,11 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             name: "markdown",
             extensions: &["md", "markdown"],
             kind: InputKind::Markdown,
-            capabilities: &["prose", "omnicaliber/headings@1"],
+            capabilities: &[
+                "prose",
+                "omnicaliber/headings@1",
+                "omnicaliber/email-addresses@1",
+            ],
             media_types: &["text/markdown"],
             views: &[View::Document, View::SourceText],
             worker: true,
@@ -364,7 +374,11 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             name: "mdx",
             extensions: &["mdx"],
             kind: InputKind::Markdown,
-            capabilities: &["prose", "omnicaliber/headings@1"],
+            capabilities: &[
+                "prose",
+                "omnicaliber/headings@1",
+                "omnicaliber/email-addresses@1",
+            ],
             media_types: &["text/mdx"],
             views: &[View::Document, View::SourceText],
             worker: true,
@@ -377,7 +391,11 @@ const DEFINITIONS: &[(Format, Definition)] = &[
             name: "html",
             extensions: &["html", "htm"],
             kind: InputKind::Html,
-            capabilities: &["prose", "omnicaliber/headings@1"],
+            capabilities: &[
+                "prose",
+                "omnicaliber/headings@1",
+                "omnicaliber/email-addresses@1",
+            ],
             media_types: &["text/html"],
             views: &[View::Document, View::SourceText],
             worker: true,
@@ -850,12 +868,11 @@ impl Format {
     }
 
     /// Whether directory and glob arguments pick up this format's files.
-    /// Source code and TOML must be named, so that checking a project's
-    /// documents doesn't check its whole codebase too. So must `.txt` files,
-    /// which often hold data, such as `requirements.txt`.
+    /// `.txt` files must be named, because many hold data, such as
+    /// `requirements.txt`.
     #[must_use]
     pub fn discovered(self) -> bool {
-        self.cli_supported() && !matches!(self, Self::Code(_) | Self::Text | Self::Toml)
+        self.cli_supported() && self != Self::Text
     }
 
     /// Whether the CLI can load this format directly.

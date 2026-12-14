@@ -15,20 +15,17 @@
 use super::{
     ProjectRelationships, Services, WorkerInputs,
     file_type::{DeferredModel, FileTypes, TypeGate, asks_model, type_gate},
-    input::InputDocument,
-    run_results::{
-        ArtifactAccumulator, Failure, FailureSubject, OutcomeStatus, RunReport, TargetOutcome,
-    },
-    source_text,
-    worker_stage::{StageResult, ViewDirectives, share_directives},
+    input::{InputDocument, failed_input, parse_text, unreadable},
+    linked_source::{self, LinkedInputs},
+    run_results::{ArtifactAccumulator, Failure, OutcomeStatus, RunReport, TargetOutcome},
+    source_text::{self, StageResult, share_directives},
+    worker_stage::ViewDirectives,
 };
 use crate::{
     artifacts::{
-        email,
         evidence::{self, Snapshot},
-        html, markdown,
-        prose::{ProseBuilder, ProseView},
-        structured, svg,
+        prose::ProseView,
+        structured,
         text::{ProseArtifact, SourceIndex, TextSource},
         website,
     },
@@ -43,9 +40,9 @@ use crate::{
     references::{ArtifactRef, ReferenceIndex, ReferenceOverlay},
     relationships::supersession::SupersessionOverlay,
     rule_id::RuleId,
-    rules::{Rule, catalog::Analysis},
+    rules::Rule,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 /// Services a host supplies to a file's routes. Without extractors, every
 /// route through a derivation is unavailable.
@@ -115,6 +112,15 @@ pub enum FileInput<'a> {
     Capture(&'a website::Document),
 }
 
+impl<'a> FileInput<'a> {
+    fn bytes(self) -> Option<&'a [u8]> {
+        match self {
+            Self::Bytes(bytes) => Some(bytes),
+            Self::Capture(_) => None,
+        }
+    }
+}
+
 /// Project inventory for project-relationship rules (ADR 0050). Core extracts
 /// the document's reference overlay from its Markdown view.
 #[derive(Clone, Copy)]
@@ -144,20 +150,31 @@ pub struct FileRequest<'a> {
     /// Project inventory when the host loaded one, or why it could not build it.
     /// A failure reaches only the rules that read project relationships.
     pub project: Option<Result<ProjectInputs<'a>, &'a str>>,
+    /// What the linked-source rules read beside the file, or why the host can't
+    /// supply it. Without it, each of those rules fails.
+    pub linked: Option<Result<LinkedInputs<'a>, &'a str>>,
     /// Worker rules to run beside the built-in ones.
     pub workers: Option<WorkerInputs<'a>>,
+    /// What the rules that compare files found in this file, when the host ran them.
+    pub file_sets: Option<&'a super::file_sets::FileSetResult>,
     /// Rules that apply to the file but that the host won't run, so a bare
     /// directive that might hide their findings isn't reported as unused.
     pub left_out: &'a [RuleId],
 }
 
 /// Reject rules that no route from `format` can evaluate, before any input
-/// loads.
+/// loads. Linked-source rules use no route, so [`lint_file`] reports one that
+/// can't run.
 ///
 /// # Errors
 /// Names the first rule or derivation chain that cannot run.
 pub fn validate(format: Format, rules: &[Rule], fields_selected: bool) -> Result<(), String> {
-    for (route, selected) in plan(format, rules)? {
+    let routed: Vec<_> = rules
+        .iter()
+        .filter(|rule| !linked_source::reads(rule))
+        .cloned()
+        .collect();
+    for (route, selected) in plan(format, &routed)? {
         if let Some(missing) = unadapted(&route) {
             return Err(format!(
                 "{} needs {}; core has no {missing} adapter yet",
@@ -190,19 +207,32 @@ pub struct Inapplicable {
 /// files can leave them out and run the rest. [`lint_file`] itself stays
 /// strict: it reports a rule that the host should have left out.
 ///
+/// `path` is absent for standard input. Linked-source rules can't check that,
+/// because links resolve against the file's path.
+///
 /// # Errors
 /// Reports a rule whose `derivations` name a route from `format` that can't
 /// run, and a route that core has no adapter for. Skipping either would hide
 /// work that the caller expects.
 pub fn inapplicable(
     format: Format,
+    path: Option<&Path>,
     rules: &[Rule],
     fields_selected: bool,
 ) -> Result<Vec<Inapplicable>, String> {
     let mut skipped = Vec::new();
     let mut kept = Vec::new();
     for rule in rules {
-        match rejection(format, rule, fields_selected) {
+        let reason = if linked_source::reads(rule) {
+            let comments = path.is_some_and(|path| {
+                format.is_text()
+                    && linked_source::has_source_comments(&path.to_string_lossy(), format)
+            });
+            (!comments).then(|| linked_source::NO_COMMENTS.to_owned())
+        } else {
+            rejection(format, rule, fields_selected)
+        };
+        match reason {
             Some(reason) if !names_route_from(format, rule) => skipped.push(Inapplicable {
                 rule: rule.rule_id().clone(),
                 reason,
@@ -381,69 +411,14 @@ fn images_from(derivation: &Derivation) -> bool {
     )
 }
 
-/// Parse a text format's document view.
-///
-/// # Errors
-/// Reports malformed input and formats that have no text document.
-pub fn parse_text<'a>(
-    format: Format,
-    source: &'a str,
-    rules: &[Rule],
-) -> Result<InputDocument<'a>, String> {
-    match format {
-        Format::Email => email::Document::parse(source).map(InputDocument::Email),
-        Format::Json => structured::Document::parse_json(source)
-            .map(structured::Input::from_document)
-            .map(InputDocument::Structured),
-        Format::Yaml => structured::Document::parse_yaml(source)
-            .map(structured::Input::from_document)
-            .map(InputDocument::Structured),
-        Format::Csv => Ok(InputDocument::Structured(structured::Input::parse_csv(
-            source,
-        ))),
-        Format::Jsonl => Ok(InputDocument::Structured(structured::Input::parse_jsonl(
-            source,
-        ))),
-        Format::Svg => svg::Document::parse(source)
-            .map(Box::new)
-            .map(InputDocument::Svg),
-        Format::Html => html::Document::parse(source)
-            .map(InputDocument::Html)
-            .map_err(|error| error.to_string()),
-        Format::Markdown => {
-            let document = if rules
-                .iter()
-                .any(|rule| rule.metadata().analysis() == Analysis::MarkdownMetadata)
-            {
-                markdown::Document::parse_with_front_matter(source)
-                    .map_err(|error| error.to_string())?
-            } else {
-                markdown::Document::parse(source)
-            };
-            Ok(InputDocument::Markdown(document))
-        }
-        Format::Mdx => markdown::Document::parse_mdx(source)
-            .map(InputDocument::Markdown)
-            .map_err(|error| error.to_string()),
-        Format::Pdf
-        | Format::Docx
-        | Format::Image
-        | Format::Website
-        | Format::Text
-        | Format::Toml
-        | Format::Audio
-        | Format::Code(_)
-        | Format::Configured(_) => Err(format!("{} input has no text document", format.name())),
-    }
-}
-
-/// Run a file's worker rules, its source-text rules, and every route its other
-/// built-in rules need, and combine their reports.
+/// Run a file's worker rules, its source-text and linked-source rules, and every
+/// route its other built-in rules need, and combine their reports.
 ///
 /// # Errors
 /// Returns an error only when the format has no routes at all, or a text
-/// format's input cannot be decoded or parsed, and no worker or source-text
-/// rule ran. Every other failure is recorded against the affected rules.
+/// format's input cannot be decoded or parsed, and no worker, source-text, or
+/// linked-source rule was selected. Every other failure is recorded against the
+/// affected rules.
 pub async fn lint_file(
     mut request: FileRequest<'_>,
     services: HostServices<'_>,
@@ -469,8 +444,13 @@ pub async fn lint_file(
         .cloned()
         .collect();
     let text = source_text::select(format, request.input, request.rules);
-    let viewed: Vec<_> = request
+    let (linked, unlinked): (Vec<_>, Vec<_>) = request
         .rules
+        .iter()
+        .cloned()
+        .partition(linked_source::reads);
+    let linked = gate.admitted(&linked);
+    let viewed: Vec<_> = unlinked
         .iter()
         .filter(|rule| text.is_none() || !source_text::reads(rule))
         .cloned()
@@ -489,6 +469,10 @@ pub async fn lint_file(
         ..OtherStage::default()
     };
     let mut others: Option<RunReport> = None;
+    if let Some(file_sets) = request.file_sets {
+        directives.extend(file_sets.directives.clone());
+        others = (!file_sets.report.artifacts().is_empty()).then(|| file_sets.report.clone());
+    }
     if let Some((source, rules)) = text {
         let rules = gate.admitted(&rules);
         if !rules.is_empty() {
@@ -496,8 +480,13 @@ pub async fn lint_file(
             let stage =
                 source_text::run(format, source, &rules, comments_read, services, cancel).await;
             directives.extend(stage.directives);
-            others = Some(stage.report);
+            others = Some(beside(others, stage.report));
         }
+    }
+    if !linked.is_empty() {
+        let stage = linked_stage(&request, &linked, services, cancel).await;
+        directives.extend(stage.directives);
+        others = Some(beside(others, stage.report));
     }
     if let Some(workers) = workers.filter(|_| !runnable.is_empty()) {
         let workers = WorkerInputs {
@@ -509,22 +498,13 @@ pub async fn lint_file(
         } else {
             ViewDirectives::Unread
         };
-        let stage = match (services.plugins, request.input) {
-            (Some(plugins), FileInput::Bytes(bytes)) => {
-                plugins
-                    .run_stage(format, bytes, workers, views, cancel)
-                    .await
-            }
-            (None, _) => StageResult::failed(&runnable, "the host runs no plugins"),
-            (_, FileInput::Capture(_)) => {
-                StageResult::failed(&runnable, "worker rules need file bytes")
-            }
-        };
+        let stage = worker_stage(&request, workers, views, services, cancel).await;
         directives.extend(stage.directives);
-        others = Some(match others {
-            Some(report) => report.combine(stage.report),
-            None => stage.report,
-        });
+        others = Some(beside(others, stage.report));
+    }
+
+    if others.is_some() && !document_read(format, &viewed, &gate) {
+        others = others.map(|report| with_directive_mistakes(report, &request, services));
     }
 
     let rules = share_directives(&viewed, directives);
@@ -541,11 +521,93 @@ pub async fn lint_file(
     .await;
     let report = match others {
         Some(others) => views
-            .unwrap_or_else(|message| unreadable(&input, &gate.admitted(&rules), &message))
+            .unwrap_or_else(|message| unreadable(input.bytes(), &gate.admitted(&rules), &message))
             .combine(others),
         None => views?,
     };
     Ok(gate.record(report))
+}
+
+async fn linked_stage(
+    request: &FileRequest<'_>,
+    rules: &[Rule],
+    services: HostServices<'_>,
+    cancel: &Cancellation,
+) -> StageResult {
+    let offered = super::Services {
+        provider: services.provider,
+        urls: None,
+        issues: services.issues,
+        project: None,
+    };
+    linked_source::run(
+        request.format,
+        request.input.bytes(),
+        rules,
+        request.linked,
+        Some(offered),
+        cancel,
+    )
+    .await
+}
+
+async fn worker_stage(
+    request: &FileRequest<'_>,
+    workers: WorkerInputs<'_>,
+    views: ViewDirectives,
+    services: HostServices<'_>,
+    cancel: &Cancellation,
+) -> StageResult {
+    match (services.plugins, request.input) {
+        (Some(plugins), FileInput::Bytes(bytes)) => {
+            plugins
+                .run_stage(request.format, bytes, workers, views, cancel)
+                .await
+        }
+        (None, _) => StageResult::failed(workers.rules, "the host runs no plugins"),
+        (_, FileInput::Capture(_)) => {
+            StageResult::failed(workers.rules, "worker rules need file bytes")
+        }
+    }
+}
+
+/// Whether a rule reads the document's own view, which then reports the mistakes
+/// in its suppression comments.
+fn document_read(format: Format, rules: &[Rule], gate: &TypeGate) -> bool {
+    admitted(format, rules, gate).is_ok_and(|planned| {
+        planned.iter().any(|(route, rules)| {
+            route.view == View::Document && route.derivations.is_empty() && !rules.is_empty()
+        })
+    })
+}
+
+/// Add the mistakes in a document's suppression comments. The document's view
+/// reports them when it has rules, which know the IDs that a comment may name.
+fn with_directive_mistakes(
+    report: RunReport,
+    request: &FileRequest<'_>,
+    services: HostServices<'_>,
+) -> RunReport {
+    let FileInput::Bytes(bytes) = request.input else {
+        return report;
+    };
+    let Ok(source) = std::str::from_utf8(bytes) else {
+        return report;
+    };
+    let plugins = services.plugins.map(Host::known_rules);
+    let known = crate::rule_definition::known_rules(request.rules).or(plugins.as_ref());
+    match source_text::directive_mistakes(request.format, source, known) {
+        Some(mistakes) => report.combine(mistakes),
+        None => report,
+    }
+}
+
+/// Add a stage's report to those of the stages before it.
+fn beside(others: Option<RunReport>, report: RunReport) -> RunReport {
+    match others {
+        Some(others) => others.combine(report),
+        None => report,
+    }
 }
 
 /// Use the gate that the host computed, or decide the file's types now.
@@ -565,6 +627,7 @@ async fn resolve_gate(
         workers: workers
             .map(|workers| workers.rules.to_vec())
             .unwrap_or_default(),
+        file_sets: Vec::new(),
         left_out: Vec::new(),
     };
     type_gate(types, request.format, request.input, &rules, services).await
@@ -935,28 +998,6 @@ impl ProseArtifact for AdaptedText<'_> {
     }
 }
 
-/// All of a plain-text file. A blank line ends a paragraph; indentation and
-/// punctuation have no other meaning.
-fn plain_prose(source: &str) -> Result<ProseView, String> {
-    let mut builder = ProseBuilder::new(source);
-    let mut start = 0;
-    for line in source.split_inclusive('\n') {
-        let text = line.trim();
-        let indent = line.len() - line.trim_start().len();
-        if text.is_empty() {
-            builder.block_break();
-        } else {
-            builder.separator();
-            let from = start + indent;
-            builder
-                .push(text, from..from + text.len())
-                .map_err(|error| error.to_string())?;
-        }
-        start += line.len();
-    }
-    Ok(builder.finish())
-}
-
 /// Run the native view of plain text, source code, or a configured format.
 async fn read_source(
     bytes: &[u8],
@@ -968,7 +1009,9 @@ async fn read_source(
     let source = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
     let view = match request.format {
         Format::Code(language) => AdaptedView::Comments(super::comments::extract(source, language)),
-        Format::Text => AdaptedView::Prose(plain_prose(source)?),
+        Format::Text => {
+            AdaptedView::Prose(ProseView::plain_text(source).map_err(|error| error.to_string())?)
+        }
         Format::Configured(id) => {
             let plugins = services.plugins.ok_or("the host runs no plugins")?;
             plugins.read_format(id, source, cancel).await?
@@ -1207,41 +1250,19 @@ fn nothing_to_extract(input: &FileInput<'_>, rules: &[Rule]) -> RunReport {
     RunReport::new(vec![artifact.finish()], false)
 }
 
-/// Record input that the views couldn't read, keeping a place for the findings
-/// of worker rules on the same file.
-fn unreadable(input: &FileInput<'_>, rules: &[Rule], message: &str) -> RunReport {
-    if !rules.is_empty() {
-        return failed_route(input, rules, message);
-    }
-    let mut artifact = ArtifactAccumulator::new("<input>".into(), "unevaluated", Vec::new());
-    if let FileInput::Bytes(bytes) = input {
-        artifact.capture_snapshot(Snapshot::new(bytes));
-    }
-    artifact.fail(Failure::stage(FailureSubject::Input, message.to_owned()));
-    RunReport::new(vec![artifact.finish()], false)
-}
-
 /// Record a route that could not run, failing each of its rules against the
 /// original file snapshot.
 fn failed_route(input: &FileInput<'_>, rules: &[Rule], message: &str) -> RunReport {
-    let mut artifact = ArtifactAccumulator::new(
-        "<input>".into(),
-        "unevaluated",
-        rules.iter().map(|rule| rule.rule_id().clone()).collect(),
+    RunReport::new(
+        vec![failed_input(input.bytes(), rules, message).finish()],
+        false,
     )
-    .with_identities(super::evaluation_identities(rules));
-    if let FileInput::Bytes(bytes) = input {
-        artifact.capture_snapshot(Snapshot::new(bytes));
-    }
-    for rule in rules {
-        artifact.fail(Failure::rule(rule.rule_id().clone(), message.to_owned()));
-    }
-    RunReport::new(vec![artifact.finish()], false)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::catalog::Analysis;
 
     fn describe(route: &Route, format: Format) -> String {
         route.describe(format)

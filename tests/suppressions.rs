@@ -329,3 +329,198 @@ fn obsolete_rule_identities_fail_suppression_parsing() {
         assert!(result.is_err(), "obsolete identity {identity} must fail");
     }
 }
+
+/// Built-in rules as a configuration selects them, so they know every rule ID.
+fn selected(rules: &serde_json::Value) -> Vec<Rule> {
+    let config: omnicaliber_core::config::Config =
+        serde_json::from_value(serde_json::json!({ "rules": rules })).unwrap();
+    config.select(common::registry(), &[]).unwrap()
+}
+
+fn em_dash() -> Vec<Rule> {
+    selected(&serde_json::json!({"omnicaliber/no-em-dash": {}}))
+}
+
+/// Check a file. Return its findings and each mistake in its suppression
+/// comments, as the text it covers, its line, and its message.
+fn mistakes(
+    format: &str,
+    source: &str,
+    rules: &[Rule],
+) -> (Vec<Finding>, Vec<(String, usize, String)>) {
+    use omnicaliber_core::execution::{run_results::FailureSubject, views};
+    let selection = omnicaliber_core::artifacts::structured::Selection::default()
+        .compile()
+        .unwrap();
+    let request = views::FileRequest {
+        format: omnicaliber_core::formats::Format::from_name(format).unwrap(),
+        input: views::FileInput::Bytes(source.as_bytes()),
+        rules,
+        selection: &selection,
+        types: None,
+        project: None,
+        workers: None,
+        left_out: &[],
+        file_sets: None,
+        linked: None,
+    };
+    let report = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(views::lint_file(
+            request,
+            views::HostServices::default(),
+            &omnicaliber_core::cancellation::Cancellation::default(),
+        ))
+        .unwrap();
+    let artifact = &report.artifacts()[0];
+    let mistakes: Vec<_> = artifact
+        .failures()
+        .iter()
+        .filter(|failure| failure.subject == FailureSubject::Suppressions)
+        .map(|failure| {
+            let location = failure.location.as_ref().unwrap();
+            (
+                source[location.span.clone()].to_owned(),
+                location.line,
+                failure.message.clone(),
+            )
+        })
+        .collect();
+    assert!(mistakes.is_empty() || artifact.completed().is_empty());
+    (artifact.findings().to_vec(), mistakes)
+}
+
+#[test]
+fn a_mistake_in_the_enable_that_ends_a_region_fails_the_run() {
+    for (enable, word) in [
+        (
+            "omnicaliber-enabel omnicaliber/no-em-dash",
+            "omnicaliber-enabel",
+        ),
+        (
+            "omnicaliber-enable omnicaliber/no-emdash",
+            "omnicaliber/no-emdash",
+        ),
+    ] {
+        let source = format!(
+            "<!-- omnicaliber-disable omnicaliber/no-em-dash -->\n\nOne—two.\n\n<!-- {enable} -->\n\nThree—four.\n"
+        );
+        // `unused-suppression` is off, so the report doesn't depend on it.
+        let (findings, mistakes) = mistakes("markdown", &source, &em_dash());
+        assert!(findings.is_empty());
+        assert_eq!(mistakes.len(), 1, "{mistakes:?}");
+        assert_eq!((mistakes[0].0.as_str(), mistakes[0].1), (word, 5));
+        assert!(mistakes[0].2.contains(word));
+    }
+}
+
+#[test]
+fn a_mistake_in_a_disable_is_reported_beside_the_finding() {
+    for (comment, word) in [
+        (
+            "omnicaliber-disabel omnicaliber/no-em-dash",
+            "omnicaliber-disabel",
+        ),
+        (
+            "omnicaliber-disable-file omnicaliber/no-em-dash",
+            "omnicaliber-disable-file",
+        ),
+        (
+            "omnicaliber-ignore omnicaliber/no-em-dash",
+            "omnicaliber-ignore",
+        ),
+        ("OmniCaliber-disable", "OmniCaliber-disable"),
+        ("omnicaliber-disable: no-em-dash", "omnicaliber-disable:"),
+        ("omnicaliber-disable omnicaliber/typo", "omnicaliber/typo"),
+        ("omnicaliber-disable Bad!", "Bad!"),
+    ] {
+        for (format, source) in [
+            ("markdown", format!("<!-- {comment} -->\n\nOne—two.\n")),
+            ("mdx", format!("{{/* {comment} */}}\n\nOne—two.\n")),
+            ("html", format!("<!-- {comment} -->\n\n<p>One—two.</p>\n")),
+            ("python", format!("# <!-- {comment} -->\n#\n# One—two.\n")),
+        ] {
+            let (findings, mistakes) = mistakes(format, &source, &em_dash());
+            assert_eq!(findings.len(), 1, "{format}: {comment}");
+            assert_eq!(mistakes.len(), 1, "{format}: {mistakes:?}");
+            assert_eq!((mistakes[0].0.as_str(), mistakes[0].1), (word, 1));
+        }
+    }
+}
+
+#[test]
+fn an_unknown_rule_does_not_stop_the_other_rules_in_its_directive() {
+    let source =
+        "<!-- omnicaliber-disable omnicaliber/typo omnicaliber/no-em-dash -->\n\nOne—two.\n";
+    let (findings, mistakes) = mistakes("markdown", source, &em_dash());
+    assert!(findings.is_empty());
+    assert_eq!(mistakes.len(), 1);
+}
+
+#[test]
+fn comments_that_are_not_mistakes_are_not_reported() {
+    for source in [
+        // A rule that is defined but doesn't run.
+        "<!-- omnicaliber-disable omnicaliber/max-lines -->",
+        // This host reads no plugin manifests, so it can't judge the ID.
+        "<!-- omnicaliber-disable team/check -->",
+        // `omnicaliber/sync` reads these.
+        "<!-- omnicaliber-sync-begin: a.md#b -->",
+        "<!-- omnicaliber-label-end -->",
+        // Package names.
+        "<!-- omnicaliber-cli prints this table. -->",
+        "<!-- omnicaliber-core/src has the code. -->",
+        "<!-- omnicaliber-cli src/main.rs starts here. -->",
+        "<!-- omnicaliber-cli -->",
+        "<!-- omnicaliber-enabled repositories run it. -->",
+        "`<!-- omnicaliber-disabel -->`",
+        "```html\n<!-- omnicaliber-disabel -->\n```",
+        "&lt;!-- omnicaliber-disabel --&gt;",
+    ] {
+        let (findings, mistakes) = mistakes("markdown", source, &em_dash());
+        assert_eq!((findings.len(), mistakes), (0, vec![]), "{source}");
+    }
+}
+
+#[test]
+fn a_document_reports_mistakes_when_only_a_source_text_rule_runs() {
+    let rules = selected(&serde_json::json!({"omnicaliber/max-lines": {"options": {"max": 9}}}));
+    for format in ["markdown", "html"] {
+        let source = "<!-- omnicaliber-enabel -->\n<!-- omnicaliber-disable omnicaliber/typo -->\n";
+        let (_, mistakes) = mistakes(format, source, &rules);
+        assert_eq!(mistakes.len(), 2, "{format}: {mistakes:?}");
+    }
+}
+
+#[test]
+fn unused_suppression_judges_nothing_beside_a_mistake() {
+    let rules = selected(
+        &serde_json::json!({"omnicaliber/no-em-dash": {}, "omnicaliber/unused-suppression": {}}),
+    );
+    let source = "<!-- omnicaliber-disable -->\n\nText.\n\n<!-- omnicaliber-enabel -->\n";
+    let (findings, mistakes) = mistakes("markdown", source, &rules);
+    assert!(findings.is_empty());
+    assert_eq!(mistakes.len(), 1);
+}
+
+#[test]
+fn every_mistake_in_one_directive_is_reported() {
+    let source = "<!-- omnicaliber-disable omnicaliber/typo Bad! -->\n";
+    let (_, mistakes) = mistakes("markdown", source, &em_dash());
+    let words: Vec<_> = mistakes.iter().map(|mistake| mistake.0.as_str()).collect();
+    assert_eq!(words, ["omnicaliber/typo", "Bad!"]);
+}
+
+#[test]
+fn nothing_is_reported_when_no_rule_runs() {
+    let source = "<!-- omnicaliber-enabel -->\n<!-- omnicaliber-disable omnicaliber/typo -->\n";
+    for format in ["markdown", "mdx", "html", "svg"] {
+        let source = match format {
+            "mdx" => "{/* omnicaliber-enabel */}\n".to_owned(),
+            "svg" => format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{source}</svg>"),
+            _ => source.to_owned(),
+        };
+        assert_eq!(mistakes(format, &source, &[]).1, vec![], "{format}");
+    }
+}

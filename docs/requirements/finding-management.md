@@ -21,11 +21,12 @@ MDX has no HTML comments. There, the same directives shall go in an expression t
 holds only block comments, such as `{/* omnicaliber-disable-line */}`. A comment in an
 import or export block, or beside other code in an expression, shall affect only the
 rules that [read comments](cli.md#linked-source-files), as it does in a JavaScript
-file. It shall not affect prose rules. [Other tools](markdown.md#comments-in-comparable-tools)
+file. It shall not affect prose rules or the
+[references that `omnicaliber/references-exist` finds](references.md#comments-in-mdx). [Other tools](markdown.md#comments-in-comparable-tools)
 are split on this.
 
-Rule IDs shall be whitespace-separated. Omitting IDs shall apply to all rules;
-unknown IDs shall have no effect. A bare `enable` shall reset earlier region
+Rule IDs shall be whitespace-separated. Omitting IDs shall apply to all rules.
+The runner shall [report unknown IDs](#mistakes-in-directives). A bare `enable` shall reset earlier region
 suppressions. A rule-specific `enable` after a bare `disable` shall re-enable
 only that rule. Regions shall not nest; an unclosed region shall last to EOF.
 
@@ -39,6 +40,93 @@ Frequency rules shall exclude suppressed occurrences from their numerator and
 retain all prose words in their denominator. The semantic rule shall use the
 sentence's first source position to decide suppression. Suppression shall happen
 before baseline generation and comparison.
+
+### Mistakes in directives
+
+A mistake in a directive can hide findings. If the `enable` that ends a region is
+misspelled, the region runs to the end of the file. The runner shall report:
+
+- An unknown directive, such as `omnicaliber-enabel` or `omnicaliber-disable-file`.
+  It shall have no effect.
+- A malformed rule ID. The whole directive shall have no effect.
+- A rule ID that no built-in rule or configured plugin defines. The directive shall
+  still apply to the other rules that it names.
+
+Each mistake shall be one failure of the `suppressions` stage, located at the
+wrong word. The run shall keep its findings and exit 2, and no rule shall count as
+complete for that file. `omnicaliber/unused-suppression` shall judge nothing there.
+No rule setting, severity, or directive shall turn the report off. Severity doesn't
+apply, because the failure says that the check is incomplete.
+
+A rule that is defined but disabled, or that didn't run, shall not be reported. A
+host that has only the configuration text doesn't read plugin manifests, so it shall
+report unknown IDs only in the `omnicaliber` scope. Rules that a caller prepares
+without a configuration carry no list of IDs, so their runs shall not report
+unknown IDs.
+
+Other comments can start with `omnicaliber-`. [`omnicaliber/sync`](rules.md) reads
+the ones that start with `omnicaliber-sync` or `omnicaliber-label` and reports
+malformed ones itself. A comment can also start with one of our package names, such as
+`omnicaliber-cli`, which the runner shall never report. It shall report any other
+unknown directive only when at least one of these is true:
+
+- Its verb is within one typo of `disable` or `enable`, ignoring case. A typo is one
+  letter added, removed, or replaced, or two neighbors swapped. The words `enabled`,
+  `enables`, `disabled`, and `disables` don't count, because prose uses them.
+- It is the comment's only word. In code, YAML, and TOML, the lines above and below it
+  shall also have no comment text, because a long comment can wrap before any word.
+- A rule ID follows it.
+
+The runner shall not report a misspelled `omnicaliber-` prefix. It shall report a
+mistake only in a comment that a running rule reads for directives. In source code,
+YAML, and TOML, a [source-text rule](#directives-and-source-text-rules) reads them
+only after it finds something. When no rule runs on a file, nothing is hidden, so the runner
+shall report no mistakes there.
+
+We compared how other linters handle both mistakes:
+
+| Tool                                                                                                                                                              | Unknown directive                                                 | Unknown rule                                                    |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------- |
+| [ESLint](https://github.com/eslint/eslint/blob/main/lib/shared/directives.js)                                                                                     | Ignored                                                           | Always an error: "Definition for rule '...' was not found"      |
+| [Biome](https://github.com/biomejs/biome/blob/main/crates/biome_suppression/src/lib.rs)                                                                           | `biome-ignor` is ignored; `biome-ignore-strat` is always an error | Always an error, except that any `lint/plugin/` name is allowed |
+| [RuboCop](https://docs.rubocop.org/rubocop/cops_lint.html#lintcopdirectivesyntax)                                                                                 | `Lint/CopDirectiveSyntax`, on by default                          | The same rule                                                   |
+| Ruff ([RUF103](https://docs.astral.sh/ruff/rules/invalid-suppression-comment/), [RUF102](https://docs.astral.sh/ruff/rules/unknown-rule-in-suppression-comment/)) | A rule, off by default                                            | A rule, off by default; `lint.external` lists allowed codes     |
+| [golangci-lint](https://github.com/golangci/golangci-lint/blob/main/pkg/result/processors/nolint_filter.go)                                                       | Ignored                                                           | A warning in the log                                            |
+| [markdownlint](https://github.com/DavidAnson/markdownlint/blob/main/helpers/helpers.cjs)                                                                          | Ignored                                                           | Ignored                                                         |
+
+For each decision, this is what we follow and what we reject.
+
+**Unknown rule IDs.** We follow ESLint. It always reports an error, applies the
+directive to the other rules, and accepts a rule that is defined but off. We reject:
+
+- golangci-lint's log warning, because the run still passes.
+- Biome's acceptance of any plugin rule name. Our plugin manifests list their rules,
+  so we can check the name.
+- Ruff's `lint.external`, which allows codes that belong to other tools. Several
+  Python tools share `# noqa`, but only OmniCaliber reads our directives.
+
+**Unknown directives.** We follow RuboCop, which reports them by default. We reject
+the silence of ESLint, golangci-lint, and markdownlint. A misspelled `enable` then
+hides findings in a run that passes. We share markdownlint's comment syntax, but not
+this.
+
+**Turning the report off.** We follow ESLint and Biome, whose reports aren't rules. We
+reject making the report a rule, as RuboCop and Ruff do. A project could turn the
+rule off, and a typo would then hide findings again.
+
+**Exit status and severity.** No tool here does what we do. ESLint, Biome, and RuboCop
+give the mistake a severity and list it beside the findings. ESLint and Ruff exit 1
+for a problem in a file, and keep 2 for a run that didn't work. We exit 2, because a
+broken directive can hide any number of findings, so the result for the file is
+incomplete. We already did this for a malformed ID.
+
+**Other comments with the same prefix.** RuboCop and Ruff put a colon after their name,
+as in `# ruff: disable`, so they can report every unknown word there. Ruff exempts the
+two words that belong to its other comments, `noqa` and `isort`. We exempt the
+`sync` and `label` comments for the same reason. We can't report every other word,
+because `omnicaliber-` also starts our package names. That is why the conditions above
+exist. RuboCop also catches a misspelled `rubocop`. We don't, because without the
+colon a comment that starts with a similar word is often prose.
 
 ## Unused suppressions
 
@@ -76,6 +164,9 @@ that can't run on code comments because the project inventory is unavailable. If
 host can't read a file's directives, it shall keep the findings and record a
 failure.
 
+A [file-set rule](rules.md#suppressions-and-baselines) reads directives as a source-text
+rule does.
+
 Workers shall not receive directives or suppression state.
 
 This follows [ESLint](https://eslint.org/docs/latest/use/configure/rules), whose
@@ -112,6 +203,59 @@ source-text finding shall not be reported as unused.
 If the host can't read a file's directives, it shall keep the findings. It shall also
 record a failure, except where the document's own parse error already reports the
 problem.
+
+### Directives and linked-source rules
+
+[Linked-source rules](cli.md#linked-source-files), such as
+[`omnicaliber/sync`](rules.md#synced-values) and `omnicaliber/todo-date`, shall run
+before the file's views, and shall tell them which directives hid a finding. In
+Markdown and MDX, `omnicaliber/unused-suppression` shall then judge both bare
+directives and those that name a linked-source rule. In MDX this covers `{/* */}`
+comments. A `//` directive in an import or export block shall stay unjudged, because
+the view doesn't read it. When a rule fails, directives that
+name it shall stay unjudged, and so shall bare directives in that file.
+
+A linked-source rule shall check for a suppression before it calls a model or looks up
+an issue, so a suppressed TODO or block costs nothing. Skipping the call means nobody
+knows whether the rule would have reported a finding. These directives shall therefore
+count as used:
+
+- one on a TODO that `omnicaliber/todo-issue` or `omnicaliber/todo-world-claim` would
+  have looked up
+- one on a block that `omnicaliber/sync-consistency` would have judged
+- one on a linked block that `omnicaliber/sync` checks, with or without a
+  [base revision](cli.md#co-change-base). Whether the block has a finding depends on
+  the base, so a directive that one change needed would otherwise fail the next change
+
+`--fix` runs only rules that need no service. A directive that names a rule such as
+`omnicaliber/todo-issue`, and any bare directive in the file, shall therefore stay in
+place. The check that follows the fixes runs every rule and shall report such a
+directive if it is unused.
+
+In code, YAML, and TOML, these rules read `// omnicaliber-disable-next-line` and
+`# omnicaliber-disable-next-line`. The view doesn't read that form, so directives that
+name a linked-source rule shall stay unjudged there, as they do for source-text rules.
+If any directive in the file hid a linked-source finding, bare
+`<!-- omnicaliber-disable -->` comments in that file shall stay unjudged too.
+
+Where a host supplies no linked files, each linked-source rule shall fail by name. In
+Markdown and MDX, the bare directives that it might have used shall stay unjudged.
+`check_file` and `checkFile` supply none. They also run no worker or file-set rules. If
+the configuration selects one, bare directives shall stay unjudged in every format.
+
+Other linters order their checks and judge unused directives in these ways:
+
+| Tool                                                                                                                                                | We follow                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | We reject, and why                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Ruff](https://github.com/astral-sh/ruff/blob/56fa04b14a2e392f63f1e1fc52f45020d5b13ac9/crates/ruff_linter/src/linter.rs#L121)                       | One function runs every kind of check on a file, including [checks on its path](https://github.com/astral-sh/ruff/blob/56fa04b14a2e392f63f1e1fc52f45020d5b13ac9/crates/ruff_linter/src/linter.rs#L174), and [judges `noqa` comments last](https://github.com/astral-sh/ruff/blob/56fa04b14a2e392f63f1e1fc52f45020d5b13ac9/crates/ruff_linter/src/linter.rs#L323). The language server [calls the same function](https://github.com/astral-sh/ruff/blob/56fa04b14a2e392f63f1e1fc52f45020d5b13ac9/crates/ruff_server/src/lint.rs#L228). | The [`external` setting](https://docs.astral.sh/ruff/settings/#lint_external), which lists codes that Ruff doesn't run so that it keeps their comments. Our host knows which rules it left out. Also [reporting a code whose rule is disabled](https://github.com/astral-sh/ruff/blob/56fa04b14a2e392f63f1e1fc52f45020d5b13ac9/crates/ruff_linter/src/checkers/noqa.rs#L203-L208), because a rule that didn't run gives no evidence that its directive is unused. |
+| [ESLint](https://github.com/eslint/eslint/blob/990a02259ff67868d8fa311ad58eb2a0bfed1040/lib/linter/linter.js#L1342)                                 | It judges directives once, after every rule has run. If a configured rule was filtered out, it [doesn't judge bare directives](https://github.com/eslint/eslint/blob/990a02259ff67868d8fa311ad58eb2a0bfed1040/lib/linter/apply-disable-directives.js#L542-L560).                                                                                                                                                                                                                                                                      | Applying directives only after the rules finish. Our linked-source rules can call a paid model or GitHub, so they check for a suppression first.                                                                                                                                                                                                                                                                                                                  |
+| [RuboCop](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/runner.rb#L349)                              | The check for redundant directives runs last and receives the offenses that the other cops found.                                                                                                                                                                                                                                                                                                                                                                                                                                     | [Skipping that check](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/runner.rb#L397) under `--only`. We can still judge a directive that names a rule that ran.                                                                                                                                                                                                                                                     |
+| [golangci-lint](https://github.com/golangci/golangci-lint/blob/d66f575fde87886a95500317dfffbc44fec76394/pkg/result/processors/nolint_filter.go#L92) | It handles unused `nolint` reports after all other issues, across every linter.                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Filtering issues after the linters run, for the same cost reason as ESLint. Also keeping the [order of its steps in comments](https://github.com/golangci/golangci-lint/blob/d66f575fde87886a95500317dfffbc44fec76394/pkg/lint/runner.go#L82) such as "Must be after Cgo". `lint_file` fixes the order in one place.                                                                                                                                              |
+
+Evidence: [source stage](../../src/execution/linked_source.rs),
+[stage order](../../src/execution/views.rs),
+[CLI tests](../../omnicaliber-cli/tests/sync.rs), and
+[browser parity tests](../../bindings/browser/tests/cli_parity.rs).
 
 ## Baseline storage and matching
 
@@ -436,6 +580,8 @@ reads extracted content. A worker rule's identity shall cover:
   names by path;
 - the named sources it declares, with their paths, or every configured source
   when the rule plans its inputs;
+- the patterns of its [sets](rules.md#rules-over-file-sets), but not the files that they
+  match;
 - the adapter that supplies its view or inputs, with that adapter's options and
   digests;
 - the relationship declarations, when the rule reads relationships;

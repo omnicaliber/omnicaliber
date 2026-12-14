@@ -109,6 +109,9 @@ so an editing session cannot spend.
   `Error` severity at the start of the document, so a malformed buffer is visible
   in the editor rather than silently empty, and shall also be logged to standard
   error.
+- A failure with a known location, such as a
+  [mistake in a directive](finding-management.md#mistakes-in-directives), shall mark
+  that location instead.
 
 ## Code actions
 
@@ -136,7 +139,8 @@ so an editing session cannot spend.
 ## Rules that need a service
 
 The server leaves out rules that need a model, the network, or other project
-files, including worker rules that call models. It also leaves out a rule when
+files, including worker rules that call models and
+[file-set rules](rules.md#rules-over-file-sets). It also leaves out a rule when
 only a model could decide whether the buffer has the
 [type that the rule requires](rules.md#conceptual-types). The command line and the
 [MCP server](mcp.md#the-same-rules-as-the-command-line) run them. An edit can

@@ -284,6 +284,92 @@ fn a_failure_names_its_rule_and_file_and_keeps_every_other_finding() {
     }
 }
 
+/// A message that imitates another finding and changes the terminal's color.
+const SPOOF: &str = "bad\r\nx.md:9:9: error: fake/rule: \u{1b}[31mred \u{202e}\u{9b}0m \u{fc}ber \u{1f469}\u{200d}\u{1f4bb}";
+
+#[test]
+fn text_escapes_a_message_and_json_keeps_it() {
+    // A whole-file finding has no excerpt, so each finding prints one line.
+    let body = format!(
+        "result = {{'findings': [{{'location': {{'kind': 'file'}}, 'message': json.loads(r'''{}''')}}]}}",
+        json!(SPOOF)
+    );
+    let project = Project::new(&[("one", &["prose"])], &body);
+    project.write("x.md", "hello\n");
+    let text = project.run(&["x.md"]);
+    assert_eq!(text.code, Some(1), "{}{}", text.stdout, text.stderr);
+    let escaped = r"team/one: bad\r\nx.md:9:9: error: fake/rule: \u{1b}[31mred \u{202e}\u{9b}0m";
+    let line = format!("{escaped} \u{fc}ber \u{1f469}\u{200d}\u{1f4bb}");
+    assert_eq!(text.stdout.lines().count(), 1, "{}", text.stdout);
+    assert!(text.stdout.trim_end().ends_with(&line), "{}", text.stdout);
+
+    let json = project.json(&["x.md"]);
+    assert_eq!(json.findings(), [format!("x.md: team/one: {SPOOF}")]);
+}
+
+// Windows doesn't allow these characters in a file name.
+#[cfg(unix)]
+#[test]
+fn text_escapes_a_file_name() {
+    let body = "
+if 'fails' in r['path']:
+    sys.exit('stopped')
+result = {'findings': [{'location': {'kind': 'file'}, 'message': 'checked'}]}
+";
+    let project = Project::new(&[("one", &["prose"])], body);
+    let names = [
+        "a\ny.md:9:9: error: \u{1b}[31m.md",
+        "fails\ny.md:9:9: error: .md",
+    ];
+    for name in names {
+        project.write(name, "hello\n");
+    }
+    for option in ["--quiet", "--verbose"] {
+        let run = project.run(&[option, names[0], names[1]]);
+        assert_eq!(run.code, Some(2), "{}{}", run.stdout, run.stderr);
+        for text in [&run.stdout, &run.stderr] {
+            assert!(!text.contains('\u{1b}'), "{text}");
+            assert!(!text.lines().any(|line| line.starts_with("y.md")), "{text}");
+        }
+    }
+    let run = project.run(&[names[0]]);
+    let expected = r"a\ny.md:9:9: error: \u{1b}[31m.md:1:1: error: team/one: checked";
+    assert_eq!(run.stdout.lines().next(), Some(expected), "{}", run.stdout);
+}
+
+#[test]
+fn a_failure_labels_standard_error_as_the_workers() {
+    let worker = r#"
+import json, sys
+for line in sys.stdin:
+    for check in json.loads(line)["checks"]:
+        if check["export"] == "one":
+            print("debug!", flush=True)
+        else:
+            sys.exit("boom\nx.md:9:9: error: fake/rule: \x1b[31mred")
+"#;
+    let project = Project::with_worker(&[("one", &["prose"]), ("two", &["prose"])], worker);
+    project.write("x.md", "hello\n");
+    let json = project.json(&["x.md"]);
+    let failures = json.failures();
+    assert_eq!(failures.len(), 2, "{failures:?}");
+    for failure in &failures {
+        assert!(
+            failure.contains("; worker's standard error: boom\nx.md:9:9: error"),
+            "{failure}"
+        );
+    }
+    // Standard error holds the failures, with each continuation line indented.
+    assert_eq!(json.code, Some(2));
+    assert!(
+        json.stderr
+            .contains("boom\n  x.md:9:9: error: fake/rule: \\u{1b}[31mred"),
+        "{}",
+        json.stderr
+    );
+    assert!(!json.stderr.contains('\u{1b}'), "{}", json.stderr);
+}
+
 /// The parts of `MessagePack` that a small worker needs, from the standard
 /// library, because the Python that runs these tests may have no packages.
 const MSGPACK: &str = "
@@ -300,7 +386,9 @@ def load():
     if tag < 0x90: return {load(): load() for _ in range(tag & 15)}
     if tag < 0xa0: return [load() for _ in range(tag & 15)]
     if tag < 0xc0: return take(tag & 31).decode()
+    if tag == 0xc0: return None
     if tag in (0xc2, 0xc3): return tag == 0xc3
+    if tag == 0xcb: return number('d')
     if tag in (0xcc, 0xcd, 0xce): return number('BHI'[tag - 0xcc])
     if tag in (0xd9, 0xda, 0xdb): return take(number('BHI'[tag - 0xd9])).decode()
     raise ValueError(hex(tag))
@@ -425,19 +513,27 @@ fn a_worker_that_stops_after_each_request_still_checks_every_file() {
 
 #[test]
 fn output_that_arrives_late_does_not_fail_the_next_file() {
-    let worker = format!(
-        "{}        time.sleep(0.02)\n        print('a late log', flush=True)\n",
-        common::worker("team", "result = {'findings': []}")
+    // The next request shows that the host accepted the last answer, so the log
+    // can't arrive early enough to count as part of that answer.
+    let worker = common::worker("team", REPORT_PROCESS).replace(
+        "for line in sys.stdin:\n",
+        "for index, line in enumerate(sys.stdin):
+    if index: print('a late log', flush=True)\n",
     );
     let project = Project::with_worker(&[("rule", &["prose"])], &worker);
-    let names: Vec<_> = (0..5).map(|index| format!("{index}.md")).collect();
-    for name in &names {
-        project.write(name, "Text\n");
+    for file in ["a.md", "b.md", "c.md"] {
+        project.write(file, "Text\n");
     }
-    let mut args = vec!["--jobs", "1"];
-    args.extend(names.iter().map(String::as_str));
-    let run = project.json(&args);
-    assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+    let run = project.json(&["--jobs", "1", "a.md", "b.md", "c.md"]);
+    assert_eq!(run.code, Some(1), "{}{}", run.stdout, run.stderr);
+    assert!(run.failures().is_empty(), "{:?}", run.failures());
+    // Another process answers for each one that logged.
+    let processes: BTreeSet<_> = run
+        .findings()
+        .iter()
+        .map(|finding| finding.rsplit(' ').next().unwrap().to_owned())
+        .collect();
+    assert_eq!(processes.len(), 3, "{processes:?}");
 }
 
 #[test]
@@ -597,9 +693,11 @@ fn a_rule_gets_only_the_inputs_that_it_requires() {
             ("prose", &["prose"]),
             ("source", &["source"]),
             ("both", &["source", "prose"]),
+            ("fields", &["front_matter"]),
+            ("all", &["front_matter", "source", "prose"]),
         ],
         "
-inputs = ' '.join(key for key in ('prose', 'source') if key in r)
+inputs = ' '.join(key for key in ('prose', 'source', 'front_matter') if key in r)
 result = {'findings': [{'location': {'kind': 'file'}, 'message': inputs}]}
 ",
     );
@@ -609,11 +707,170 @@ result = {'findings': [{'location': {'kind': 'file'}, 'message': inputs}]}
     assert_eq!(
         findings,
         [
+            "a.md: team/all: prose source front_matter",
             "a.md: team/both: prose source",
+            "a.md: team/fields: front_matter",
             "a.md: team/prose: prose",
             "a.md: team/source: source",
         ]
     );
+}
+
+/// Each field with its value and the source text of its key and value.
+const FIELDS: &str = "import json, pathlib
+data = pathlib.Path(message['root'], message['path']).read_bytes()
+fields = message['front_matter']['fields']
+def text(span): return data[span['start']:span['end']].decode() if span else None
+found = [[at['pointer'], text(at.get('key')), text(at.get('value'))]
+         for at in message['front_matter']['locations']]
+findings = [{'location': {'kind': 'file'}, 'message': json.dumps([fields, found])}]";
+
+#[test]
+fn a_rule_gets_the_front_matter_in_both_encodings() {
+    let json_body = format!("{FIELDS}\nresult = {{'findings': findings}}");
+    let msgpack_body = FIELDS.replace('\n', "\n        ");
+    for (encoding, worker) in [
+        ("json", common::worker("team", &json_body)),
+        ("msgpack", MSGPACK.replace("BODY", &msgpack_body)),
+    ] {
+        let project = encoded(encoding, &[("rule", &["front_matter"])], &worker);
+        for (source, expected) in [
+            ("Text\n", json!([null, []])),
+            ("", json!([null, []])),
+            ("---\n---\nText\n", json!([{}, []])),
+            ("---\n# Only a comment\n---\n", json!([{}, []])),
+            (
+                // A byte order mark, CRLF, and source order that isn't alphabetical.
+                "\u{feff}---\r\nzeta: 'Café'\r\nalpha: 2 # two\r\n---\r\nText\r\n",
+                json!([
+                    {"zeta": "Café", "alpha": 2},
+                    [["/zeta", "zeta", "'Café'"], ["/alpha", "alpha", "2"]],
+                ]),
+            ),
+            (
+                "---\nflag: true\nratio: 1.5\ndate: 2026-12-13\nnone: null\nempty:\ntags: [a, {b/c~d: e}]\n---\n",
+                json!([
+                    {
+                        "flag": true, "ratio": 1.5, "date": "2026-12-13", "none": null,
+                        "empty": null, "tags": ["a", {"b/c~d": "e"}],
+                    },
+                    [
+                        ["/flag", "flag", "true"],
+                        ["/ratio", "ratio", "1.5"],
+                        ["/date", "date", "2026-12-13"],
+                        ["/none", "none", "null"],
+                        ["/empty", "empty", null],
+                        ["/tags", "tags", null],
+                        ["/tags/0", null, "a"],
+                        ["/tags/1", null, null],
+                        ["/tags/1/b~1c~0d", "b/c~d", "e"],
+                    ],
+                ]),
+            ),
+            (
+                // Each span ends with its text, not at the next token.
+                "---\nq: \"a \\\" b\"  # two\ns: 'it''s' # c\nt: !!str '5' \nf: {\"k\" : 'v' , i: }\n---\n",
+                json!([
+                    {"q": "a \" b", "s": "it's", "t": "5", "f": {"k": "v", "i": null}},
+                    [
+                        ["/q", "q", "\"a \\\" b\""],
+                        ["/s", "s", "'it''s'"],
+                        ["/t", "t", "!!str '5'"],
+                        ["/f", "f", null],
+                        ["/f/k", "\"k\"", "'v'"],
+                        ["/f/i", "i", null],
+                    ],
+                ]),
+            ),
+            (
+                // An alias has its own location, and its contents have the anchor's.
+                "---\na: &x {k: v}\nb: *x\nc: &y hi\nd: *y\n---\n",
+                json!([
+                    {"a": {"k": "v"}, "b": {"k": "v"}, "c": "hi", "d": "hi"},
+                    [
+                        ["/a", "a", null],
+                        ["/a/k", "k", "v"],
+                        ["/b", "b", null],
+                        ["/b/k", "k", "v"],
+                        ["/c", "c", "&y hi"],
+                        ["/d", "d", "*y"],
+                    ],
+                ]),
+            ),
+        ] {
+            project.write("a.mdx", source);
+            let run = project.json(&["a.mdx"]);
+            let findings = run.findings();
+            assert_eq!(
+                findings.len(),
+                1,
+                "{source:?}: {}{}",
+                run.stdout,
+                run.stderr
+            );
+            let message = findings[0].strip_prefix("a.mdx: team/rule: ").unwrap();
+            let found: Value = serde_json::from_str(message).unwrap();
+            assert_eq!(found, expected, "{encoding}: {source:?}");
+        }
+    }
+}
+
+#[test]
+fn unreadable_front_matter_fails_only_the_rules_that_require_it() {
+    let project = Project::new(
+        &[("fields", &["front_matter"]), ("text", &["source"])],
+        "result = {'findings': [{'location': {'kind': 'file'}, 'message': 'ran'}]}",
+    );
+    for (source, reason) in [
+        ("---\nname: [a\n---\n", "invalid front matter"),
+        ("---\nname: a\nname: b\n---\n", "duplicated key"),
+        ("---\n- a\n---\n", "single YAML mapping"),
+        ("---\n1: a\n---\n", "keys must be strings"),
+        ("---\nname: a\n", "unterminated"),
+        ("---\na:\n  - .inf\n---\n", "front matter field /a/0"),
+        ("---\na: .nan\n---\n", "front matter field /a"),
+        ("---\na: 12345678901234567890\n---\n", "64 bits"),
+    ] {
+        project.write("a.md", source);
+        let run = project.json(&["a.md"]);
+        assert_eq!(run.code, Some(2), "{source:?}");
+        assert_eq!(run.findings(), ["a.md: team/text: ran"], "{source:?}");
+        let failures = run.failures();
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            failures[0].starts_with("a.md: team/fields") && failures[0].contains(reason),
+            "{failures:?}"
+        );
+    }
+}
+
+#[test]
+fn a_front_matter_rule_reports_a_field_and_skips_other_formats() {
+    let project = Project::new(
+        &[("rule", &["front_matter"])],
+        "
+at = r['front_matter']['locations'][0]
+result = {'findings': [{'location': {'kind': 'source', 'span': at['value']}, 'message': 'name'}]}
+",
+    );
+    project.write("a.md", "---\nname: Café\n---\n");
+    let run = project.run(&["a.md"]);
+    assert!(
+        run.stdout.contains("a.md:2:7: error: team/rule: name") && run.stdout.contains("Café"),
+        "{}{}",
+        run.stdout,
+        run.stderr
+    );
+    for name in ["a.html", "a.yaml", "a.py"] {
+        project.write(name, "x: 1\n");
+        let run = project.run(&["a.md", name]);
+        assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
+        assert!(
+            run.stderr.contains("needs a Markdown or MDX file"),
+            "{name}: {}",
+            run.stderr
+        );
+    }
 }
 
 #[cfg(unix)]

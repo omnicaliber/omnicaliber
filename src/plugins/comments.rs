@@ -310,7 +310,7 @@ mod tests {
             .cached_comments(&typescript, source, &mut cache, &cancellation)
             .await
             .unwrap();
-        assert!(rust.errors.is_empty());
-        assert!(!typescript.errors.is_empty());
+        assert_eq!(rust.errors, [""; 0]);
+        assert_ne!(typescript.errors.len(), 0);
     }
 }

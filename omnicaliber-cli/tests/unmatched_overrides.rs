@@ -5,6 +5,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+use serde_json::{Value, json};
+
 const FLAG: &str = "--error-on-unmatched-overrides";
 
 fn project(overrides: &str) -> tempfile::TempDir {
@@ -142,4 +144,113 @@ fn a_linked_directory_leaves_the_reason_open() {
     let config = root.join("omnicaliber.json5");
     let (_, _, error) = run(&root, &["--config", config.to_str().unwrap(), "."]);
     assert!(error.contains("\"nope/**\" matches no file\n"), "{error}");
+}
+
+fn document(directory: &Path, format: &str, args: &[&str]) -> (Option<i32>, Value) {
+    let (code, out, error) = run(directory, &[&["--output-format", format], args].concat());
+    let document = serde_json::from_str(&out).unwrap_or_else(|_| panic!("{out}{error}"));
+    (code, document)
+}
+
+/// A stale override beside a clean check, so only the override can fail the run.
+fn clean_project() -> tempfile::TempDir {
+    let directory = project("{files: ['docs/**', 'nope/**', 'build/**'], rules: {}}");
+    for path in ["docs/a.md", "docs/old/b.md"] {
+        std::fs::write(directory.path().join(path), "Text.").unwrap();
+    }
+    directory
+}
+
+#[test]
+fn json_names_each_pattern_and_the_outcome() {
+    let directory = clean_project();
+    for (args, code, outcome, level) in [
+        (&["."][..], 0, "succeeded", "warning"),
+        (&[FLAG, "."], 2, "failed", "error"),
+    ] {
+        let (status, report) = document(directory.path(), "json", args);
+        assert_eq!(status, Some(code));
+        assert_eq!(
+            report["command"],
+            json!({"outcome": outcome, "notifications": [
+                {"level": level, "kind": "unmatched_override", "override": 0, "applies": true,
+                    "pattern": "nope/**", "reason": "matches no file",
+                    "message": "overrides[0]: \"nope/**\" matches no file"},
+                {"level": level, "kind": "unmatched_override", "override": 0, "applies": true,
+                    "pattern": "build/**",
+                    "reason": "matches only files that this run skips, such as build/c.md",
+                    "message": "overrides[0]: \"build/**\" matches only files that this run skips, such as build/c.md"},
+            ]})
+        );
+        // The checks themselves passed.
+        assert_eq!(
+            (&report["completion"], &report["gate"]),
+            (&json!("complete"), &json!("clean"))
+        );
+    }
+}
+
+#[test]
+fn sarif_names_each_pattern_and_the_outcome() {
+    let directory = clean_project();
+    for (args, code, level) in [(&["."][..], 0, "warning"), (&[FLAG, "."], 2, "error")] {
+        let (status, log) = document(directory.path(), "sarif", args);
+        assert_eq!(status, Some(code));
+        let invocation = &log["runs"][0]["invocations"][0];
+        assert_eq!(invocation["executionSuccessful"], code == 0);
+        assert_eq!(invocation["toolExecutionNotifications"], json!([]));
+        let notifications = invocation["toolConfigurationNotifications"]
+            .as_array()
+            .unwrap();
+        assert_eq!(notifications.len(), 2);
+        assert_eq!(
+            notifications[0],
+            json!({"level": level, "descriptor": {"id": "unmatched_override"},
+                "message": {"text": "overrides[0]: \"nope/**\" matches no file"},
+                "properties": {"override": 0, "applies": true, "pattern": "nope/**",
+                    "reason": "matches no file"}})
+        );
+    }
+}
+
+#[test]
+fn the_outcome_covers_every_status_2_and_no_findings() {
+    let stale = project("{files: ['nope/**'], rules: {}}");
+    let root = stale.path();
+    // Blocking findings are what the command was asked to look for.
+    std::fs::write(
+        root.join("strict.json5"),
+        "{rules: {'omnicaliber/no-em-dash': {severity: 'error'}}}",
+    )
+    .unwrap();
+    let (code, report) = document(root, "json", &["--config", "strict.json5", "docs/a.md"]);
+    assert_eq!((code, &report["gate"]), (Some(1), &json!("findings")));
+    assert_eq!(
+        report["command"],
+        json!({"outcome": "succeeded", "notifications": []})
+    );
+
+    // The option fails the command, but the baseline is still written.
+    let baseline = root.join("accepted.json");
+    let (code, report) = document(
+        root,
+        "json",
+        &[FLAG, "--write-baseline", "accepted.json", "."],
+    );
+    assert_eq!(code, Some(2));
+    assert_eq!(report["command"]["outcome"], "failed");
+    assert!(baseline.exists());
+    std::fs::remove_file(&baseline).unwrap();
+
+    // A failed check fails the command too, and leaves no baseline.
+    let (code, report) = document(
+        root,
+        "json",
+        &["--write-baseline", "accepted.json", "docs/a.md", "gone.md"],
+    );
+    assert_eq!((code, &report["gate"]), (Some(2), &json!("error")));
+    assert_eq!(report["command"]["outcome"], "failed");
+    let notification = &report["command"]["notifications"][0];
+    assert_eq!(notification["kind"], "baseline_not_generated");
+    assert!(!baseline.exists());
 }

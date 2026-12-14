@@ -1,5 +1,5 @@
 //! Canonical owner/name rule identities.
-use std::{borrow::Cow, fmt};
+use std::{borrow::Cow, collections::BTreeSet, fmt};
 
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +48,37 @@ impl RuleId {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// Every rule that a run's host and configuration define, enabled or not.
+#[derive(Clone, Debug, Default)]
+pub struct KnownRules {
+    builtin: BTreeSet<RuleId>,
+    plugins: Option<BTreeSet<String>>,
+}
+
+impl KnownRules {
+    /// `plugins` is absent on a host that doesn't read plugin manifests.
+    pub fn new(
+        builtin: impl IntoIterator<Item = RuleId>,
+        plugins: Option<BTreeSet<String>>,
+    ) -> Self {
+        Self {
+            builtin: builtin.into_iter().collect(),
+            plugins,
+        }
+    }
+
+    /// Whether nothing defines `id`. Without plugin manifests, an ID outside the
+    /// first-party scope might name a plugin's rule, so it isn't judged.
+    #[must_use]
+    pub fn undefined(&self, id: &str) -> bool {
+        !self.builtin.contains(id)
+            && match &self.plugins {
+                Some(plugins) => !plugins.contains(id),
+                None => id.starts_with("omnicaliber/"),
+            }
     }
 }
 

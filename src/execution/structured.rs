@@ -14,6 +14,9 @@ use crate::{
 
 /// Run schema checks per record and prose checks per selected string.
 /// Selection/identity errors are checked before any remote judgments run.
+/// So is a record selector whose path isn't in the input.
+/// A field selector that matches nothing in the input fails any prose rules, but
+/// keeps findings from the other selectors and rules.
 /// A planning provider returns a planned outcome, never evaluated success.
 pub async fn lint_structured(
     input: &Input<'_>,
@@ -97,7 +100,7 @@ pub async fn lint_structured_with_collection(
         );
         return super::capture::finish(artifact, provider.is_some_and(OpenRouter::planning));
     }
-    match input.records(selection) {
+    match input.records_at_existing_path(selection) {
         Err(error) => super::capture::errors(
             &mut artifact,
             [local_error(error, AnalysisStage::Selection)],
@@ -109,6 +112,10 @@ pub async fn lint_structured_with_collection(
                 .filter(|rule| rule.metadata().analysis() == crate::rules::catalog::Analysis::Prose)
                 .cloned()
                 .collect();
+            super::capture::errors(
+                &mut artifact,
+                unmatched_fields(input, selection, &records, &prose_rules, &snapshot),
+            );
             collection_results(
                 &records,
                 rules,
@@ -139,6 +146,36 @@ pub async fn lint_structured_with_collection(
         }
     }
     super::capture::finish(artifact, provider.is_some_and(OpenRouter::planning))
+}
+
+/// Only prose rules read fields, so an unmatched selector leaves the other rules
+/// complete, and means nothing when no prose rule runs.
+fn unmatched_fields(
+    input: &Input<'_>,
+    selection: &CompiledSelection,
+    records: &[crate::artifacts::structured::Record<'_>],
+    prose_rules: &[Rule],
+    snapshot: &Snapshot,
+) -> Vec<ExecutionError> {
+    if prose_rules.is_empty() {
+        return Vec::new();
+    }
+    input
+        .unmatched_fields(selection, records)
+        .into_iter()
+        .map(|message| {
+            let mut error = ExecutionError::from(message);
+            error.local = Some(LocalFailureContext {
+                artifact: snapshot.clone(),
+                stage: AnalysisStage::Selection,
+                rule_ids: prose_rules
+                    .iter()
+                    .map(|rule| rule.id().to_owned())
+                    .collect(),
+            });
+            error
+        })
+        .collect()
 }
 
 /// Run prose rules over one selected field.
@@ -237,19 +274,16 @@ fn record_results(
     }
 }
 
+/// Attribute a check's output to its rule, and name the record in each error.
 fn record_result(
-    mut report: CheckResult,
+    report: CheckResult,
     id: &str,
     record: &crate::artifacts::structured::Record<'_>,
     artifact: &Snapshot,
 ) -> CheckResult {
-    report = super::rule_executor::bind_identity(report, id);
+    let mut report = super::rule_executor::bind_identity(report, id);
     for error in &mut report.errors {
-        error.message = format!(
-            "{id}: record {:?}: {}",
-            record.address(String::new(), false),
-            error.message
-        );
+        error.message = format!("{}: {}", record.label(), error.message);
         error.local = Some(LocalFailureContext {
             artifact: artifact.clone(),
             stage: AnalysisStage::Evaluation,

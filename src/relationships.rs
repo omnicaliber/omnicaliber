@@ -655,11 +655,11 @@ mod tests {
             vec![&adr("0005.md")]
         );
         // One hop only: nothing further out from 0003.
-        assert!(
+        assert_eq!(
             graph
                 .neighbors(&adr("0003.md"), &EdgeKind::SUPERSEDES, Direction::Outgoing)
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            Vec::<&NodeRef>::new()
         );
     }
 
@@ -760,7 +760,7 @@ mod tests {
             scope: DependencyScope::Project,
         };
         let context = graph.resolve(&adr("0002.md"), &selector).unwrap();
-        assert!(context.related().is_empty());
+        assert_eq!(context.related(), []);
         assert!(matches!(
             context.errors().first(),
             Some(RelationshipError::Cycle(_))

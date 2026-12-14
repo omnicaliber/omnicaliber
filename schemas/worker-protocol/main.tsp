@@ -43,6 +43,34 @@ model Prose {
   words: integer;
 }
 
+/**
+ * Where a front matter field is in the source. Both spans are nonempty, so a
+ * finding can report either one.
+ */
+model FrontMatterLocation {
+  /** A JSON Pointer into `fields`, such as `/tags/0`. */
+  pointer: string;
+
+  /** The field's name. Absent for a list item. */
+  key?: Span;
+
+  /** The value as written, with its quotes. Absent for a list, a mapping, and an empty value. */
+  value?: Span;
+}
+
+/** A document's decoded YAML front matter. */
+model FrontMatter {
+  /**
+   * The decoded fields. Empty front matter has no fields, and a document without
+   * front matter has `null`. The order of a JSON object's keys has no meaning, so
+   * use `locations` for the order in the source.
+   */
+  fields: Record<unknown> | null;
+
+  /** Every field and list item in source order, each before the ones inside it. */
+  locations: FrontMatterLocation[];
+}
+
 // ---- Requests: host -> worker -------------------------------------------
 
 /** Common request envelope; `operation` discriminates the concrete request. */
@@ -109,9 +137,77 @@ model CheckRequest extends Request {
   /** The file's exact text, present when the rules require `source`. */
   source?: string;
 
+  /** Present when the rules require `front_matter`. */
+  front_matter?: FrontMatter;
+
   /** Rules that require the same inputs. */
   @minItems(1)
   checks: RuleCheck[];
+}
+
+/**
+ * Collect facts from one file of a file-set rule (ADR 0064). The host sends one
+ * request for each file and set, in no particular order.
+ */
+model CollectRequest extends ExportRequest {
+  operation: "collect";
+
+  /** The manifest's name for the set that the file is in. */
+  set: string;
+
+  /** Absolute path of the configuration's directory. */
+  root: string;
+
+  /** The file's path, relative to `root` and separated by `/`. */
+  path: string;
+
+  snapshot: Snapshot;
+
+  /** Present when the set requires `prose`. */
+  prose?: Prose;
+
+  /** The file's exact text, present when the set requires `source`. */
+  source?: string;
+
+  /** Present when the set requires `front_matter`. */
+  front_matter?: FrontMatter;
+}
+
+/** What the host knows about one file of a set. */
+model CollectedFile {
+  /** The file's path, relative to the request's `root`. */
+  path: string;
+
+  /** `failed` when the host couldn't read the file, or its collect step failed. */
+  status: "collected" | "failed";
+
+  /** Why the file failed. */
+  reason?: string;
+
+  /**
+   * The values that the collect step returned, in order. A finding names one by its
+   * index. A failed file can still have some.
+   */
+  facts: unknown[];
+}
+
+model CollectedSet {
+  /** Whether the host found and read every file, and each collect step succeeded. */
+  complete: boolean;
+
+  /** Every file of the set in path order, including those with no facts. */
+  files: CollectedFile[];
+}
+
+/** Compare the facts of every file, after the last collect request. */
+model CompareRequest extends ExportRequest {
+  operation: "compare";
+
+  /** Absolute path of the configuration's directory. */
+  root: string;
+
+  /** Each set by its name in the manifest. */
+  sets: Record<CollectedSet>;
 }
 
 /** Render a completed run report. The report payload is opaque. */
@@ -160,7 +256,10 @@ model ProseLocation {
   span: Span;
 }
 
-/** A nonempty range of the request's `source`. */
+/**
+ * A nonempty range of the file's source. The rule must require `source` or
+ * `front_matter`.
+ */
 model SourceLocation {
   kind: "source";
   span: Span;
@@ -186,6 +285,69 @@ model Finding {
 /** `check` result: every finding that one rule produced. */
 model Checked {
   findings: Finding[];
+}
+
+/**
+ * One fact that a rule collects from a file. Its value is any JSON value, which the
+ * host sends to the compare step unchanged.
+ */
+model Fact {
+  value: unknown;
+
+  /** Where the fact is. A finding on a fact without one reports the whole file. */
+  location?: ProseLocation | SourceLocation;
+}
+
+/** `collect` result. */
+model Collected {
+  facts: Fact[];
+
+  /**
+   * Why the facts may not be all of them, such as a file that the rule can't parse.
+   * An entry makes the set incomplete. The host can't tell a file that has no facts
+   * from one that the rule couldn't read.
+   */
+  errors?: string[];
+}
+
+/** One fact of the compare request. */
+model FactReference {
+  kind: "fact";
+  set: string;
+  path: string;
+
+  /** The fact's position in the file's `facts`. */
+  @minValue(0)
+  index: integer;
+}
+
+/** One whole file of the compare request, in any of its sets. */
+model FileReference {
+  kind: "file";
+  path: string;
+}
+
+/** One finding of a file-set rule. It belongs to the file of its primary location. */
+model SetFinding {
+  message: string;
+  primary: FactReference | FileReference;
+
+  /** Other facts and files that explain the finding. */
+  related?: (FactReference | FileReference)[];
+
+  /**
+   * The sets that must be complete for the finding to hold. The host withholds it when
+   * one isn't. Absent means every set of the rule.
+   */
+  requires_complete?: string[];
+}
+
+/** `compare` result. */
+model Compared {
+  findings: SetFinding[];
+
+  /** What the rule couldn't decide. The rule is incomplete, and its findings stay. */
+  errors?: string[];
 }
 
 /** A decoded prose fragment mapped back to original source bytes. */
@@ -234,6 +396,14 @@ model CheckResponse extends Response {
   result: Checked;
 }
 
+model CollectResponse extends Response {
+  result: Collected;
+}
+
+model CompareResponse extends Response {
+  result: Compared;
+}
+
 model AdaptResponse extends Response {
   result: Adapted;
 }
@@ -271,6 +441,37 @@ model HeadingFacts {
   headings: HeadingFact[];
 }
 
+
+/** How a document spells an address. */
+enum EmailAddressForm { autolink: "autolink", mailto: "mailto", text: "text" }
+/** Whether an address is in text for a reader or in code. */
+enum EmailAddressContext { prose: "prose", code: "code" }
+/** One address, decoded and without `mailto:` or its query. */
+model EmailAddressFact {
+  id: string;
+  address: string;
+  form: EmailAddressForm;
+  context: EmailAddressContext;
+
+  /** Whether the syntax is valid. This doesn't show that the mailbox exists. */
+  valid: boolean;
+
+  /** The link, `href` attribute, or text in the original source. */
+  span: Span;
+}
+
+/** Email addresses in document order. Each of `outcomes` names the line and column
+ * of a part whose addresses the host couldn't read. */
+model EmailAddresses {
+  source: SourceIdentity;
+  identity: string;
+  capability: "omnicaliber/email-addresses@1";
+  snapshot: Snapshot;
+
+  complete: boolean;
+  addresses: EmailAddressFact[];
+  outcomes: ExtractionOutcome[];
+}
 
 /** Named scalar projection. Decimal values preserve original JSON spelling. */
 model StringValue { kind: "string"; value: string; }
@@ -330,13 +531,13 @@ model StructuredRecords {
 model InputCheckRequest extends ExportRequest {
   operation: "check-inputs@1";
   plan?: string;
-  inputs: Record<HeadingFacts | StructuredFields | StructuredRecords | CodeComments | Declarations | RelationshipFacts | DependencyFacts | CodeDiagnostics | MappedProse>;
+  inputs: Record<HeadingFacts | EmailAddresses | StructuredFields | StructuredRecords | CodeComments | Declarations | RelationshipFacts | DependencyFacts | CodeDiagnostics | MappedProse>;
 }
 
 /** Echo every supplied projection, including for zero findings. */
 model InputIdentity {
   identity: string;
-  capability: "omnicaliber/code-diagnostics@1" | "omnicaliber/code-dependencies@1" | "omnicaliber/structured-records@1" | "omnicaliber/mapped-prose@1" | "omnicaliber/relationships@1" | "omnicaliber/headings@1" | "omnicaliber/structured-fields@1" | "omnicaliber/code-comments@1" | "omnicaliber/declarations@1";
+  capability: "omnicaliber/code-diagnostics@1" | "omnicaliber/code-dependencies@1" | "omnicaliber/structured-records@1" | "omnicaliber/mapped-prose@1" | "omnicaliber/relationships@1" | "omnicaliber/headings@1" | "omnicaliber/email-addresses@1" | "omnicaliber/structured-fields@1" | "omnicaliber/code-comments@1" | "omnicaliber/declarations@1";
   snapshot: Snapshot;
 }
 model InputReference {

@@ -110,6 +110,31 @@ impl SourceSnapshot {
     }
 }
 
+/// Ranges of text joined from a source's fragments, each with its source range.
+pub(crate) type Mappings = Vec<(Range<usize>, Range<usize>)>;
+
+/// The source range behind `span` of text that was joined from fragments. It
+/// covers the gaps between fragments, such as comment delimiters.
+pub(crate) fn original_span(
+    mappings: &[(Range<usize>, Range<usize>)],
+    span: Range<usize>,
+) -> Result<Range<usize>, String> {
+    let pieces: Vec<_> = mappings
+        .iter()
+        .filter_map(|(derived, original)| {
+            let start = span.start.max(derived.start);
+            let end = span.end.min(derived.end);
+            (start < end).then(|| {
+                (original.start + start - derived.start)..(original.start + end - derived.start)
+            })
+        })
+        .collect();
+    Ok(pieces
+        .first()
+        .ok_or("comment finding has no original evidence")?
+        .start..pieces.last().ok_or("missing comment evidence")?.end)
+}
+
 /// A parsed comment that can contain a suppression directive.
 #[derive(Clone, Debug)]
 pub struct SourceComment {

@@ -158,6 +158,8 @@ echo '{"result":{"content":"ignored", "mime_type":"application/vnd.openxmlformat
             project: None,
             workers: None,
             left_out: &[],
+            file_sets: None,
+            linked: None,
         },
         HostServices {
             extractors: Some(&extractors),
@@ -223,6 +225,8 @@ async fn docx_text_failures(
             project: None,
             workers: None,
             left_out: &[],
+            file_sets: None,
+            linked: None,
         },
         HostServices {
             extractors,

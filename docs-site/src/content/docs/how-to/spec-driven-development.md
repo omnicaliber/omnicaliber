@@ -59,7 +59,7 @@ two JSON files in its root directory.
    ```
 
    In an ADR, the value of `superseded_by` must have quotation marks, for example
-   `"0002"`. [Check references to decision records](/omnicaliber/docs/how-to/project-links/#check-references-to-decision-records)
+   `"0002"`. The schema in step 2 accepts only a string. [Check references to decision records](/omnicaliber/docs/how-to/project-links/#check-references-to-decision-records)
    gives the meaning of each field.
 
 2. Make `omnicaliber.json`. Each item in `overrides` applies to one type of

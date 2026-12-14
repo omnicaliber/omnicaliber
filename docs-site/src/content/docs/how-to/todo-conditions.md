@@ -48,8 +48,8 @@ Markdown text outside comments.
    `GITHUB_TOKEN` environment variable to a GitHub token.
 
 3. Replace `notes.md` with the path to your file. Then run this command.
-   Write the name of each code file. A directory in the command gives only
-   document files.
+   To check all the files in a directory, write the name of the directory. This
+   includes code files and hidden files, but not files that Git ignores.
 
    ```sh
    omnicaliber --config todo-rules.json notes.md

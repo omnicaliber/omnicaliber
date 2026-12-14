@@ -6,6 +6,7 @@
 use super::{
     plugins::{RuleFindings, WorkerProse, collect_results, finish_artifact},
     run_results::{Failure, FailureSubject, RunReport},
+    source_text::StageResult,
 };
 use crate::{
     artifacts::{
@@ -16,12 +17,15 @@ use crate::{
     cancellation::Cancellation,
     config::{Config, WorkerRule},
     extractors::ConfiguredPrograms,
-    finding_management::{suppressions::Suppressions, unused_suppression::OtherStage},
+    finding_management::{
+        suppressions::{DirectiveError, Suppressions},
+        unused_suppression::OtherStage,
+    },
     formats::Format,
     plugins::{Admission, FactCache, Host, resolved_path},
     rule_id::RuleId,
 };
-use std::{ops::Range, path::Path, sync::Arc};
+use std::{ops::Range, path::Path};
 
 /// The worker rules to run on one file.
 pub struct WorkerInputs<'a> {
@@ -44,12 +48,6 @@ pub(super) enum ViewDirectives {
     Checked,
     /// No built-in rule opens the view, so the stage reports them.
     Unread,
-}
-
-/// What the stage leaves for the views and the final report.
-pub(super) struct StageResult {
-    pub report: RunReport,
-    pub directives: OtherStage,
 }
 
 impl StageResult {
@@ -195,8 +193,12 @@ impl Host {
             .await
         {
             Ok((suppressed, invalid)) => {
-                for error in invalid {
-                    artifact.fail(Failure::stage(FailureSubject::Comments, error));
+                if let Some(source) = source {
+                    let text = super::linked_source::Text::new(source);
+                    let mut sink = super::capture::CheckSink::new(&text, &mut artifact);
+                    for error in super::capture::directive_errors(source, invalid) {
+                        sink.error(error);
+                    }
                 }
                 suppressed
             }
@@ -206,7 +208,7 @@ impl Host {
             }
         };
         if let (Some(source), Some(Ok((view, _)))) = (source, &prose) {
-            super::capture::unread(&mut artifact, source, view);
+            super::capture::unread(&mut artifact, source, view.unread());
         }
         collect_results(&mut artifact, results);
         let after = self.implementation_revisions(path, &config, cancel);
@@ -297,7 +299,7 @@ impl Host {
         views: ViewDirectives,
         facts: &mut FactCache,
         cancel: &Cancellation,
-    ) -> Result<(Vec<(String, usize)>, Vec<String>), String> {
+    ) -> Result<(Vec<(String, usize)>, Vec<DirectiveError>), String> {
         let found = results
             .iter()
             .any(|(_, result)| result.as_ref().is_ok_and(|found| !found.is_empty()));
@@ -308,11 +310,21 @@ impl Host {
             return Ok(Default::default());
         };
         let invalid = match &directives {
-            Directives::Bodies(bodies) if views == ViewDirectives::Unread => bodies
-                .iter()
-                .flat_map(|body| body.suppressions.errors())
-                .cloned()
-                .collect(),
+            Directives::Bodies(bodies) if views == ViewDirectives::Unread => {
+                let known = self.known_rules();
+                bodies
+                    .iter()
+                    .flat_map(|body| {
+                        let errors = body.suppressions.errors(Some(&known));
+                        errors.into_iter().map(|error| {
+                            let span =
+                                crate::artifacts::text::original_span(&body.mappings, error.span)?;
+                            Ok(DirectiveError { span, ..error })
+                        })
+                    })
+                    .collect::<Result<_, String>>()?
+            }
+            // `lint_file` reports a document's.
             _ => Vec::new(),
         };
         let mut suppressed = Vec::new();
@@ -385,16 +397,4 @@ impl Host {
             _ => None,
         })
     }
-}
-
-/// Let the built-in suppression finalizer count what the stage did.
-pub(super) fn share_directives(
-    rules: &[crate::rules::Rule],
-    directives: OtherStage,
-) -> Vec<crate::rules::Rule> {
-    let directives = Arc::new(directives);
-    rules
-        .iter()
-        .map(|rule| rule.clone().with_other_stage(&directives))
-        .collect()
 }

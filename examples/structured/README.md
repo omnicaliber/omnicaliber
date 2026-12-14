@@ -1,7 +1,8 @@
 # Selected fields in JSON, JSONL, and YAML
 
 Run these from the repository root. Both fixtures intentionally produce
-findings and exit 1.
+findings. The API example exits 1 because of its schema errors. The dataset
+example exits 0 because its findings are only warnings and notes.
 
 ```sh
 cargo run --locked -p omnicaliber-cli -- \
@@ -68,10 +69,15 @@ cargo run --example record-rule
 ## Selection and locations
 
 `structured.records` defaults to `$`, the root of each JSON/YAML document or
-JSONL line. `fields` contains JSONPath expressions relative to each record.
+JSONL line. An empty list passes, but if the path isn't in the file, the run exits 2
+and names the part that's missing. `fields` contains JSONPath expressions relative to each record.
 `record_id` must select one nonempty string, unique among records in that file.
-`require_match` makes absent record or field matches errors; it does not require
-nonempty strings. Use schema constraints for that.
+Each `fields` selector must match in at least one of a file's records. If it
+matches nothing, the run exits 2 and names the selector, so a typo doesn't look
+like a clean result. If only some files have a field, use an override to limit
+`fields` to those files. `require_match` is stricter: every selector must match
+in every record, and the file must have a record. It does not require nonempty
+strings. Use schema constraints for that.
 
 Diagnostics include the original file line/byte column and an excerpt, plus the
 record ID and field pointer. Record ID and field pointer remain useful after records

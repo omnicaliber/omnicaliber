@@ -399,7 +399,7 @@ mod tests {
     fn long_comment_header_keeps_following_context() {
         let source = format!("{}fn f() {{}}", "// rationale\n".repeat(3000));
         let result = extract(&source, Language::Rust);
-        assert!(result.errors.is_empty());
+        assert_eq!(result.errors, [""; 0]);
         let [comment] = result.comments.as_slice() else {
             panic!("expected one grouped comment");
         };
@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn parse_failure_retains_comments() {
         let result = extract("// useful rationale\nfn f( {", Language::Rust);
-        assert!(!result.errors.is_empty());
+        assert_ne!(result.errors.len(), 0);
         assert_eq!(result.comments[0].fragments[0].text, "useful rationale");
     }
 

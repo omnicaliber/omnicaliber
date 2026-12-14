@@ -1384,7 +1384,7 @@ async fn planned_prose_is_never_an_evaluated_clean_report() {
         .await;
         let report = outcome;
         assert!(report.planned());
-        assert!(report.artifacts()[0].completed().is_empty());
+        assert_eq!(report.artifacts()[0].completed(), [""; 0]);
         let report = report.into_artifacts().remove(0);
         assert!(report.execution_errors().is_empty());
         assert!(report.findings().is_empty());
@@ -1875,7 +1875,7 @@ async fn mixed_image_library_planning_and_rule_selection() {
         )
         .await;
         assert!(report.planned());
-        assert!(report.artifacts()[0].completed().is_empty());
+        assert_eq!(report.artifacts()[0].completed(), [""; 0]);
         let report = report.into_artifacts().remove(0);
         assert!(report.execution_errors().is_empty());
         assert!(
@@ -2090,7 +2090,7 @@ async fn documentation_retains_findings_uncertainty_and_provider_failures() {
         Some("page-purpose")
     );
     assert_eq!(report.findings()[0].confidence, Some(0.85));
-    assert!(!report.findings()[0].related.is_empty());
+    assert_ne!(report.findings()[0].related.len(), 0);
     assert_eq!(
         &source[report.findings()[0].primary().span.clone()],
         "A reference document."

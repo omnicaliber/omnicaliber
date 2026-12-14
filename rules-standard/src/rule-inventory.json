@@ -21,6 +21,11 @@
   },
   {
     "definition": "Definition",
+    "module": "email_address_policy",
+    "source": "rules-standard/src/email_address_policy.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "email_address_valid",
     "source": "rules-standard/src/email_address_valid.rs"
   },

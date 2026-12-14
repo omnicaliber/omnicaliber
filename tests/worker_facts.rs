@@ -8,7 +8,10 @@ use omnicaliber_core::{
         structured::{Document, Input, Selection},
     },
     config::Config,
-    execution::{self, run_results::Gate},
+    execution::{
+        self,
+        run_results::{Completion, Gate},
+    },
     plugins::{Cancellation, Host},
 };
 use rules_standard::evaluation::headings;
@@ -41,6 +44,7 @@ impl Fixture {
             "_channel.py",
             "_limits.py",
             "document.py",
+            "file_sets.py",
             "prose.py",
         ] {
             fs::copy(
@@ -285,7 +289,7 @@ async fn malformed_results_and_invalid_evidence_fail_even_when_clean() {
         fixture.response(edit);
         let report = fixture.run("input.md", "# First\n### Jump\n").await;
         assert_eq!(report.gate(), Gate::Error, "{edit}");
-        assert!(report.artifacts()[0].completed().is_empty());
+        assert_eq!(report.artifacts()[0].completed(), [""; 0]);
     }
 }
 
@@ -471,7 +475,7 @@ async fn malformed_findings_preserve_valid_siblings_but_identity_failure_invalid
             "findings[2] (\"missing facts\"): missing field `facts`",
         ]
     );
-    assert!(artifact.completed().is_empty());
+    assert_eq!(artifact.completed(), [""; 0]);
     fixture.response(&format!(
         "{findings}\nresult['inputs']['document']['identity']='stale'"
     ));
@@ -593,7 +597,7 @@ print(json.dumps({{'protocol':2,'request':r['request'],'export':r['export'],'id'
             .await;
         assert_eq!(report.gate(), Gate::Error, "{edit}");
         assert_eq!(report.artifacts()[0].findings().len(), retained, "{edit}");
-        assert!(report.artifacts()[0].completed().is_empty());
+        assert_eq!(report.artifacts()[0].completed(), [""; 0]);
     }
 }
 
@@ -652,6 +656,57 @@ print(json.dumps({'protocol':2,'request':r['request'],'export':r['export'],'id':
             .excerpt
             .contains("Heading")
     );
+}
+
+#[tokio::test]
+async fn email_addresses_reach_workers_with_labels_evidence_and_gaps() {
+    let fixture = Fixture::new("heading-increment");
+    fixture.edit("facts.json", |v| {
+        v["rules"]["heading-increment"] = json!({"requires":["omnicaliber/fact-inputs@1"],"inputs":{"document":{"capability":"omnicaliber/email-addresses@1"}},"options_schema":{}});
+    });
+    fixture.response(
+        "result['findings']=[{'message':' '.join([a['form'], a['context'], a['address'], str(a['valid']), str(f['complete'])]), 'facts':[ref(a['id'])]} for a in f['addresses']]",
+    );
+    for (name, source, expected) in [
+        (
+            "input.md",
+            "<a@example.com> `b@example.com` [x](mailto:c@)\n",
+            &[
+                ("autolink prose a@example.com True True", "<a@example.com>"),
+                ("text code b@example.com True True", "b@example.com"),
+                ("mailto prose c@ False True", "[x](mailto:c@)"),
+            ][..],
+        ),
+        (
+            "input.html",
+            "<a href='mailto:a@example.com'>x</a>",
+            &[(
+                "mailto prose a@example.com True True",
+                "href='mailto:a@example.com'",
+            )],
+        ),
+        ("input.md", "No addresses\n", &[]),
+    ] {
+        let report = fixture.run(name, source).await;
+        assert_eq!(report.completion(), Completion::Complete, "{report:?}");
+        let found: Vec<_> = report.artifacts()[0]
+            .findings()
+            .iter()
+            .map(|finding| (finding.message.as_str(), finding.primary().excerpt.as_str()))
+            .collect();
+        assert_eq!(found, expected, "{name}");
+    }
+
+    let source = "a@example.com\n\n<a href={`mailto:${who}`}>us</a>\n";
+    let report = fixture.run("input.mdx", source).await;
+    assert_eq!(report.completion(), Completion::Partial);
+    let artifact = &report.artifacts()[0];
+    assert_eq!(
+        artifact.findings()[0].message,
+        "text prose a@example.com True False"
+    );
+    let failure = serde_json::to_string(artifact).unwrap();
+    assert!(failure.contains("document/3:1: inconclusive"), "{failure}");
 }
 
 #[test]
@@ -815,7 +870,7 @@ async fn planned_evaluation_rejects_stale_plan_and_projection_identities() {
         let source = fs::read_to_string(fixture.0.join("marketplace.json")).unwrap();
         let report = fixture.run("input.json", &source).await;
         assert_eq!(report.gate(), Gate::Error, "{edit}");
-        assert!(report.artifacts()[0].completed().is_empty());
+        assert_eq!(report.artifacts()[0].completed(), [""; 0]);
         assert!(report.artifacts()[0].findings().is_empty());
     }
 }
@@ -830,7 +885,7 @@ async fn planned_extraction_failures_and_missing_values_do_not_pass() {
         source["markets"]["eu"]["price"] = value;
         let report = fixture.run("input.json", &source.to_string()).await;
         assert_eq!(report.gate(), Gate::Error);
-        assert!(report.artifacts()[0].completed().is_empty());
+        assert_eq!(report.artifacts()[0].completed(), [""; 0]);
     }
     let fixture = planning_fixture("marketplace-margin");
     let report = fixture.run("input.json", "{}").await;
@@ -938,7 +993,7 @@ async fn input_planning_is_not_run_under_plan_and_cancels_in_flight() {
         )
         .await
         .unwrap();
-    assert!(report.artifacts()[0].completed().is_empty());
+    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
     assert!(!fixture.0.join("planning.started").exists());
     fs::write(&path, "{}").unwrap();
     let cancellation = Cancellation::default();
@@ -996,7 +1051,7 @@ async fn planning_bounds_source_output_and_preserves_valid_sibling_findings() {
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
     assert_eq!(report.artifacts()[0].failures().len(), 1);
-    assert!(report.artifacts()[0].completed().is_empty());
+    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
 }
 
 #[tokio::test]
@@ -1014,7 +1069,7 @@ async fn changing_policy_selectors_invalidates_prior_projection_identity() {
         )
         .await;
     assert_eq!(report.gate(), Gate::Error);
-    assert!(report.artifacts()[0].completed().is_empty());
+    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
 }
 
 #[tokio::test]
@@ -1196,7 +1251,7 @@ async fn code_first_independent_markets_retain_mixed_results_in_reports() {
         report.completion(),
         execution::run_results::Completion::Partial
     );
-    assert!(artifact.completed().is_empty());
+    assert_eq!(artifact.completed(), [""; 0]);
     assert_eq!(artifact.findings().len(), 4);
     assert_eq!(artifact.failures().len(), 2);
     for failure in artifact.failures() {
@@ -1543,7 +1598,7 @@ async fn repeated_scalar_selections_and_evidence_are_bounded_without_silent_trun
             .iter()
             .all(|f| f.message.contains("excerpts exceed"))
     );
-    assert!(report.artifacts()[0].completed().is_empty());
+    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
 }
 
 #[cfg(unix)]
@@ -1948,7 +2003,7 @@ async fn unreadable_worker_identity_remains_an_explicit_failure() {
         )
         .await;
     assert_eq!(report.gate(), Gate::Error);
-    assert!(report.artifacts()[0].completed().is_empty());
+    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
     assert!(
         report.artifacts()[0]
             .failures()
@@ -2041,7 +2096,7 @@ async fn multi_artifact_invalid_period_keeps_mismatches_and_blocks_price_checks(
         let report = fixture.run("offer.json", &offer).await;
         let artifact = &report.artifacts()[0];
         assert_eq!(report.gate(), Gate::Error);
-        assert!(artifact.completed().is_empty());
+        assert_eq!(artifact.completed(), [""; 0]);
         assert_eq!(artifact.failures().len(), 1);
         assert!(
             artifact.failures()[0]

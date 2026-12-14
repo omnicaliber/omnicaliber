@@ -311,7 +311,7 @@ fn incomplete_checks_leave_suppression_finalization_unjudged() {
         .unwrap();
     let report = super::lint_document_sync(&Document::parse("Evidence"), &[failing, finalizer]);
     assert_eq!(report.completion(), super::run_results::Completion::Partial);
-    assert!(report.artifacts()[0].completed().is_empty());
+    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
     assert!(
         report.artifacts()[0]
@@ -501,7 +501,7 @@ async fn rejected_output_leaves_suppression_directives_unjudged() {
             assert_eq!(report.completion(), super::run_results::Completion::Partial);
             assert_eq!(artifact.findings().len(), 1);
             assert_eq!(artifact.findings()[0].rule_id, "test/rejected");
-            assert!(artifact.completed().is_empty());
+            assert_eq!(artifact.completed(), [""; 0]);
             assert!(
                 artifact
                     .failures()

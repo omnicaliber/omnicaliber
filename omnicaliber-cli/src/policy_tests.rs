@@ -29,6 +29,7 @@ fn captured(findings: Vec<Finding>, failed: bool, planned: bool) -> RunReport {
                 vec![]
             },
             claim_analyses: Vec::new(),
+            unread: Vec::new(),
         },
         planned,
     )

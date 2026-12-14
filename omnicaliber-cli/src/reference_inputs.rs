@@ -15,10 +15,12 @@ use omnicaliber_core::{
         SymlinkTarget, TargetSource,
     },
     relationships::supersession::{
-        SupersessionDeclaration, SupersessionOverlay, SupersessionRecord,
+        ReplacementId, SupersessionDeclaration, SupersessionOverlay, SupersessionRecord,
     },
 };
 use serde::Deserialize;
+
+use crate::read_log::ReadLog;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,13 +49,22 @@ struct Project {
     line_links: bool,
 }
 
-/// Reads link targets from the project roots.
-struct Roots(BTreeMap<String, PathBuf>);
+/// Reads link targets from the project roots, and logs the paths looked up there.
+struct Roots {
+    paths: BTreeMap<String, PathBuf>,
+    log: ReadLog,
+}
 
 impl TargetSource for Roots {
+    fn looked_up(&self, project: &str, path: &str) {
+        if let Some(root) = self.paths.get(project) {
+            self.log.note_below(root, path);
+        }
+    }
+
     fn read(&self, target: &ArtifactRef) -> Result<String, String> {
         let root = self
-            .0
+            .paths
             .get(&target.project)
             .ok_or("the project has no root")?;
         std::fs::read_to_string(root.join(&target.path)).map_err(|error| error.to_string())
@@ -77,10 +88,17 @@ impl ReferenceInputs {
     /// An entry that can't be inventoried is not an error here: [`Self::project`]
     /// reports it to the rules that read project inputs, so other rules still run.
     ///
+    /// `log` receives the inputs file, a root that is a symlink or can't be used,
+    /// each supersession record, and later each path that a reference looks up. It
+    /// doesn't receive the rest of the inventory, so a new file that defines an
+    /// identifier or an edited `.gitignore` can change results without changing a
+    /// logged path.
+    ///
     /// # Errors
     /// Rejects an invalid project inputs file, such as one with unknown fields, a
     /// root that is not a directory, or overlapping roots.
-    pub(crate) fn read(path: &Path, config: &ScopedConfig) -> Result<Self, String> {
+    pub(crate) fn read(path: &Path, config: &ScopedConfig, log: &ReadLog) -> Result<Self, String> {
+        log.note(path);
         let source =
             std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let inputs: Inputs =
@@ -92,9 +110,16 @@ impl ReferenceInputs {
         let mut gaps = Gaps::default();
         let mut symlinks = Vec::new();
         for project in inputs.projects {
-            let root = std::fs::canonicalize(base.join(&project.root))
-                .map_err(|e| format!("{}: {e}", project.root.display()))?;
+            let declared = base.join(&project.root);
+            if declared.is_symlink() {
+                log.note(&declared);
+            }
+            let root = std::fs::canonicalize(&declared).map_err(|e| {
+                log.note(&declared);
+                format!("{}: {e}", project.root.display())
+            })?;
             if !root.is_dir() {
+                log.note(&declared);
                 return Err(format!(
                     "{}: reference root must be a directory",
                     root.display()
@@ -135,11 +160,19 @@ impl ReferenceInputs {
             symlinks,
             reference_types: inputs.reference_types,
         })?
-        .with_source(Box::new(Roots(roots.clone())));
+        .with_source(Box::new(Roots {
+            paths: roots.clone(),
+            log: log.clone(),
+        }));
         let supersession = inputs
             .supersession
             .map(|declaration| {
                 let records = records(&declaration, config, &targets, &roots, &index, &mut gaps)?;
+                for record in &records {
+                    if let Some(root) = roots.get(&record.target.project) {
+                        log.note_below(root, &record.target.path);
+                    }
+                }
                 Ok::<_, String>(SupersessionOverlay::build(
                     records,
                     &declaration.reference_type,
@@ -270,21 +303,45 @@ fn is_member(
         .is_some_and(|facet| facet.conceptual_type == declaration.conceptual_type)
 }
 
-/// The field's identifier as written. An unquoted number keeps its source
-/// spelling, so `0050` stays `0050` rather than becoming `50`.
-fn field(source: &str, document: &Document<'_>, name: &str) -> Result<Option<String>, String> {
+/// The identifier in the field, or in the only item of its list. An unquoted
+/// number keeps its source spelling, so `0050` stays `0050` in messages.
+fn field(
+    source: &str,
+    document: &Document<'_>,
+    name: &str,
+) -> Result<Option<ReplacementId>, String> {
     use omnicaliber_core::artifacts::markdown::FrontMatterValue;
-    let Some(node) = document
+    let Some(mut node) = document
         .front_matter()
         .and_then(|front_matter| front_matter.get(name))
     else {
         return Ok(None);
     };
+    if let FrontMatterValue::Sequence(items) = &node.value {
+        node = match items.as_slice() {
+            [item] => item,
+            [] => return Err(format!("front-matter field {name} is an empty list")),
+            _ => {
+                return Err(format!(
+                    "front-matter field {name} lists {} records, but only one replacement is supported",
+                    items.len()
+                ));
+            }
+        };
+    }
     match &node.value {
-        FrontMatterValue::String(value) => Ok(Some(value.clone())),
-        FrontMatterValue::Integer(_) => Ok(source.get(node.span.clone()).map(str::to_owned)),
+        FrontMatterValue::String(value) => Ok(Some(ReplacementId::Exact(value.clone()))),
+        FrontMatterValue::Integer(_) => Ok(source.get(node.span.clone()).map(|written| {
+            let written = written.to_owned();
+            // YAML also reads `0x2` and `+2` as integers. Match those only as written.
+            if written.bytes().all(|byte| byte.is_ascii_digit()) {
+                ReplacementId::Number(written)
+            } else {
+                ReplacementId::Exact(written)
+            }
+        })),
         _ => Err(format!(
-            "front-matter field {name} must be a string or number"
+            "front-matter field {name} must be a string, a whole number, or a list with one of them"
         )),
     }
 }

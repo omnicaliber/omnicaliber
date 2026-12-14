@@ -1,8 +1,7 @@
 //! Built-in uniqueness policies over selected records.
-use super::record::AbsentPolicy;
+use super::record::{AbsentPolicy, Unusable};
 use omnicaliber_core::{
     artifacts::structured::{Cell, Decimal, FieldSelector, Record},
-    execution::ExecutionError,
     rules::{CheckResult, collection::CollectionCheck, record::finding},
 };
 use serde::{Deserialize, Serialize};
@@ -53,19 +52,19 @@ impl UniqueValues {
         &self.policy
     }
 
-    fn key<'a>(&self, cell: &'a Cell<'_>) -> Result<Option<Key<'a>>, String> {
+    fn key<'a>(&self, cell: &'a Cell<'_>) -> Result<Option<Key<'a>>, Unusable> {
         match cell.value() {
             serde_json::Value::Null => match self.policy.null {
-                AbsentPolicy::Error => Err("null key".into()),
+                AbsentPolicy::Error => Err(Unusable::Null),
                 AbsentPolicy::Skip => Ok(None),
             },
             serde_json::Value::Bool(value) => Ok(Some(Key::Boolean(*value))),
             serde_json::Value::Number(_) => cell
                 .decimal(false)
                 .map(|value| Some(Key::Number(value)))
-                .map_err(|error| error.to_string()),
+                .map_err(Unusable::value),
             serde_json::Value::String(value) => Ok(Some(Key::String(value))),
-            _ => Err("expected a scalar key".into()),
+            _ => Err(Unusable::value("expected a scalar key")),
         }
     }
 }
@@ -84,9 +83,9 @@ impl CollectionCheck for UniqueValues {
         let mut groups: BTreeMap<Key<'_>, Vec<&Cell<'_>>> = BTreeMap::new();
         for (record, cell) in records.iter().zip(&cells) {
             let result = match cell {
-                Err(error) => Err(error.to_string()),
+                Err(error) => Err(Unusable::selection(error)),
                 Ok(None) => match self.policy.missing {
-                    AbsentPolicy::Error => Err("missing key".into()),
+                    AbsentPolicy::Error => Err(Unusable::Missing),
                     AbsentPolicy::Skip => Ok(()),
                 },
                 Ok(Some(cell)) => self.key(cell).map(|key| {
@@ -95,14 +94,9 @@ impl CollectionCheck for UniqueValues {
                     }
                 }),
             };
-            if let Err(error) = result {
-                report.errors.push(ExecutionError::from(format!(
-                    "{}: record {:?}, {}: {error}",
-                    self.id(),
-                    record.address(String::new(), false),
-                    self.policy.key,
-                )));
-            }
+            report.evaluate(record.label(), |_| {
+                result.map_err(|reason| reason.error(record, &self.policy.key).into())
+            });
         }
         for group in groups.values().filter(|group| group.len() > 1) {
             report.findings.push(finding(

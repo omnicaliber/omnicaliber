@@ -1,6 +1,7 @@
 //! Capability-specific extraction with shared snapshot and evidence validation.
 use super::{Cancellation, Host, local_name, protocol};
 use crate::artifacts::{
+    email_addresses::{EmailAddressArtifact, EmailAddressFacts},
     evidence::Snapshot,
     headings::{HeadingArtifact, HeadingLocation},
     structured::{Document, FieldSelector, Input, RecordLocation, Selection, StructuredData},
@@ -264,11 +265,39 @@ impl PreparedInputs {
     }
 }
 
+/// A rule that compares files reads only the documents of its sets.
+fn validate_sets(rule: &crate::config::plugins::Rule, name: &str) -> Result<(), String> {
+    if !rule.requires.is_empty() || !rule.inputs.is_empty() || !rule.configurable_inputs.is_empty()
+    {
+        return Err(format!(
+            "{name}: a rule with sets takes no top-level requires or inputs"
+        ));
+    }
+    if !rule.services.is_empty() {
+        return Err(format!(
+            "{name}: host-managed decisions are not supported for a rule with sets"
+        ));
+    }
+    for (set, input) in &rule.sets {
+        crate::config::plugins::identity(set)
+            .map_err(|error| format!("{name}: sets.{set}: {error}"))?;
+        if crate::config::plugins::DocumentInputs::parse(&input.requires).is_none() {
+            return Err(format!(
+                "{name}: sets.{set}: requires must list any of prose, source, and front_matter"
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Host {
     pub(crate) fn validate_fact_requirements(
         rule: &crate::config::plugins::Rule,
         name: &str,
     ) -> Result<(), String> {
+        if rule.compares_files() {
+            return validate_sets(rule, name);
+        }
         if !rule.services.is_empty()
             && (rule.services != ["omnicaliber/decisions@1"] || rule.document().is_some())
         {
@@ -299,7 +328,7 @@ impl Host {
             }
             _ => {
                 return Err(format!(
-                    "{name}: unsupported capability requirements; expected prose, source, or both, or [omnicaliber/fact-inputs@1], or [omnicaliber/plan-inputs@1]; provider access is unsupported"
+                    "{name}: unsupported capability requirements; expected any of prose, source, and front_matter, or [omnicaliber/fact-inputs@1], or [omnicaliber/plan-inputs@1]; provider access is unsupported"
                 ));
             }
         }
@@ -519,6 +548,21 @@ impl Host {
                     evidence,
                 )
             }
+            "omnicaliber/email-addresses@1" => {
+                let facts = match Format::from_extension(&format) {
+                    Some(Format::Markdown) => {
+                        crate::artifacts::markdown::Document::parse(source).email_addresses()
+                    }
+                    Some(Format::Mdx) => crate::artifacts::markdown::Document::parse_mdx(source)
+                        .map_err(|e| e.to_string())?
+                        .email_addresses(),
+                    Some(Format::Html) => crate::artifacts::html::Document::parse(source)
+                        .map_err(|e| e.to_string())?
+                        .email_addresses(),
+                    _ => return Err("adapter lacks required capability email-addresses@1".into()),
+                };
+                prepare_email_addresses(source, &facts)
+            }
             "omnicaliber/structured-fields@1" => prepare_fields(&format, source, fields, snapshot),
             capability => Err(format!("unsupported fact capability {capability}")),
         }
@@ -631,6 +675,50 @@ impl Host {
         );
         Ok((checked, outcomes))
     }
+}
+
+fn prepare_email_addresses(
+    source: &str,
+    facts: &EmailAddressFacts,
+) -> Result<PreparedFacts, String> {
+    let mut evidence = BTreeMap::new();
+    let mut addresses = Vec::new();
+    for address in facts.addresses() {
+        let span = &address.span;
+        validate_span(source, span)?;
+        addresses.push(json!({"id": address.id, "address": address.address,
+            "form": address.form.id(), "context": address.context.id(), "valid": address.valid,
+            "span": {"start": span.start, "end": span.end}}));
+        evidence.insert(
+            address.id.clone(),
+            FactEvidence {
+                span: span.clone(),
+                source: None,
+                mapped: None,
+                role: "primary".into(),
+                structured: None,
+            },
+        );
+    }
+    let index = crate::artifacts::text::SourceIndex::default();
+    let outcomes = facts
+        .gaps()
+        .iter()
+        .map(|gap| {
+            let position = index
+                .position(source, gap.span.start)
+                .ok_or("unread email address has no source position")?;
+            Ok(
+                json!({"target": format!("{}:{}", position.line, position.column),
+                "status": "inconclusive", "reason": gap.reason}),
+            )
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    PreparedFacts::new(
+        json!({"capability": "omnicaliber/email-addresses@1", "snapshot": facts.snapshot(),
+            "complete": facts.gaps().is_empty(), "addresses": addresses, "outcomes": outcomes}),
+        evidence,
+    )
 }
 
 fn validate_outcomes(
@@ -1088,6 +1176,7 @@ mod tests {
             "_channel.py",
             "_limits.py",
             "document.py",
+            "file_sets.py",
             "prose.py",
         ] {
             std::fs::copy(

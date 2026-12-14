@@ -173,6 +173,10 @@ pub struct Diagnostic {
     /// No text shows this finding, so its message identifies it in a baseline.
     #[serde(skip)]
     pub(crate) whole_file: bool,
+    /// How many leading fragments identify the finding in a baseline. Absent when all
+    /// do. A finding over several files also has fragments that only explain it.
+    #[serde(skip)]
+    pub(crate) identifying: Option<usize>,
 }
 impl Diagnostic {
     /// Capture an unaccepted finding at error severity.
@@ -197,6 +201,7 @@ impl Diagnostic {
             rule_id,
             finding_code: None,
             whole_file: false,
+            identifying: None,
             severity: crate::severity::Severity::Error,
             confidence: None,
             accepted: false,
@@ -240,6 +245,11 @@ impl Diagnostic {
     #[must_use]
     pub fn fragments(&self) -> &[Fragment] {
         &self.fragments
+    }
+    /// The fragments that identify the finding in a baseline.
+    pub(crate) fn identifying_fragments(&self) -> &[Fragment] {
+        let count = self.identifying.unwrap_or(self.fragments.len());
+        &self.fragments[..count.min(self.fragments.len())]
     }
     /// Edit fragments in place, such as remapping spans, without changing their number.
     pub fn fragments_mut(&mut self) -> &mut [Fragment] {
@@ -311,12 +321,17 @@ impl Failure {
     /// Keep the status and location of the evaluation that `error` stopped.
     /// A span outside `source` is dropped; the failure itself stays.
     #[must_use]
-    pub(super) fn stopped_by(mut self, error: &super::ExecutionError, source: &str) -> Self {
+    pub(super) fn stopped_by(
+        mut self,
+        error: &super::ExecutionError,
+        fragments: &super::capture::Fragments<'_>,
+    ) -> Self {
         if let Some(stopped) = &error.stopped {
             self.status = stopped.status;
             self.detail.clone_from(&stopped.detail);
             self.related.clone_from(&stopped.related);
-            self.location = super::capture::fragment(source, stopped.span.clone())
+            self.location = fragments
+                .capture(stopped.span.clone())
                 .ok()
                 .map(|fragment| FailureLocation {
                     span: fragment.span,
@@ -333,6 +348,10 @@ impl Failure {
             || path.to_owned(),
             |location| format!("{path}:{}:{}", location.line, location.column),
         )
+    }
+    /// Whether this failure leaves `rule` without a complete result.
+    fn stops(&self, rule: &RuleId) -> bool {
+        self.subject == FailureSubject::Suppressions || self.rule_id() == Some(rule)
     }
     /// The failed rule, when the failure belongs to one.
     #[must_use]
@@ -359,6 +378,9 @@ pub enum FailureSubject {
     Selection,
     /// Extracting code comments before rules evaluate them.
     Comments,
+    /// Reading suppression comments. One with a mistake can hide any rule's
+    /// findings, so this leaves every selected rule incomplete.
+    Suppressions,
     /// Applying machine fixes.
     Fix,
     /// Reading or matching a baseline.
@@ -374,6 +396,7 @@ impl FailureSubject {
             Self::Output => "output",
             Self::Selection => "selection",
             Self::Comments => "comments",
+            Self::Suppressions => "suppressions",
             Self::Fix => "fix",
             Self::Baseline => "baseline",
         }
@@ -452,13 +475,13 @@ pub struct SkippedRule {
     /// Why the rule can't check this artifact.
     pub reason: String,
 }
-/// Source text that prose rules left out because it may or may not be prose.
+/// Source text that rules left out because it may or may not be text for a reader.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct UnreadText {
     /// Where the text is.
     #[serde(flatten)]
     pub location: FailureLocation,
-    /// Why prose rules didn't read it.
+    /// Why the rules didn't read it.
     pub reason: String,
 }
 impl UnreadText {
@@ -466,7 +489,7 @@ impl UnreadText {
     #[must_use]
     pub fn describe(&self, path: &str) -> String {
         format!(
-            "{path}:{}:{}: not checked by prose rules: {}",
+            "{path}:{}:{}: text not checked: {}",
             self.location.line, self.location.column, self.reason
         )
     }
@@ -511,6 +534,113 @@ pub struct ArtifactReport {
     #[serde(skip)]
     claim_analyses: Vec<crate::claims::ClaimAnalysis>,
 }
+/// How the command that made a run ended. The gate describes only the checks, so
+/// a command can fail when its gate is clean.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CommandReport {
+    outcome: CommandOutcome,
+    notifications: Vec<Notification>,
+}
+impl CommandReport {
+    /// Whether the command did what it was asked to do.
+    #[must_use]
+    pub fn outcome(&self) -> CommandOutcome {
+        self.outcome
+    }
+    /// Conditions that belong to the command instead of an artifact.
+    #[must_use]
+    pub fn notifications(&self) -> &[Notification] {
+        &self.notifications
+    }
+}
+/// Whether a command did what it was asked to do. Blocking findings are a success.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommandOutcome {
+    /// The gate and the notifications hold no error.
+    Succeeded,
+    /// The gate is an error, or a notification is.
+    Failed,
+}
+/// A condition that belongs to the command instead of an artifact.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Notification {
+    /// Whether the condition fails the command.
+    pub level: NotificationLevel,
+    /// What happened, in one line.
+    pub message: String,
+    /// What happened, for programs.
+    #[serde(flatten)]
+    pub condition: Condition,
+}
+/// Whether a notification fails the command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationLevel {
+    /// The command can still succeed.
+    Warning,
+    /// The command failed.
+    Error,
+}
+/// What a notification reports.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Condition {
+    /// An override's `files` pattern selected no file.
+    UnmatchedOverride {
+        /// Position in the configuration's `overrides` array, from zero.
+        #[serde(rename = "override")]
+        index: usize,
+        /// Whether the override still applies through another pattern.
+        applies: bool,
+        /// The pattern as configured.
+        pattern: String,
+        /// Why the pattern selected nothing.
+        reason: String,
+    },
+    /// The user stopped the run.
+    Interrupted,
+    /// The run couldn't generate the baseline that was asked for.
+    BaselineNotGenerated,
+}
+/// One rule that compared sets of files, over the whole run (ADR 0064).
+#[derive(Clone, Debug, Serialize)]
+pub struct FileSetRecord {
+    /// Qualified rule identifier.
+    pub rule: RuleId,
+    /// Each set by its name in the rule's manifest.
+    pub sets: std::collections::BTreeMap<String, FileSetMembers>,
+    /// Why the rule has no complete result. A complete rule has none.
+    pub failures: Vec<String>,
+}
+/// The files that the host found for one set.
+#[derive(Clone, Debug, Serialize)]
+pub struct FileSetMembers {
+    /// The patterns that the configuration gives.
+    pub files: Vec<String>,
+    /// The patterns whose files the configuration leaves out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+    /// Whether the host found and read every file. Planned work never did.
+    pub complete: bool,
+    /// Every file in path order.
+    pub members: Vec<FileSetMember>,
+    /// Paths that could lead to more files, and why the host couldn't look there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unlisted: Vec<FileSetMember>,
+}
+/// One path of a set and what the host learned about it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FileSetMember {
+    /// The path as the run's artifacts name their files.
+    pub path: String,
+    /// Exact captured byte identity, absent when the file wasn't read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<Snapshot>,
+    /// Why the set is incomplete without this path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
 /// Versioned whole-run reporter input, assembled before any rendering.
 ///
 /// Finalized policy cannot be overwritten by callers.
@@ -532,12 +662,18 @@ pub struct RunReport {
     version: u32,
     /// Per-artifact identity, findings, failures, and coverage.
     artifacts: Vec<ArtifactReport>,
+    /// Rules that compared sets of files. Their findings are in the artifacts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    file_sets: Vec<FileSetRecord>,
     /// Execution completion state.
     completion: Completion,
     /// Gate computed by the host, never by a reporter.
     gate: Gate,
     /// Whether any requested work was planned rather than evaluated.
     planned: bool,
+    /// How the command ended; absent when no command made the report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<CommandReport>,
     /// Format-specific capture provenance, independent of findings and completion.
     #[serde(skip_serializing_if = "Option::is_none")]
     details: Option<serde_json::Value>,
@@ -552,11 +688,45 @@ impl RunReport {
     /// CLI status: planning returns zero but has a distinct, unevaluated gate.
     #[must_use]
     pub fn exit_code(&self) -> u8 {
+        if self.command_failed() {
+            return 2;
+        }
         match self.gate {
             Gate::Clean | Gate::NotEvaluated => 0,
             Gate::Findings => 1,
             Gate::Error => 2,
         }
+    }
+
+    /// Record how the command ended. Call this last, because the outcome
+    /// depends on the gate.
+    pub fn set_command(&mut self, notifications: Vec<Notification>) {
+        let failed = self.gate == Gate::Error
+            || notifications
+                .iter()
+                .any(|notification| notification.level == NotificationLevel::Error);
+        self.command = Some(CommandReport {
+            outcome: if failed {
+                CommandOutcome::Failed
+            } else {
+                CommandOutcome::Succeeded
+            },
+            notifications,
+        });
+    }
+
+    /// How the command ended, or nothing when no command made the report.
+    #[must_use]
+    pub fn command(&self) -> Option<&CommandReport> {
+        self.command.as_ref()
+    }
+
+    /// Whether a command made the report and failed.
+    #[must_use]
+    pub fn command_failed(&self) -> bool {
+        self.command
+            .as_ref()
+            .is_some_and(|command| command.outcome == CommandOutcome::Failed)
     }
 }
 
@@ -702,7 +872,16 @@ impl RunReport {
     /// Assemble immutable artifacts and derive execution and policy state.
     #[must_use]
     pub fn new(artifacts: Vec<ArtifactReport>, planning: bool) -> Self {
-        let completion = if artifacts.iter().any(ArtifactReport::has_failures) {
+        Self::assemble(artifacts, Vec::new(), planning)
+    }
+    fn assemble(
+        artifacts: Vec<ArtifactReport>,
+        file_sets: Vec<FileSetRecord>,
+        planning: bool,
+    ) -> Self {
+        let completion = if artifacts.iter().any(ArtifactReport::has_failures)
+            || file_sets.iter().any(|record| !record.failures.is_empty())
+        {
             Completion::Partial
         } else if planning {
             Completion::Planned
@@ -715,11 +894,24 @@ impl RunReport {
         Self {
             version: 4,
             artifacts,
+            file_sets,
             completion,
             gate,
             planned: planning,
+            command: None,
             details: None,
         }
+    }
+    /// The results of rules that compared sets of files, whose artifacts are merged
+    /// separately. A failed one leaves the run partial.
+    #[must_use]
+    pub fn of_file_sets(file_sets: Vec<FileSetRecord>, planning: bool) -> Self {
+        Self::assemble(Vec::new(), file_sets, planning)
+    }
+    /// Read the rules that compared sets of files.
+    #[must_use]
+    pub fn file_sets(&self) -> &[FileSetRecord] {
+        &self.file_sets
     }
     /// Retain capture provenance without changing execution state.
     pub fn set_details(&mut self, details: serde_json::Value) {
@@ -768,7 +960,9 @@ impl RunReport {
                 None => artifacts.push(incoming),
             }
         }
-        let mut result = Self::new(artifacts, planned);
+        let mut file_sets = self.file_sets;
+        file_sets.extend(other.file_sets);
+        let mut result = Self::assemble(artifacts, file_sets, planned);
         result.details = details.or(other.details);
         result
     }
@@ -782,17 +976,19 @@ impl RunReport {
     #[must_use]
     pub fn merge_all(reports: impl IntoIterator<Item = Self>) -> Self {
         let mut artifacts = Vec::new();
+        let mut file_sets = Vec::new();
         let mut planned = false;
         let mut combined = None;
         for report in reports {
             artifacts.extend(report.artifacts);
+            file_sets.extend(report.file_sets);
             planned |= report.planned;
             combined = match (combined, report.details) {
                 (None, details) | (details, None) => details,
                 (Some(left), Some(right)) => Some(serde_json::json!({"runs": [left, right]})),
             };
         }
-        let mut result = Self::new(artifacts, planned);
+        let mut result = Self::assemble(artifacts, file_sets, planned);
         result.details = combined;
         result
     }
@@ -887,9 +1083,7 @@ impl RunReport {
     /// Retain a host failure without losing captured results or planning state.
     pub fn fail(&mut self, failure: Failure) {
         if let Some(artifact) = self.artifacts.first_mut() {
-            if let Some(failed) = failure.rule_id() {
-                artifact.completed.retain(|id| id != failed);
-            }
+            artifact.completed.retain(|id| !failure.stops(id));
             artifact.comparison = None;
             for finding in &mut artifact.findings {
                 finding.accepted = false;
@@ -1032,21 +1226,52 @@ impl ArtifactReport {
         self.inputs.extend(other.inputs);
         self.findings.extend(other.findings);
         order_findings(&mut self.findings);
-        self.failures.extend(other.failures);
+        for failure in other.failures {
+            // Two stages can read the same suppression comment.
+            let repeated = failure.subject == FailureSubject::Suppressions
+                && self.failures.iter().any(|known| {
+                    known.subject == failure.subject
+                        && known.message == failure.message
+                        && known.location == failure.location
+                });
+            if !repeated {
+                self.failures.push(failure);
+            }
+        }
+        // Stages read different comments, so put the mistakes in source order.
+        self.failures.sort_by_key(|failure| {
+            let mistake = failure.subject == FailureSubject::Suppressions;
+            let start = failure.location.as_ref().map(|at| at.span.start);
+            (mistake, start.filter(|_| mistake))
+        });
         // A rule that one stage ran and another couldn't isn't complete.
         let failures = &self.failures;
         self.completed
-            .retain(|id| !failures.iter().any(|failure| failure.rule_id() == Some(id)));
+            .retain(|id| !failures.iter().any(|failure| failure.stops(id)));
         self.outcomes.extend(other.outcomes);
-        self.execution_errors.extend(other.execution_errors);
+        for error in other.execution_errors {
+            let mistake = |error: &super::ExecutionError| {
+                error
+                    .local
+                    .as_ref()
+                    .is_some_and(|local| local.stage == super::AnalysisStage::Suppressions)
+            };
+            let repeated = mistake(&error)
+                && self.execution_errors.iter().any(|known| {
+                    mistake(known)
+                        && known.message == error.message
+                        && known.stopped == error.stopped
+                });
+            if !repeated {
+                self.execution_errors.push(error);
+            }
+        }
         self.claim_analyses.extend(other.claim_analyses);
     }
     /// Retain a host failure and invalidate completion for this artifact.
     #[must_use]
     pub fn with_failure(mut self, failure: Failure) -> Self {
-        if let Some(failed) = failure.rule_id() {
-            self.completed.retain(|id| id != failed);
-        }
+        self.completed.retain(|id| !failure.stops(id));
         self.comparison = None;
         for finding in &mut self.findings {
             finding.accepted = false;
@@ -1168,7 +1393,12 @@ impl ArtifactAccumulator {
         self.claim_analyses.extend(analyses);
     }
     pub(super) fn extend_unread(&mut self, unread: impl IntoIterator<Item = UnreadText>) {
-        self.unread.extend(unread);
+        // Rules that read the same text report the same gaps.
+        for unread in unread {
+            if !self.unread.contains(&unread) {
+                self.unread.push(unread);
+            }
+        }
     }
     pub(super) fn selected(&self) -> &[RuleId] {
         &self.selected
@@ -1193,6 +1423,17 @@ impl ArtifactAccumulator {
             .iter()
             .filter(move |failure| failure.rule_id() == Some(id))
             .map(|failure| failure.message.as_str())
+    }
+    /// Keep the findings of a check that didn't finish, so its rule stays incomplete.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn record_incomplete(
+        &mut self,
+        id: &RuleId,
+        findings: impl IntoIterator<Item = Diagnostic>,
+    ) {
+        for finding in findings {
+            self.push_finding(id, finding);
+        }
     }
     pub(super) fn mark_returned(&mut self, id: &RuleId) {
         if !self.selected.contains(id) || !self.returned.insert(id.clone()) {
@@ -1273,10 +1514,7 @@ impl ArtifactAccumulator {
                 .iter()
                 .filter(|id| {
                     self.returned.contains(*id)
-                        && !self
-                            .failures
-                            .iter()
-                            .any(|failure| failure.rule_id() == Some(*id))
+                        && !self.failures.iter().any(|failure| failure.stops(id))
                         && !self.outcomes.iter().any(|outcome| &outcome.rule == *id)
                         && !self.inputs.get(id.as_str()).is_some_and(|inputs| {
                             inputs.values().any(|input| input.error.is_some())

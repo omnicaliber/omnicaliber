@@ -65,7 +65,7 @@ The optional `structured` object shall accept:
 | `records`       | `$`     | JSONPath selecting records within the JSON/YAML document, each JSONL line, or each CSV row. |
 | `fields`        | `[]`    | JSONPath expressions selecting strings within each record.                                  |
 | `record_id`     | absent  | JSONPath selecting exactly one nonempty string ID per record.                               |
-| `require_match` | `false` | Fail if a record selector or any field selector within a record has no matches.             |
+| `require_match` | `false` | Fail if no record is selected, or if any record lacks a match for any field selector.       |
 
 Selectors shall use `serde_json_path` 0.7 syntax, including quoted names,
 indices, wildcards, descendants, unions, and filters. This does not promise
@@ -77,16 +77,116 @@ inherit. Rule option patches retain their existing behavior.
 Record selection shall deduplicate nodes. Field selection shall deduplicate
 nodes across expressions within a record. Evaluation and diagnostics shall
 follow source order. A selected non-string field shall be an error, including
-null, numbers, arrays, and objects. Empty strings are valid selections. Missing
-fields produce no matches unless `require_match` is true; schema constraints
-remain available for required fields and nonempty strings.
+null, numbers, arrays, and objects. Empty strings are valid selections. Schema
+constraints remain available for required fields and nonempty strings. See
+[selectors that match nothing](#selectors-that-match-nothing) for missing fields.
 
 IDs shall be unique among all selected records within the input file. A
 configured ID selector that matches zero or multiple distinct nodes, an empty
 string, or a non-string shall fail. Duplicate IDs shall fail. Without an ID
 selector, identity shall remain positional. Selection and ID errors shall
 prevent checks on that input before remote requests begin. Errors shall identify
-the record pointer and JSONL line, with the configured ID when available.
+the record pointer and JSONL line, with the configured ID when available. They
+shall omit the pointer for a record at the root of its document, JSONL line, or
+CSV row, and shall call a whole JSON/YAML document without an ID "the document".
+
+A whole JSON/YAML document that is a list is one record by default. In such a
+record, the error shall suggest setting `structured.records` to `$[*]` when
+`record_id` or a built-in rule's selector cannot use a value, or when a `fields`
+selector matches nothing. A `fields` selector that matches a non-string shall not
+get the suggestion: it addresses the list itself, so it would usually match
+nothing in each item and fail again. JSONL errors shall not get it
+either, because `structured.records` also applies to lines that are not lists.
+
+### Selectors that match nothing
+
+When a prose rule runs, each `fields` selector shall match at least one value
+somewhere in each file that has records. A selector that matches nothing in any record shall produce a
+run error that names it, and the CLI shall exit 2. Each selector shall be checked
+on its own, so one that matches does not hide another that does not.
+
+| Case                                                          | Result                                       |
+| ------------------------------------------------------------- | -------------------------------------------- |
+| A selector matches nothing in any of the file's records       | Error naming the selector                    |
+| The same, in a JSON/YAML document whose root list is a record | The error also suggests `$[*]`, as above     |
+| Some records have the field and others do not                 | Pass                                         |
+| The file has no records                                       | See [below](#record-paths-that-do-not-exist) |
+| Part of the file could not be parsed                          | Only the parse error; the field may be in it |
+| No prose rule runs, so nothing reads `fields`                 | Pass, unless `require_match` is true         |
+| `require_match` is true                                       | Every selector shall match in every record   |
+
+Without `require_match`, the error shall fail only the prose rules, because no
+other rule reads `fields`. Findings from the selectors that did match, and results from the other
+rules, shall be kept. A `require_match` failure shall prevent all checks on the
+input, like other selection errors.
+
+There is no setting that marks a field as optional. When some files lack a
+field, limit `fields` to the right files with an override.
+
+### Record paths that do not exist
+
+A file with no records shall pass when its list is empty, and fail when the
+`records` path is not in the file. The error shall name the selector and the first
+part of the path that is missing, and the CLI shall exit 2. Every structured rule
+reads records, so the error shall fail every rule selected for that file.
+
+The runner shall follow the selector one segment at a time to the first one that
+matches nothing. That segment decides the result:
+
+| Segment that matches nothing                                                 | Result                                                       |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Wildcard or filter on a list, object, or null, such as `$[*]` on `[]`        | Pass                                                         |
+| Wildcard or filter on only strings, numbers, or booleans                     | Error: the path "is not a list or object"                    |
+| Slice on a list or null                                                      | Pass                                                         |
+| Slice on only other values, such as `$.items[0:2]` on `{"items":{}}`         | Error: the path "is not a list"                              |
+| Name or index, such as `$.entries[*]` on `{"items":[]}`                      | Error: the path "does not exist"                             |
+| The same, in a JSON/YAML document whose root is a list, at the first segment | The error also suggests `$[*]`                               |
+| Name below an empty list, such as `$.groups[*].items[*]` on `{"groups":[]}`  | Pass; the wildcard is the first segment that matches nothing |
+| Descendant name, such as `$..items[*]`                                       | Error if the name is nowhere in the file                     |
+| Union of names or indices, such as `$['a','b']`                              | Error if none of them match                                  |
+| Union that includes a wildcard, slice, or filter                             | As for that selector                                         |
+
+These cases apply to the whole file:
+
+| Case                                          | Result                                                                   |
+| --------------------------------------------- | ------------------------------------------------------------------------ |
+| The file has at least one record              | Pass                                                                     |
+| Empty JSONL, or a CSV file with only a header | Pass, because there is no line or row to look in                         |
+| JSONL or CSV                                  | Pass if any line has the list, even an empty one                         |
+| An empty YAML file                            | Same as `{}`: `$.items[*]` fails, but `$[*]` passes                      |
+| Part of the file could not be parsed          | Only the parse error; the path may be in that part                       |
+| `require_match` is true                       | Error for an empty list too; every JSONL line and CSV row needs a record |
+
+An optional list fails when it is absent, because `{}` with `$.items[*]` has the
+same shape as a typo. Limit the selector to the files that have the list with an
+override. Null passes because YAML reads `items:` with nothing after it as null.
+
+The check cannot find a mistake inside a filter. `$.items[?@.knid == 'a']`
+passes, because a filter that selects nothing is a valid result. It also cannot
+find a misspelled name below an empty list, beside a name that matches in a
+union, or in one item when another item has the list. Set `require_match` when every file must have a record.
+
+#### Comparable tools
+
+For `fields`, every tool was run on small inputs on 2026-12-14, at the version shown.
+
+| Tool                                                                                                               | When nothing matches                                                                                                                             | Decision                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Vale 3.31.0 views](https://docs.vale.sh/topics/views)                                                             | Error, exit 2. `all().title` also fails when one list item lacks the field, and passes on an empty list. The page does not describe these cases. | **Followed in part.** It is the closest tool, and a prose check that read no text has not checked anything. An empty list passes here too. We rejected the error for a single item, because it makes optional fields unusable; `require_match` opts into it. We also keep the other findings, where Vale stops the run. |
+| [ESLint 10.17.0](https://eslint.org/docs/latest/use/command-line-interface)                                        | Error, exit 2, for a file pattern with no match, even when another pattern matches. `--no-error-on-unmatched-pattern` turns it off.              | **Followed**, including the check of each pattern on its own. We left out the flag until someone needs it.                                                                                                                                                                                                              |
+| [pytest 9.2.0](https://docs.pytest.org/en/stable/reference/exit-codes.html)                                        | Exit 5 when it collects no tests. A file without tests passes if another file has some.                                                          | **Followed the principle** that running nothing is not a pass. We rejected judging the whole run at once, because a file that matches would hide one that does not.                                                                                                                                                     |
+| [Spectral 6.17.1 `given`](https://github.com/stoplightio/spectral/blob/develop/docs/getting-started/3-rulesets.md) | Silent, exit 0.                                                                                                                                  | **Rejected.** Its shared rulesets target parts that many API files do not have. `fields` are chosen for the user's own files, so no match more likely means a mistake.                                                                                                                                                  |
+| [OPA 1.23.2](https://www.openpolicyagent.org/docs/policy-language)                                                 | A missing field is undefined, so a rule that needs it does not fire. `opa eval` exits 0.                                                         | **Rejected.** A typo looks like a pass.                                                                                                                                                                                                                                                                                 |
+| [dbt 1.12.8 `--select`](https://docs.getdbt.com/reference/global-configs/warnings)                                 | Warning, exit 0. `--warn-error` makes it an error.                                                                                               | **Rejected.** A warning is easy to miss in CI.                                                                                                                                                                                                                                                                          |
+
+These tools were run on a path to a list that is missing, empty, null, or a string,
+also on 2026-12-14:
+
+| Tool                                                                                                               | Result                                                                                                                                                 | Decision                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Vale 3.31.0 views](https://docs.vale.sh/topics/views)                                                             | `items.all().title` exits 2 when `items` is missing, null, or a string. It passes on an empty list, including an empty list above the one it names.    | **Followed**, except for null. A YAML list with no items is often written as a bare `items:`, and failing on it would report a typo that is not there. |
+| [jq 1.7.1](https://jqlang.org/manual/v1.7/)                                                                        | `.items[]` exits 5 when `items` is missing, null, or a string, and passes on an empty list. The error for a missing key is "Cannot iterate over null". | **Followed**, except for null, as above. Our error names the missing path, because jq's does not show which key is wrong.                              |
+| [Spectral 6.17.1 `given`](https://github.com/stoplightio/spectral/blob/develop/docs/getting-started/3-rulesets.md) | Silent, exit 0, for a missing path.                                                                                                                    | **Rejected**, for the same reason as for `fields`.                                                                                                     |
 
 ## Checks and evidence
 
@@ -161,10 +261,12 @@ required for this native API.
 ### Independent work and failed prerequisites
 
 Both native check interfaces shall return `CheckResult`. Its `evaluate` helper
-shall run one author-chosen boundary and append an error naming the rule and
-target when the callback fails. Findings already added to the report shall
-survive that failure. The structured runner shall add snapshot and rule
-attribution to each error, plus record identity for record checks.
+shall run one author-chosen boundary and append an error naming the target when
+the callback fails. Findings already added to the report shall survive that
+failure. The structured runner shall add snapshot and rule attribution to each
+error, and shall prefix each record check's errors with the record's label.
+Collection checks shall name their records with `Record::label`. Messages shall
+omit the rule ID, which reporters print.
 
 Authors shall choose independent boundaries with ordinary Rust loops and control
 flow. `?` shall stop the callback on a failed prerequisite. The helper shall not
@@ -209,6 +311,13 @@ overrides. A bounds override replaces the entire bounds object; omitted/null
 inherits. Effective-rule descriptions shall expose the resolved bounds options.
 Both rules shall require structured input, without requiring prose fields.
 Their default severity shall be error. Findings shall use canonical ordering.
+
+### Unusable values in built-in rules
+
+When `omnicaliber/numeric-bound`, `omnicaliber/date-interval`, or
+`omnicaliber/unique-values` cannot use a selected value, its error shall name
+the record and the selector, and say whether the value is missing, null, or
+invalid.
 
 Evidence: [scalar API](../../src/artifacts/structured/scalar.rs),
 [record rules](../../src/rules/record.rs),

@@ -91,9 +91,9 @@ two JSON files in its root directory.
 
    The command gives no findings and exit code 0.
 
-To check the documents in the directory, use `omnicaliber .`. The CLI then shows a
-message that the rule does not apply to the JSON files. This command does not
-check code files or hidden files. To check them, write their names in the command.
+To check all the files in the directory, use `omnicaliber .`. The CLI then shows a
+message that the rule does not apply to the JSON files. This command also checks
+the comments in code files. It does not check files that Git ignores.
 
 ## Check links to headings
 
@@ -250,8 +250,22 @@ the CLI how to find these references and the records that they identify.
    In `reference_types`, `references` is a regular expression for the text of a
    reference. `definitions` is a regular expression for the path of a record.
    The two `id` groups must agree. In `supersession`, `field` is the name of the
-   frontmatter field. The value of that field must be only the `id`, for example
-   `"0002"`.
+   frontmatter field. The value of that field must be only the `id`. These values
+   are correct:
+
+   - `"0002"` identifies the record with the `id` `0002`.
+   - `0002` and `2` identify the record with that number.
+   - `["0002"]`, `[0002]`, and `[2]` have the same result as the value without the
+     brackets.
+
+   Without quotation marks, zeros at the start do not change the number. With
+   quotation marks, the value must be the same as the `id`. Thus `"2"` does not
+   identify the record `0002`. If the project contains the records `2` and
+   `0002`, use quotation marks to identify one of them.
+
+   A list must contain only one value. If the value does not identify one record,
+   each reference to the superseded record is an execution failure. The exit code
+   is 2.
 
 3. Replace the text in `omnicaliber.json`. The `facets` section tells the CLI
    which files are records. The `overrides` section disables
@@ -430,6 +444,46 @@ A path in inline code can have a suffix:
 
 If the `id` group contains a suffix, the suffix is part of the file name.
 
+## Check file paths in code blocks
+
+A runbook frequently contains commands in code blocks. The CLI does not check the
+paths in them until you set `code_blocks` in a reference type.
+
+1. Add this object to `reference_types` in `project.json`:
+
+   ```json
+   {
+     "name": "script",
+     "references": "(?:^|[\\s\"'=])(?:\\./)?(?P<id>scripts/[A-Za-z0-9_./-]+\\.sh)\\b",
+     "paths_from": "project",
+     "inline_code": false,
+     "code_blocks": true
+   }
+   ```
+
+2. Check a document that contains this code block:
+
+   ````markdown
+   ```sh
+   sh scripts/missing.sh --all
+   ```
+   ````
+
+   If `scripts/missing.sh` does not exist, the command gives an error and exit code 1.
+
+The regular expression examines one line at a time. It does not examine the language
+name after the opening fence. The CLI examines code blocks of all languages. If an
+example names a file that does not exist, put these comments around the code block:
+
+```markdown
+<!-- omnicaliber-disable omnicaliber/references-exist -->
+
+<!-- omnicaliber-enable omnicaliber/references-exist -->
+```
+
+In an MDX file, use `{/* */}` and not `<!-- -->`. A comment in the code block has no
+effect.
+
 ## Show the rules for a file
 
 If the CLI does not give a finding that you expect, make sure that the rule
@@ -463,8 +517,9 @@ rules in CI:
   occurs if the record uses a different field name. The CLI does not tell you that
   the field is absent. To read the status from the text,
   [add a project rule](/omnicaliber/docs/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text).
-- **Code files and hidden files.** A directory in the command gives only documents
-  that are not hidden. The CLI does not tell you about the other files.
+- **Ignored files.** A directory in the command does not give files that Git
+  ignores, `.txt` files, or files of an unknown type. The CLI does not tell you
+  about these files.
 
 An execution failure is not a pass. The other findings in the result stay
 correct, but the check is not complete.
@@ -474,8 +529,7 @@ correct, but the check is not complete.
 1. Install an exact version of the CLI. [Select a version](/omnicaliber/docs/how-to/install/#select-a-version)
    explains the version numbers.
 
-2. Run `omnicaliber .` from the directory that contains `omnicaliber.json`. Add
-   the names of the code files and hidden files that you want to check.
+2. Run `omnicaliber .` from the directory that contains `omnicaliber.json`.
 
 3. Make the job fail if the exit code is not 0.
    [Exit codes](/omnicaliber/docs/reference/command-line/#exit-codes)

@@ -6,11 +6,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-#[cfg(test)]
-use omnicaliber_core::Severity;
-
 use clap::Parser;
 use futures_util::{StreamExt, stream};
+#[cfg(test)]
+use omnicaliber_core::Severity;
+use omnicaliber_core::reporting::{escape_line, escape_lines};
 
 mod composition;
 mod config_file;
@@ -25,6 +25,7 @@ mod baseline;
 mod baseline_diff;
 mod describe_cli;
 mod discovery;
+mod file_sets;
 mod fix_writeback;
 mod git_plan;
 mod image_extraction;
@@ -36,6 +37,7 @@ mod model_services;
 mod output_args;
 mod output_format;
 mod plugin_cli;
+mod read_log;
 mod server_context;
 mod signals;
 mod suggest;
@@ -59,9 +61,10 @@ use omnicaliber_core::{
     config::{Config, Selected},
     decisions::OpenRouter,
     execution::{
+        file_sets::DueFileSets,
         file_type::{DeferredModel, FileTypes, TypeGate},
         fix,
-        run_results::{Failure, RunReport},
+        run_results::{Condition, Failure, Notification, NotificationLevel, RunReport},
     },
     finding_management::FindingPolicy,
     rule_id::RuleId,
@@ -166,7 +169,7 @@ struct Arguments {
     #[arg(long)]
     verbose: bool,
     /// When expanding directory and glob inputs, do not read .gitignore or
-    /// .ignore files. Hidden files and symlinks are still skipped.
+    /// .ignore files. Symlinks and version-control directories are still skipped.
     #[arg(long)]
     no_ignore: bool,
     /// Apply the configuration's `exclude` to files named directly, too. Use it
@@ -186,6 +189,9 @@ struct Arguments {
     /// Markdown, MDX, JSON, JSONL, CSV, YAML, HTML, SVG, EML, PDF, DOCX, PNG, JPEG, or audio (WAV, MP3, M4A, FLAC, OGG) files; use - to read stdin once.
     #[arg(value_name = "FILE", required_unless_present_any = ["list_rules", "explain"])]
     files: Vec<PathBuf>,
+    /// `files` as given, before directories and globs are expanded.
+    #[arg(skip)]
+    requested: Vec<PathBuf>,
 }
 
 /// Controls for persisted remote judgments and URL observations.
@@ -222,8 +228,9 @@ struct WatchArguments {
     /// Poll for changes instead of using native events, for Docker binds or network drives.
     #[arg(long = "watch-poll", requires = "enabled")]
     poll: bool,
-    /// With plugin rules, also re-run after this many idle seconds, because a
-    /// plugin can read files that the configuration doesn't name.
+    /// Also re-run after this many idle seconds when a check can depend on files
+    /// that the session can't watch: with plugin rules, with rules that read
+    /// project inputs, or after a directory can't be watched.
     #[arg(long = "watch-refresh-seconds", requires = "enabled", default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..=86_400))]
     refresh_seconds: u64,
 }
@@ -240,6 +247,7 @@ fn analysis_label(analysis: omnicaliber_core::rules::catalog::Analysis) -> &'sta
     use omnicaliber_core::rules::catalog::Analysis;
     match analysis {
         Analysis::Headings => "headings",
+        Analysis::EmailAddresses => "email addresses",
         Analysis::Prose => "prose",
         Analysis::MarkdownMetadata => "markdown front matter",
         Analysis::MarkdownStructure => "markdown block and inline structure",
@@ -349,16 +357,17 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
         eprintln!("{notice}");
     }
     if args.watch.enabled {
-        // `exclude` applies once, at startup, so there is nothing to watch.
-        if args.files.is_empty() {
-            return Ok(0);
-        }
-        return watch::run(args, network).await;
+        return if can_watch(&args, loaded.as_ref())? {
+            watch::run(args, network).await
+        } else {
+            Ok(0)
+        };
     }
     let git_baseline = args.resolve_git_baseline()?;
     let account = read_account(&args)?;
     let PreparedRules {
         by_file: rules_by_file,
+        file_sets,
         models,
         host,
         applicability,
@@ -369,31 +378,31 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
         &model_services::SharedCache::default(),
     )
     .await?;
-    let unmatched = args.unmatched_overrides(whole_project, &host, &cwd);
-    for line in applicability.summary().iter().chain(&unmatched) {
-        eprintln!("{line}");
+    for line in applicability.summary() {
+        eprintln!("{}", escape_lines(&line));
     }
-    let references = read_project_inputs(&args, host.configuration())?;
+    let unmatched = args.warn_unmatched_overrides(whole_project, &host, &file_sets, &cwd);
+    let file_sets = file_sets::FileSets::new(file_sets, cwd);
+    let references =
+        read_project_inputs(&args, host.configuration(), &read_log::ReadLog::default())?;
     let using_baseline = args.baseline.is_some() || args.write_baseline.is_some();
-    if using_baseline && args.files.iter().any(|path| path.as_os_str() == "-") {
-        return Err("baselines require named files; stdin is not supported".into());
+    if using_baseline {
+        require_baseline_inputs(&args, &file_sets)?;
     }
     let baseline = args.baseline.as_deref().map(baseline::read).transpose()?;
     validate_baseline_output(&args)?;
     let unpriced = unpriced_rules(&args, &host, &rules_by_file)?;
-    let inputs = select_inputs(&args, rules_by_file, using_baseline)?;
+    let inputs = select_inputs(rules_by_file, using_baseline)?;
     let jobs = worker_count(args.jobs, inputs.len());
     let cancel = Cancellation::default();
     let mut context = FileContext::local().with_options(&args, Some(cancel.clone()));
     context.network = Some(network);
-    context.set_host(
-        host,
-        omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
-    )?;
+    context.set_host(host);
     context.use_models(models);
     context.set_git_baseline(git_baseline, account.as_ref())?;
     context.references = references;
     context.baseline = Mutex::new(baseline);
+    context.file_sets = file_sets;
     let context = Arc::new(context);
     let mut report = if args.fix || args.fix_dry_run {
         interruptible(&cancel, start_fix(&context, inputs, &args)).await?
@@ -401,55 +410,133 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
         interruptible(&cancel, run_inputs(&context, inputs, jobs, args.plan)).await?
     };
     for line in coverage_notes(&report) {
-        eprintln!("{line}");
+        eprintln!("{}", escape_lines(&line));
     }
     applicability.record(&mut report, |path| input_key(path, using_baseline))?;
-    let mut reporter_failed = false;
-    if !args.plan {
-        reporter_failed = !write_aggregate(&context, &report).await?;
-    }
+    // Checks without a cancellation point can finish after Ctrl-C.
+    let interrupted = cancel.cancelled();
+    let notifications =
+        command_notifications(unmatched, args.error_on_unmatched_overrides, interrupted);
+    let finalized = finalize(report, context.generate_baseline, notifications)?;
+    let reporter_failed = !args.plan && !write_aggregate(&context, &finalized.report).await?;
     write_accounting(
         account.as_ref(),
         args.plan,
         &unpriced,
+        context.file_sets.records(),
         args.accounting_report.as_deref(),
         context.git_baseline.as_ref(),
     )?;
-    let finalized =
-        omnicaliber_core::execution::sdk::finish_report(report, None, context.generate_baseline)?;
     if let Some(message) = &finalized.baseline_error {
         eprintln!("baseline: {message}");
     }
-    // Checks without a cancellation point can finish after Ctrl-C.
-    let interrupted = cancel.cancelled();
-    if let (Some(path), Some(generated)) = (args.write_baseline, &finalized.baseline) {
-        if interrupted {
-            eprintln!("baseline: not written, because the run was interrupted");
-        } else {
-            baseline::write(generated, &path)?;
-        }
+    if let (Some(path), Some(generated)) = (&args.write_baseline, &finalized.baseline) {
+        write_baseline(path, generated, interrupted)?;
     }
-    let unmatched_failed = args.error_on_unmatched_overrides && !unmatched.is_empty();
-    Ok(if reporter_failed || interrupted || unmatched_failed {
+    Ok(if reporter_failed {
         2
     } else {
         finalized.exit_code()
     })
 }
 
+/// Write the run's findings as a baseline, unless the run has only some of them.
+fn write_baseline(
+    path: &std::path::Path,
+    baseline: &Baseline,
+    interrupted: bool,
+) -> Result<(), String> {
+    if interrupted {
+        eprintln!("baseline: not written, because the run was interrupted");
+        return Ok(());
+    }
+    baseline::write(baseline, path)
+}
+
+/// Whether the inputs leave anything to watch. `exclude` applies once, at startup.
+fn can_watch(args: &Arguments, loaded: Option<&(Config, PathBuf)>) -> Result<bool, String> {
+    match loaded {
+        Some((config, root)) if args.files.is_empty() => {
+            file_sets::reaches(config, root, &args.selected, &args.requested)
+        }
+        _ => Ok(true),
+    }
+}
+
+/// A baseline can hold findings only for named files below the current directory.
+fn require_baseline_inputs(
+    args: &Arguments,
+    file_sets: &file_sets::FileSets,
+) -> Result<(), String> {
+    if args.files.iter().any(|path| path.as_os_str() == "-") {
+        return Err("baselines require named files; stdin is not supported".into());
+    }
+    file_sets.require_baseline_paths()
+}
+
+/// What the report says about the command itself, not about one of its files.
+fn command_notifications(
+    unmatched: Vec<unmatched_overrides::StaleOverride>,
+    error_on_unmatched: bool,
+    interrupted: bool,
+) -> Vec<Notification> {
+    let level = if error_on_unmatched {
+        NotificationLevel::Error
+    } else {
+        NotificationLevel::Warning
+    };
+    let mut notifications: Vec<_> = unmatched
+        .into_iter()
+        .flat_map(|entry| entry.notifications(level))
+        .collect();
+    if interrupted {
+        notifications.push(Notification {
+            level: NotificationLevel::Error,
+            message: "the run was interrupted".into(),
+            condition: Condition::Interrupted,
+        });
+    }
+    notifications
+}
+
+/// Generate the baseline if asked, then record how the command ended.
+fn finalize(
+    report: RunReport,
+    generate_baseline: bool,
+    mut notifications: Vec<Notification>,
+) -> Result<omnicaliber_core::execution::sdk::FinalizedRun, String> {
+    let mut finalized =
+        omnicaliber_core::execution::sdk::finish_report(report, None, generate_baseline)?;
+    if let Some(error) = &finalized.baseline_error {
+        notifications.push(Notification {
+            level: NotificationLevel::Error,
+            message: format!("baseline: {error}"),
+            condition: Condition::BaselineNotGenerated,
+        });
+    }
+    finalized.report.set_command(notifications);
+    Ok(finalized)
+}
+
 impl Arguments {
-    /// What to say about stale overrides. Other runs normally leave some unmatched.
-    fn unmatched_overrides(
+    /// Print and return the stale overrides. A run that covers only part of the
+    /// project normally leaves some unmatched, so it has none to report.
+    fn warn_unmatched_overrides(
         &self,
         whole_project: bool,
         host: &omnicaliber_core::plugins::Host,
+        file_sets: &DueFileSets,
         cwd: &std::path::Path,
-    ) -> Vec<String> {
-        if whole_project {
-            unmatched_overrides::report(host.configuration(), &self.files, cwd)
-        } else {
-            Vec::new()
+    ) -> Vec<unmatched_overrides::StaleOverride> {
+        if !whole_project {
+            return Vec::new();
         }
+        let stale =
+            unmatched_overrides::find(host.configuration(), &self.files, &file_sets.rules, cwd);
+        for entry in &stale {
+            eprintln!("{}", entry.line());
+        }
+        stale
     }
 
     /// The tier of fixes that the user asked for.
@@ -494,6 +581,8 @@ async fn run_inputs(
     jobs: usize,
     plan: bool,
 ) -> Result<RunReport, String> {
+    context.run_file_sets(Vec::new()).await?;
+    let checked = absolute_paths(&inputs)?;
     // Start work only when polled; ordered buffering bounds active files and backlog.
     let mut pending = stream::iter(inputs.into_iter().map(|(path, key, rules)| {
         let context = Arc::clone(context);
@@ -515,18 +604,22 @@ async fn run_inputs(
     .buffered(jobs);
     let mut reports = Vec::new();
     while let Some(result) = pending.next().await {
-        for error in result.errors() {
-            eprintln!("{error}");
-        }
-        if !plan {
-            io::stdout()
-                .lock()
-                .write_all(&result.output)
-                .map_err(|error| error.to_string())?;
-        }
-        reports.push(result.report);
+        reports.push(result.print(plan)?);
+    }
+    for result in context.unchecked_file_sets(&checked)? {
+        reports.push(result.print(plan)?);
     }
     Ok(RunReport::merge_all(reports))
+}
+
+/// The absolute path of each input, except standard input.
+fn absolute_paths(inputs: &[SelectedInput]) -> Result<Vec<PathBuf>, String> {
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    Ok(inputs
+        .iter()
+        .filter(|(path, ..)| path.as_os_str() != "-")
+        .map(|(path, ..)| cwd.join(path))
+        .collect())
 }
 
 /// Run [`run_fix`] on a blocking worker. Built-in fixes never yield, so on this
@@ -545,6 +638,12 @@ async fn start_fix(
 }
 
 impl FixedFile {
+    /// Say that the file was rewritten.
+    fn announce(&self, display: &str) {
+        let plural = if self.passes == 1 { "" } else { "es" };
+        eprintln!("fixed {display} ({} pass{plural})", self.passes);
+    }
+
     /// Convergence is the clean stop; a cap or cycle means fixes were still
     /// pending, so warn rather than let the leftover findings look like the
     /// fixer simply could not resolve them.
@@ -565,6 +664,19 @@ impl FixedFile {
     }
 }
 
+/// What fixing one input came to, before its findings are reported.
+enum Fixing {
+    Done {
+        format: Format,
+        file: FixedFile,
+    },
+    /// The run was interrupted before this file.
+    Cancelled,
+    /// The file has no known format, so its check reports why.
+    Unsupported,
+    Failed(String),
+}
+
 /// Apply the configured rules' fixes to each input to a fixed point, then report
 /// the findings that survive through the normal baseline and gating path (ADR
 /// 0019). `--fix` rewrites changed files in place; `--fix-dry-run` prints a diff
@@ -577,115 +689,142 @@ impl FixedFile {
 /// is baseline-matched and gated exactly as a plain check would do. Applying a fix
 /// changes a finding's evidence, so a baselined finding that gets fixed no longer
 /// matches its stale entry, since it is resolved, not accepted.
+///
+/// A rule that compares files needs the fixed text of all of them, so with one the
+/// run fixes every file before it reports any.
 async fn run_fix(
     context: &Arc<FileContext>,
     inputs: Vec<SelectedInput>,
     tier: fix::Tier,
     dry_run: bool,
 ) -> Result<RunReport, String> {
-    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let mut reports = Vec::new();
-    for (path, key, rules) in inputs {
-        if context.cancel.cancelled() {
-            let skipped = FileResult::failed(&key, "cancelled".into());
-            for error in skipped.errors() {
-                eprintln!("{error}");
-            }
-            reports.push(skipped.report);
-            continue;
+    if context.file_sets.is_empty() {
+        for input in &inputs {
+            let fixing = fix_input(context, input, tier, dry_run).await?;
+            reports.push(report_input(context, input, fixing).await?);
         }
-        let Ok(format) = context.format(&path) else {
-            let failed = context.check(&path, &key, &rules).await;
-            for error in failed.errors() {
-                eprintln!("{error}");
-            }
-            reports.push(failed.report);
-            continue;
-        };
-        // Model rules declare no fixes and cost budget per pass; loop only the
-        // deterministic rules, then re-check with the full set when reporting.
-        let deterministic = context.deterministic(&rules)?;
-        let absolute = cwd.join(&path);
-        let input = (path.as_os_str() != "-").then_some(absolute.as_path());
-        let result = async {
-            let snapshot = if dry_run {
-                None
-            } else {
-                Some(fix_writeback::Snapshot::capture(&path)?)
-            };
-            let fixed = context
-                .fix_file(&path, &deterministic, tier, format, input)
-                .await?;
-            if context.cancel.cancelled() {
-                return Err("cancelled".into());
-            }
-            if fixed.changed()
-                && let Some(snapshot) = snapshot
-            {
-                snapshot.write(&path, &fixed.original, &fixed.fixed)?;
-                if let Some(host) = &context.plugins {
-                    host.refresh_sources();
-                }
-            }
-            Ok::<_, String>(fixed)
+        return Ok(RunReport::merge_all(reports));
+    }
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    let checked = absolute_paths(&inputs)?;
+    let mut fixings = Vec::new();
+    let mut texts = Vec::new();
+    for input in &inputs {
+        let fixing = fix_input(context, input, tier, dry_run).await?;
+        if let Fixing::Done { file, .. } = &fixing {
+            texts.push((cwd.join(&input.0), file.fixed.clone().into_bytes()));
         }
-        .await;
-        let fixed = match result {
-            Ok(fixed) => fixed,
-            Err(message) => {
-                // An interrupted run starts no more checks.
-                let failed = if context.cancel.cancelled() {
-                    FileResult::failed(&key, message)
-                } else {
-                    let mut failed = context.check(&path, &key, &rules).await;
-                    failed.report.fail(Failure::stage(
-                        omnicaliber_core::execution::run_results::FailureSubject::Fix,
-                        message,
-                    ));
-                    failed
-                };
-                for error in failed.errors() {
-                    eprintln!("{error}");
-                }
-                io::stdout()
-                    .lock()
-                    .write_all(&failed.output)
-                    .map_err(|error| error.to_string())?;
-                reports.push(failed.report);
-                continue;
-            }
-        };
-        let display = path.display().to_string();
-        if fixed.changed() {
-            if dry_run {
-                io::stdout()
-                    .lock()
-                    .write_all(
-                        fix_writeback::unified_diff(&display, &fixed.original, &fixed.fixed)
-                            .as_bytes(),
-                    )
-                    .map_err(|error| error.to_string())?;
-            } else {
-                let plural = if fixed.passes == 1 { "" } else { "es" };
-                eprintln!("fixed {display} ({} pass{plural})", fixed.passes);
-            }
-        }
-        fixed.warn_if_unfinished(&display);
-        // Re-check the fixed source with every selected rule so surviving model
-        // findings and any newly introduced finding are reported and gated.
-        let result = context
-            .report_fixed(&path, &key, format, &fixed.fixed, &rules, input)
-            .await?;
-        for error in result.errors() {
-            eprintln!("{error}");
-        }
-        io::stdout()
-            .lock()
-            .write_all(&result.output)
-            .map_err(|error| error.to_string())?;
-        reports.push(result.report);
+        fixings.push(fixing);
+    }
+    context.run_file_sets(texts).await?;
+    for (input, fixing) in inputs.iter().zip(fixings) {
+        reports.push(report_input(context, input, fixing).await?);
+    }
+    for result in context.unchecked_file_sets(&checked)? {
+        reports.push(result.print(false)?);
     }
     Ok(RunReport::merge_all(reports))
+}
+
+/// Fix one input, and write it or print its diff.
+async fn fix_input(
+    context: &Arc<FileContext>,
+    (path, _, rules): &SelectedInput,
+    tier: fix::Tier,
+    dry_run: bool,
+) -> Result<Fixing, String> {
+    if context.cancel.cancelled() {
+        return Ok(Fixing::Cancelled);
+    }
+    let Ok(format) = context.format(path) else {
+        return Ok(Fixing::Unsupported);
+    };
+    // Model rules declare no fixes and cost budget per pass; loop only the
+    // deterministic rules, then re-check with the full set when reporting.
+    let deterministic = context.deterministic(rules)?;
+    let absolute = std::env::current_dir()
+        .map_err(|error| error.to_string())?
+        .join(path);
+    let input = (path.as_os_str() != "-").then_some(absolute.as_path());
+    let result = async {
+        let snapshot = if dry_run {
+            None
+        } else {
+            Some(fix_writeback::Snapshot::capture(path)?)
+        };
+        let fixed = context
+            .fix_file(path, &deterministic, tier, format, input)
+            .await?;
+        if context.cancel.cancelled() {
+            return Err("cancelled".into());
+        }
+        if fixed.changed()
+            && let Some(snapshot) = snapshot
+        {
+            snapshot.write(path, &fixed.original, &fixed.fixed)?;
+            if let Some(host) = &context.plugins {
+                host.refresh_sources();
+            }
+            context.checkout.refresh();
+        }
+        Ok::<_, String>(fixed)
+    }
+    .await;
+    let file = match result {
+        Ok(file) => file,
+        Err(message) => return Ok(Fixing::Failed(message)),
+    };
+    let display = path.display().to_string();
+    let shown = escape_line(&display);
+    if file.changed() {
+        if dry_run {
+            io::stdout()
+                .lock()
+                .write_all(
+                    fix_writeback::unified_diff(&display, &file.original, &file.fixed).as_bytes(),
+                )
+                .map_err(|error| error.to_string())?;
+        } else {
+            file.announce(&shown);
+        }
+    }
+    file.warn_if_unfinished(&shown);
+    Ok(Fixing::Done { format, file })
+}
+
+/// Report one input after [`fix_input`].
+async fn report_input(
+    context: &Arc<FileContext>,
+    (path, key, rules): &SelectedInput,
+    fixing: Fixing,
+) -> Result<RunReport, String> {
+    let result = match fixing {
+        Fixing::Cancelled => FileResult::failed(key, "cancelled".into()),
+        Fixing::Unsupported => context.check(path, key, rules).await,
+        // An interrupted run starts no more checks.
+        Fixing::Failed(message) if context.cancel.cancelled() => FileResult::failed(key, message),
+        Fixing::Failed(message) => {
+            let mut failed = context.check(path, key, rules).await;
+            failed.report.fail(Failure::stage(
+                omnicaliber_core::execution::run_results::FailureSubject::Fix,
+                message,
+            ));
+            failed
+        }
+        Fixing::Done { format, file } => {
+            let absolute = std::env::current_dir()
+                .map_err(|error| error.to_string())?
+                .join(path);
+            let input = (path.as_os_str() != "-").then_some(absolute.as_path());
+            // Re-check the fixed source with every selected rule so surviving model
+            // findings and any newly introduced finding are reported and gated.
+            context
+                .report_fixed(path, key, format, &file.fixed, rules, input)
+                .await?
+        }
+    };
+    result.print(false)
 }
 
 /// Files that a rule skipped once the file's type was known, then text that
@@ -735,7 +874,7 @@ async fn write_aggregate(context: &FileContext, report: &RunReport) -> Result<bo
                 .map(|()| true)
                 .map_err(|error| error.to_string()),
             Err(error) => {
-                eprintln!("reporter failed: {error}");
+                eprintln!("reporter failed: {}", escape_lines(&error));
                 omnicaliber_core::reporting::write_run(
                     &mut output,
                     report,
@@ -764,13 +903,12 @@ fn worker_count(jobs: Option<u16>, inputs: usize) -> usize {
 
 type SelectedInput = (PathBuf, String, Selected);
 fn select_inputs(
-    args: &Arguments,
-    rules_by_file: Vec<Selected>,
+    rules_by_file: Vec<(PathBuf, Selected)>,
     using_baseline: bool,
 ) -> Result<Vec<SelectedInput>, String> {
     let mut checked = std::collections::HashSet::new();
     let mut inputs = Vec::new();
-    for (path, rules) in args.files.iter().cloned().zip(rules_by_file) {
+    for (path, rules) in rules_by_file {
         let key = input_key(&path, using_baseline)?;
         if checked.insert(key.clone()) {
             inputs.push((path, key, rules));
@@ -810,13 +948,13 @@ fn read_account(args: &Arguments) -> Result<Option<omnicaliber_core::accounting:
 fn unpriced_rules(
     args: &Arguments,
     host: &omnicaliber_core::plugins::Host,
-    rules_by_file: &[Selected],
+    rules_by_file: &[(PathBuf, Selected)],
 ) -> Result<std::collections::BTreeMap<String, usize>, String> {
     let mut files = std::collections::BTreeMap::new();
     for rule in rules_by_file
         .iter()
         .filter(|_| args.plan)
-        .flat_map(|rules| &rules.workers)
+        .flat_map(|(_, rules)| &rules.workers)
     {
         if host.calls_models(rule)? {
             *files.entry(rule.id().to_string()).or_default() += 1;
@@ -854,12 +992,16 @@ fn write_accounting(
     account: Option<&omnicaliber_core::accounting::Account>,
     planning: bool,
     unpriced: &std::collections::BTreeMap<String, usize>,
+    file_sets: &[omnicaliber_core::execution::run_results::FileSetRecord],
     path: Option<&std::path::Path>,
     git_baseline: Option<&git_plan::GitBaseline>,
 ) -> Result<(), String> {
     if let Some(account) = account {
         let mut report = serde_json::to_value(account.report()?).map_err(|e| e.to_string())?;
         mark_unpriced(&mut report, unpriced);
+        if planning && !file_sets.is_empty() {
+            report["file_sets"] = serde_json::json!(file_sets);
+        }
         if let Some(baseline) = git_baseline {
             report["git_baseline"] = serde_json::json!({"commit": baseline.commit,
                 "strategy": "reuse_unchanged_files",
@@ -882,12 +1024,13 @@ fn write_accounting(
 fn read_project_inputs(
     args: &Arguments,
     config: &omnicaliber_core::config::ScopedConfig,
+    log: &read_log::ReadLog,
 ) -> Result<Option<reference_inputs::ReferenceInputs>, String> {
     let configured = config.project_inputs();
     args.project
         .as_deref()
         .or(configured.as_deref())
-        .map(|path| reference_inputs::ReferenceInputs::read(path, config))
+        .map(|path| reference_inputs::ReferenceInputs::read(path, config, log))
         .transpose()
 }
 
@@ -941,12 +1084,10 @@ struct FileContext {
     /// URL retrieval and issue states, absent where the host performs no network access.
     network: Option<Network>,
     planning: bool,
-    config: Option<omnicaliber_core::config::ScopedConfig>,
     format: Option<String>,
-    /// Backends for core's derivations, from the configuration (ADR 0056).
-    extractors: omnicaliber_core::extractors::Extractors,
-    /// Runs worker rules, the adapters that `formats` selects, and the
-    /// reporter; absent without a configuration.
+    /// Holds the configuration and its extractors, and runs worker rules, the
+    /// adapters that `formats` selects, and the reporter. Absent without a
+    /// configuration.
     plugins: Option<omnicaliber_core::plugins::Host>,
     models: FileModels,
     /// For files that a Git baseline shows as unchanged.
@@ -962,6 +1103,8 @@ struct FileContext {
     verbose: bool,
     /// Where `omnicaliber-sync` targets resolve, read afresh each run.
     checkout: linked_files::Checkout,
+    /// The rules that compare files, for the whole run.
+    file_sets: file_sets::FileSets,
     /// The run's cancellation, such as a superseded watch cycle.
     cancel: Cancellation,
 }
@@ -999,8 +1142,26 @@ impl FileResult {
         result.report.identify(path);
         result
     }
+    /// Print what kept this result from completing and, unless planning, its
+    /// output. Returns the report.
+    fn print(self, planning: bool) -> Result<RunReport, String> {
+        for error in self.errors() {
+            eprintln!("{error}");
+        }
+        if !planning {
+            io::stdout()
+                .lock()
+                .write_all(&self.output)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(self.report)
+    }
+    /// What kept this result from completing, for standard error.
     fn errors(&self) -> Vec<String> {
         report_errors(&self.report)
+            .iter()
+            .map(|error| escape_lines(error))
+            .collect()
     }
     fn record_output(&mut self, rendered: Result<(), String>) {
         if let Err(message) = rendered {
@@ -1014,6 +1175,9 @@ impl FileResult {
 /// Everything that keeps a run from completing: failures, then unresolved targets.
 fn report_errors(report: &RunReport) -> Vec<String> {
     report_errors_except(report, &std::collections::BTreeSet::new())
+        .into_iter()
+        .map(|error| error.message)
+        .collect()
 }
 
 /// [`report_errors`] without the failures of `rules`, which the caller reports
@@ -1021,7 +1185,14 @@ fn report_errors(report: &RunReport) -> Vec<String> {
 fn report_errors_except(
     report: &RunReport,
     rules: &std::collections::BTreeSet<String>,
-) -> Vec<String> {
+) -> Vec<server_context::LocatedError> {
+    use server_context::LocatedError;
+    let file_sets = report.file_sets().iter().flat_map(|record| {
+        record.failures.iter().map(|failure| LocatedError {
+            message: format!("{}: {failure}", record.rule),
+            span: None,
+        })
+    });
     report
         .artifacts()
         .iter()
@@ -1033,19 +1204,24 @@ fn report_errors_except(
                         if rules.contains(id.as_str())
                 )
             });
-            let failures = failures.map(|failure| {
-                format!(
+            let failures = failures.map(|failure| LocatedError {
+                message: format!(
                     "{}: {}: {failure}",
                     failure.anchor(artifact.path()),
                     failure.subject
-                )
+                ),
+                span: failure.location.as_ref().map(|at| at.span.clone()),
             });
             let unresolved = artifact
                 .unresolved()
                 .into_iter()
-                .map(|unresolved| format!("{}: {}", artifact.path(), unresolved.message));
+                .map(|unresolved| LocatedError {
+                    message: format!("{}: {}", artifact.path(), unresolved.message),
+                    span: None,
+                });
             failures.chain(unresolved).collect::<Vec<_>>()
         })
+        .chain(file_sets)
         .collect()
 }
 
@@ -1072,19 +1248,17 @@ impl FixedFile {
     }
 }
 
+/// Whether `rule` reads the files that the checked file links.
+fn is_linked(rule: &Rule) -> bool {
+    rule.metadata().analysis() == omnicaliber_core::rules::catalog::Analysis::LinkedSource
+}
+
 impl FileContext {
     fn local() -> Self {
         Self {
             network: None,
             planning: false,
-            config: None,
             format: None,
-            extractors: omnicaliber_core::extractors::ExtractorConfig::default()
-                .resolve(
-                    &std::env::current_dir().unwrap_or_default(),
-                    omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
-                )
-                .unwrap_or_else(|error| panic!("built-in extractor defaults: {error}")),
             plugins: None,
             models: FileModels::default(),
             reuse_models: FileModels::default(),
@@ -1100,6 +1274,7 @@ impl FileContext {
             output_format: Some(OutputFormat::Text),
             verbose: false,
             checkout: linked_files::Checkout::new(std::env::current_dir().unwrap_or_default()),
+            file_sets: file_sets::FileSets::default(),
             cancel: Cancellation::default(),
         }
     }
@@ -1119,30 +1294,16 @@ impl FileContext {
         self
     }
 
-    /// Use `config` for rules, policy, and extractors. `programs` says whether
-    /// this host runs programs that the configuration names.
-    fn set_config(
-        &mut self,
-        config: omnicaliber_core::config::ScopedConfig,
-        programs: omnicaliber_core::extractors::ConfiguredPrograms,
-    ) -> Result<(), String> {
-        self.set_host(
-            omnicaliber_core::plugins::Host::new(config, programs)?,
-            programs,
-        )
+    /// Take rules, policy, and extractors from `host`, including its decision on
+    /// whether to run programs that the configuration names.
+    fn set_host(&mut self, host: omnicaliber_core::plugins::Host) {
+        self.plugins = Some(host);
     }
 
-    /// Use a plugin host and the configuration it was built from.
-    fn set_host(
-        &mut self,
-        host: omnicaliber_core::plugins::Host,
-        programs: omnicaliber_core::extractors::ConfiguredPrograms,
-    ) -> Result<(), String> {
-        let config = host.configuration().clone();
-        self.extractors = config.extractors(programs)?;
-        self.plugins = Some(host);
-        self.config = Some(config);
-        Ok(())
+    fn config(&self) -> Option<&omnicaliber_core::config::ScopedConfig> {
+        self.plugins
+            .as_ref()
+            .map(omnicaliber_core::plugins::Host::configuration)
     }
 
     /// Count model calls that reuse an earlier result apart from the others.
@@ -1193,7 +1354,7 @@ impl FileContext {
     }
 
     fn format(&self, path: &std::path::Path) -> Result<Format, String> {
-        match &self.config {
+        match self.config() {
             Some(config) => config.format(self.format.as_deref(), path),
             None => Format::select(self.format.as_deref(), path),
         }
@@ -1207,10 +1368,9 @@ impl FileContext {
     }
 
     /// Effective severity and confidence policy for an input path. Without a
-    /// configuration (unit tests) every rule resolves to its fallback severity.
+    /// configuration, every rule resolves to its fallback severity.
     fn policy(&self, input: Option<&std::path::Path>) -> Result<FindingPolicy, String> {
-        self.config
-            .as_ref()
+        self.config()
             .map(|config| config.finding_policy(input))
             .transpose()
             .map(Option::unwrap_or_default)
@@ -1229,8 +1389,39 @@ impl FileContext {
     async fn check(&self, path: &std::path::Path, key: &str, rules: &Selected) -> FileResult {
         match self.check_inner(path, key, rules).await {
             Ok(result) => result,
-            Err(error) => FileResult::failed(key, error),
+            Err(error) => {
+                let failed = FileResult::failed(key, error);
+                self.with_file_sets(path, key, failed)
+            }
         }
+    }
+
+    /// Keep what the file-set rules found in a file whose own checks failed.
+    fn with_file_sets(
+        &self,
+        path: &std::path::Path,
+        key: &str,
+        mut failed: FileResult,
+    ) -> FileResult {
+        let input = std::env::current_dir().unwrap_or_default().join(path);
+        let input = (path.as_os_str() != "-").then_some(input.as_path());
+        let found = self.file_set_result(input).and_then(|found| {
+            found
+                .map(|found| self.finalize_run(path, key, found.into_report(), input))
+                .transpose()
+        });
+        match found {
+            Ok(None) => {}
+            Ok(Some(found)) => {
+                failed.output.extend(found.output);
+                failed.report = failed.report.combine(found.report);
+            }
+            Err(error) => failed.report.fail(Failure::stage(
+                omnicaliber_core::execution::run_results::FailureSubject::Input,
+                error,
+            )),
+        }
+        failed
     }
 
     async fn check_inner(
@@ -1315,10 +1506,10 @@ impl FileContext {
         .await
     }
 
-    /// Run the file's views and the source stage, then resolve the severity,
-    /// confidence, and baseline policy into a reportable [`FileResult`]. The
-    /// `--fix` paths report findings on fixed text through this same machinery
-    /// rather than a parallel reporting pipeline (ADR 0019).
+    /// Run the file's rules, then resolve the severity, confidence, and baseline
+    /// policy into a reportable [`FileResult`]. The `--fix` paths report findings
+    /// on fixed text through this same machinery rather than a parallel reporting
+    /// pipeline (ADR 0019).
     async fn report_file(
         &self,
         key: &str,
@@ -1326,100 +1517,19 @@ impl FileContext {
         models: &FileModels,
         file: CheckedFile<'_>,
     ) -> Result<FileResult, String> {
-        let CheckedFile {
-            path,
-            format,
-            content,
-            input,
-            ..
-        } = file;
-        let (mut linked, builtin) = linked_files::split(&rules.builtin);
-        let reads_links = linked_files::reads(path, format);
-        // Core's gate reports every rule that it stops, so it covers the linked
-        // rules only where the source stage would run them.
-        let gated = Selected {
-            builtin: if reads_links {
-                rules.builtin.clone()
-            } else {
-                builtin
-            },
-            ..rules.clone()
-        };
-        let gate = self
-            .type_gate((format, content, input), &gated, models)
-            .await?;
-        linked.retain(|rule| gate.admits(rule.rule_id()));
-        let mut report = self.lint_file(file, rules, models, &gate).await?;
-        if let FileInput::Bytes(bytes) = content
-            && format.is_text()
-            && let Ok(text) = std::str::from_utf8(bytes)
-        {
-            report = self
-                .lint_linked(
-                    (path, format),
-                    text,
-                    &linked,
-                    report,
-                    models.provider.as_ref(),
-                )
-                .await;
-        }
+        let (path, input) = (file.path, file.input);
+        let report = self.lint_file(file, rules, models, None).await?;
         self.finalize_run(path, key, report, input)
     }
 
-    /// Run the source stage beside the format runner's `report` and fold its
-    /// results into the same artifact (ADR 0052). The artifact lists the rules
-    /// only when the stage applies to the file.
-    async fn lint_linked(
-        &self,
-        (path, format): (&std::path::Path, Format),
-        text: &str,
-        linked: &[Rule],
-        report: RunReport,
-        provider: Option<&OpenRouter>,
-    ) -> RunReport {
-        let services = omnicaliber_core::execution::Services {
-            provider,
-            urls: None,
-            issues: self.network.as_ref().map(|network| &*network.issues),
-            project: None,
-        };
-        match self
-            .checkout
-            .lint(path, format, text, linked, services, &self.cancel)
-            .await
-        {
-            Ok(Some(stage)) => report.combine(stage),
-            Ok(None) => report,
-            Err(message) => {
-                // Select the rules on the same artifact so the failure isn't
-                // reported for a rule the artifact never lists.
-                let artifact = report.artifacts().first().map_or_else(
-                    || path.display().to_string(),
-                    |artifact| artifact.path().clone(),
-                );
-                let mut stage = omnicaliber_core::execution::run_results::ArtifactAccumulator::new(
-                    artifact,
-                    "unevaluated",
-                    linked.iter().map(|rule| rule.rule_id().clone()).collect(),
-                )
-                .with_identities(omnicaliber_core::execution::evaluation_identities(linked));
-                for rule in linked {
-                    stage.fail(Failure::rule(rule.rule_id().clone(), message.clone()));
-                }
-                report.combine(RunReport::new(vec![stage.finish()], false))
-            }
-        }
-    }
-
-    /// Run core's views of one file with this host's services (ADR 0055).
-    /// Linked-source rules run in the source stage instead.
+    /// Run core's checks of one file with this host's services (ADR 0055). Core
+    /// decides the file's type unless `gate` already holds the decision.
     async fn lint_file(
         &self,
         file: CheckedFile<'_>,
         rules: &Selected,
         models: &FileModels,
-        gate: &TypeGate,
+        gate: Option<&TypeGate>,
     ) -> Result<RunReport, String> {
         let CheckedFile {
             path,
@@ -1434,11 +1544,19 @@ impl FileContext {
             admission,
             planning: self.planning,
         };
-        let left_out = &rules.left_out;
-        let (_, rules) = linked_files::split(&rules.builtin);
+        let file_sets = self.file_set_result(input)?;
+        // Finding the checkout runs Git, so do it only for a rule that reads links.
+        let reader = rules
+            .builtin
+            .iter()
+            .any(is_linked)
+            .then(|| self.checkout.reader(path, format));
+        let linked = reader.as_ref().map(|reader| match reader {
+            Ok(reader) => Ok(reader.inputs()),
+            Err(message) => Err(message.as_str()),
+        });
         let selection = self
-            .config
-            .as_ref()
+            .config()
             .map(|config| config.structured(input))
             .transpose()?
             .unwrap_or(omnicaliber_core::artifacts::structured::Selection::default().compile()?);
@@ -1446,19 +1564,21 @@ impl FileContext {
             omnicaliber_core::execution::views::FileRequest {
                 format,
                 input: content,
-                rules: &rules,
+                rules: &rules.builtin,
                 selection: &selection,
-                types: self.config.as_ref().map(|config| FileTypes {
+                types: self.config().map(|config| FileTypes {
                     config,
                     path: input,
-                    gate: Some(gate),
+                    gate,
                 }),
+                linked,
                 project: self
                     .references
                     .as_ref()
                     .map(|references| references.project(path)),
                 workers: Some(workers),
-                left_out,
+                left_out: &rules.left_out,
+                file_sets: file_sets.as_ref(),
             },
             self.services(models),
             &self.cancel,
@@ -1475,20 +1595,23 @@ impl FileContext {
             classifier: models.classifier.as_ref(),
             urls: self.network.as_ref().map(|network| &*network.urls),
             issues: self.network.as_ref().map(|network| &*network.issues),
-            extractors: Some(&self.extractors),
+            extractors: self
+                .plugins
+                .as_ref()
+                .map(omnicaliber_core::plugins::Host::extractors),
             plugins: self.plugins.as_ref(),
         }
     }
 
-    /// Decide once which of `rules` the file's type lets run, for the views, the
-    /// worker rules, and the source stage alike.
+    /// Decide which of `rules` the file's type lets run, for a caller that needs
+    /// the answer before [`Self::lint_file`] or for more than one call.
     async fn type_gate(
         &self,
         (format, content, input): (Format, FileInput<'_>, Option<&std::path::Path>),
         rules: &Selected,
         models: &FileModels,
     ) -> Result<TypeGate, String> {
-        let Some(config) = &self.config else {
+        let Some(config) = self.config() else {
             return Ok(TypeGate::default());
         };
         let types = FileTypes {
@@ -1535,6 +1658,7 @@ impl FileContext {
                 others.push(rule.id().clone());
             }
         }
+        others.extend(rules.file_sets.iter().map(|rule| rule.id().clone()));
         kept.left_out.extend(others.iter().cloned());
         Ok((kept, others))
     }
@@ -1563,17 +1687,11 @@ impl FileContext {
         // Classify once, because a pass rarely changes what kind of file this is.
         // The check of the fixed text classifies it again, and reports the rules
         // that fail here, so they don't stop the others from fixing.
-        let mut rules = rules.clone();
-        rules.builtin = linked_files::split(&rules.builtin).1;
         let content = FileInput::Bytes(original.as_bytes());
-        let rules = self
-            .type_gate(
-                (format, content, input),
-                &rules,
-                &self.models.for_file(path),
-            )
+        let mut rules = self
+            .type_gate((format, content, input), rules, &self.models.for_file(path))
             .await?
-            .narrow(&rules);
+            .narrow(rules);
         let mut source = original.clone();
         let mut session = fix::Session::new(&source);
         let stop = loop {
@@ -1591,9 +1709,30 @@ impl FileContext {
                     },
                     &rules,
                     &FileModels::default(),
-                    &TypeGate::default(),
+                    Some(&TypeGate::default()),
                 )
                 .await?;
+            // Linked-source rules offer no fix, so leaving out one that fails, for
+            // example on an unreadable target, lets the others fix. The check of the
+            // fixed text reports it.
+            if report.completion() != omnicaliber_core::execution::run_results::Completion::Complete
+            {
+                let completed = |rule: &Rule| {
+                    let mut artifacts = report.artifacts().iter();
+                    artifacts.any(|artifact| artifact.completed().contains(rule.rule_id()))
+                };
+                let (failed, others): (Vec<_>, Vec<_>) = rules
+                    .builtin
+                    .iter()
+                    .cloned()
+                    .partition(|rule| is_linked(rule) && !completed(rule));
+                if !failed.is_empty() {
+                    rules.builtin = others;
+                    let ids = failed.iter().map(|rule| rule.rule_id().clone());
+                    rules.left_out.extend(ids);
+                    continue;
+                }
+            }
             match session
                 .step_report(&source, &report, tier)
                 .map_err(|error| format!("{}: {error}", path.display()))?
@@ -1681,18 +1820,20 @@ impl FileContext {
 
 /// The selected rules, for a command that handles only built-in ones.
 fn only_builtin(selected: Selected) -> Result<Selected, String> {
-    match selected.workers.first() {
-        Some(rule) => Err(format!(
+    if let Some(rule) = selected.plugin_rules().next() {
+        return Err(format!(
             "{} is a worker rule, which this command doesn't support; select built-in rules with --rule",
             rule.id()
-        )),
-        None => Ok(selected),
+        ));
     }
+    Ok(selected)
 }
 
 /// What [`prepare_rules`] resolves for one run.
 struct PreparedRules {
-    by_file: Vec<Selected>,
+    /// The files to check, without those that only file-set rules can read.
+    by_file: Vec<(PathBuf, Selected)>,
+    file_sets: DueFileSets,
     models: model_services::ModelServices,
     host: omnicaliber_core::plugins::Host,
     applicability: applicability::Applicability,
@@ -1702,13 +1843,19 @@ struct PreparedRules {
 fn select_rules(
     args: &Arguments,
     host: &omnicaliber_core::plugins::Host,
-) -> Result<(Vec<Selected>, applicability::Applicability), String> {
+    due: &DueFileSets,
+) -> Result<(Vec<(PathBuf, Selected)>, applicability::Applicability), String> {
     let config = host.configuration();
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let mut applicability = applicability::Applicability::default();
+    let mut applicability = applicability::Applicability::for_run(due);
     let rules_by_file = args
         .files
         .iter()
+        .filter(|path| {
+            // Only a file-set rule can read a member with an unknown extension.
+            config.format(args.format.as_deref(), path).is_ok()
+                || !due.rules.iter().any(|rule| rule.holds(&cwd.join(path)))
+        })
         .map(|path| {
             let absolute = cwd.join(path);
             let input = (path.as_os_str() != "-").then_some(absolute.as_path());
@@ -1718,11 +1865,12 @@ fn select_rules(
                 Ok(format) => format,
                 Err(error) if args.format.is_some() => return Err(name(error)),
                 // Checking the file reports the error; the other files still run.
-                Err(_) => return Ok(applicability.unreadable()),
+                Err(_) => return Ok((path.clone(), applicability.unreadable())),
             };
-            applicability
+            let rules = applicability
                 .narrow(host, path, input, format, rules)
-                .map_err(name)
+                .map_err(name)?;
+            Ok((path.clone(), rules))
         })
         .collect::<Result<Vec<_>, String>>()?;
     applicability.require(&args.selected)?;
@@ -1747,15 +1895,18 @@ async fn prepare_rules(
         config,
         omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
     )?
-    .with_format(args.format.as_deref());
-    let (mut rules_by_file, applicability) = select_rules(args, &host)?;
+    .with_format(args.format.as_deref())
+    // A set can have more members than the run has inputs.
+    .with_jobs(worker_count(args.jobs, usize::MAX));
+    let file_sets = host.due_file_sets(&file_sets::requested(&args.requested), &args.selected)?;
+    let (mut rules_by_file, applicability) = select_rules(args, &host, &file_sets)?;
     // A planning run previews model spend. Rules that need a host service but no
     // model (URL fetching, project relationships) have none to preview, and
     // omnicaliber/url-reachability must not reach the network during a dry run
     // (ADR 0028). Drop those rules under `--plan` so planning stays hermetic;
     // they run normally in a real pass.
     if args.plan {
-        for rules in &mut rules_by_file {
+        for (_, rules) in &mut rules_by_file {
             rules.builtin.retain(|rule| {
                 let builtin = rule.metadata();
                 !builtin.requires_provider() || builtin.needs_decision_model()
@@ -1763,10 +1914,12 @@ async fn prepare_rules(
         }
     }
     let access = model_services::ModelAccess::new(args, PathBuf::from("."), account.cloned());
-    let needs = model_services::Needs::of(&host, &rules_by_file, &access)?;
+    let selected = rules_by_file.iter().map(|(_, rules)| rules);
+    let needs = model_services::Needs::of(&host, selected, &access)?;
     let models = access.connect(&providers, needs, cache).await?;
     Ok(PreparedRules {
         by_file: rules_by_file,
+        file_sets,
         models,
         host,
         applicability,
@@ -1813,6 +1966,7 @@ fn validate_baseline_output(args: &Arguments) -> Result<(), String> {
 fn prepare_inputs(args: &mut Arguments) -> Result<(Option<(Config, PathBuf)>, bool), String> {
     let mut loaded = None;
     let mut whole_project = false;
+    args.requested.clone_from(&args.files);
     if args.force_exclude || discovery::traverses(&args.files) {
         let (config, root) = read_config(args)?;
         whole_project = unmatched_overrides::covers_project(&args.files, &root);
@@ -1820,10 +1974,7 @@ fn prepare_inputs(args: &mut Arguments) -> Result<(Option<(Config, PathBuf)>, bo
             &args.files,
             &discovery::Filters {
                 respect_ignore: !args.no_ignore,
-                extensions: args
-                    .format
-                    .is_none()
-                    .then(|| config.format_extensions().map(str::to_owned).collect()),
+                accepts: &discovery::lintable(config.format_extensions()),
                 exclusions: &config.exclusions(&root)?,
                 force_exclude: args.force_exclude,
                 baselines: &[args.baseline.as_deref(), args.write_baseline.as_deref()]
@@ -1831,6 +1982,10 @@ fn prepare_inputs(args: &mut Arguments) -> Result<(Option<(Config, PathBuf)>, bo
                     .flatten()
                     .filter_map(|path| path.canonicalize().ok())
                     .collect::<Vec<_>>(),
+                reaches_set: &|argument| {
+                    let argument = [argument.to_path_buf()];
+                    file_sets::reaches(&config, &root, &args.selected, &argument)
+                },
             },
         )?;
         loaded = Some((config, root));
@@ -2112,6 +2267,63 @@ mod tests {
         );
     }
 
+    /// A context whose configuration names `command` for OCR.
+    fn ocr_context(
+        command: &std::path::Path,
+        programs: omnicaliber_core::extractors::ConfiguredPrograms,
+    ) -> Result<FileContext, String> {
+        let config: omnicaliber_core::config::Config = serde_json::from_value(serde_json::json!({
+            "rules": {},
+            "extractors": {"image-ocr": {"backend": "command", "command": command}}
+        }))
+        .map_err(|error| error.to_string())?;
+        let config = config.compile(&composition::registry()?, std::path::Path::new("/"))?;
+        let mut context = FileContext::local();
+        context.set_host(omnicaliber_core::plugins::Host::new(config, programs)?);
+        Ok(context)
+    }
+
+    #[tokio::test]
+    async fn a_host_that_blocks_programs_runs_no_configured_extractor() -> Result<(), String> {
+        use omnicaliber_core::extractors::ConfiguredPrograms;
+        let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let image = directory.path().join("image.png");
+        let png = resvg::tiny_skia::Pixmap::new(2, 2)
+            .ok_or("pixmap")?
+            .encode_png()
+            .map_err(|error| error.to_string())?;
+        std::fs::write(&image, png).map_err(|error| error.to_string())?;
+        let started = directory.path().join("started");
+        let ocr = directory.path().join("ocr");
+        crate::test_common::write_executable(
+            &ocr,
+            &format!("#!/bin/sh\n: > '{}'\nexit 1\n", started.display()),
+        );
+        let rules = Selected {
+            builtin: vec![crate::test_common::rule(
+                "omnicaliber/no-em-dash",
+                serde_json::json!({}),
+            )],
+            ..Selected::default()
+        };
+
+        let blocked = ocr_context(&ocr, ConfiguredPrograms::Blocked { hint: "ask" })?;
+        let result = blocked.check(&image, "image.png", &rules).await;
+        assert!(!started.exists());
+        assert_eq!(result.report.exit_code(), 2);
+        let errors = format!("{:?}", result.errors());
+        assert!(
+            errors.contains("extractors.image-ocr names a program, which isn't run here; ask"),
+            "{errors}"
+        );
+
+        // The same configuration does start the program in a host that allows it.
+        let allowed = ocr_context(&ocr, ConfiguredPrograms::Allowed)?;
+        allowed.check(&image, "image.png", &rules).await;
+        assert!(started.exists());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn visual_failure_preserves_completed_ocr_findings() -> Result<(), String> {
         let path =
@@ -2122,18 +2334,12 @@ mod tests {
             .encode_png()
             .map_err(|error| error.to_string())?;
         std::fs::write(&path, png).map_err(|error| error.to_string())?;
-        let mut context = FileContext::local();
         let ocr = std::env::temp_dir().join(format!("lint-visual-ocr-{}", std::process::id()));
         write_ocr_command(&ocr);
-        context.extractors =
-            serde_json::from_value::<omnicaliber_core::extractors::ExtractorConfig>(
-                serde_json::json!({"image-ocr": {"backend": "command", "command": ocr}}),
-            )
-            .map_err(|error| error.to_string())?
-            .resolve(
-                std::path::Path::new("/"),
-                omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
-            )?;
+        let context = ocr_context(
+            &ocr,
+            omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
+        )?;
         let result = context
             .check(
                 &path,

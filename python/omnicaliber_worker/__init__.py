@@ -16,10 +16,25 @@ from types import MappingProxyType
 from ._channel import standard_streams
 from ._limits import MAX_RECORDS
 from .document import Document, DocumentFinding, DocumentRule, Edit, Fix
+from .file_sets import (
+    CollectedFact,
+    CollectedFile,
+    CollectedSet,
+    CollectedSets,
+    Fact,
+    FileSetRule,
+    Incomplete,
+    Member,
+    SetFinding,
+)
 
 __all__ = [
     "CAPABILITY",
     "RECORD_CAPABILITY",
+    "CollectedFact",
+    "CollectedFile",
+    "CollectedSet",
+    "CollectedSets",
     "Comment",
     "CommentContext",
     "CommentsView",
@@ -33,13 +48,17 @@ __all__ = [
     "Edit",
     "Evidence",
     "ExtractionOutcome",
+    "Fact",
     "Facts",
     "Field",
+    "FileSetRule",
     "Finding",
     "Fix",
+    "Incomplete",
     "InputRule",
     "Invocation",
     "LeadingComment",
+    "Member",
     "Outcome",
     "ProseSegment",
     "ProseView",
@@ -50,6 +69,7 @@ __all__ = [
     "ResultCollector",
     "Rule",
     "Scalars",
+    "SetFinding",
     "Worker",
 ]
 
@@ -778,7 +798,7 @@ class Worker:
         self,
         identity: str,
         version: str,
-        rules: Mapping[str, Rule | InputRule | DocumentRule],
+        rules: Mapping[str, Rule | InputRule | DocumentRule | FileSetRule],
     ) -> None:
         self.identity = identity
         self.version = version
@@ -790,6 +810,12 @@ class Worker:
         options = request["options"]
         if isinstance(rule, DocumentRule):
             raise ValueError("document rules require check")
+        if isinstance(rule, FileSetRule):
+            if request["operation"] == "collect":
+                return rule.collected(Member(request), options)
+            if request["operation"] == "compare":
+                return rule.compared(CollectedSets(request["sets"]), options)
+            raise ValueError("file-set rules require collect and compare")
         if isinstance(rule, InputRule):
             if request["operation"] != "check-inputs@1":
                 raise ValueError("fixed input rules require check-inputs@1")
@@ -840,7 +866,7 @@ class Worker:
 
         return facts.result(evaluate(), request.get("plan"))
 
-    def _rule(self, export: str) -> Rule | InputRule | DocumentRule:
+    def _rule(self, export: str) -> Rule | InputRule | DocumentRule | FileSetRule:
         if export not in self.rules:
             raise ValueError("unknown rule export")
         return self.rules[export]

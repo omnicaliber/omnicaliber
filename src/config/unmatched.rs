@@ -27,11 +27,13 @@ pub struct UnmatchedPattern {
 impl ScopedConfig {
     /// The overrides with a `files` pattern that selects none of `files`, which
     /// are absolute paths. This is only evidence of a stale pattern when `files`
-    /// holds every file that the project checks.
+    /// holds every file that the project checks. `members` gives the files that a
+    /// rule reads together, which count for the overrides that configure that rule.
     #[must_use]
     pub fn unmatched_overrides<'a>(
         &self,
         files: impl IntoIterator<Item = &'a Path>,
+        members: impl IntoIterator<Item = (&'a str, &'a Path)>,
     ) -> Vec<UnmatchedOverride> {
         #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
         enum Match {
@@ -44,11 +46,16 @@ impl ScopedConfig {
             .iter()
             .map(|entry| vec![Match::None; entry.include.len()])
             .collect();
-        for path in files {
+        let files = files.into_iter().map(|path| (None, path));
+        let members = members.into_iter().map(|(rule, path)| (Some(rule), path));
+        for (rule, path) in files.chain(members) {
             let Some(relative) = self.relative(path) else {
                 continue;
             };
             for (entry, matches) in self.overrides.iter().zip(&mut matches) {
+                if rule.is_some_and(|rule| !entry.rules.contains_key(rule)) {
+                    continue;
+                }
                 let included = entry.include.matches(&relative);
                 if included.is_empty() {
                     continue;

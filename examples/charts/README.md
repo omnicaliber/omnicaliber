@@ -29,7 +29,8 @@ cargo run --locked -p omnicaliber-cli -- \
 
 The `omnicaliber/no-em-dash` finding on the truncated-bar fixture comes from
 `structured.fields: ["$.title"]`: the existing prose rules apply to chart text
-(titles, axis titles, tooltips) just as they do to any other string.
+(titles, axis titles, tooltips) just as they do to any other string. A chart
+without a title exits 2, because the selector matches nothing in that file.
 
 ## Deterministic rules over Chart.js specs
 

@@ -33,7 +33,7 @@ impl Host {
         }
         let config = self.config.effective(path)?;
         let policy = self.config.finding_policy(path)?;
-        for worker in self.config.select(path, selected)?.workers {
+        for worker in self.config.select(path, selected)?.plugin_rules() {
             let id = worker.id().as_str();
             let settings = config
                 .rules
@@ -48,7 +48,7 @@ impl Host {
                 analysis: None,
                 // A worker can open any file, and this host can't see which.
                 locality: crate::rules::Locality::Project.id().to_owned(),
-                requires_remote_model: self.calls_models(&worker)?,
+                requires_remote_model: self.calls_models(worker)?,
                 confidence_threshold: None,
                 requires: settings.requires.as_ref().map(ToString::to_string),
                 derivations: None,
@@ -59,6 +59,12 @@ impl Host {
                 }),
                 projections: settings
                     .projections
+                    .as_ref()
+                    .map(serde_json::to_value)
+                    .transpose()
+                    .map_err(|error| error.to_string())?,
+                sets: settings
+                    .sets
                     .as_ref()
                     .map(serde_json::to_value)
                     .transpose()

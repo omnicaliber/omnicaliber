@@ -1,7 +1,12 @@
 import docxSample from '../../examples/docx/sample.docx?url&no-inline';
 import chartSample from '../../examples/embedded-images/pie-chart.png?no-inline';
 import worldTodos from '../../examples/todo-conditions/compat-notes.md?raw';
-import { acronymOptions, examples, initialSettings } from './config';
+import {
+  acronymOptions,
+  documentPolicyOptions,
+  examples,
+  initialSettings,
+} from './config';
 import { sampleImage } from './live/extract';
 import { type WalkthroughId, walkthroughs } from './showcase';
 import type { Settings, SourceFile } from './types';
@@ -10,6 +15,9 @@ export const samples = {
   ...Object.fromEntries(
     Object.entries(examples).map(([id, sample]) => [id, sample.label]),
   ),
+  'suppression-typo': 'Markdown · Misspelled suppression comment',
+  'document-policy': 'Markdown · Front matter, headings, addresses, and length',
+  mdx: 'MDX · Prose inside components',
   records: 'JSONL · Invalid dates and numeric bounds',
   pdf: 'PDF · Check extracted text',
   scanned: 'Scanned PDF · Read pages, then check the text',
@@ -163,6 +171,57 @@ Subscribe to these events:
     },
   ],
 };
+// The misspelled comment never ends the region, so without the report the last
+// paragraph would look clean.
+const suppressionTypo = `# Release notes
+
+<!-- omnicaliber-disable omnicaliber/no-em-dash -->
+This wording — is intentional.
+<!-- omnicaliber-enabel omnicaliber/no-em-dash -->
+
+This wording — was meant to be checked.
+`;
+// One finding for each rule in `documentPolicyOptions`.
+const documentPolicySample = `---
+title: On-call guide
+status: in review
+---
+
+# On-call guide
+
+### Escalate an incident
+
+Write to oncall@example.com first. If nobody replies in 15 minutes, write to
+oncall@example.net.
+
+## Hand over a shift
+
+Record each open incident, and say who owns it.
+Tell the next person when the shift ends.
+`;
+// Markdown would read the indented paragraphs as code and skip them.
+const mdxSample = `import { Tabs, Tab } from '@site/components';
+
+export const label = 'Code — stays untouched';
+
+# Install the command line tool
+
+<Tabs>
+  <Tab title="macOS">
+
+    Download the archive — then run the installer.
+
+  </Tab>
+  <Tab title="Linux">
+
+    {/* omnicaliber-disable-next-line omnicaliber/no-em-dash */}
+    This wording — is intentional.
+
+    {/* TODO(2026-03-01): remove the note about the old package name. */}
+
+  </Tab>
+</Tabs>
+`;
 // Strings and identifiers stay out of scope; only comment bodies are prose.
 const codeSample = `//! Upload limits shared with the web client.
 
@@ -246,6 +305,40 @@ export async function loadExample(
     ];
     return {
       files: [{ name: 'limits.rs', kind: 'text', source: codeSample }],
+      settings,
+    };
+  }
+  if (id === 'suppression-typo') {
+    settings.enabled = ['omnicaliber/no-em-dash'];
+    return {
+      files: [
+        { name: 'release-notes.md', kind: 'text', source: suppressionTypo },
+      ],
+      settings,
+    };
+  }
+  if (id === 'document-policy') {
+    settings.enabled = Object.keys(documentPolicyOptions);
+    settings.options = { ...documentPolicyOptions };
+    return {
+      files: [
+        {
+          name: 'docs/on-call.md',
+          kind: 'text',
+          source: documentPolicySample,
+        },
+      ],
+      settings,
+    };
+  }
+  if (id === 'mdx') {
+    settings.enabled = [
+      'omnicaliber/no-em-dash',
+      'omnicaliber/todo-date',
+      'omnicaliber/unused-suppression',
+    ];
+    return {
+      files: [{ name: 'docs/install.mdx', kind: 'text', source: mdxSample }],
       settings,
     };
   }

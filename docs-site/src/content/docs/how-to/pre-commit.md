@@ -5,12 +5,13 @@ description: Use the pre-commit hook to check the changed files in a Git commit.
 ---
 
 [pre-commit](https://pre-commit.com/) is a program that runs checks before each
-Git commit. OmniCaliber supplies a hook for it.
+Git commit. OmniCaliber supplies a hook for it in the
+[omnicaliber-pre-commit](https://github.com/omnicaliber/omnicaliber-pre-commit)
+repository. The hook installs the OmniCaliber command-line interface, or CLI.
 
-pre-commit and the OmniCaliber command-line interface, or CLI, are necessary.
-The hook does not install the CLI.
-[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to put
-the `omnicaliber` program on your `PATH`.
+pre-commit and Python 3.10 or later are necessary. The hook operates on the
+computers that have a [release archive](/omnicaliber/docs/how-to/install/).
+If your computer does not have one, [use your own CLI](#use-your-own-cli).
 
 ## Add the hook
 
@@ -19,15 +20,15 @@ the `omnicaliber` program on your `PATH`.
 
    ```yaml
    repos:
-     - repo: https://github.com/omnicaliber/omnicaliber
-       rev: COMMIT
+     - repo: https://github.com/omnicaliber/omnicaliber-pre-commit
+       rev: vVERSION
        hooks:
          - id: omnicaliber
    ```
 
-2. Replace `COMMIT` with the full hash of a commit that contains
-   `.pre-commit-hooks.yaml`. The hash selects the version of the hook. It does
-   not select the version of the CLI.
+2. Replace `VERSION` with a version from the
+   [list of tags](https://github.com/omnicaliber/omnicaliber-pre-commit/tags). Keep
+   the `v`. The tag selects the version of the CLI.
 
 3. Install the Git hook:
 
@@ -41,6 +42,11 @@ the `omnicaliber` program on your `PATH`.
    pre-commit run omnicaliber --all-files
    ```
 
+The first run downloads the CLI and compares it with a SHA-256 hash. Subsequent
+runs use the same copy. They do not use an `omnicaliber` program on your `PATH`.
+
+To change the version of the CLI, change `rev`.
+
 ## Read the result
 
 The hook stops the commit if there is an error finding or if a check fails.
@@ -53,14 +59,17 @@ the changed files, the hook passes.
 
 ## Change the files that the hook checks
 
-The hook checks Markdown, MDX, HTML, JSON, JSONL, YAML, CSV, SVG, and EML files. It
-does not check PDF, DOCX, image, and audio files, because these files can
+These lists apply to the versions after 0.3.0. Version 0.3.0 does not check TOML
+files, source code, or hidden files.
+
+The hook checks Markdown, MDX, HTML, JSON, JSONL, YAML, TOML, CSV, SVG, and EML
+files. It also checks the comments in Rust, JavaScript, TypeScript, and Python
+files. It does not check PDF, DOCX, image, and audio files, because these files can
 require more programs.
 
-The hook also ignores hidden files, such as the files in `.vscode`. To check
-them, set `exclude: '^$'` for the hook.
-
-JSON files must not contain comments. Each YAML file must contain only one
+The hook also checks hidden files, such as the files in `.github`. JSON files must
+not contain comments. Some tool settings, such as `.vscode/settings.json`, can
+contain comments. Add these files to the `exclude` array. Each YAML file must contain only one
 document. The hook stops the commit if the CLI cannot read a file.
 
 To ignore more files, add patterns to the `exclude` array.
@@ -68,5 +77,51 @@ To ignore more files, add patterns to the `exclude` array.
 
 To check more types of files, set `files` for the hook. Your pattern replaces
 the pattern of the hook. Include only file extensions that OmniCaliber supports.
-The CLI checks the comments in Rust, JavaScript, TypeScript, and Python files.
 The CLI fails on a file with an unknown extension.
+
+## Check the full project
+
+The hook checks only the files that change. A change to one file can cause an
+error in a file that did not change. For example, a change to the text of a heading can break
+a link in a different file.
+
+1. Configure the rules that compare files.
+   [Check links to headings](/omnicaliber/docs/how-to/project-links/#check-links-to-headings)
+   shows how to find a broken link to a heading. The default rules do not find it.
+
+2. Use these settings for the hook. They check all the Markdown files in each commit:
+
+   ```yaml
+   hooks:
+     - id: omnicaliber
+       args: ["**/*.md"]
+       pass_filenames: false
+       always_run: true
+   ```
+
+Version 0.3.0 does not check hidden files with these settings.
+
+Do not replace `**/*.md` with `.` before you do a test. The `.` argument also
+checks HTML and data files. The check can take more time, and it fails if the CLI
+cannot read a file.
+
+## Use your own CLI
+
+The main repository also has a hook. That hook runs the `omnicaliber` program on
+your `PATH` and does not install it. Use it if you build the CLI from source or
+control its version with a different tool.
+
+1. [Install the CLI](/omnicaliber/docs/how-to/install/).
+
+2. Use this entry in `.pre-commit-config.yaml`:
+
+   ```yaml
+   repos:
+     - repo: https://github.com/omnicaliber/omnicaliber
+       rev: vVERSION
+       hooks:
+         - id: omnicaliber
+   ```
+
+3. Replace `VERSION` with the version of your CLI. In this repository, `rev`
+   selects the version of the hook. It does not select the version of the CLI.

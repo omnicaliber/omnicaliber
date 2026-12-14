@@ -6,7 +6,15 @@ const codeExtension = /\.(rs|js|jsx|mjs|cjs|ts|mts|cts|tsx|py|pyi)$/i;
 // Files with a first-party provider, which sync directives read.
 // Mirrors `has_source_facts` in src/execution/linked_source.rs.
 const syncExtension =
-  /\.(rs|js|jsx|mjs|cjs|ts|mts|cts|tsx|py|pyi|json|yaml|yml|toml|md|markdown)$/i;
+  /\.(rs|js|jsx|mjs|cjs|ts|mts|cts|tsx|py|pyi|json|yaml|yml|toml|md|markdown|mdx)$/i;
+const markdownExtension = /\.(md|markdown|mdx)$/i;
+// Analyses of a whole document, which comments and plain text don't have.
+const markdownAnalyses = new Set([
+  'headings',
+  'email-addresses',
+  'markdown-metadata',
+  'markdown-structure',
+]);
 function isCode(name: string) {
   return codeExtension.test(name);
 }
@@ -56,7 +64,17 @@ export function applicability(
     return ['text', 'records'].includes(file.kind) &&
       syncExtension.test(file.name)
       ? undefined
-      : 'Requires a code, JSON, YAML, TOML, or Markdown file.';
+      : 'Requires a code, JSON, YAML, TOML, Markdown, or MDX file.';
+  }
+  if (rule.analysis === 'source-text') {
+    return ['text', 'records'].includes(file.kind)
+      ? undefined
+      : 'Requires a text or record file.';
+  }
+  if (markdownAnalyses.has(rule.analysis)) {
+    return file.kind === 'text' && markdownExtension.test(file.name)
+      ? undefined
+      : 'Requires a Markdown or MDX file.';
   }
   if (rule.analysis !== 'prose') {
     return `Requires ${rule.analysis} analysis, unavailable for this input.`;
@@ -64,28 +82,35 @@ export function applicability(
   if (file.kind === 'records' || file.kind === 'relationships') {
     return 'Requires a prose document or extracted text.';
   }
+  if (/\.toml$/i.test(file.name)) {
+    return 'Requires prose. The engine reads TOML only for comments and linked values.';
+  }
   if (isCode(file.name) && !rule.supports_comment_bodies) {
     return 'Unsupported on source-code comments.';
   }
-  if (rule.id === 'omnicaliber/unused-suppression' && file.kind !== 'text') {
-    return 'Requires Markdown suppression comments; extracted text is literal.';
+  if (
+    rule.id === 'omnicaliber/unused-suppression' &&
+    (file.kind !== 'text' || /\.txt$/i.test(file.name))
+  ) {
+    return 'Requires suppression comments; plain and extracted text have none.';
   }
   return undefined;
 }
 
 export function ruleScope(rule: CatalogRule): string {
   if (rule.id === 'omnicaliber/unused-suppression') {
-    return 'Markdown · suppression comments';
+    return 'Markdown, MDX · suppression comments';
   }
   if (rule.analysis === 'prose') {
     return rule.supports_comment_bodies
-      ? 'Markdown, text, extracted text, and code comments · prose'
-      : 'Markdown, text, and extracted text · prose';
+      ? 'Markdown, MDX, text, extracted text, and code comments · prose'
+      : 'Markdown, MDX, text, and extracted text · prose';
   }
   const scopes: Record<string, string> = {
-    headings: 'Markdown · headings',
-    'markdown-structure': 'Markdown · blocks and inline structure',
-    'markdown-metadata': 'Markdown · front matter',
+    headings: 'Markdown, MDX · headings',
+    'email-addresses': 'Markdown, MDX · email addresses',
+    'markdown-structure': 'Markdown, MDX · blocks and inline structure',
+    'markdown-metadata': 'Markdown, MDX · front matter',
     structured: 'JSON, JSONL, YAML, CSV · records',
     html: 'HTML · document structure',
     email: 'Email · headers and MIME structure',
@@ -97,7 +122,7 @@ export function ruleScope(rule: CatalogRule): string {
     images: 'Images · chart or photograph',
     relationships: 'Text pairs · statement and reference',
     'linked-source':
-      'Code, JSON, YAML, TOML, Markdown · comments, declarations, and the loaded files they link',
+      'Code, JSON, YAML, TOML, Markdown, MDX · comments, declarations, and the loaded files they link',
     'source-text': 'Every text file · text as written',
   };
   return scopes[rule.analysis] ?? rule.analysis.replaceAll('-', ' ');
@@ -129,6 +154,9 @@ export function defaultOptions(rule: CatalogRule): string {
         required: ['title'],
         properties: { title: { type: 'string', minLength: 1 } },
       },
+    },
+    'omnicaliber/email-address-policy': {
+      allowlist: ['example.com', '*.example.com'],
     },
     'omnicaliber/html-title-length': { max_chars: 60 },
     'omnicaliber/html-description-length': { max_chars: 160 },

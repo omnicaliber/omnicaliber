@@ -19,15 +19,25 @@ mod describe;
 mod digests;
 pub(crate) mod facts;
 #[cfg(not(target_arch = "wasm32"))]
+mod file_sets;
+#[cfg(not(target_arch = "wasm32"))]
 mod formats;
 mod manifests;
 mod mapped;
+#[cfg(not(target_arch = "wasm32"))]
+mod set_calls;
 mod sources;
+pub(crate) use adapters::front_matter;
 #[cfg(not(target_arch = "wasm32"))]
 pub use admission::Admission;
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+pub use file_sets::{FileSetRule, Requested, own_path};
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use formats::AdaptedView;
 pub(crate) use manifests::{Plugins, Worker};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use set_calls::{CollectInput, Comparison};
 pub use sources::read_stable;
 pub(crate) use sources::{CapturedSource, SourceCache};
 pub(crate) mod planning;
@@ -73,7 +83,7 @@ pub struct Host {
     root: PathBuf,
     pub(crate) jobs: usize,
     /// The format that the caller named for every checked file.
-    named_format: Option<String>,
+    pub(crate) named_format: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     inputs: admission::Inputs,
     #[cfg(not(target_arch = "wasm32"))]
@@ -86,6 +96,11 @@ impl Host {
     pub fn with_url_retrieval(mut self, urls: Arc<crate::url_fetch::UrlRetrieval>) -> Self {
         self.urls = Some(urls);
         self
+    }
+
+    /// Every rule ID that the host or a pinned plugin defines.
+    pub(crate) fn known_rules(&self) -> crate::rule_id::KnownRules {
+        self.registry.known_rules(Some(&self.plugins))
     }
 
     /// Read a configuration and the manifests it pins, and validate all options.
@@ -176,6 +191,12 @@ impl Host {
     #[must_use]
     pub const fn configuration(&self) -> &ScopedConfig {
         &self.config
+    }
+
+    /// The configured extractors, without those whose program this host blocks.
+    #[must_use]
+    pub const fn extractors(&self) -> &crate::extractors::Extractors {
+        &self.extractors
     }
 
     /// Whether a worker rule asks this host to call models.

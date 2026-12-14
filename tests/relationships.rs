@@ -101,7 +101,7 @@ fn resolve_hands_a_rule_the_declared_related_context() {
     let context = graph.resolve(&adr("0002.md"), &selector).unwrap();
 
     assert_eq!(context.related(), [adr("0009.md")]);
-    assert!(context.errors().is_empty());
+    assert_eq!(context.errors(), []);
     assert!(context.is_complete());
 }
 
@@ -124,17 +124,17 @@ fn a_provider_can_declare_and_query_its_own_edge_kind() {
         vec![&adr("0002.md")]
     );
     // Namespacing keeps distinct kinds distinct, and the built-ins do not match.
-    assert!(
+    assert_eq!(
         graph
             .neighbors(&spec("b.md"), &other, Direction::Outgoing)
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        Vec::<&NodeRef>::new()
     );
-    assert!(
+    assert_eq!(
         graph
             .neighbors(&spec("b.md"), &EdgeKind::REFERENCES, Direction::Outgoing)
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        Vec::<&NodeRef>::new()
     );
     assert_eq!(covers.as_str(), "acme.covers");
 }
@@ -212,7 +212,7 @@ fn parallel_edges_resolve_multi_hop_chains_and_preserve_reference_anchors() {
             )
             .unwrap();
         assert_eq!(context.related(), [head]);
-        assert!(context.errors().is_empty());
+        assert_eq!(context.errors(), []);
     }
     // Each parallel reference edge keeps its own occurrence anchor.
     let anchors: Vec<_> = graph
@@ -321,11 +321,11 @@ fn missing_targets_are_errors_for_every_query_form_and_identity_component() {
             assert!(message.contains(&missing.artifact.revision));
             assert!(message.contains(&format!("{:?}", missing.fragment)));
         }
-        assert!(
+        assert_eq!(
             graph
                 .neighbors(&registered, &EdgeKind::COVERS, Direction::Incoming)
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            Vec::<&NodeRef>::new()
         );
         assert_eq!(
             graph

@@ -7,7 +7,7 @@ export async function readFiles(incoming: FileList | File[]) {
     const extension = file.name.split('.').at(-1)?.toLowerCase() ?? '';
     const formats: [RegExp, SourceFile['kind']][] = [
       [
-        /^(txt|md|markdown|rs|js|jsx|mjs|cjs|ts|mts|cts|tsx|py|pyi|toml)$/,
+        /^(txt|md|markdown|mdx|rs|js|jsx|mjs|cjs|ts|mts|cts|tsx|py|pyi|toml)$/,
         'text',
       ],
       [/^(json|jsonl|yaml|yml|csv)$/, 'records'],

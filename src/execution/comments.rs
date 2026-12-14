@@ -1,6 +1,7 @@
 //! Apply existing Markdown policies to extracted comment bodies.
 use super::run_results::{Failure, RunReport};
 use crate::{
+    artifacts::text::{Mappings, original_span},
     config::Config,
     plugins::protocol,
     references::{
@@ -98,6 +99,7 @@ impl Resolver<'_> {
                         kind: ReferenceKind::File(link.destination.to_string()),
                         span: node.span(),
                         image: false,
+                        in_comment: false,
                     });
                 }
             }
@@ -137,7 +139,10 @@ pub async fn lint(
 }
 
 /// [`lint`] for rules that the host already selected.
-pub(super) async fn lint_rules(
+///
+/// # Errors
+/// Rejects rules that don't check comment bodies and malformed extraction mappings.
+pub async fn lint_rules(
     source: &str,
     extraction: &protocol::ExtractedComments,
     rules: Vec<crate::rules::Rule>,
@@ -222,12 +227,7 @@ pub(super) async fn lint_rules(
                 report.extend_execution_errors([error]);
             }
             for failure in captured.failures() {
-                // The position is relative to the comment body, not this file.
-                report.fail(Failure {
-                    location: None,
-                    related: Vec::new(),
-                    ..failure.clone()
-                });
+                report.fail(map_failure(source, &index, &mappings, failure.clone()));
             }
             report.extend_unread(map_unread(source, &index, &mappings, captured.unread())?);
             for finding in captured.findings() {
@@ -258,9 +258,6 @@ fn rules_for_body(
         .map(|rule| rule.clone().with_other_stage(&other))
         .collect()
 }
-
-/// Ranges of a comment body, each with the source range it came from.
-type Mappings = Vec<(Range<usize>, Range<usize>)>;
 
 /// Join a comment's literal fragments into the Markdown body that rules read.
 pub(super) fn body(
@@ -327,6 +324,30 @@ fn runnable(
         .collect()
 }
 
+/// Move a failure from a comment body to the code file.
+fn map_failure(
+    source: &str,
+    index: &crate::artifacts::text::SourceIndex,
+    mappings: &[(Range<usize>, Range<usize>)],
+    failure: Failure,
+) -> Failure {
+    let location = failure.location.as_ref().and_then(|location| {
+        let span = original_span(mappings, location.span.clone()).ok()?;
+        let position = index.position(source, span.start)?;
+        Some(super::run_results::FailureLocation {
+            span,
+            line: position.line,
+            column: position.column,
+        })
+    });
+    Failure {
+        location,
+        // These positions are still relative to the comment body.
+        related: Vec::new(),
+        ..failure
+    }
+}
+
 /// Move text that prose rules didn't read from a comment body to the code file.
 fn map_unread(
     source: &str,
@@ -337,7 +358,7 @@ fn map_unread(
     unread
         .iter()
         .map(|unread| {
-            let span = map(mappings, unread.location.span.clone())?;
+            let span = original_span(mappings, unread.location.span.clone())?;
             let position = index
                 .position(source, span.start)
                 .ok_or("invalid source position")?;
@@ -359,11 +380,11 @@ fn map_finding(
     mut finding: super::run_results::Diagnostic,
 ) -> Result<super::run_results::Diagnostic, String> {
     for fragment in finding.fragments_mut() {
-        *fragment = source.capture(map(mappings, fragment.span.clone())?)?;
+        *fragment = source.capture(original_span(mappings, fragment.span.clone())?)?;
     }
     for related in &mut finding.related {
         if let super::RelatedLocation::SameArtifact(range) = related {
-            *range = map(mappings, range.clone())?;
+            *range = original_span(mappings, range.clone())?;
         }
     }
     if let Some(occurrences) = finding
@@ -373,32 +394,12 @@ fn map_finding(
     {
         for occurrence in occurrences {
             for range in &mut occurrence.spans {
-                *range = map(mappings, range.clone())?;
+                *range = original_span(mappings, range.clone())?;
             }
         }
     }
     finding.fix = None;
     Ok(finding)
-}
-
-pub(super) fn map(
-    mappings: &[(Range<usize>, Range<usize>)],
-    span: Range<usize>,
-) -> Result<Range<usize>, String> {
-    let pieces: Vec<_> = mappings
-        .iter()
-        .filter_map(|(derived, original)| {
-            let start = span.start.max(derived.start);
-            let end = span.end.min(derived.end);
-            (start < end).then(|| {
-                (original.start + start - derived.start)..(original.start + end - derived.start)
-            })
-        })
-        .collect();
-    Ok(pieces
-        .first()
-        .ok_or("comment finding has no original evidence")?
-        .start..pieces.last().ok_or("missing comment evidence")?.end)
 }
 
 pub(crate) fn validate_rules(rules: &[crate::rules::Rule]) -> Result<(), String> {

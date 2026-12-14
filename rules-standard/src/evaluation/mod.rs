@@ -3,6 +3,7 @@ pub mod adapters;
 pub mod collection;
 pub mod documentation;
 pub mod email;
+pub(crate) mod email_address_policy;
 pub mod fact_check;
 pub mod front_matter;
 pub mod headings;

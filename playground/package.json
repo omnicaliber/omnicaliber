@@ -23,9 +23,9 @@
   "dependencies": {
     "@huggingface/transformers": "4.3.2",
     "@tesseract.js-data/eng": "1.0.0",
-    "mammoth": "1.13.0",
+    "mammoth": "1.13.1",
     "pdfjs-dist": "6.5.438",
-    "preact": "11.2.0",
+    "preact": "11.3.0",
     "tesseract.js": "7.0.0"
   }
 }

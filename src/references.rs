@@ -9,7 +9,10 @@ use regex::Regex;
 use serde::Deserialize;
 
 pub use crate::artifacts::evidence::ArtifactRef;
-use crate::artifacts::markdown::{Document, NodeKind};
+use crate::artifacts::{
+    markdown::{Document, LinkKind, Node, NodeId, NodeKind, Syntax, mdx},
+    text::original_span,
+};
 
 mod fragments;
 mod overlay;
@@ -41,9 +44,12 @@ pub struct ReferenceType {
     /// `files`.
     #[serde(default)]
     pub documents: Option<Vec<String>>,
-    /// Whether to recognize references in inline code. Blocks are always excluded.
+    /// Whether to recognize references in inline code.
     #[serde(default = "yes")]
     pub inline_code: bool,
+    /// Whether to recognize references in fenced and indented code blocks.
+    #[serde(default)]
+    pub code_blocks: bool,
 }
 
 /// The directory that a path reference starts from. With either one, a leading
@@ -131,6 +137,18 @@ pub struct Reference {
     /// Whether the occurrence shows its target in place, as a Markdown image does.
     /// A directory can't be shown in place.
     pub image: bool,
+    /// Whether the occurrence is in a comment in an MDX document's JavaScript.
+    pub in_comment: bool,
+}
+
+/// The code that a pattern reads besides prose.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CodeText {
+    /// Inline code. The pattern sees its backticks.
+    pub inline: bool,
+    /// Fenced and indented blocks. The pattern sees one line of content at a
+    /// time, never a fence or its info string.
+    pub blocks: bool,
 }
 
 /// Resolution distinguishes invalid references from incomplete execution.
@@ -168,7 +186,7 @@ pub trait ReferenceResolver {
 pub struct ReferencePattern {
     name: String,
     references: Regex,
-    inline_code: bool,
+    code: CodeText,
     /// Where captured paths start, or `None` when captures are identifiers.
     paths_from: Option<PathBase>,
 }
@@ -178,14 +196,14 @@ impl ReferencePattern {
     ///
     /// # Errors
     /// Rejects an empty type name, invalid regex, or missing named `id` capture.
-    pub fn new(name: &str, pattern: &str, inline_code: bool) -> Result<Self, String> {
+    pub fn new(name: &str, pattern: &str, code: CodeText) -> Result<Self, String> {
         if name.is_empty() {
             return Err("reference type names must be nonempty".into());
         }
         Ok(Self {
             name: name.into(),
             references: capture_regex(pattern)?,
-            inline_code,
+            code,
             paths_from: None,
         })
     }
@@ -198,10 +216,10 @@ impl ReferencePattern {
     pub fn paths(
         name: &str,
         pattern: &str,
-        inline_code: bool,
+        code: CodeText,
         base: PathBase,
     ) -> Result<Self, String> {
-        let pattern = Self::new(name, pattern, inline_code)?;
+        let pattern = Self::new(name, pattern, code)?;
         if base == PathBase::Document
             && pattern
                 .references
@@ -222,8 +240,8 @@ impl ReferencePattern {
     #[must_use]
     pub fn extract(&self, document: &Document<'_>) -> Vec<Reference> {
         let mut result = Vec::new();
-        for node in document.nodes() {
-            self.extract_node(document, node, &mut result);
+        for (id, node) in document.nodes().iter().enumerate() {
+            self.extract_node(document, id, node, &mut result);
         }
         result
     }
@@ -231,14 +249,16 @@ impl ReferencePattern {
     fn extract_node(
         &self,
         document: &Document<'_>,
-        node: &crate::artifacts::markdown::Node<'_>,
+        id: NodeId,
+        node: &Node<'_>,
         result: &mut Vec<Reference>,
     ) {
-        if !matches!(node.kind(), NodeKind::Text(_) | NodeKind::Code(_))
-            || (matches!(node.kind(), NodeKind::Code(_)) && !self.inline_code)
-        {
-            return;
-        }
+        let spans = match node.kind() {
+            NodeKind::Text(_) => vec![node.span()],
+            NodeKind::Code(_) if self.code.inline => vec![node.span()],
+            NodeKind::CodeBlock(_) if self.code.blocks => code_lines(document, id),
+            _ => return,
+        };
         let mut parent = node.parent();
         while let Some(id) = parent {
             let ancestor = &document.nodes()[id];
@@ -254,7 +274,17 @@ impl ReferencePattern {
             }
             parent = ancestor.parent();
         }
-        let span = node.span();
+        for span in spans {
+            self.extract_span(document, span, result);
+        }
+    }
+
+    fn extract_span(
+        &self,
+        document: &Document<'_>,
+        span: Range<usize>,
+        result: &mut Vec<Reference>,
+    ) {
         let source = &document.source()[span.clone()];
         for captures in self.references.captures_iter(source) {
             if let (Some(whole), Some(id)) = (captures.get(0), captures.name("id")) {
@@ -277,6 +307,7 @@ impl ReferencePattern {
                     },
                     span: span.start + whole.start()..span.start + whole.end(),
                     image: false,
+                    in_comment: false,
                 });
             }
         }
@@ -298,11 +329,16 @@ impl ScopedPattern {
             name,
             references,
             inline_code,
+            code_blocks,
             ..
         } = config;
+        let code = CodeText {
+            inline: *inline_code,
+            blocks: *code_blocks,
+        };
         let pattern = match (&config.definitions, config.paths_from) {
-            (Some(_), None) => ReferencePattern::new(name, references, *inline_code)?,
-            (None, Some(base)) => ReferencePattern::paths(name, references, *inline_code, base)?,
+            (Some(_), None) => ReferencePattern::new(name, references, code)?,
+            (None, Some(base)) => ReferencePattern::paths(name, references, code, base)?,
             _ => {
                 return Err(format!(
                     "reference type {name:?} requires either definitions or paths_from"
@@ -521,10 +557,10 @@ impl ReferenceIndex {
         visited.unwrap_or_default()
     }
 
-    /// Whether the inventory has a file or symlink below `path`. Git doesn't
+    /// A file or symlink below `path`, if the inventory has one. Git doesn't
     /// record empty directories, so any other directory is absent from a checkout.
-    fn is_directory(&self, project: &str, path: &str) -> bool {
-        any_below(&self.paths, project, path) || self.symlinks.any_below(project, path)
+    fn first_below(&self, project: &str, path: &str) -> Option<&str> {
+        first_below(&self.paths, project, path).or_else(|| self.symlinks.first_below(project, path))
     }
 
     fn reference_type(&self, name: &str) -> Option<&ReferencePattern> {
@@ -550,6 +586,7 @@ impl ReferenceIndex {
         let Some(path) = normalize(path) else {
             return Resolution::Missing("path escapes the project root".into());
         };
+        self.fragments.looked_up(project, &path);
         let followed = match self.symlinks.follow(project, &path) {
             Ok(followed) => followed,
             Err(reason) => return Resolution::Unavailable(reason),
@@ -557,7 +594,9 @@ impl ReferenceIndex {
         let key = (project.to_owned(), followed);
         if let Some(target) = self.paths.get(&key) {
             Resolution::Resolved(target.clone())
-        } else if self.is_directory(&key.0, &key.1) {
+        } else if let Some(entry) = self.first_below(&key.0, &key.1) {
+            // Without any entry, the directory would be absent.
+            self.fragments.looked_up(project, entry);
             let (project, path) = key;
             Resolution::Directory { project, path }
         } else {
@@ -672,7 +711,11 @@ impl ReferenceIndex {
                 {
                     return Resolution::Unavailable(reason.clone());
                 }
-                let mut targets = self.symbols.get(&key).into_iter().flatten().cloned();
+                let targets = self.symbols.get(&key).into_iter().flatten();
+                for target in targets.clone() {
+                    self.fragments.looked_up(&target.project, &target.path);
+                }
+                let mut targets = targets.cloned();
                 match (targets.next(), targets.next()) {
                     (None, _) => self.symlinks.unseen(project).map_or_else(
                         || Resolution::Missing(format!("{project}:{reference_type}:{id}")),
@@ -690,6 +733,59 @@ impl ReferenceIndex {
             }
         }
     }
+}
+
+impl ReferenceIndex {
+    /// Resolve decimal digits to the files whose identifiers differ from them only
+    /// in leading zeros. Several such identifiers are ambiguous, even if one is
+    /// spelled exactly like `digits`.
+    pub(crate) fn resolve_number(
+        &self,
+        reference_type: &str,
+        digits: &str,
+        from: &ArtifactRef,
+    ) -> Resolution {
+        let resolve = |id: &str| {
+            let kind = ReferenceKind::Symbol {
+                reference_type: reference_type.to_owned(),
+                id: id.to_owned(),
+                project: None,
+            };
+            self.resolve(&kind, from)
+        };
+        let ids: BTreeSet<_> = self
+            .symbols
+            .keys()
+            .chain(self.unfollowed.keys())
+            .filter(|(project, name, id)| {
+                *project == from.project && name == reference_type && same_number(id, digits)
+            })
+            .map(|(_, _, id)| id)
+            .collect();
+        let mut targets = BTreeSet::new();
+        for id in ids {
+            match resolve(id) {
+                Resolution::Resolved(target) => {
+                    targets.insert(target);
+                }
+                Resolution::Ambiguous(several) => targets.extend(several),
+                // An identifier that can't be resolved could name another file.
+                unresolved => return unresolved,
+            }
+        }
+        if targets.len() > 1 {
+            return Resolution::Ambiguous(targets.into_iter().collect());
+        }
+        targets
+            .pop_first()
+            .map_or_else(|| resolve(digits), Resolution::Resolved)
+    }
+}
+
+/// Whether both are decimal digits that differ only in leading zeros.
+fn same_number(a: &str, b: &str) -> bool {
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    digits(a) && digits(b) && a.trim_start_matches('0') == b.trim_start_matches('0')
 }
 
 /// A path in the document at `from`, as a path from the project root.
@@ -735,13 +831,18 @@ fn defined(definitions: &Regex, path: &str) -> Result<Option<String>, String> {
         .ok_or_else(|| "definition matched without a nonempty id".into())
 }
 
-/// Whether a map by project and path has an entry below `directory`.
-fn any_below<T>(entries: &BTreeMap<(String, String), T>, project: &str, directory: &str) -> bool {
+/// The path of the first entry below `directory` in a map by project and path.
+fn first_below<'a, T>(
+    entries: &'a BTreeMap<(String, String), T>,
+    project: &str,
+    directory: &str,
+) -> Option<&'a str> {
     let start = (project.to_owned(), symlinks::below(directory));
     entries
         .range(&start..)
         .next()
-        .is_some_and(|((other, path), _)| other == project && path.starts_with(&start.1))
+        .filter(|((other, path), _)| other == project && path.starts_with(&start.1))
+        .map(|((_, path), _)| path.as_str())
 }
 
 /// Whether `path` names something below the project root, in normal form.
@@ -802,10 +903,32 @@ fn decode(path: &str) -> Result<String, String> {
     String::from_utf8(decoded).map_err(|_| "percent escapes are not UTF-8".into())
 }
 
+/// The source range of each line of a code block's content, without its line
+/// ending, indentation that Markdown removes, or quote markers.
+fn code_lines(document: &Document<'_>, block: NodeId) -> Vec<Range<usize>> {
+    let mut lines: Vec<Range<usize>> = Vec::new();
+    for text in document.children(block) {
+        let span = text.span();
+        let mut start = span.start;
+        for line in document.source()[span].split_inclusive(['\r', '\n']) {
+            let end = start + line.trim_end_matches(['\r', '\n']).len();
+            match lines.last_mut() {
+                // The parser can split one line.
+                Some(last) if last.end == start => last.end = end,
+                _ => lines.push(start..end),
+            }
+            start += line.len();
+        }
+    }
+    lines
+}
+
 /// Extract local Markdown links/images and the literal references that
 /// `patterns` match.
-/// Code blocks and raw HTML are excluded. Symbols use original source spelling.
-/// URL fragments and queries are retained for resolution. Remote URL schemes are outside this check.
+/// A comment in an MDX document's JavaScript is read as Markdown, like a comment in
+/// a source file. Raw HTML is excluded. Symbols use original source spelling.
+/// URL fragments and queries are retained for resolution. Remote URL schemes and email autolinks are
+/// outside this check.
 #[must_use]
 pub fn extract_references<'a>(
     document: &Document<'_>,
@@ -813,24 +936,38 @@ pub fn extract_references<'a>(
 ) -> Vec<Reference> {
     let patterns: Vec<_> = patterns.into_iter().collect();
     let mut result = Vec::new();
-    for node in document.nodes() {
+    for (id, node) in document.nodes().iter().enumerate() {
         match node.kind() {
             NodeKind::Link(link) | NodeKind::Image(link) => {
                 let destination = link.destination.as_ref();
-                if !external(destination) {
+                // The parser gives an email autolink's address without `mailto:`.
+                if link.kind != LinkKind::Email && !external(destination) {
                     result.push(Reference {
                         kind: ReferenceKind::File(destination.into()),
                         span: node.span(),
                         image: matches!(node.kind(), NodeKind::Image(_)),
+                        in_comment: false,
                     });
                 }
             }
-            NodeKind::Text(_) | NodeKind::Code(_) => {
+            _ => {
                 for pattern in &patterns {
-                    pattern.extract_node(document, node, &mut result);
+                    pattern.extract_node(document, id, node, &mut result);
                 }
             }
-            _ => {}
+        }
+    }
+    if document.syntax() == Syntax::Mdx {
+        for (body, mappings) in mdx::comment_bodies(document) {
+            let found = extract_references(&Document::parse(&body), patterns.iter().copied());
+            result.extend(found.into_iter().filter_map(|reference| {
+                // A reference has text, so it always has a range in the comment.
+                Some(Reference {
+                    span: original_span(&mappings, reference.span).ok()?,
+                    in_comment: true,
+                    ..reference
+                })
+            }));
         }
     }
     result.sort_by_key(|reference| (reference.span.start, reference.span.end));

@@ -86,7 +86,7 @@ fn invalid_ocr_is_an_error_and_empty_page_is_valid() {
             .unwrap()
             .with_snapshot(b"image", "fixture")
             .unwrap();
-    assert!(empty.source().is_empty());
+    assert_eq!(empty.source(), "");
     assert!(
         lint_prose(
             &empty,
@@ -151,6 +151,8 @@ async fn a_missing_ocr_extractor_fails_its_route_by_name() {
                 project: None,
                 workers: None,
                 left_out: &[],
+                file_sets: None,
+                linked: None,
             },
             HostServices {
                 extractors,

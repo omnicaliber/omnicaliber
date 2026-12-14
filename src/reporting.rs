@@ -7,6 +7,84 @@ use crate::{
     severity::Severity,
 };
 
+/// Most characters of an excerpt that readable text prints: eight lines of 80, as
+/// in pytest.
+const EXCERPT_CHARACTERS: usize = 640;
+/// How many of those come from the end. A finding can run through blank lines to
+/// the text that it reports, so the end can matter as much as the start.
+const EXCERPT_END: usize = 128;
+
+/// Whether printing this character could change the terminal or the order in which
+/// other text appears.
+fn unsafe_to_print(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
+/// Text from a rule, a document, or a file name, on one line and without terminal
+/// controls. Backslashes stay as they are: this is for reading, and JSON has the
+/// original.
+#[must_use]
+pub fn escape_line(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if unsafe_to_print(character) {
+            escaped.extend(character.escape_default());
+        } else {
+            escaped.push(character);
+        }
+    }
+    escaped
+}
+
+/// Text of several lines, such as a traceback, without terminal controls except
+/// tabs. Later lines are indented, so none can pass as a diagnostic of its own.
+#[must_use]
+pub fn escape_lines(text: &str) -> String {
+    let escape = |line: &str| line.split('\t').map(escape_line).collect::<Vec<_>>();
+    text.lines()
+        .map(|line| escape(line).join("\t"))
+        .collect::<Vec<_>>()
+        .join("\n  ")
+}
+
+/// JSON for a terminal. `serde_json` escapes only the ASCII controls.
+fn terminal_json(value: &impl serde::Serialize) -> std::io::Result<String> {
+    use std::fmt::Write;
+    let json = serde_json::to_string(value).map_err(std::io::Error::other)?;
+    let mut escaped = String::with_capacity(json.len());
+    for character in json.chars() {
+        if unsafe_to_print(character) {
+            write!(escaped, "\\u{:04x}", u32::from(character)).map_err(std::io::Error::other)?;
+        } else {
+            escaped.push(character);
+        }
+    }
+    Ok(escaped)
+}
+
+/// Quote an excerpt, leaving out the middle of a long one.
+fn quote(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= EXCERPT_CHARACTERS {
+        return format!("{text:?}");
+    }
+    let at = |character| {
+        text.char_indices()
+            .nth(character)
+            .map_or(text.len(), |(index, _)| index)
+    };
+    format!(
+        "{:?} [characters left out: {}] {:?}",
+        &text[..at(EXCERPT_CHARACTERS - EXCERPT_END)],
+        count - EXCERPT_CHARACTERS,
+        &text[at(count - EXCERPT_END)..]
+    )
+}
+
 /// The finding's same-snapshot related spans, which address the inspected
 /// document. Cross-artifact related locations are rendered separately, by
 /// identity, since they have no span here.
@@ -42,6 +120,7 @@ pub fn write_finding(
     severity: Severity,
     finding: &Finding,
 ) -> std::io::Result<()> {
+    let path = &escape_line(path);
     let grounded = crate::execution::GroundedFinding::capture(document, finding.clone())
         .map_err(std::io::Error::other)?;
     if !matches!(
@@ -59,15 +138,11 @@ pub fn write_finding(
         position.line,
         position.column,
         finding.rule_id,
-        finding.message,
+        escape_line(&finding.message),
         confidence_suffix(finding),
     )?;
     if let Some(location) = &finding.structured {
-        writeln!(
-            output,
-            "  structured: {}",
-            serde_json::to_string(location).map_err(std::io::Error::other)?
-        )?;
+        writeln!(output, "  structured: {}", terminal_json(location)?)?;
     }
     let mut spans = finding.frequency.as_ref().map_or_else(
         || vec![finding.span.clone()],
@@ -105,7 +180,9 @@ pub fn write_finding(
                 writeln!(
                     output,
                     "  related artifact {}:{}@{}{anchor}",
-                    artifact.project, artifact.path, artifact.revision
+                    artifact.project,
+                    escape_line(&artifact.path),
+                    artifact.revision
                 )?;
             }
             crate::execution::RelatedLocation::ExternalCitation {
@@ -115,24 +192,19 @@ pub fn write_finding(
             } => {
                 let title = title
                     .as_ref()
-                    .map_or_else(String::new, |title| format!(" ({title})"));
-                writeln!(output, "  cited source {url}{title}")?;
+                    .map_or_else(String::new, |title| format!(" ({})", escape_line(title)));
+                writeln!(output, "  cited source {}{title}", escape_line(url))?;
                 for excerpt in excerpts {
-                    writeln!(output, "    > {excerpt}")?;
+                    writeln!(output, "    > {}", escape_line(excerpt))?;
                 }
             }
             crate::execution::RelatedLocation::SameArtifact(_) => {}
             crate::execution::RelatedLocation::Structured { address, .. } => {
-                writeln!(
-                    output,
-                    "  related structured: {}",
-                    serde_json::to_string(address).map_err(std::io::Error::other)?
-                )?;
+                writeln!(output, "  related structured: {}", terminal_json(address)?)?;
             }
         }
     }
-    serde_json::to_writer(&mut *output, grounded.evidence()).map_err(std::io::Error::other)?;
-    writeln!(output)?;
+    writeln!(output, "{}", terminal_json(&grounded.evidence())?)?;
     Ok(())
 }
 
@@ -147,6 +219,7 @@ pub fn write_image_finding(
     severity: Severity,
     finding: &Finding,
 ) -> std::io::Result<()> {
+    let path = &escape_line(path);
     let grounded = crate::execution::GroundedFinding::capture(document, finding.clone())
         .map_err(std::io::Error::other)?;
     write_grounded_finding(output, path, severity, &grounded)?;
@@ -154,7 +227,7 @@ pub fn write_image_finding(
         output,
         "{path}: {severity}: {}: {}{}",
         finding.rule_id,
-        finding.message,
+        escape_line(&finding.message),
         confidence_suffix(finding),
     )?;
     let mut spans = finding.frequency.as_ref().map_or_else(
@@ -205,17 +278,18 @@ pub fn write_visual_finding(
     severity: Severity,
     finding: &crate::visual::VisualFinding,
 ) -> std::io::Result<()> {
+    let path = &escape_line(path);
     writeln!(
         output,
         "  original snapshot: {}; precision: WholeArtifact",
-        serde_json::to_string(&finding.snapshot).map_err(std::io::Error::other)?
+        terminal_json(&finding.snapshot)?
     )?;
     let bounds = finding.bounds;
     writeln!(
         output,
         "{path}: {severity}: {}: Possible issue: {} (probability {:.2}); review whole image, pixels x={} y={} width={} height={}. No localized defect box is available.",
         finding.rule_id,
-        finding.description,
+        escape_line(&finding.description),
         finding.probability,
         bounds.x,
         bounds.y,
@@ -234,22 +308,18 @@ pub fn write_grounded_finding(
     severity: Severity,
     finding: &crate::execution::GroundedFinding,
 ) -> std::io::Result<()> {
+    let path = &escape_line(path);
     writeln!(
         output,
         "{path}: {severity}: {}: {}{}",
         finding.finding().rule_id,
-        finding.finding().message,
+        escape_line(&finding.finding().message),
         confidence_suffix(finding.finding()),
     )?;
     if let Some(location) = &finding.finding().structured {
-        writeln!(
-            output,
-            "  structured: {}",
-            serde_json::to_string(location).map_err(std::io::Error::other)?
-        )?;
+        writeln!(output, "  structured: {}", terminal_json(location)?)?;
     }
-    serde_json::to_writer(&mut *output, finding.evidence()).map_err(std::io::Error::other)?;
-    writeln!(output)
+    writeln!(output, "{}", terminal_json(&finding.evidence())?)
 }
 
 /// How much of a finding's evidence text output carries.
@@ -283,17 +353,28 @@ pub fn write_run(
         for failure in artifact.failures() {
             writeln!(
                 output,
-                "{}: {}: {}: {failure}",
-                failure.anchor(artifact.path()),
+                "{}: {}: {}: {}",
+                escape_line(&failure.anchor(artifact.path())),
                 failure.subject,
                 match failure.status {
                     OutcomeStatus::Failed => "error",
                     OutcomeStatus::Inconclusive => "inconclusive",
                 },
+                escape_lines(&failure.to_string()),
             )?;
         }
         for unresolved in artifact.unresolved() {
-            writeln!(output, "{}: {}", artifact.path(), unresolved.message)?;
+            writeln!(
+                output,
+                "{}: {}",
+                escape_line(artifact.path()),
+                escape_lines(&unresolved.message)
+            )?;
+        }
+    }
+    for record in report.file_sets() {
+        for failure in &record.failures {
+            writeln!(output, "{}: error: {}", record.rule, escape_lines(failure))?;
         }
     }
     writeln!(
@@ -379,9 +460,9 @@ fn write_location(
             end,
             speaker,
         } => {
-            let speaker = speaker
-                .as_deref()
-                .map_or_else(String::new, |speaker| format!("; speaker {speaker}"));
+            let speaker = speaker.as_deref().map_or_else(String::new, |speaker| {
+                format!("; speaker {}", escape_line(speaker))
+            });
             writeln!(output, "  {path}: audio {start:.2}-{end:.2}s{speaker}")?;
         }
         Location::Pdf {
@@ -395,7 +476,7 @@ fn write_location(
             writeln!(output)?;
         }
         Location::DerivedNode { node, .. } => {
-            write!(output, "  {path}: node {}", node.pointer)?;
+            write!(output, "  {path}: node {}", escape_line(&node.pointer))?;
             if let Some([row, column]) = node.cell {
                 write!(output, ", table row {} column {}", row + 1, column + 1)?;
             }
@@ -454,6 +535,14 @@ fn rectangle(bounds: [f64; 4]) -> String {
     format!("[{x0:.0}, {y0:.0}, {x1:.0}, {y1:.0}]")
 }
 
+/// The fragment's own path, or the finding's `path`, which is already escaped.
+fn fragment_path(fragment: &crate::execution::run_results::Fragment, path: &str) -> String {
+    fragment
+        .path
+        .as_deref()
+        .map_or_else(|| path.to_owned(), escape_line)
+}
+
 /// Print a fragment's record address and excerpt for a reader. The finding's first
 /// line already gives the primary position, so only related fragments repeat theirs.
 fn write_excerpt(
@@ -474,7 +563,7 @@ fn write_excerpt(
         write!(
             output,
             "  {}:{}:{}",
-            fragment.path.as_deref().unwrap_or(path),
+            fragment_path(fragment, path),
             fragment.line,
             fragment.column
         )?;
@@ -503,8 +592,8 @@ fn address(address: &crate::artifacts::structured::RecordLocation) -> Option<Str
     }
 }
 
-/// Quoted evidence, saying when it is wider than the problem. `None` when there
-/// is no text to show.
+/// Quoted evidence, shortened when long, with a note when it is wider than the
+/// problem. `None` when there is no text to show.
 fn excerpt(fragment: &crate::execution::run_results::Fragment) -> Option<String> {
     use crate::artifacts::evidence::{Precision, RepresentationKind};
     if fragment.excerpt.is_empty() {
@@ -512,7 +601,7 @@ fn excerpt(fragment: &crate::execution::run_results::Fragment) -> Option<String>
     }
     let representation = fragment.evidence.representation();
     if representation.kind() != RepresentationKind::Source {
-        return Some(format!("{:?}", fragment.excerpt));
+        return Some(quote(&fragment.excerpt));
     }
     // Repeating a file of many lines would bury the finding. A root JSON value
     // ends before the file's final line break.
@@ -533,7 +622,7 @@ fn excerpt(fragment: &crate::execution::run_results::Fragment) -> Option<String>
     } else {
         ""
     };
-    Some(format!("{:?}{note}", fragment.excerpt))
+    Some(format!("{}{note}", quote(&fragment.excerpt)))
 }
 
 /// Print a fragment's record address and exact byte span.
@@ -549,14 +638,14 @@ fn write_spans(
             output,
             "  {}structured: {}",
             if index == 0 { "" } else { "related " },
-            serde_json::to_string(address).map_err(std::io::Error::other)?
+            terminal_json(address)?
         )?;
     }
     if fragment.evidence.representation().kind() == RepresentationKind::Source {
         writeln!(
             output,
             "  {}:{}:{}: UTF-8 bytes [{}, {}): {:?}",
-            fragment.path.as_deref().unwrap_or(path),
+            fragment_path(fragment, path),
             fragment.line,
             fragment.column,
             fragment.span.start,
@@ -582,6 +671,7 @@ pub fn write_diagnostic(
     detail: Detail,
 ) -> std::io::Result<()> {
     use crate::artifacts::evidence::RepresentationKind;
+    let path = &escape_line(path);
     let primary = finding.primary();
     let id = finding.rule_id.as_str();
     let confidence = finding
@@ -592,18 +682,18 @@ pub fn write_diagnostic(
         writeln!(
             output,
             "{}:{}:{}: {}: {id}: {}{confidence}",
-            primary.path.as_deref().unwrap_or(path),
+            fragment_path(primary, path),
             primary.line,
             primary.column,
             finding.severity(),
-            finding.message
+            escape_line(&finding.message)
         )?;
     } else {
         writeln!(
             output,
             "{path}: {}: {id}: {}{confidence}",
             finding.severity(),
-            finding.message
+            escape_line(&finding.message)
         )?;
     }
     for (index, fragment) in finding.fragments().iter().enumerate() {
@@ -612,7 +702,7 @@ pub fn write_diagnostic(
             Detail::Evidence => write_spans(output, path, index, fragment)?,
         }
         // A worker can ground evidence in another source it declared.
-        let path = fragment.path.as_deref().unwrap_or(path);
+        let path = &fragment_path(fragment, path);
         for location in fragment.evidence.locations() {
             write_location(output, path, location)?;
         }
@@ -626,7 +716,7 @@ pub fn write_diagnostic(
             {
                 // An extracted image's parent is the checked file itself.
                 if artifact.path != "<input>" && related.insert(artifact) {
-                    writeln!(output, "  related file {}", artifact.path)?;
+                    writeln!(output, "  related file {}", escape_line(&artifact.path))?;
                 }
             }
             crate::execution::RelatedLocation::CrossArtifact { artifact, anchor } => {
@@ -637,7 +727,9 @@ pub fn write_diagnostic(
                 writeln!(
                     output,
                     "  related artifact {}:{}@{}{anchor}",
-                    artifact.project, artifact.path, artifact.revision
+                    artifact.project,
+                    escape_line(&artifact.path),
+                    artifact.revision
                 )?;
             }
             crate::execution::RelatedLocation::ExternalCitation {
@@ -647,19 +739,64 @@ pub fn write_diagnostic(
             } => {
                 let title = title
                     .as_ref()
-                    .map(|title| format!(" ({title})"))
+                    .map(|title| format!(" ({})", escape_line(title)))
                     .unwrap_or_default();
-                writeln!(output, "  cited source {url}{title}")?;
+                writeln!(output, "  cited source {}{title}", escape_line(url))?;
                 for excerpt in excerpts {
-                    writeln!(output, "    > {excerpt}")?;
+                    writeln!(output, "    > {}", escape_line(excerpt))?;
                 }
             }
             _ => {}
         }
     }
     if detail == Detail::Evidence {
-        serde_json::to_writer(&mut *output, finding.fragments()).map_err(std::io::Error::other)?;
-        writeln!(output)?;
+        writeln!(output, "{}", terminal_json(&finding.fragments())?)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every kind of character that text output escapes, between visible ones.
+    const HOSTILE: &str = "a\u{1b}[31m\u{7}\u{9b}b\u{61c}\u{200f}\u{2028}\u{202e}\u{2066}c";
+
+    fn safe(text: &str) -> bool {
+        !text
+            .chars()
+            .any(|character| unsafe_to_print(character) && !matches!(character, '\n' | '\t'))
+    }
+
+    #[test]
+    fn later_lines_are_indented_and_keep_their_tabs() {
+        assert_eq!(
+            escape_lines("Error\r\n\tat f\nx.md:1:1: error\u{1b}"),
+            "Error\n  \tat f\n  x.md:1:1: error\\u{1b}"
+        );
+        assert!(safe(&escape_lines(HOSTILE)), "{}", escape_lines(HOSTILE));
+    }
+
+    #[test]
+    fn terminal_json_is_safe_and_keeps_its_value() -> Result<(), Box<dyn std::error::Error>> {
+        let json = terminal_json(&HOSTILE)?;
+        assert!(safe(&json), "{json}");
+        assert_eq!(serde_json::from_str::<String>(&json)?, HOSTILE);
+        Ok(())
+    }
+
+    #[test]
+    fn a_speaker_name_stays_on_its_line() -> std::io::Result<()> {
+        let mut output = Vec::new();
+        let location = crate::artifacts::evidence::Location::Audio {
+            start: 0.0,
+            end: 1.0,
+            speaker: Some(format!("{HOSTILE}\nx.md:1:1: error")),
+        };
+        write_location(&mut output, "a.wav", &location)?;
+        let output = String::from_utf8_lossy(&output);
+        assert!(safe(&output), "{output}");
+        assert_eq!(output.lines().count(), 1, "{output}");
+        Ok(())
+    }
 }

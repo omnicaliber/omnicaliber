@@ -1,14 +1,20 @@
 //! Rules over one source file's comments and declarations and the files that
 //! its comments link (ADR 0052).
 //!
-//! The host runs this stage beside the format runner that handles the file's
-//! other rules, then merges both results into one artifact report.
+//! The stage runs before the file's views, so they can count the directives
+//! that it used when they judge unused ones.
+//!
+//! [`super::views::lint_file`] runs the stage for hosts with plugins. A host that
+//! runs a file's other rules itself, such as the browser, calls
+//! [`lint_linked_source`] or [`lint_linked_source_async`].
 use std::{future::Future, sync::Arc};
 
 use super::{
     capture::CheckSink,
+    input::unreadable,
     rule_executor::{Executor, attribute, distinct},
     run_results::{InputSource, RunReport},
+    source_text::{StageResult, share_directives, view_reads_directives},
 };
 use crate::{
     artifacts::{
@@ -17,9 +23,9 @@ use crate::{
         markdown::{self, NodeKind},
         text::{ProseArtifact, SourceComment},
     },
-    finding_management::suppressions::Suppressions,
+    finding_management::{suppressions::Suppressions, unused_suppression::OtherStage},
     formats::Format,
-    rules::Rule,
+    rules::{Rule, catalog::Analysis},
 };
 pub use omnicaliber_syntax::{Declaration, Declarations, Kind, Value};
 
@@ -160,6 +166,17 @@ pub trait LinkedFiles {
     }
 }
 
+/// What a host supplies so that linked-source rules can check one file.
+#[derive(Clone, Copy)]
+pub struct LinkedInputs<'a> {
+    /// The checked file's slash-separated path relative to the checkout root.
+    pub path: &'a str,
+    /// Reads the files that the checked file links. The stage bounds how many it
+    /// asks for. A rule must read a link to the checked file from
+    /// [`SourceFile::source`], because the host may have older text.
+    pub files: &'a dyn LinkedFiles,
+}
+
 /// The host's answer for a linked file whose UTF-8 `text` it read: its
 /// comments and declarations, or the extension that no first-party provider
 /// reads.
@@ -191,20 +208,9 @@ pub fn linked_facts(path: &str, text: &str, facts: Result<Option<SourceFacts>, S
 
 /// Linked-file access for one checked file, which may name at most
 /// [`MAX_LINKED_FILES`] distinct files. Later paths are [`Linked::LimitReached`].
-pub struct Limited<'a> {
+struct Limited<'a> {
     files: &'a dyn LinkedFiles,
     distinct: std::sync::Mutex<std::collections::BTreeSet<String>>,
-}
-
-impl<'a> Limited<'a> {
-    /// Bound reads through `files` for one checked file.
-    #[must_use]
-    pub fn new(files: &'a dyn LinkedFiles) -> Self {
-        Self {
-            files,
-            distinct: std::sync::Mutex::default(),
-        }
-    }
 }
 
 impl LinkedFiles for Limited<'_> {
@@ -616,97 +622,185 @@ impl LinkedFiles for Recording<'_> {
     }
 }
 
-/// Run deterministic linked-source rules over one file. Other rules,
-/// including model-backed linked-source rules, are rejected with an error,
-/// never skipped. The report records every linked file that each rule read,
-/// with its content digest.
+/// Run the linked-source rules among `rules` that need no host service. Those
+/// that need one fail. Returns their report, which is absent when there are no
+/// linked-source rules, and the other rules. The caller runs those on the file's
+/// view and combines both reports.
+///
+/// The returned rules know which directives this stage used.
 #[must_use]
 pub fn lint_linked_source(
-    file: &SourceFile<'_>,
+    format: Format,
+    source: &str,
     rules: &[Rule],
-    files: &dyn LinkedFiles,
-) -> RunReport {
+    linked: LinkedInputs<'_>,
+) -> (Option<RunReport>, Vec<Rule>) {
+    let (selected, others): (Vec<_>, Vec<_>) = rules.iter().cloned().partition(reads);
+    if selected.is_empty() {
+        return (None, others);
+    }
     let cancel = crate::cancellation::Cancellation::default();
     let run = std::pin::pin!(run(
-        file,
-        rules,
-        files,
-        super::Services::default(),
+        format,
+        Some(source.as_bytes()),
+        &selected,
+        Some(Ok(linked)),
+        None,
         &cancel,
-        false
     ));
     // Deterministic checks never await, so the run completes on its first poll.
-    match run.poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
-        std::task::Poll::Ready(report) => report,
-        std::task::Poll::Pending => {
-            let document = &Text::new(file.source);
-            let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
-                .with_identities(super::evaluation_identities(rules));
-            for rule in distinct(rules) {
-                artifact.fail(super::run_results::Failure::rule(
-                    rule.rule_id().clone(),
-                    format!(
-                        "the deterministic source stage didn't finish {}; it awaited a service",
-                        rule.id()
-                    ),
-                ));
-            }
-            super::capture::finish(artifact, false)
+    let stage = match run.poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) {
+        std::task::Poll::Ready(stage) => stage,
+        std::task::Poll::Pending => not_run(
+            format,
+            Some(source.as_bytes()),
+            &selected,
+            "the deterministic source stage didn't finish; a rule awaited a service",
+        ),
+    };
+    let others = share_directives(&others, stage.directives);
+    (Some(stage.report), others)
+}
+
+/// [`lint_linked_source`] for a host that can await model judgments and issue
+/// lookups through `services`.
+pub async fn lint_linked_source_async(
+    format: Format,
+    source: &str,
+    rules: &[Rule],
+    linked: LinkedInputs<'_>,
+    services: super::Services<'_>,
+    cancel: &crate::cancellation::Cancellation,
+) -> (Option<RunReport>, Vec<Rule>) {
+    let (selected, others): (Vec<_>, Vec<_>) = rules.iter().cloned().partition(reads);
+    if selected.is_empty() {
+        return (None, others);
+    }
+    let stage = run(
+        format,
+        Some(source.as_bytes()),
+        &selected,
+        Some(Ok(linked)),
+        Some(services),
+        cancel,
+    )
+    .await;
+    let others = share_directives(&others, stage.directives);
+    (Some(stage.report), others)
+}
+
+/// Whether this stage runs `rule`.
+pub(super) fn reads(rule: &Rule) -> bool {
+    rule.metadata().analysis() == Analysis::LinkedSource
+}
+
+/// Why a linked-source rule has nothing to check in a file.
+pub(super) const NO_COMMENTS: &str = "does not read comments in this type of file";
+
+/// Run linked-source `rules` on one file. Whatever keeps them from running fails
+/// each of them by name. `linked` is absent when the host supplies no linked
+/// files, and an error when it can't for this file. Without `services`, only
+/// rules that need none run.
+pub(super) async fn run(
+    format: Format,
+    bytes: Option<&[u8]>,
+    rules: &[Rule],
+    linked: Option<Result<LinkedInputs<'_>, &str>>,
+    services: Option<super::Services<'_>>,
+    cancel: &crate::cancellation::Cancellation,
+) -> StageResult {
+    let prepared = (|| {
+        let linked = linked.ok_or("the host supplies no linked files")??;
+        let bytes = bytes
+            .filter(|_| format.is_text())
+            .ok_or_else(|| NO_COMMENTS.to_owned())?;
+        let source = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+        let formats = Formats {
+            checked: linked.path,
+            format,
+            named: None,
+        };
+        let facts = formats
+            .facts(linked.path, source)?
+            .ok_or_else(|| NO_COMMENTS.to_owned())?;
+        Ok::<_, String>((linked, source, facts))
+    })();
+    match prepared {
+        Ok((linked, source, facts)) => {
+            let file = SourceFile {
+                path: linked.path,
+                source,
+                facts: &facts,
+            };
+            check(format, &file, rules, linked.files, services, cancel).await
         }
+        Err(message) => not_run(format, bytes, rules, &message),
     }
 }
 
-/// Run every linked-source rule over one file, awaiting model judgments and
-/// issue lookups through `services`. Other rules are rejected with an error,
-/// never skipped.
-pub async fn lint_linked_source_async(
-    file: &SourceFile<'_>,
-    rules: &[Rule],
-    files: &dyn LinkedFiles,
-    services: super::Services<'_>,
-    cancel: &crate::cancellation::Cancellation,
-) -> RunReport {
-    run(file, rules, files, services, cancel, true).await
+/// Every rule failed for the same reason. A rule that didn't run might have used
+/// any bare directive that it reads. In Markdown and MDX the view judges those
+/// same directives, so it must leave them alone.
+fn not_run(format: Format, bytes: Option<&[u8]>, rules: &[Rule], message: &str) -> StageResult {
+    let shared = matches!(format, Format::Markdown | Format::Mdx);
+    StageResult {
+        report: unreadable(bytes, rules, message),
+        directives: OtherStage {
+            failed: rules
+                .iter()
+                .filter(|_| shared)
+                .map(|rule| rule.id().to_owned())
+                .collect(),
+            ..OtherStage::default()
+        },
+    }
 }
 
-async fn run(
+async fn check(
+    format: Format,
     file: &SourceFile<'_>,
     rules: &[Rule],
     files: &dyn LinkedFiles,
-    services: super::Services<'_>,
+    services: Option<super::Services<'_>>,
     cancel: &crate::cancellation::Cancellation,
-    asynchronous: bool,
-) -> RunReport {
+) -> StageResult {
     let document = &Text::new(file.source);
+    let files = &Limited {
+        files,
+        distinct: std::sync::Mutex::default(),
+    };
+    let provider = services.and_then(|services| services.provider);
     let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
         .with_finding_policy(super::capture::rule_policy(rules))
-        .with_identities(super::identity::run_identities(rules, services.provider));
+        .with_identities(super::identity::run_identities(rules, provider));
     let suppressions = Suppressions::from_comments(document, file.facts.comments.iter().cloned());
     let mut inputs = std::collections::BTreeMap::new();
+    let mut completed = Vec::new();
+    let mut failed = Vec::new();
     {
         let mut sink = CheckSink::new(document, &mut artifact);
-        for error in suppressions.errors() {
-            sink.error(error.clone().into());
+        for error in super::capture::mistakes_for(document, &suppressions, rules) {
+            sink.error(error);
         }
         for rule in distinct(rules) {
             let recording = Recording {
                 files,
                 read: std::sync::Mutex::default(),
             };
-            let result = match rule.executor() {
-                Executor::LinkedSource(check) => check(file, &recording, &suppressions),
-                Executor::AsyncLinkedSource(check) if asynchronous => {
+            let result = match (rule.executor(), services) {
+                (Executor::LinkedSource(check), _) => check(file, &recording, &suppressions),
+                (Executor::SourceFile(check), _) => check(file, &suppressions),
+                (Executor::AsyncLinkedSource(check), Some(services)) => {
                     check(file, &recording, services, cancel, &suppressions).await
                 }
-                Executor::SourceFile(check) => check(file, &suppressions),
-                Executor::AsyncSourceFile(check) if asynchronous => {
+                (Executor::AsyncSourceFile(check), Some(services)) => {
                     let services = super::Services {
                         project: None,
                         ..services
                     };
                     check(file, services, cancel, &suppressions).await
                 }
-                Executor::AsyncLinkedSource(_) | Executor::AsyncSourceFile(_) => {
+                (Executor::AsyncLinkedSource(_) | Executor::AsyncSourceFile(_), None) => {
                     super::synchronous::rejected(
                         document,
                         rule,
@@ -719,7 +813,12 @@ async fn run(
                     "the source stage runs only linked-source rules".into(),
                 ),
             };
-            sink.append(attribute(result, document, rule.id()));
+            let outcome = if sink.append_complete(attribute(result, document, rule.id())) {
+                &mut completed
+            } else {
+                &mut failed
+            };
+            outcome.push(rule.id().to_owned());
             let read = recording.read.into_inner().unwrap_or_default();
             if !read.is_empty() {
                 inputs.insert(rule.id().to_owned(), read);
@@ -727,7 +826,33 @@ async fn run(
         }
     }
     artifact.record_inputs(inputs);
-    super::capture::finish(artifact, false)
+    StageResult {
+        report: super::capture::finish(artifact, false),
+        directives: directives(format, completed, failed, suppressions.hidden()),
+    }
+}
+
+/// What the file's view needs to know to judge its directives. `hidden` lists
+/// the rule and offset of each occurrence that a directive hid.
+pub(super) fn directives(
+    format: Format,
+    completed: Vec<String>,
+    failed: Vec<String>,
+    hidden: Vec<(String, usize)>,
+) -> OtherStage {
+    if view_reads_directives(format) {
+        return OtherStage {
+            completed,
+            failed,
+            suppressed: hidden,
+        };
+    }
+    // The stage and the view read different comments here, and the view judges a
+    // directive against its own comment. Leave a bare one that was used alone.
+    OtherStage {
+        failed: hidden.into_iter().map(|(rule, _)| rule).collect(),
+        ..OtherStage::default()
+    }
 }
 
 #[cfg(test)]

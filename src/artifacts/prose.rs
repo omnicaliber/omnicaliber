@@ -169,6 +169,29 @@ impl<'a> ProseBuilder<'a> {
 }
 
 impl ProseView {
+    /// All of a plain-text file. A blank line ends a paragraph; indentation and
+    /// punctuation have no other meaning.
+    ///
+    /// # Errors
+    /// Reports text that can't be mapped to `source`.
+    pub fn plain_text(source: &str) -> Result<Self, ProseError> {
+        let mut builder = ProseBuilder::new(source);
+        let mut start = 0;
+        for line in source.split_inclusive('\n') {
+            let text = line.trim();
+            let indent = line.len() - line.trim_start().len();
+            if text.is_empty() {
+                builder.block_break();
+            } else {
+                builder.separator();
+                let from = start + indent;
+                builder.push(text, from..from + text.len())?;
+            }
+            start += line.len();
+        }
+        Ok(builder.finish())
+    }
+
     pub(crate) fn source_text(&self, source: Range<usize>) -> String {
         let mut segments = self.segments.iter().filter(|segment| {
             source.start <= segment.source.start && segment.source.end <= source.end

@@ -134,6 +134,11 @@ pub fn check(
     report
         .findings
         .retain(|finding| !suppressions.suppressed(file.source, RULE, finding.span.start));
+    // Whether a block has a co-change finding depends on the base. A directive that
+    // one change needed is still there for the next, so count it as used.
+    for block in &regions.blocks {
+        let _ = suppressions.suppressed(file.source, RULE, block.opening.start);
+    }
     report
 }
 

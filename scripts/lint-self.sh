@@ -28,21 +28,7 @@ uv run --locked --only-group dev python scripts/adr_inventory.py | \
 echo "ADR inventory check: ${SECONDS}s" >&2
 SECONDS=0
 
-# Discovery finds prose and data files. Name the Rust files whose comments hold
-# project prose, which leaves out tests, examples, bindings, and vendored code.
-rust=()
-while IFS= read -r -d '' path; do
-  [[ -f "$path" ]] && rust+=("$path")
-done < <(git ls-files --cached --others --exclude-standard --deduplicate -z -- \
-  'src/*.rs' 'src/**/*.rs' 'rules-unslop/src/*.rs' 'syntax/src/*.rs' 'rules-standard/src/*.rs' 'tools/rule-codegen/src/*.rs' 'omnicaliber-cli/src/*.rs')
-if (( ${#rust[@]} == 0 )); then
-  echo "No project Rust sources found for comment checks." >&2
-  exit 2
-fi
-
-# omnicaliber.json5 decides what to leave out. Discovery skips hidden paths, so
-# name the ones that hold project prose.
+# omnicaliber.json5 decides what to leave out.
 cargo run --locked --quiet --package omnicaliber-cli --bin omnicaliber -- \
-  --no-env-file "$baseline_option" lint-baseline.json -- \
-  . .agents .github .pre-commit-config.yaml "${rust[@]}"
+  --no-env-file "$baseline_option" lint-baseline.json -- .
 echo "Project prose, structured-data, and comment analysis: ${SECONDS}s" >&2

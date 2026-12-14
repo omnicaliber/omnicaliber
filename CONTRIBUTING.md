@@ -1,7 +1,8 @@
 # Contributing to OmniCaliber
 
 Bug reports, feature requests, and pull requests are welcome. Open an issue first
-for large changes so we can agree on the approach before you write code.
+for large changes so we can agree on the approach before you write code. Report a
+vulnerability privately, as the [security policy](SECURITY.md) explains.
 
 ## Pull requests
 

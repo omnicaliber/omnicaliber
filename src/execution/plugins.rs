@@ -8,7 +8,7 @@ use crate::{
         evidence::{self},
         prose::ProseView,
     },
-    config::Config,
+    config::{Config, plugins::DocumentInputs},
     plugins::{Cancellation, Host, protocol},
 };
 use serde_json::Value;
@@ -56,7 +56,13 @@ impl Host {
             };
             let Some(inputs) = inputs else { continue };
             let Some(source) = source else {
-                let needs = if inputs.source { "source" } else { "prose" };
+                let needs = if inputs.source {
+                    "source"
+                } else if inputs.prose {
+                    "prose"
+                } else {
+                    "front_matter"
+                };
                 results.insert(id.clone(), Err(format!("{needs} checks require UTF-8")));
                 continue;
             };
@@ -71,6 +77,7 @@ impl Host {
         }
         let Some(source) = source else { return results };
         let captured = super::capture::Fragments::new(source);
+        let mut front_matter = None;
         for ((_, inputs), rules) in groups {
             if inputs.prose && prose.is_none() {
                 *prose = Some(self.worker_prose(path, source, facts, cancellation).await);
@@ -87,9 +94,25 @@ impl Host {
                     continue;
                 }
             };
+            let fields = if inputs.front_matter {
+                match front_matter.get_or_insert_with(|| crate::plugins::front_matter(source)) {
+                    Ok(fields) => Some(&*fields),
+                    Err(error) => {
+                        results.extend(
+                            rules
+                                .iter()
+                                .map(|(id, _)| ((*id).into(), Err(error.clone()))),
+                        );
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            let sent = (view, fields);
             let checked = self
-                .check_document(&rules, (path, source), view, cancellation, |id, finding| {
-                    self.ground(id, finding, source, &captured, view, inputs.source)
+                .check_document(&rules, (path, source), sent, cancellation, |id, finding| {
+                    self.ground(id, finding, source, &captured, view, inputs)
                 })
                 .await;
             for ((id, _), findings) in rules.into_iter().zip(checked) {
@@ -139,50 +162,34 @@ impl Host {
         source: &str,
         captured: &super::capture::Fragments<'_>,
         prose: Option<&ProseView>,
-        reads_source: bool,
+        inputs: DocumentInputs,
     ) -> Result<Diagnostic, String> {
         let whole_file = matches!(finding.location, protocol::FindingLocation::FileLocation(_));
         let (spans, fix) = match finding.location {
             protocol::FindingLocation::ProseLocation(location) => {
-                let prose = prose.ok_or("a prose location requires the prose input")?;
-                let spans = prose
-                    .occurrence(offsets(&location.span)?)
-                    .map_err(|e| e.to_string())?
-                    .spans;
+                let (prose, spans) = prose_spans(&location, prose)?;
                 (spans, map_fix(finding.fix, |span| prose.edit_target(span))?)
             }
-            protocol::FindingLocation::SourceLocation(location) => {
-                if !reads_source {
-                    return Err("a source location requires the source input".into());
-                }
-                let span = offsets(&location.span)?;
-                if span.is_empty() || source.get(span.clone()).is_none() {
-                    return Err(format!(
-                        "source span {}..{} must cover whole characters of the file; use a file location for a problem that no text shows",
-                        span.start, span.end
-                    ));
-                }
-                (
-                    vec![span],
-                    map_fix(finding.fix, |span| source_edit(source, span))?,
-                )
-            }
+            protocol::FindingLocation::SourceLocation(location) => (
+                vec![source_span(&location, source, inputs).map_err(|error| {
+                    format!("{error}; use a file location for a problem that no text shows")
+                })?],
+                map_fix(finding.fix, |span| source_edit(source, span))?,
+            ),
             // The evidence for a whole file is the empty span at its start.
             protocol::FindingLocation::FileLocation(_) => (
                 std::iter::once(0..0).collect(),
                 map_fix(finding.fix, |span| source_edit(source, span))?,
             ),
         };
-        let mut fragments = spans
-            .into_iter()
-            .map(|span| captured.capture(span))
-            .collect::<Result<Vec<_>, String>>()?;
-        if whole_file {
-            for fragment in &mut fragments {
-                fragment.context.clear();
-                fragment.context_occurrences = 1;
-            }
-        }
+        let fragments = if whole_file {
+            vec![whole_file_fragment(captured)?]
+        } else {
+            spans
+                .into_iter()
+                .map(|span| captured.capture(span))
+                .collect::<Result<Vec<_>, String>>()?
+        };
         let mut diagnostic = Diagnostic::new(
             self.rule_producer(id)?,
             crate::rule_id::RuleId::new(id)?,
@@ -193,6 +200,48 @@ impl Host {
         diagnostic.whole_file = whole_file;
         Ok(diagnostic)
     }
+}
+
+/// Map a location in the prose to the file's bytes.
+pub(super) fn prose_spans<'a>(
+    location: &protocol::ProseLocation,
+    prose: Option<&'a ProseView>,
+) -> Result<(&'a ProseView, Vec<Range<usize>>), String> {
+    let prose = prose.ok_or("a prose location requires the prose input")?;
+    let spans = prose
+        .occurrence(offsets(&location.span)?)
+        .map_err(|e| e.to_string())?
+        .spans;
+    Ok((prose, spans))
+}
+
+/// Check a location in the file's own text.
+pub(super) fn source_span(
+    location: &protocol::SourceLocation,
+    source: &str,
+    inputs: DocumentInputs,
+) -> Result<Range<usize>, String> {
+    if !inputs.source && !inputs.front_matter {
+        return Err("a source location requires the source or front_matter input".into());
+    }
+    let span = offsets(&location.span)?;
+    if span.is_empty() || source.get(span.clone()).is_none() {
+        return Err(format!(
+            "source span {}..{} must cover whole characters of the file",
+            span.start, span.end
+        ));
+    }
+    Ok(span)
+}
+
+/// The evidence for a whole file: the empty span at its start, without the text there.
+pub(super) fn whole_file_fragment(
+    captured: &super::capture::Fragments<'_>,
+) -> Result<Fragment, String> {
+    let mut fragment = captured.capture(0..0)?;
+    fragment.context.clear();
+    fragment.context_occurrences = 1;
+    Ok(fragment)
 }
 
 fn offsets(span: &protocol::Span) -> Result<Range<usize>, String> {

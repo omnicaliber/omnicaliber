@@ -1,0 +1,255 @@
+//! Sends the files and facts of a file-set rule to its plugin (ADR 0064).
+use super::{
+    Cancellation, Host, adapters::check_each, dependencies::fingerprint, file_sets::FileSet,
+    local_name, protocol, requests,
+};
+use crate::{
+    artifacts::{evidence::Snapshot, prose::ProseView},
+    config::plugins::DocumentInputs,
+    formats::Format,
+    rule_id::RuleId,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+/// One file of a set, with the inputs that the set requires.
+pub(crate) struct CollectInput<'a> {
+    pub(crate) set: &'a str,
+    /// The file's path from the configuration's directory.
+    pub(crate) path: &'a str,
+    pub(crate) snapshot: &'a Snapshot,
+    pub(crate) source: Option<&'a str>,
+    pub(crate) prose: Option<&'a ProseView>,
+    pub(crate) front_matter: Option<&'a protocol::FrontMatter>,
+}
+
+/// What a compare step returned. An inner error covers only its own finding.
+pub(crate) struct Comparison {
+    pub(crate) findings: Vec<Result<Compared, String>>,
+    pub(crate) errors: Vec<String>,
+}
+
+/// One finding and the sets that must be complete for it to hold.
+pub(crate) struct Compared {
+    pub(crate) finding: protocol::SetFinding,
+    pub(crate) requires_complete: BTreeSet<String>,
+}
+
+impl Host {
+    /// What a rule reads from the files of one set.
+    pub(crate) fn set_inputs(&self, id: &RuleId, set: &str) -> Result<DocumentInputs, String> {
+        self.rule_definition(id.as_str())?
+            .sets
+            .get(set)
+            .and_then(|set| DocumentInputs::parse(&set.requires))
+            .ok_or_else(|| format!("{id}: unknown set {set}"))
+    }
+
+    /// Why a file's format can't supply `inputs`, if it can't. Document rules skip such
+    /// a file. A set that names one can't be complete.
+    pub(crate) fn lacks(&self, path: &Path, inputs: DocumentInputs) -> Option<&'static str> {
+        let extension = self.extension(path);
+        let configured = self.settings().formats.contains_key(&extension);
+        let format = Format::from_extension(&extension);
+        if inputs.source && !configured && format.is_some_and(|format| !format.is_text()) {
+            return Some("needs a text file");
+        }
+        if inputs.front_matter && !matches!(format, Some(Format::Markdown | Format::Mdx)) {
+            return Some("needs a Markdown or MDX file");
+        }
+        let prose = self.format(path).is_ok()
+            && (self.code_format(&extension)
+                || format.is_some_and(|format| format.capabilities().contains(&"prose")));
+        (inputs.prose && !prose).then_some("needs prose")
+    }
+
+    /// Collect the facts of one file. `locate` checks each returned fact, and an inner
+    /// error covers only its own fact. The errors are the rule's own.
+    pub(crate) async fn collect<T>(
+        &self,
+        id: &RuleId,
+        input: CollectInput<'_>,
+        cancellation: &Cancellation,
+        locate: impl Fn(protocol::Fact) -> Result<T, String>,
+    ) -> Result<(Vec<Result<T, String>>, Vec<String>), String> {
+        let worker = self.plugins.rule_worker(id.as_str())?;
+        let request = protocol::CollectRequest {
+            operation: protocol::CollectRequestOperation::Collect,
+            protocol: worker.manifest.protocol.into(),
+            request: requests::UNNUMBERED,
+            export: local_name(id.as_str())?.into(),
+            options: self.rule_options(id)?,
+            root: self.wire_root()?,
+            set: input.set.into(),
+            path: input.path.into(),
+            snapshot: input.snapshot.into(),
+            prose: input.prose.map(|prose| protocol::Prose {
+                text: prose.text().into(),
+                words: prose.words() as u64,
+            }),
+            source: input.source.map(str::to_owned),
+            front_matter: input.front_matter.cloned(),
+        };
+        let mut result = self.call(worker, request, cancellation, None).await?;
+        let facts = take(&mut result, "facts")
+            .ok_or("invalid collect result: a facts array is required")?;
+        let rest: protocol::Collected = serde_json::from_value(result)
+            .map_err(|error| format!("invalid collect result: {error}"))?;
+        let facts = facts
+            .into_iter()
+            .enumerate()
+            .map(|(index, fact)| {
+                serde_json::from_value(fact)
+                    .map_err(|error| error.to_string())
+                    .and_then(&locate)
+                    .map_err(|error| format!("facts[{index}]: {error}"))
+            })
+            .collect();
+        Ok((facts, rest.errors))
+    }
+
+    /// Compare the facts of every set.
+    pub(crate) async fn compare(
+        &self,
+        id: &RuleId,
+        sets: BTreeMap<String, protocol::CollectedSet>,
+        cancellation: &Cancellation,
+    ) -> Result<Comparison, String> {
+        let worker = self.plugins.rule_worker(id.as_str())?;
+        let names: BTreeSet<String> = sets.keys().cloned().collect();
+        let request = protocol::CompareRequest {
+            operation: protocol::CompareRequestOperation::Compare,
+            protocol: worker.manifest.protocol.into(),
+            request: requests::UNNUMBERED,
+            export: local_name(id.as_str())?.into(),
+            options: self.rule_options(id)?,
+            root: self.wire_root()?,
+            sets: protocol::RecordCollectedSet(sets.into_iter().collect()),
+        };
+        let mut result = self.call(worker, request, cancellation, None).await?;
+        let findings = take(&mut result, "findings")
+            .ok_or("invalid compare result: a findings array is required")?;
+        let rest: protocol::Compared = serde_json::from_value(result)
+            .map_err(|error| format!("invalid compare result: {error}"))?;
+        let findings = check_each(findings, |value| {
+            // An absent list means every set, and an empty one means none.
+            let all = value.get("requires_complete").is_none();
+            let finding: protocol::SetFinding =
+                serde_json::from_value(value).map_err(|error| error.to_string())?;
+            let requires_complete: BTreeSet<_> = if all {
+                names.clone()
+            } else {
+                finding.requires_complete.iter().cloned().collect()
+            };
+            match requires_complete.difference(&names).next() {
+                Some(unknown) => Err(format!("requires_complete names unknown set {unknown:?}")),
+                None => Ok(Compared {
+                    finding,
+                    requires_complete,
+                }),
+            }
+        });
+        Ok(Comparison {
+            findings,
+            errors: rest.errors,
+        })
+    }
+
+    fn rule_options(&self, id: &RuleId) -> Result<protocol::RecordUnknown, String> {
+        let settings = self
+            .settings()
+            .rules
+            .get(id.as_str())
+            .ok_or("the rule has no configuration")?;
+        requests::object(&settings.options)
+    }
+
+    /// Revision of the programs that a file-set rule runs, for comparison within one run.
+    pub(crate) fn file_set_revision(
+        &self,
+        id: &RuleId,
+        cancellation: &Cancellation,
+    ) -> Result<String, String> {
+        let mut files = self
+            .plugins
+            .rule_worker(id.as_str())?
+            .implementation_files()?;
+        if self.reads_prose(id)? {
+            for selection in self.settings().formats.values() {
+                files.extend(
+                    self.plugins
+                        .adapter_worker(&selection.id)?
+                        .implementation_files()?,
+                );
+            }
+        }
+        fingerprint(&files, &self.root, cancellation, &self.digests)
+    }
+
+    /// What a file-set rule's judgments depend on, for baseline matching. The patterns
+    /// count and the files that they match don't, so a new file keeps accepted findings.
+    pub(crate) fn file_set_identity(
+        &self,
+        id: &RuleId,
+        cancellation: &Cancellation,
+    ) -> Result<String, String> {
+        let worker = self.plugins.rule_worker(id.as_str())?;
+        let settings = self
+            .settings()
+            .rules
+            .get(id.as_str())
+            .ok_or("the rule has no configuration")?;
+        let mut facts = json!({
+            "plugin": self.plugin_facts(worker, cancellation),
+            "rule": id,
+            "manifest": self.rule_definition(id.as_str())?,
+            "options": settings.options,
+            "sets": settings.sets,
+        });
+        if self.reads_prose(id)? {
+            let producers: BTreeMap<_, _> = self
+                .settings()
+                .formats
+                .iter()
+                .map(|(extension, selection)| {
+                    Ok((extension, self.adapter_facts(selection, cancellation)?))
+                })
+                .collect::<Result<_, String>>()?;
+            facts["producers"] = json!(producers);
+        }
+        Ok(crate::execution::identity::digest(
+            "file-set-rule-v1",
+            &facts,
+        ))
+    }
+
+    fn reads_prose(&self, id: &RuleId) -> Result<bool, String> {
+        Ok(self
+            .rule_definition(id.as_str())?
+            .sets
+            .values()
+            .any(|set| set.requires.iter().any(|input| input == "prose")))
+    }
+}
+
+impl FileSet {
+    /// How the configuration spells the set's `files`.
+    pub(crate) fn patterns(&self) -> Vec<String> {
+        self.files
+            .iter()
+            .map(|pattern| pattern.text.clone())
+            .collect()
+    }
+}
+
+/// Take an array out of a result, so that the rest can be checked on its own and an
+/// invalid item doesn't hide its siblings.
+fn take(result: &mut Value, name: &str) -> Option<Vec<Value>> {
+    result
+        .get_mut(name)
+        .and_then(Value::as_array_mut)
+        .map(std::mem::take)
+}

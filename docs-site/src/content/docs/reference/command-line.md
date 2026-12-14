@@ -1,10 +1,10 @@
 ---
 documentation-type: reference
 title: Command line
-description: The exit codes of the omnicaliber command.
+description: The exit codes, text output, and report status of the omnicaliber command.
 ---
 
-This page gives the exit codes of `omnicaliber` when it checks files. It does not
+This page gives the exit codes and the output of `omnicaliber` when it checks files. It does not
 include watch mode or subcommands, such as `omnicaliber mcp`. To see all the
 options, use `omnicaliber --help`.
 
@@ -39,6 +39,48 @@ These conditions also apply:
   files in the command. The CLI then checks no files and gives exit code 0.
 - **Overrides that match no file.** With `--error-on-unmatched-overrides`, a pattern
   in `overrides` that matches no checked file causes exit code 2.
+- **Incorrect suppression comments.** A misspelled directive or an unknown rule ID in a
+  [suppression comment](/omnicaliber/docs/reference/configuration/#suppression-comments)
+  can cause exit code 2.
 
 [Check results and their limits](/omnicaliber/docs/explanation/check-results/)
 explains the difference between a finding and a check that does not complete.
+
+## Text output
+
+The CLI writes each finding on one line, followed by the text that caused it. It
+changes some of this text to make the output safe to read:
+
+- **Control characters.** The CLI shows them as escapes, such as `\n` and `\u{1b}`.
+- **Long text.** If the text that caused a finding has more than 640 characters, the
+  CLI shows the first 512 and the last 128. Between them, it writes the number of
+  characters that it removed, such as `[characters left out: 361]`. `--verbose`
+  shows all the text.
+- **Failure messages.** These messages can have more than one line. The CLI adds two
+  spaces before each subsequent line.
+
+JSON and SARIF reports contain the full text without these changes.
+
+## Command status in reports
+
+A JSON or SARIF report tells you if the command failed. Thus a program that reads
+only the report can find a failure that is not in the results for a file.
+
+Some failures prevent a report. For example, the CLI writes no report if the
+configuration is incorrect. Always read the exit code also.
+
+| Information                          | JSON                    | SARIF                                                          |
+| ------------------------------------ | ----------------------- | -------------------------------------------------------------- |
+| Status of the command                | `command.outcome`       | `executionSuccessful`                                          |
+| Conditions that apply to the command | `command.notifications` | `toolConfigurationNotifications`, `toolExecutionNotifications` |
+
+The value of `command.outcome` is `failed` or `succeeded`. Error findings alone do
+not change it to `failed`. Each notification has a `kind`:
+
+- `unmatched_override`: A pattern in `overrides` matches no checked file.
+- `interrupted`: Ctrl+C stopped the command.
+- `baseline_not_generated`: The CLI could not make the baseline.
+
+The CLI writes the baseline file after the report. If it cannot write the file, the
+report does not show the failure. Standard error and the exit code show it. Reports from watch mode do not
+contain `command`.

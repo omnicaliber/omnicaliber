@@ -106,7 +106,7 @@ async fn missing_and_empty_references_preserve_positive_findings_and_block_absen
         assert_eq!(report.gate(), Gate::Error);
         assert_eq!(report.completion(), Completion::Partial);
         assert_eq!(report.artifacts()[0].findings().len(), 1);
-        assert!(report.artifacts()[0].completed().is_empty());
+        assert_eq!(report.artifacts()[0].completed(), [""; 0]);
         assert!(
             report.artifacts()[0]
                 .outcomes()

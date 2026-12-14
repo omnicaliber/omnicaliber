@@ -7,6 +7,7 @@ pub(super) fn suite() -> Vec<Descriptor> {
         Descriptor::of::<super::date_interval::Definition>(),
         Descriptor::of::<super::documentation::Definition>(),
         Descriptor::of::<super::documentation_jev::Definition>(),
+        Descriptor::of::<super::email_address_policy::Definition>(),
         Descriptor::of::<super::email_address_valid::Definition>(),
         Descriptor::of::<super::email_body_required::Definition>(),
         Descriptor::of::<super::email_broken_cid::Definition>(),

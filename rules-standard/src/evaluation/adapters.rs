@@ -1,8 +1,8 @@
 //! Typed adapters for deterministic content rules.
 use omnicaliber_core::{
     execution::rule_executor::{
-        PreparedCollection, PreparedEmail, PreparedHeadings, PreparedHtml, PreparedMarkdown,
-        PreparedPdf, PreparedRecord, PreparedSvg, mapped,
+        PreparedCollection, PreparedEmail, PreparedEmailAddresses, PreparedHeadings, PreparedHtml,
+        PreparedMarkdown, PreparedPdf, PreparedRecord, PreparedSvg, mapped,
     },
     rules::CheckResult,
 };
@@ -12,6 +12,16 @@ use std::sync::Arc;
 pub fn headings() -> PreparedHeadings {
     PreparedHeadings(Arc::new(|artifact, source, suppressions| {
         mapped(super::headings::lint(artifact, source, suppressions))
+    }))
+}
+
+/// Prepare the email address policy.
+pub(crate) fn email_addresses(
+    policy: super::email_address_policy::Policy,
+) -> PreparedEmailAddresses {
+    PreparedEmailAddresses(Arc::new(move |facts, source, suppressions| CheckResult {
+        findings: policy.check(facts, source, suppressions),
+        ..CheckResult::default()
     }))
 }
 

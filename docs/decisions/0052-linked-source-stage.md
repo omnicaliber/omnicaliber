@@ -160,3 +160,28 @@ same core reader turns each file's text into declarations, and the same
 32-file limit applies. Each file keeps the playground's 256 KiB limit. The
 [browser playground specification](../requirements/bindings.md#browser-playground)
 describes the examples.
+
+## Update: directory inputs include code and TOML (internal/664)
+
+Directory and glob inputs now select code and TOML files, and hidden files such
+as GitHub workflows, so `omnicaliber .` checks their directives. Every enabled
+rule runs on them, not only linked-source rules as the follow-up above proposed.
+A file then gets the same findings whether it is named or discovered. The
+[CLI specification](../requirements/cli.md#file-selection-in-comparable-linters)
+compares this with other linters.
+
+## Update: `lint_file` runs the stage (internal/700)
+
+Core's `lint_file` now runs the source stage and combines its results with the
+file's other results. The decision above gave that work to the host, and each
+host did it separately. The unused-suppression check then never learned which
+directives the stage had used, so it reported some that were in use
+(internal/697).
+
+The stage is still separate from the format readers, and the host still owns the
+checkout root, editor buffers, the Git base, and reading. It passes `lint_file`
+the checked file's path and a reader. The browser engine doesn't call
+`lint_file`, so it calls the stage through a core function that also returns the
+remaining rules. The
+[finding management specification](../requirements/finding-management.md#directives-and-linked-source-rules)
+compares this order with other linters.

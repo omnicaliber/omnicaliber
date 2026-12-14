@@ -25,6 +25,7 @@ fn configured(id: &str) -> Rule {
         "omnicaliber/numeric-bound" | "omnicaliber/date-interval" => {
             json!({"bounds":{"lower":"$.lower","upper":"$.upper"}})
         }
+        "omnicaliber/email-address-policy" => json!({"allowlist": ["example.com"]}),
         "omnicaliber/em-dash-frequency" => json!({"max_per_1000_words": 1}),
         "omnicaliber/front-matter-schema" | "omnicaliber/json-schema" => json!({"schema": {}}),
         "omnicaliber/html-title-length" | "omnicaliber/html-description-length" => {
@@ -131,6 +132,11 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
         // Independent expectations protect against accidental widening of format support.
         let expected: &[InputKind] = if id.starts_with("omnicaliber/pdf-") {
             &[Pdf]
+        } else if matches!(
+            id,
+            "omnicaliber/heading-increment" | "omnicaliber/email-address-policy"
+        ) {
+            &[Markdown, Html]
         } else if id.starts_with("omnicaliber/email-") {
             &[Email]
         } else if id.starts_with("omnicaliber/html-") {
@@ -154,8 +160,6 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
         } else if id == "omnicaliber/max-lines" {
             // The source-text stage runs it beside the views of every text file.
             &[]
-        } else if id == "omnicaliber/heading-increment" {
-            &[Markdown, Html]
         } else if matches!(
             id,
             "omnicaliber/front-matter-schema"
@@ -225,7 +229,7 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
 /// accept/reject (so a later precondition can't start over-rejecting a supported
 /// pair), and every rejection must carry a nonblank reason attributed to the
 /// rule. A new input kind or analysis that reaches `provides` but not the
-/// rejection-string map then trips here — with a blank or unattributed error —
+/// rejection-string map then trips here, with a blank or unattributed error,
 /// instead of shipping.
 #[test]
 fn validate_rejects_every_unsupported_pair_with_an_attributed_reason() {

@@ -982,7 +982,7 @@ mod tests {
         let trace = Trace::ordered(vec![define("FFT", 0..5), use_("FFT", 10..13)]).complete(true);
         let report = Check::precedence(prop("define"), prop("use")).evaluate(&trace);
         assert!(report.is_clean());
-        assert!(report.inconclusive.is_empty());
+        assert_eq!(report.inconclusive, []);
     }
 
     #[test]
@@ -993,7 +993,7 @@ mod tests {
         assert_eq!(report.violations.len(), 1);
         assert_eq!(report.violations[0].span, Some(0..3));
         assert_eq!(report.violations[0].subject, Some(subj("FFT")));
-        assert!(report.inconclusive.is_empty());
+        assert_eq!(report.inconclusive, []);
     }
 
     #[test]
@@ -1016,7 +1016,7 @@ mod tests {
         // Used, never defined, and we might not have the whole document.
         let trace = Trace::ordered(vec![use_("FFT", 0..3)]).complete(false);
         let report = Check::precedence(prop("define"), prop("use")).evaluate(&trace);
-        assert!(report.violations.is_empty());
+        assert_eq!(report.violations, []);
         assert_eq!(report.inconclusive.len(), 1);
         assert_eq!(report.inconclusive[0].subject, Some(subj("FFT")));
     }
@@ -1027,7 +1027,7 @@ mod tests {
         let trace = Trace::ordered(vec![use_("FFT", 0..3)]).complete(true);
         let report = Check::precedence(prop("define"), prop("use")).evaluate(&trace);
         assert_eq!(report.violations.len(), 1);
-        assert!(report.inconclusive.is_empty());
+        assert_eq!(report.inconclusive, []);
     }
 
     #[test]
@@ -1070,7 +1070,7 @@ mod tests {
         )])
         .complete(false);
         let report = Check::response(prop("requirement"), prop("covered-by-test")).evaluate(&trace);
-        assert!(report.violations.is_empty());
+        assert_eq!(report.violations, []);
         assert_eq!(report.inconclusive.len(), 1);
     }
 
@@ -1108,7 +1108,7 @@ mod tests {
         assert!(complete.violations[0].span.is_none());
 
         let incomplete = Check::existence(prop("license-footer")).evaluate(&empty.complete(false));
-        assert!(incomplete.violations.is_empty());
+        assert_eq!(incomplete.violations, []);
         assert_eq!(incomplete.inconclusive.len(), 1);
     }
 
@@ -1151,7 +1151,7 @@ mod tests {
             .within(Scope::After(prop("never-appears")))
             .evaluate(&trace);
         assert!(existence.is_clean());
-        assert!(existence.inconclusive.is_empty());
+        assert_eq!(existence.inconclusive, []);
     }
 
     #[test]
@@ -1211,7 +1211,7 @@ mod tests {
         let report = rule.evaluate(&far);
         assert_eq!(report.violations.len(), 1);
         assert_eq!(report.violations[0].span, Some(10..13));
-        assert!(report.inconclusive.is_empty());
+        assert_eq!(report.inconclusive, []);
     }
 
     #[test]
@@ -1226,7 +1226,7 @@ mod tests {
         ])
         .complete(false);
         let report = rule.evaluate(&trace);
-        assert!(report.violations.is_empty());
+        assert_eq!(report.violations, []);
         assert_eq!(report.inconclusive.len(), 1);
     }
 
@@ -1239,7 +1239,7 @@ mod tests {
         let trace =
             Trace::ordered(vec![at(define("FFT", 0..5), 0), use_("FFT", 10..13)]).complete(true);
         let report = rule.evaluate(&trace);
-        assert!(report.violations.is_empty());
+        assert_eq!(report.violations, []);
         assert_eq!(report.inconclusive.len(), 1);
     }
 
@@ -1274,7 +1274,7 @@ mod tests {
         ])
         .complete(true);
         let report = rule.evaluate(&trace);
-        assert!(report.violations.is_empty());
+        assert_eq!(report.violations, []);
         assert_eq!(report.inconclusive.len(), 1);
     }
 

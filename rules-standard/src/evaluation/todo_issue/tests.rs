@@ -258,15 +258,18 @@ fn only_reference_shaped_tag_items_and_numbered_urls_are_references() {
             })
             .collect()
     };
-    assert!(found(Some("C#, F#, JIRA#123, issue#5, #12, alice"), "").is_empty());
+    assert_eq!(
+        found(Some("C#, F#, JIRA#123, issue#5, #12, alice"), ""),
+        [""; 0]
+    );
     assert_eq!(found(Some("alice, acme/api#7"), ""), ["acme/api#7"]);
     assert_eq!(found(Some("acme/api#x"), "").len(), 1);
-    assert!(
+    assert_eq!(
         found(
             None,
             "file a bug at https://github.com/foo/bar/issues/new or /issues/new/choose, see https://github.com/foo/bar/issues and notgithub.com/a/b/issues/1"
-        )
-        .is_empty()
+        ),
+        [""; 0]
     );
     assert_eq!(
         found(

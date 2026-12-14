@@ -69,6 +69,26 @@ Limitations:
 
 Default severity: `info`. Required analysis: `prose`. Locality: `document`.
 
+## `omnicaliber/email-address-policy`
+
+An email address matches the \`denylist\`, or an \`allowlist\` is set and the address doesn't match it.
+
+A personal, retired, or mistyped address sends readers to the wrong place, or to nobody.
+
+Replace the address with one that the policy allows, or add it to the \`allowlist\`.
+
+Limitations:
+
+- An address that matches both lists is reported. The \`denylist\` always wins.
+- \`acme.com\` doesn't match subdomains, and \`\*.acme.com\` doesn't match \`acme.com\`. List both to cover both.
+- Addresses in code are skipped unless \`include_code\` is true.
+- The rule doesn't check that a mailbox or domain exists.
+- These aren't found: an address spelled out in words, such as \`name at example.com\`; one with characters outside ASCII, unless a link points to it; and one inside another URL.
+- Addresses in hidden HTML, comments, link titles, and HTML attributes or component props other than \`href\` aren't checked. Neither are those in HTML elements such as \`title\`, \`textarea\`, \`iframe\`, and \`noscript\`.
+- Frontmatter in MDX isn't checked. In Markdown, it's checked as ordinary text unless a selected rule reads frontmatter.
+
+Default severity: `error`. Required analysis: `email-addresses`. Locality: `document`.
+
 ## `omnicaliber/email-address-valid`
 
 An address header (From, Sender, To, Cc, Bcc, or Reply-To) contains a syntactically invalid mailbox.
@@ -442,12 +462,12 @@ Point the reference at a file or identifier that exists, or create the target. F
 Limitations:
 
 - The rule needs project inputs that contain the checked document: the configuration's project key or --project. Without them it reports an execution failure rather than passing. Editor (LSP) diagnostics skip it, like other rules that need an asynchronous host service.
-- References are what the Markdown parser and configured reference types find in Markdown documents and in code comment bodies: inline, reference-style, and image links, and text or inline code that a reference type matches. Links written as raw HTML, and references in other formats, are not extracted.
+- References are what the Markdown parser and configured reference types find in Markdown documents and in code comment bodies: inline, reference-style, and image links, and text or inline code that a reference type matches. A reference type that sets code_blocks also matches each line of a code block. In MDX, JavaScript comments in expressions and in import and export blocks are read too, but comments in component props are not. Links written as raw HTML, and references in other formats, are not extracted.
 - Remote URLs are outside the check; omnicaliber/url-reachability covers them.
 - A link to a directory passes when the inventory has a file or symlink in it. A directory that is empty is missing, and so is one that holds only ignored files when the project sets gitignore to true. An image that names a directory is a finding. GitHub shows a page for a directory, but a published site might not serve that URL.
 - Link fragments are checked only where the project inputs enable them. heading_anchors checks headings and explicit anchors in .md and .markdown files, in GitHub's style. line_links checks line fragments such as #L10 in files that GitHub shows as source. Other fragments are execution failures.
 - Links follow symlinks to files and directories inside the project root. A link through a symlink that is broken or leaves the root is an execution failure. GitHub doesn't follow directory symlinks, so a link through one passes here and returns 404 there.
-- File paths in inline code are checked only with a reference type that sets paths_from. Its pattern decides which code spans are paths, and whether to leave out a suffix such as :42. For these paths, the rule never checks that a line or an anchor in the file exists. A path in a link label is not checked, because the link destination names the file.
+- File paths in inline code and code blocks are checked only with a reference type that sets paths_from. Its pattern decides which code is a path, and whether to leave out a suffix such as :42. For these paths, the rule never checks that a line or an anchor in the file exists. A path in a link label is not checked, because the link destination names the file.
 - A project that the inventory does not declare, or declares incomplete, cannot prove that a target is missing, so such references are execution failures.
 
 Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.
@@ -481,7 +501,7 @@ Limitations:
 - The rule needs project inputs that declare supersession and contain the checked document: the configuration's project key or --project. Without them it reports an execution failure rather than passing. Editor (LSP) diagnostics skip it, like other rules that need an asynchronous host service.
 - A replacement field that does not name exactly one record of the type is an execution failure for every reference that reaches that record, and goes unreported while nothing references it. A reference that could name several targets, one of them a record, is also an execution failure. A supersession cycle or fork is reported as a malformed chain.
 - A superseding record usually links the record it replaces, and an index lists every record. Those links are reported like any other, so a project that keeps them disables the rule for those files; this repository disables it for docs/decisions/.
-- References are what the Markdown parser and configured reference types find: inline, reference-style, and image links, and symbolic references. Links written as raw HTML are not checked, a link's fragment does not change which record it names, and a document's links to itself are never stale.
+- References are what the Markdown parser and configured reference types find: inline, reference-style, and image links, and symbolic references. In MDX, references in JavaScript comments are not checked. Links written as raw HTML are not checked, a link's fragment does not change which record it names, and a document's links to itself are never stale.
 
 Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.
 
@@ -539,10 +559,10 @@ Limitations:
 - Values compare by type and meaning: \`10_000_000\`, \`1e7\`, and \`10000000.0\` are equal, \`'a'\` equals \`"a"\`, and \`1000\` differs from \`"1000"\`. A declaration whose value is an expression or a reference is reported, because the directive can never compare it.
 - A block is the lines between \`omnicaliber-sync-begin: path#label\` and \`omnicaliber-sync-end\`. Its target is the whole file, or the lines between \`omnicaliber-label: label\` and \`omnicaliber-label-end\` in that file. Without a base revision, only the target's existence is checked.
 - With \`omnicaliber check --base \<ref>\`, a block whose lines changed since the merge-base of HEAD and \`\<ref>\` is reported when its target region didn't change. Directive-only edits and blocks or labels added since the base don't fire. A block that can't be paired with the base, such as one in a file that may have moved from a deleted file, leaves co-change incomplete. Without \`--base\`, co-change is recorded as not run.
-- Only files with a first-party provider are read: Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, Markdown, and MDX. Markdown holds blocks and labels in HTML comments but no declarations. MDX holds directives in \`{/\* \*/}\` comments and in import and export blocks, and its exported constants are declarations. Comments in component props are not read. Directives in other files are not read. A target with another extension is an execution failure, even when a worker adapter supports it. \`omnicaliber check\` expands directories and globs only to document formats, so name code and TOML files explicitly.
+- Only files with a first-party provider are read: Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, Markdown, and MDX. Markdown holds blocks and labels in HTML comments but no declarations. MDX holds directives in \`{/\* \*/}\` comments and in import and export blocks, and its exported constants are declarations. Comments in component props are not read. Directives in other files are not read. A target with another extension is an execution failure, even when a worker adapter supports it.
 - A link is checked only from the file that holds the directive. Annotate both sides to report the mismatch in both files.
 - Each checked file may link at most 32 other files inside the checkout, each at most 4 MiB. The browser playground resolves targets among the files loaded with the checked file.
-- \`unused-suppression\` doesn't report a stale suppression of this rule yet. Editing a target un-accepts baselined findings that cite it.
+- \`unused-suppression\` reports a stale suppression of this rule in an HTML comment in Markdown or a \`{/\* \*/}\` comment in MDX. It never reports one on a block, because co-change findings depend on the base revision. Other comments aren't judged. Editing a target un-accepts baselined findings that cite it.
 
 Default severity: `error`. Required analysis: `linked-source`. Locality: `project`.
 

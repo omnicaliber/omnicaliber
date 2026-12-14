@@ -175,7 +175,7 @@ fn insufficient_budget_and_unknown_model_preserve_findings_without_dispatch() {
     assert_eq!(report["files"][0]["findings"].as_array().unwrap().len(), 1);
     assert_eq!(report["accounting"]["budget_skipped"], 1);
     let model = result(&fixture.run(&["--model", "unpriced"]), 2);
-    assert!(!model["errors"].as_array().unwrap().is_empty());
+    assert_ne!(model["errors"].as_array().unwrap().len(), 0);
     assert_eq!(model["files"][0]["findings"].as_array().unwrap().len(), 1);
 }
 
@@ -227,12 +227,7 @@ fn existing_fixes_and_path_overrides_do_not_dispatch() {
         "omnicaliber/repeated-sentence"
     );
     assert_eq!(report["files"][0]["findings_without_suggestion"], 0);
-    assert!(
-        report["accounting"]["entries"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(report["accounting"]["entries"], json!([]));
 }
 
 #[test]
@@ -244,13 +239,8 @@ fn unsupported_check_keeps_local_findings_and_prevents_generation() {
     );
     let report = result(&fixture.run(&[]), 2);
     assert_eq!(report["files"][0]["findings"].as_array().unwrap().len(), 1);
-    assert!(!report["files"][0]["errors"].as_array().unwrap().is_empty());
-    assert!(
-        report["accounting"]["entries"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    assert_ne!(report["files"][0]["errors"].as_array().unwrap().len(), 0);
+    assert_eq!(report["accounting"]["entries"], json!([]));
 }
 
 #[test]
@@ -275,7 +265,7 @@ fn cache_cannot_overwrite_source_and_fix_flags_are_rejected() {
     fixture.write("input.md", "");
     let output = fixture.run(&["--cache", "input.md"]);
     assert_eq!(output.status.code(), Some(2));
-    assert!(fs::read(fixture.0.join("input.md")).unwrap().is_empty());
+    assert_eq!(fs::read(fixture.0.join("input.md")).unwrap(), b"");
     for flag in ["--fix", "--unsafe-fixes"] {
         assert_eq!(fixture.run(&[flag]).status.code(), Some(2));
     }
@@ -299,7 +289,7 @@ fn cache_hard_link_cannot_modify_source() {
                 .code(),
             Some(2)
         );
-        assert!(fs::read(fixture.0.join("input.md")).unwrap().is_empty());
+        assert_eq!(fs::read(fixture.0.join("input.md")).unwrap(), b"");
     }
 }
 
@@ -344,4 +334,19 @@ fn mdx_suggestions_keep_components_and_javascript() {
         assert_eq!(edit["span"]["start"], start, "{report}");
         server.join().unwrap();
     }
+}
+
+#[test]
+fn directories_supply_only_files_that_suggestions_support() {
+    let fixture = Fixture::new("http://127.0.0.1:1/chat/completions");
+    fixture.write("notes.mdx", "Plain text.\n");
+    fixture.write("code.rs", "// one — two\n");
+    let report = result(&fixture.run(&["--plan", "."]), 0);
+    let paths: Vec<_> = report["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["input.md", "notes.mdx"]);
 }

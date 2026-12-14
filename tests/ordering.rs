@@ -175,7 +175,7 @@ fn transcript_incomplete_slice_is_inconclusive() {
     let claim = prop("transcript.forward-looking-claim");
     let trace = Trace::ordered(vec![Observation::anonymous(claim.clone(), 0..60)]).complete(false);
     let report = Check::precedence(disclaimer, claim).evaluate(&trace);
-    assert!(report.violations.is_empty());
+    assert_eq!(report.violations, []);
     assert_eq!(report.inconclusive.len(), 1);
     assert_eq!(report.inconclusive[0].subject, None);
     assert_eq!(report.inconclusive[0].span, Some(0..60));

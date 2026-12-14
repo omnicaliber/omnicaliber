@@ -3,11 +3,11 @@
 //! Language-agnostic by construction: it drives the process `check` seam, so one
 //! harness tests a rule written in any worker language.
 use crate::execution::fix;
-use crate::execution::run_results::Diagnostic;
+use crate::execution::run_results::{ArtifactReport, Diagnostic};
 use crate::plugins::{Cancellation, Host};
 use serde::Deserialize;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// One expected finding: a stable rule id and a substring its span must cover.
@@ -29,10 +29,15 @@ pub struct Case {
     /// Fixture artifact path relative to the suite file; excludes `text`.
     #[serde(default)]
     pub fixture: Option<PathBuf>,
-    /// Inline fixture text; requires `format` and excludes `fixture`.
+    /// Inline fixture text; requires `path` or `format`, and excludes `fixture`.
     #[serde(default)]
     pub text: Option<String>,
-    /// Suffix (no dot) selecting the adapter for inline `text`, e.g. `md`.
+    /// Check the content as if it were this file, relative to the configuration's
+    /// directory. The file needn't exist, and is never read or written.
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    /// Suffix (no dot) selecting the adapter for inline `text`, e.g. `md`. Beside
+    /// `path`, it replaces the one that the path's extension selects.
     #[serde(default)]
     pub format: Option<String>,
     /// Complete expected findings. An empty list asserts silence.
@@ -91,8 +96,9 @@ impl Suite {
     ///
     /// # Errors
     /// Returns an error for unreadable or invalid JSON, a suite with no negative
-    /// (silent) case, or a case that sets both or neither of `fixture`/`text` or
-    /// inline `text` without a `format`.
+    /// (silent) case, a case that sets both or neither of `fixture`/`text`, inline
+    /// `text` without a `path` or `format`, or a `path` outside the
+    /// configuration's directory.
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = fs::read_to_string(path)
             .map_err(|e| format!("cannot read case file {}: {e}", path.display()))?;
@@ -130,32 +136,37 @@ impl Suite {
                         case.name
                     ));
                 }
-                // A fixture's adapter is chosen by its extension, so `format` is
-                // meaningless beside one; reject it rather than ignore it.
-                (Some(_), None) if case.format.is_some() => {
+                // Without `path`, a fixture's own extension selects its adapter, so
+                // `format` is meaningless beside it; reject it rather than ignore it.
+                (Some(_), None) if case.format.is_some() && case.path.is_none() => {
                     return Err(format!(
-                        "case {:?} sets format, which applies to inline text, not a fixture",
+                        "case {:?} sets format, which applies to inline text or a path, not a fixture",
                         case.name
                     ));
                 }
-                (None, Some(_)) => match &case.format {
-                    None => {
-                        return Err(format!(
-                            "case {:?} inline text requires a format",
-                            case.name
-                        ));
-                    }
-                    // The format becomes a temp-file suffix; keep it a bare suffix
-                    // so it cannot escape the temp directory.
-                    Some(format) if !is_suffix(format) => {
-                        return Err(format!(
-                            "case {:?} has an invalid format {format:?}; use a bare suffix like \"md\"",
-                            case.name
-                        ));
-                    }
-                    Some(_) => {}
-                },
+                (None, Some(_)) if case.format.is_none() && case.path.is_none() => {
+                    return Err(format!(
+                        "case {:?} inline text requires a path or a format",
+                        case.name
+                    ));
+                }
                 _ => {}
+            }
+            // The format becomes a temp-file suffix; keep it a bare suffix so it
+            // cannot escape the temp directory.
+            if let Some(format) = case.format.as_ref().filter(|format| !is_suffix(format)) {
+                return Err(format!(
+                    "case {:?} has an invalid format {format:?}; use a bare suffix like \"md\"",
+                    case.name
+                ));
+            }
+            if let Some(path) = case.path.as_ref().filter(|path| !is_below(path)) {
+                return Err(format!(
+                    "case {:?} has an invalid path \"{}\"; name a file below the \
+                     configuration's directory, relative to it and without `..`",
+                    case.name,
+                    path.display()
+                ));
             }
         }
         Ok(())
@@ -172,16 +183,23 @@ impl Suite {
         urls: Option<std::sync::Arc<crate::url_fetch::UrlRetrieval>>,
         cancellation: &Cancellation,
     ) -> Result<SuiteOutcome, String> {
-        let host = Host::load(registry, &self.root.join(&self.config))?;
-        let host = match urls {
-            Some(urls) => host.with_url_retrieval(urls),
-            None => host,
+        let load = |format: Option<&str>| {
+            let host = Host::load(registry, &self.root.join(&self.config))?.with_format(format);
+            Ok::<_, String>(match &urls {
+                Some(urls) => host.with_url_retrieval(urls.clone()),
+                None => host,
+            })
         };
+        let host = load(None)?;
         let selected = [self.rule.clone()];
         let mut cases = Vec::with_capacity(self.cases.len());
         for case in &self.cases {
+            // A host reads every file in the format that it's given.
+            let named = case.path.as_ref().and(case.format.as_deref());
+            let reformatted = named.map(|format| load(Some(format))).transpose()?;
+            let host = reformatted.as_ref().unwrap_or(&host);
             let failure = self
-                .run_case(&host, case, &selected, cancellation)
+                .run_case(host, case, &selected, cancellation)
                 .await
                 .err();
             cases.push(CaseOutcome {
@@ -202,31 +220,39 @@ impl Suite {
         selected: &[String],
         cancellation: &Cancellation,
     ) -> Result<(), String> {
-        let fixture = self.materialize(case)?;
+        let fixture = self.materialize(host, case)?;
         let report = host
-            .run(
-                std::slice::from_ref(&fixture.path),
-                selected,
-                false,
-                cancellation,
-            )
+            .run_content(&fixture.path, &fixture.content, selected, cancellation)
             .await?;
         let artifact = report
             .artifacts()
             .first()
             .ok_or("the run produced no artifact")?;
-        if !artifact.failures().is_empty() {
-            let detail = artifact
-                .failures()
-                .iter()
-                .map(|failure| format!("{}: {}", failure.subject, failure.message))
-                .collect::<Vec<_>>()
-                .join("; ");
-            return Err(format!("fixture failed: {detail}"));
+        // A rule that compares files can fail, or find something, in another file.
+        let failures: Vec<_> = report
+            .artifacts()
+            .iter()
+            .flat_map(ArtifactReport::failures)
+            .map(|failure| format!("{}: {}", failure.subject, failure.message))
+            .chain(report.file_sets().iter().flat_map(|record| {
+                let failures = record.failures.iter();
+                failures.map(move |failure| format!("{}: {failure}", record.rule))
+            }))
+            .collect();
+        if !failures.is_empty() {
+            return Err(format!("fixture failed: {}", failures.join("; ")));
         }
-        compare(&case.expect, artifact.findings())?;
+        // A rule that didn't run finds nothing, which a negative case would accept.
+        if let Some(skip) = artifact.skipped().first() {
+            return Err(format!("{} didn't run: {}", skip.rule, skip.reason));
+        }
+        let artifacts = report.artifacts().iter();
+        compare(
+            &case.expect,
+            artifacts.flat_map(ArtifactReport::findings).collect(),
+        )?;
         if let Some(expected) = &case.fixed {
-            self.assert_fixed(host, &fixture.path, selected, expected, cancellation)
+            self.assert_fixed(host, fixture, selected, expected, cancellation)
                 .await?;
         }
         Ok(())
@@ -235,17 +261,23 @@ impl Suite {
     /// Apply the rule's fixes to a fixed point and assert the result matches the
     /// case's `fixed` text, converged, and left no surviving finding (ADR 0012).
     /// Fixes are applied at the unsafe tier so a rule's declared fixes are tested
-    /// regardless of their safety label; the fixture file is never written.
+    /// regardless of their safety label; no file is written.
     async fn assert_fixed(
         &self,
         host: &Host,
-        fixture: &Path,
+        fixture: Materialized,
         selected: &[String],
         expected: &str,
         cancellation: &Cancellation,
     ) -> Result<(), String> {
         let outcome = host
-            .fix(fixture, selected, fix::Tier::Unsafe, cancellation)
+            .fix_content(
+                &fixture.path,
+                fixture.content,
+                selected,
+                fix::Tier::Unsafe,
+                cancellation,
+            )
             .await?;
         if outcome.fixed != *expected {
             return Err(format!(
@@ -271,31 +303,48 @@ impl Suite {
         Ok(())
     }
 
-    fn materialize(&self, case: &Case) -> Result<Materialized, String> {
-        if let Some(relative) = &case.fixture {
+    fn materialize(&self, host: &Host, case: &Case) -> Result<Materialized, String> {
+        let (source, content) = match (&case.fixture, &case.text) {
+            (Some(relative), _) => {
+                let source = self.root.join(relative);
+                let content = fs::read(&source)
+                    .map_err(|e| format!("cannot read fixture {}: {e}", source.display()))?;
+                (Some(source), content)
+            }
+            (None, Some(text)) => (None, text.clone().into_bytes()),
+            (None, None) => return Err("case has no fixture or text".into()),
+        };
+        let stated = case
+            .path
+            .as_ref()
+            .map(|path| host.configuration().root().join(path));
+        if let Some(path) = stated.or(source) {
             return Ok(Materialized {
-                path: self.root.join(relative),
+                path,
+                content,
                 _temp: None,
             });
         }
-        let text = case.text.as_ref().ok_or("case has no fixture or text")?;
         let format = case
             .format
             .as_ref()
-            .ok_or("inline text requires a format")?;
+            .ok_or("inline text requires a path or a format")?;
         let temp = TempDir::new()?;
         let path = temp.0.join(format!("inline.{format}"));
-        fs::write(&path, text).map_err(|e| format!("cannot write inline fixture: {e}"))?;
+        fs::write(&path, &content).map_err(|e| format!("cannot write inline fixture: {e}"))?;
         Ok(Materialized {
             path,
+            content,
             _temp: Some(temp),
         })
     }
 }
 
-/// A fixture on disk, with an optional temp directory that outlives the run.
+/// A case's content and the file that it's checked as, with an optional temp
+/// directory that outlives the run.
 struct Materialized {
     path: PathBuf,
+    content: Vec<u8>,
     _temp: Option<TempDir>,
 }
 
@@ -324,8 +373,7 @@ impl Drop for TempDir {
 /// Exact multiset comparison: every expectation matches a distinct finding and
 /// no finding is left over. Findings are canonicalized first so the message is
 /// stable under the concurrent `--jobs` fan-out.
-fn compare(expected: &[Expectation], actual: &[Diagnostic]) -> Result<(), String> {
-    let mut remaining: Vec<&Diagnostic> = actual.iter().collect();
+fn compare(expected: &[Expectation], mut remaining: Vec<&Diagnostic>) -> Result<(), String> {
     super::order_findings(&mut remaining);
     let mut missing = Vec::new();
     for want in expected {
@@ -358,6 +406,17 @@ fn compare(expected: &[Expectation], actual: &[Diagnostic]) -> Result<(), String
 
 fn is_suffix(format: &str) -> bool {
     !format.is_empty() && format.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// Whether a path names something below the directory that it's relative to,
+/// without `..`, which the host can't resolve through a missing directory.
+fn is_below(path: &Path) -> bool {
+    let directory = path.to_string_lossy().ends_with(std::path::is_separator);
+    !directory
+        && path.file_name().is_some()
+        && path
+            .components()
+            .all(|part| matches!(part, Component::CurDir | Component::Normal(_)))
 }
 
 fn finding_matches(finding: &Diagnostic, want: &Expectation) -> bool {

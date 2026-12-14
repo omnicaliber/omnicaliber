@@ -14,9 +14,6 @@ const ID: &str = "omnicaliber/todo-date";
 pub(crate) fn check(file: &SourceFile<'_>, today: Day, suppressions: &Suppressions) -> CheckResult {
     let mut report = CheckResult::default();
     for todo in todos(file.source, &file.facts.comments) {
-        if suppressions.suppressed(file.source, ID, todo.span.start) {
-            continue;
-        }
         for tag in tag_items(todo.tag).filter(|item| date_shaped(item)) {
             let (finding_code, message) = match Day::parse(tag) {
                 None => (
@@ -33,6 +30,10 @@ pub(crate) fn check(file: &SourceFile<'_>, today: Day, suppressions: &Suppressio
                 ),
                 Some(_) => continue,
             };
+            // Ask only about a finding, because asking marks the directive as used.
+            if suppressions.suppressed(file.source, ID, todo.span.start) {
+                continue;
+            }
             report.findings.push(Finding {
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
                 finding_code: Some(finding_code),

@@ -11,5 +11,7 @@
   {"name":"invalid configuration", "source":"Hello.", "config":{"rules":{"omnicaliber/em-dash-frequency":{"options": {"max_per_1000_words":-1}}}}},
   {"name":"glossary not run", "source":"A warning — here.", "config":{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/ubiquitous-language-jev":{"options": {"language":{"glossary":"Use finding, not warning.","threshold":0.9}}}}}},
   {"name":"claims extracted locally", "source":"A fact.", "config":{"rules":{"omnicaliber/fact-check":{}}}},
-  {"name":"grounded verifier unavailable", "source":"A fact.", "config":{"rules":{"omnicaliber/fact-check":{"options": {"fact_check":{"verifier":"parallel"}}}}}}
+  {"name":"grounded verifier unavailable", "source":"A fact.", "config":{"rules":{"omnicaliber/fact-check":{"options": {"fact_check":{"verifier":"parallel"}}}}}},
+  {"name":"document policy", "source":"---\nstatus: late\n---\n\n# Guide 🦀\n\n### Contact\n\nWrite to a@example.org.\n", "config":{"rules":{"omnicaliber/heading-increment":{},"omnicaliber/front-matter-schema":{"options":{"schema":{"properties":{"status":{"enum":["draft"]}}}}},"omnicaliber/email-address-policy":{"options":{"allowlist":["example.com"]}},"omnicaliber/max-lines":{"options":{"max":5}},"omnicaliber/unused-suppression":{}}}},
+  {"name":"unreadable front matter keeps the line count", "source":"---\ntitle: [\n---\n\nText.\n", "config":{"rules":{"omnicaliber/front-matter-schema":{"options":{"schema":{}}},"omnicaliber/max-lines":{"options":{"max":3}}}}}
 ]

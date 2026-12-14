@@ -135,6 +135,58 @@ async fn missing_null_and_invalid_selections_never_certify_uniqueness() {
 }
 
 #[tokio::test]
+async fn unusable_keys_name_the_record_and_suggest_list_items() {
+    let source = r#"[{"key":"a"},{},{"key":null},{"key":[]}]"#;
+    let input = Input::from_document(Document::parse_json(source).unwrap());
+    let messages = |report: &omnicaliber_core::execution::run_results::ArtifactReport| {
+        report
+            .execution_errors()
+            .iter()
+            .map(|error| error.message.clone())
+            .collect::<Vec<_>>()
+    };
+    let items = Selection {
+        records: "$[*]".into(),
+        ..Selection::default()
+    };
+    assert_eq!(
+        messages(&run(&input, items, json!({"key":"$.key"})).await),
+        [
+            "record \"/1\": $.key is missing",
+            "record \"/2\": $.key is null",
+            "record \"/3\": $.key selected a collection",
+        ]
+    );
+    let hint = ". Its root is a list, so set structured.records to \"$[*]\" to check each item.";
+    for (key, problem) in [
+        ("$.key", ": $.key is missing"),
+        ("$[2].key", ": $[2].key is null"),
+        ("$[3].key", ": $[3].key selected a collection"),
+    ] {
+        assert_eq!(
+            messages(&run(&input, Selection::default(), json!({"key":key})).await),
+            [format!("the document{problem}{hint}")]
+        );
+    }
+    assert_eq!(
+        messages(&jsonl("{\"key\":1}\n{}\n[]", json!({"key":"$.key"})).await),
+        [
+            "record at JSONL line 2: $.key is missing".to_owned(),
+            "record at JSONL line 3: $.key is missing".to_owned(),
+        ]
+    );
+    let identified = Selection {
+        record_id: Some("$.id".into()),
+        ..Selection::default()
+    };
+    let input = Input::parse_csv("id,other\none,x\n");
+    assert_eq!(
+        messages(&run(&input, identified, json!({"key":"$.key"})).await),
+        ["record (ID \"one\") at CSV line 2: $.key is missing"]
+    );
+}
+
+#[tokio::test]
 async fn equivalent_string_populations_across_formats_retain_evidence() {
     let inputs = [
         (
@@ -368,6 +420,7 @@ async fn native_collection_checks_compose_with_record_rules_and_attribute_errors
             assert_eq!(records.len(), 2);
             CheckResult {
                 claim_analyses: Vec::new(),
+                unread: Vec::new(),
                 findings: vec![],
                 errors: vec![ExecutionError::from("count unavailable".to_owned())],
             }
@@ -397,7 +450,7 @@ async fn native_collection_checks_compose_with_record_rules_and_attribute_errors
 }
 
 #[tokio::test]
-async fn selected_population_and_empty_matches_are_explicit() {
+async fn selected_population_and_missing_records_are_explicit() {
     let input = Input::from_document(
         Document::parse_json(r#"{"include":[{"key":"a"},{"key":"b"}],"exclude":[{"key":"a"}]}"#)
             .unwrap(),
@@ -423,7 +476,8 @@ async fn selected_population_and_empty_matches_are_explicit() {
             json!({"key":"$.key"}),
         )
         .await;
-        assert_eq!(report.execution_errors().len(), usize::from(require_match));
+        assert_eq!(report.execution_errors().len(), 1);
+        assert_eq!(report.completed().len(), 0);
         assert!(report.findings().is_empty());
     }
     let report = run(

@@ -8,8 +8,7 @@
 //! See the machine-readable output survey
 //! and [ADR 0032](../../docs/decisions/0032-machine-readable-output.md).
 
-use omnicaliber_core::execution::run_results::OutcomeStatus;
-use omnicaliber_core::execution::run_results::Producer;
+use omnicaliber_core::execution::run_results::{CommandReport, Condition, OutcomeStatus, Producer};
 use omnicaliber_core::rule_definition::{Metadata, markdown_text};
 use omnicaliber_core::rules::catalog::RuleDoc;
 use serde_json::{Value, json};
@@ -96,7 +95,7 @@ pub(crate) fn write_producers(
             write!(
                 output,
                 "{}: {}: producer: {}",
-                artifact.path(),
+                omnicaliber_core::reporting::escape_line(artifact.path()),
                 finding.rule_id,
                 finding.producer.runner()
             )?;
@@ -194,16 +193,55 @@ pub(crate) fn write_run(
                             "startLine": unread.location.line}}}]})
             });
             failures.chain(unresolved).chain(skips).chain(unread).collect::<Vec<_>>()
-        }).collect();
+        }).chain(report.file_sets().iter().flat_map(|record| {
+            record.failures.iter().map(|failure| {
+                json!({"level": "error", "message": {"text": format!("{}: {failure}", record.rule)}})
+            })
+        })).collect();
+        let (configuration, command) = command_notifications(report);
+        let execution: Vec<Value> = command.into_iter().chain(notifications).collect();
+        let succeeded = report.completion()
+            == omnicaliber_core::execution::run_results::Completion::Complete
+            && !report.command_failed();
         let document = json!({"version": "2.1.0", "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "runs": [{
             "tool": {"driver": {"name": "omnicaliber", "version": env!("CARGO_PKG_VERSION"), "rules": rules}, "extensions": extensions}, "results": results,
-            "invocations": [{"executionSuccessful": report.completion() == omnicaliber_core::execution::run_results::Completion::Complete,
-                "toolExecutionNotifications": notifications}],
+            "invocations": [{"executionSuccessful": succeeded,
+                "toolExecutionNotifications": execution,
+                "toolConfigurationNotifications": configuration}],
             "properties": {"completion": report.completion(), "gate": report.gate()}
         }]});
         serde_json::to_writer_pretty(&mut *output, &document).map_err(std::io::Error::other)?;
     }
     writeln!(output)
+}
+
+/// The command's notifications in SARIF's two groups: those for whoever
+/// maintains the configuration, then those about the run.
+fn command_notifications(
+    report: &omnicaliber_core::execution::run_results::RunReport,
+) -> (Vec<Value>, Vec<Value>) {
+    let (mut configuration, mut execution) = (Vec::new(), Vec::new());
+    for notification in report
+        .command()
+        .into_iter()
+        .flat_map(CommandReport::notifications)
+    {
+        let mut properties = json!(notification.condition);
+        let kind = properties
+            .as_object_mut()
+            .and_then(|fields| fields.remove("kind"));
+        let value = json!({
+            "level": notification.level,
+            "message": {"text": notification.message},
+            "descriptor": {"id": kind},
+            "properties": properties,
+        });
+        match notification.condition {
+            Condition::UnmatchedOverride { .. } => configuration.push(value),
+            Condition::Interrupted | Condition::BaselineNotGenerated => execution.push(value),
+        }
+    }
+    (configuration, execution)
 }
 
 fn run_result(
@@ -573,6 +611,27 @@ mod tests {
             run["invocations"][0]["toolExecutionNotifications"][0]["message"]["text"],
             "example.md: custom/check: failed"
         );
+    }
+
+    /// Checks without a cancellation point can all finish after Ctrl-C, so the
+    /// artifacts alone can't show the failure.
+    #[test]
+    fn sarif_interrupted_run_fails_when_every_check_finished() {
+        let mut interrupted = report(&[]);
+        interrupted.set_command(vec![Notification {
+            level: NotificationLevel::Error,
+            message: "the run was interrupted".into(),
+            condition: Condition::Interrupted,
+        }]);
+        assert_eq!(interrupted.completion(), Completion::Complete);
+        assert_eq!(interrupted.exit_code(), 2);
+        let invocation = &render_run(&interrupted)["runs"][0]["invocations"][0];
+        assert_eq!(invocation["executionSuccessful"], false);
+        assert_eq!(
+            invocation["toolExecutionNotifications"][0]["descriptor"]["id"],
+            "interrupted"
+        );
+        assert_eq!(invocation["toolConfigurationNotifications"], json!([]));
     }
 
     #[test]

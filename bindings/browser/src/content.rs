@@ -1,12 +1,19 @@
 //! Local checks over browser-selected records and explicitly derived text.
-use omnicaliber_core::formats::Format;
 use omnicaliber_core::{
     artifacts::{
         prose::{ProseBuilder, ProseView},
-        structured::{Document, Input},
         text::{ProseArtifact, SourceComment, TextSource},
     },
+    cancellation::Cancellation,
     config::Config,
+    execution::{
+        Services,
+        applicability::Runner,
+        input::{InputDocument, parse_text},
+        lint_structured,
+    },
+    formats::{Format, InputKind},
+    rules::catalog::Analysis,
 };
 use serde_json::{Value, json};
 
@@ -26,14 +33,56 @@ pub async fn lint_records_json(
     config: &str,
     options: &super::RunOptions,
 ) -> Result<Value, String> {
-    options.validate()?;
-    bounded(source)?;
     bounded(config)?;
     let config: Config = serde_json::from_str(config).map_err(|error| error.to_string())?;
+    let format = Format::from_name(format)
+        .filter(is_records)
+        .ok_or("choose JSON, JSONL, YAML, or CSV")?;
+    lint_records_config(
+        source,
+        format,
+        config,
+        options,
+        Services::default(),
+        &Cancellation::default(),
+    )
+    .await
+}
+
+fn is_records(format: &Format) -> bool {
+    matches!(
+        format,
+        Format::Json | Format::Jsonl | Format::Yaml | Format::Csv
+    )
+}
+
+/// The record format that the artifact path names, if any. Extracted text has no
+/// records, whatever its file is called.
+pub(super) fn record_format(options: &super::RunOptions) -> Option<Format> {
+    options
+        .path
+        .as_deref()
+        .filter(|_| !options.extracted_text)
+        .and_then(Format::from_path)
+        .filter(is_records)
+}
+
+/// Run record, linked-source, and source-text rules. Only linked-source rules
+/// may await `services`.
+pub(super) async fn lint_records_config(
+    source: &str,
+    format: Format,
+    config: Config,
+    options: &super::RunOptions,
+    services: Services<'_>,
+    cancel: &Cancellation,
+) -> Result<Value, String> {
+    options.validate()?;
+    bounded(source)?;
     super::validate_config(&config)?;
     let registry = super::rule_registry()?;
-    let rules = config.select(&registry, &[])?;
-    let (linked, mut rules) = super::linked::split(&rules);
+    let selected = config.select(&registry, &[])?;
+    let (linked, rules) = super::linked::split(&selected);
     for rule in &linked {
         if !rule.metadata().available_in_browser() {
             return Err(format!("{} is unavailable in the browser", rule.id()));
@@ -42,10 +91,8 @@ pub async fn lint_records_json(
     for rule in &rules {
         if !rule.metadata().available_in_browser()
             || rule.metadata().requires_provider()
-            || !omnicaliber_core::execution::applicability::Runner::synchronous(
-                omnicaliber_core::formats::InputKind::Structured,
-            )
-            .supports(rule.metadata())
+            || rule.metadata().analysis() != Analysis::SourceText
+                && !Runner::synchronous(InputKind::Structured).supports(rule.metadata())
         {
             return Err(format!(
                 "{} is unavailable in browser record checks",
@@ -54,17 +101,27 @@ pub async fn lint_records_json(
         }
     }
     let selection = config.structured.compile()?;
-    let input = match Format::from_name(format) {
-        Some(Format::Jsonl) => Input::parse_jsonl(source),
-        Some(Format::Csv) => Input::parse_csv(source),
-        Some(Format::Json) => Input::from_document(Document::parse_json(source)?),
-        Some(Format::Yaml) => Input::from_document(Document::parse_yaml(source)?),
-        _ => return Err("choose JSON, JSONL, YAML, or CSV".into()),
+    let (stage, mut rules) =
+        super::stages::run_with(format, source, &selected, options, services, cancel).await;
+    let report = match parse_text(format, source, &rules) {
+        Ok(InputDocument::Structured(input)) => {
+            lint_structured(&input, &selection, &rules, services.provider).await
+        }
+        Ok(_) => return Err("the file has no records".into()),
+        // As in the CLI, the other stages don't need the records.
+        Err(message) => {
+            let report = stage.unreadable(source, &mut rules, message)?;
+            return super::serialize_plain(
+                source,
+                report,
+                &rules,
+                &config.finding_policy(&registry),
+                options,
+            );
+        }
     };
-    let report =
-        omnicaliber_core::execution::lint_structured(&input, &selection, &rules, None).await;
-    let report = super::linked::combine(report, source, linked, &mut rules, options)?;
-    super::output::serialize(
+    let report = stage.combine(report, &mut rules);
+    super::serialize_plain(
         source,
         report,
         &rules,
@@ -88,6 +145,15 @@ impl<'a> Transcript<'a> {
         Ok(Self {
             source,
             prose: prose.finish(),
+        })
+    }
+}
+impl<'a> Transcript<'a> {
+    /// A `.txt` file, read as the CLI reads it.
+    pub(super) fn plain_text(source: &'a str) -> Result<Self, String> {
+        Ok(Self {
+            source,
+            prose: ProseView::plain_text(source).map_err(|error| error.to_string())?,
         })
     }
 }
@@ -135,10 +201,21 @@ pub(super) fn serialize_extracted(
     policy: &omnicaliber_core::finding_management::FindingPolicy,
     options: &super::RunOptions,
 ) -> Result<Value, String> {
+    let mut output = serialize_literal(document, report, rules, policy, options)?;
+    output["representation"] = json!("extracted-text");
+    Ok(output)
+}
+
+pub(super) fn serialize_literal(
+    document: &Transcript<'_>,
+    report: omnicaliber_core::execution::run_results::RunReport,
+    rules: &[omnicaliber_core::rules::Rule],
+    policy: &omnicaliber_core::finding_management::FindingPolicy,
+    options: &super::RunOptions,
+) -> Result<Value, String> {
     let captures = super::claim_captures(document, &report);
     let overlay = super::inspection::inspect_claims(document.source(), &captures);
     let mut output = super::output::serialize(document.source(), report, rules, policy, options)?;
-    output["representation"] = json!("extracted-text");
     output["overlay"] = overlay;
     Ok(output)
 }

@@ -110,6 +110,11 @@ pub(crate) fn lint_document_prepared(
         prepared,
         |executor, suppressions| match executor {
             Executor::Headings(check) => Some(check(document, document, suppressions)),
+            Executor::EmailAddresses(check) => Some(super::rule_executor::email_addresses(
+                check.as_ref(),
+                document,
+                suppressions,
+            )),
             Executor::Markdown(check) => Some(check(document, suppressions)),
             _ => None,
         },
@@ -139,10 +144,11 @@ fn run_local(
         .with_identities(super::evaluation_identities(rules));
     let mut sink = CheckSink::new(document, &mut artifact);
     sink.unread(prose, rules);
-    for error in suppressions.errors() {
-        sink.error(error.clone().into());
+    let mistakes = super::capture::mistakes_for(document, &suppressions, rules);
+    let mut complete = mistakes.is_empty();
+    for error in mistakes {
+        sink.error(error);
     }
-    let mut complete = suppressions.errors().is_empty();
     for rule in distinct(rules) {
         let result = match rule.executor() {
             Executor::Prose(check) => {
@@ -212,12 +218,7 @@ pub(crate) fn evaluate_prose_with(
     let prose = document.prose();
     let prepared = prepare_occurrences(document, rules, &prose);
     let mut result = CheckResult {
-        errors: suppressions
-            .errors()
-            .iter()
-            .cloned()
-            .map(Into::into)
-            .collect(),
+        errors: super::capture::mistakes_for(document, suppressions, rules),
         ..CheckResult::default()
     };
     for rule in distinct(rules) {

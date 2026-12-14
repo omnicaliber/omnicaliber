@@ -11,10 +11,15 @@
 //! flags use `Relaxed` ordering because that one instance is threaded
 //! *sequentially* through a document's evaluators, never shared across threads
 //! mid-run; concurrent marking of the same instance would need stronger ordering.
+use std::collections::BTreeSet;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 use crate::artifacts::text::{ProseArtifact, SourceComment, TextSource};
+use crate::rule_id::{KnownRules, RuleId};
 
 #[derive(Debug)]
 struct Directive {
@@ -49,11 +54,24 @@ pub struct UnusedSuppression {
     pub whole: bool,
 }
 
+/// A mistake in a suppression comment, which keeps it from doing what it says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectiveError {
+    /// The word that is wrong.
+    pub span: Range<usize>,
+    /// What is wrong and how to correct it.
+    pub message: String,
+}
+
 /// Parsed suppression directives. Code spans and code blocks never contain directives.
 #[derive(Debug)]
 pub struct Suppressions {
     directives: Vec<Directive>,
-    errors: Vec<String>,
+    /// Every well-formed rule ID in a directive, and where it is in the source.
+    named: Vec<(String, Range<usize>)>,
+    errors: Vec<DirectiveError>,
+    /// The rule and source offset of every occurrence that [`Self::suppressed`] hid.
+    hidden: Mutex<BTreeSet<(String, usize)>>,
 }
 
 impl Suppressions {
@@ -72,28 +90,52 @@ impl Suppressions {
     ) -> Self {
         let source = document.source();
         let mut directives = Vec::new();
+        let mut named = Vec::new();
         let mut errors = Vec::new();
-        for comment in comments {
+        let comments: Vec<_> = comments.into_iter().collect();
+        for (index, comment) in comments.iter().enumerate() {
             let mut words = comment.text.split_whitespace();
-            let action = match words.next() {
+            let first = words.next();
+            let mut located = Words {
+                source,
+                offset: comment.start,
+            };
+            let action = match first {
                 Some("omnicaliber-disable") => Some(Action::Disable),
                 Some("omnicaliber-enable") => Some(Action::Enable),
                 Some("omnicaliber-disable-line") => Some(Action::Line),
                 Some("omnicaliber-disable-next-line") => Some(Action::NextLine),
+                Some(word)
+                    if unknown_directive(word, words.clone().next(), || {
+                        stands_alone(document, &comments, index)
+                    }) =>
+                {
+                    errors.push(DirectiveError {
+                        span: located.next(word),
+                        message: format!(
+                            "unknown suppression directive {word:?}, which has no effect; use omnicaliber-disable, omnicaliber-enable, omnicaliber-disable-line, or omnicaliber-disable-next-line"
+                        ),
+                    });
+                    None
+                }
                 _ => None,
             };
             if let Some(action) = action
                 && let Some(position) = document.position(comment.start)
             {
+                first.map(|word| located.next(word));
                 let rules: Vec<String> = words.map(str::to_owned).collect();
                 let mut valid = true;
                 for id in &rules {
-                    if let Err(error) = crate::rule_id::RuleId::new(id) {
-                        errors.push(format!(
-                            "invalid suppression directive at byte {}: {error}",
-                            comment.start
-                        ));
+                    let span = located.next(id);
+                    if let Err(error) = RuleId::new(id) {
+                        errors.push(DirectiveError {
+                            span,
+                            message: format!("invalid suppression directive: {error}"),
+                        });
                         valid = false;
+                    } else {
+                        named.push((id.clone(), span));
                     }
                 }
                 if !valid {
@@ -111,14 +153,35 @@ impl Suppressions {
                 });
             }
         }
-        Self { directives, errors }
+        Self {
+            directives,
+            named,
+            errors,
+            hidden: Mutex::default(),
+        }
     }
 
-    /// Invalid directive identities with their original source offsets.
-    /// These directives never suppress findings and leave evaluation incomplete.
+    /// Mistakes in the comments, in source order. Any of them leaves evaluation
+    /// incomplete: one in an `enable` can hide findings in the rest of the file.
+    ///
+    /// A directive with a malformed ID has no effect. One that names a rule
+    /// `known` doesn't define still applies to the other rules it names.
+    /// Without `known`, undefined rules aren't reported.
     #[must_use]
-    pub fn errors(&self) -> &[String] {
-        &self.errors
+    pub fn errors(&self, known: Option<&KnownRules>) -> Vec<DirectiveError> {
+        let mut errors = self.errors.clone();
+        if let Some(known) = known {
+            for (id, span) in self.named.iter().filter(|(id, _)| known.undefined(id)) {
+                errors.push(DirectiveError {
+                    span: span.clone(),
+                    message: format!(
+                        "unknown rule {id:?} in a suppression directive; no built-in rule or configured plugin defines it"
+                    ),
+                });
+            }
+        }
+        errors.sort_by_key(|error| error.span.start);
+        errors
     }
 
     /// Whether a rule occurrence starting at this source offset is suppressed.
@@ -131,7 +194,21 @@ impl Suppressions {
         rule: &str,
         offset: usize,
     ) -> bool {
-        self.scan(document, rule, offset, true)
+        let suppressed = self.scan(document, rule, offset, true);
+        if suppressed {
+            self.hidden
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert((rule.to_owned(), offset));
+        }
+        suppressed
+    }
+
+    /// Every rule and source offset that [`Self::suppressed`] hid, so that a stage
+    /// can tell another one which directives it used.
+    pub(crate) fn hidden(&self) -> Vec<(String, usize)> {
+        let hidden = self.hidden.lock().unwrap_or_else(PoisonError::into_inner);
+        hidden.iter().cloned().collect()
     }
 
     /// Whether a directive that *explicitly names* `rule` suppresses `offset`,
@@ -270,6 +347,118 @@ impl Suppressions {
             });
         }
         result
+    }
+}
+
+/// Finds a comment's words in the source, in order.
+struct Words<'a> {
+    source: &'a str,
+    offset: usize,
+}
+
+impl Words<'_> {
+    /// The next occurrence of `word`, or the current position if a comment's
+    /// text differs from its source.
+    fn next(&mut self, word: &str) -> Range<usize> {
+        let found = self.source.get(self.offset..).and_then(|s| s.find(word));
+        let Some(found) = found else {
+            return self.offset..self.offset;
+        };
+        let start = self.offset + found;
+        self.offset = start + word.len();
+        start..self.offset
+    }
+}
+
+/// This project's packages whose names start with `omnicaliber-`, without that
+/// prefix. Prose about one can start a comment.
+const PACKAGES: &[&str] = &[
+    "browser",
+    "cli",
+    "code-comments",
+    "core",
+    "dependency-cruiser",
+    "docs",
+    "javascript",
+    "obsidian",
+    "playground",
+    "python",
+    "syntax",
+    "wasm-sandbox",
+];
+
+/// Whether a comment's first word is a directive that doesn't exist. `next` is
+/// the word after it, and `alone` says whether the comment has no other text.
+///
+/// Prose can also start with such a word. So the word must be close to a
+/// directive, stand alone, or come before a rule ID.
+fn unknown_directive(word: &str, next: Option<&str>, alone: impl FnOnce() -> bool) -> bool {
+    let word = word.to_ascii_lowercase();
+    let Some(name) = word.strip_prefix("omnicaliber-") else {
+        return false;
+    };
+    // `omnicaliber/sync` reads these comments and reports malformed ones.
+    if name.starts_with("sync") || name.starts_with("label") || PACKAGES.contains(&name) {
+        return false;
+    }
+    // English words, as in "omnicaliber-enabled repositories".
+    let inflected = matches!(name, "enabled" | "enables" | "disabled" | "disables");
+    let verb = name
+        .split(|character: char| !character.is_ascii_lowercase())
+        .next()
+        .unwrap_or_default();
+    if !inflected && (one_typo_apart(verb, "disable") || one_typo_apart(verb, "enable")) {
+        return true;
+    }
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+        && next.map_or_else(alone, |next| RuleId::new(next).is_ok())
+}
+
+/// Whether a comment is more than one line of a longer one. Code, YAML, and
+/// TOML comments arrive one line at a time, so text on a neighboring line can
+/// belong to the same sentence.
+fn stands_alone(
+    document: &(impl TextSource + ?Sized),
+    comments: &[SourceComment],
+    index: usize,
+) -> bool {
+    let comment = &comments[index];
+    let delimited = [("<!--", "-->"), ("/*", "*/")].iter().any(|(open, close)| {
+        document.source()[comment.start..]
+            .strip_prefix(open)
+            .and_then(|rest| rest.trim_start().strip_prefix(comment.text.trim()))
+            .is_some_and(|rest| rest.trim_start().starts_with(close))
+    });
+    let line = |comment: &SourceComment| document.position(comment.start).map(|at| at.line);
+    let neighbors = [index.checked_sub(1), Some(index + 1)];
+    delimited
+        || !neighbors
+            .into_iter()
+            .flatten()
+            .filter_map(|index| comments.get(index))
+            .filter(|neighbor| !neighbor.text.trim().is_empty())
+            .any(|neighbor| match (line(comment), line(neighbor)) {
+                (Some(line), Some(other)) => line.abs_diff(other) == 1,
+                _ => false,
+            })
+}
+
+/// Whether the words are equal or differ by one letter added, removed, replaced,
+/// or swapped with its neighbor.
+fn one_typo_apart(left: &str, right: &str) -> bool {
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    let same = left.iter().zip(right).take_while(|(a, b)| a == b).count();
+    let (left, right) = (&left[same..], &right[same..]);
+    match (left, right) {
+        ([], []) => true,
+        ([a, b, left @ ..], [c, d, right @ ..]) if a == d && b == c && left == right => true,
+        ([_, rest @ ..], []) | ([], [_, rest @ ..]) => rest.is_empty(),
+        ([_, left_rest @ ..], [_, right_rest @ ..]) => {
+            left_rest == right_rest || left_rest == right || left == right_rest
+        }
     }
 }
 

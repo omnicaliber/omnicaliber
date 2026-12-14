@@ -1,4 +1,5 @@
 //! Explicit, budgeted generation of review-only Markdown and MDX suggestions.
+use omnicaliber_core::reporting::{escape_line, escape_lines};
 use std::{ops::Range, path::PathBuf, time::Duration};
 
 use omnicaliber_core::{
@@ -181,11 +182,11 @@ pub(crate) async fn run(options: Options) -> Result<u8, String> {
         &options.files,
         &crate::discovery::Filters {
             respect_ignore: !options.no_ignore,
-            // Suggestions need Markdown or MDX, so configured formats are left out.
-            extensions: Some(Vec::new()),
+            accepts: &|path| syntax(path).is_some(),
             exclusions: config.exclusions(),
             force_exclude: false,
             baselines: &[],
+            reaches_set: &|_| Ok(false),
         },
     )?;
     validate_cache(&options, &files)?;
@@ -238,13 +239,22 @@ pub(crate) async fn run(options: Options) -> Result<u8, String> {
             "validation_limit": "Only the declared deterministic checks ran. Meaning preservation requires human review. Suggestions use independent original snapshots; no files were changed."
         })).map_err(|e| e.to_string())?),
         OutputFormat::Text => {
-            for error in &setup_errors { println!("error: {error}"); }
+            for error in &setup_errors { println!("error: {}", escape_lines(error)); }
             for report in &reports { print_report(report); }
             println!("No source files changed. Meaning preservation requires human review.");
             println!("Model: {}; budget: ${:.6}; accounted: ${:.8}; estimated: ${:.8}; provider-reported: ${:.8}", generation.generation.model, accounting.assumptions.budget_usd.unwrap_or_default(), accounting.accounted_usd, accounting.estimated_usd, accounting.reported_usd);
         }
     }
     Ok(if failed { 2 } else { 0 })
+}
+
+/// How to parse a file that suggestions support.
+fn syntax(path: &std::path::Path) -> Option<Syntax> {
+    match Format::from_path(path)? {
+        Format::Markdown => Some(Syntax::CommonMark),
+        Format::Mdx => Some(Syntax::Mdx),
+        _ => None,
+    }
 }
 
 #[allow(
@@ -260,16 +270,8 @@ async fn process_file(
     cancel: &Cancellation,
     remaining: &mut u32,
 ) -> Result<(), String> {
-    let syntax = match Format::from_path(&report.path) {
-        Some(Format::Markdown) => Syntax::CommonMark,
-        Some(Format::Mdx) => Syntax::Mdx,
-        _ => {
-            return Err(
-                "suggest currently requires named Markdown or MDX files (.md, .markdown, or .mdx)"
-                    .into(),
-            );
-        }
-    };
+    let syntax = syntax(&report.path)
+        .ok_or("suggest currently requires Markdown or MDX files (.md, .markdown, or .mdx)")?;
     report.source = std::fs::read_to_string(&report.path).map_err(|e| e.to_string())?;
     let absolute = std::path::absolute(&report.path).map_err(|e| e.to_string())?;
     if !config
@@ -448,6 +450,7 @@ fn structure(document: &Document<'_>) -> Vec<String> {
 }
 
 fn print_report(report: &FileReport) {
+    let path = escape_line(&report.path.display().to_string());
     for finding in &report.findings {
         let offset = finding["fragments"][0]["span"]["start"]
             .as_u64()
@@ -464,9 +467,9 @@ fn print_report(report: &FileReport) {
             + 1;
         println!(
             "{}:{line}:{column} {}: {}",
-            report.path.display(),
+            path,
             finding["rule_id"].as_str().unwrap_or_default(),
-            finding["message"].as_str().unwrap_or_default()
+            escape_line(finding["message"].as_str().unwrap_or_default())
         );
     }
     for (rule, fix) in &report.fixes {
@@ -484,13 +487,11 @@ fn print_report(report: &FileReport) {
         );
     }
     for error in &report.errors {
-        println!("{}: error: {error}", report.path.display());
+        println!("{path}: error: {}", escape_lines(error));
     }
     println!(
         "{}: {} findings without suggestions; {} planned requests",
-        report.path.display(),
-        report.findings_without_suggestion,
-        report.planned
+        path, report.findings_without_suggestion, report.planned
     );
 }
 
@@ -503,12 +504,12 @@ fn render_edits(source: &str, fix: &Fix) -> String {
         };
         for line in original.lines() {
             output.push_str("- ");
-            output.push_str(line);
+            output.push_str(&escape_lines(line));
             output.push('\n');
         }
         for line in edit.replacement.lines() {
             output.push_str("+ ");
-            output.push_str(line);
+            output.push_str(&escape_lines(line));
             output.push('\n');
         }
     }

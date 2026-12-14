@@ -1,10 +1,11 @@
 //! Execute already-loaded inputs through the shared result model.
-use super::run_results::RunReport;
+use super::run_results::{ArtifactAccumulator, Failure, FailureSubject, RunReport};
 use crate::{
-    artifacts::markdown::{Document, Position},
-    artifacts::{email, html, image, pdf, structured, svg, text::TextSource},
+    artifacts::markdown::{self, Document, Position},
+    artifacts::{email, evidence::Snapshot, html, image, pdf, structured, svg, text::TextSource},
     cancellation::Cancellation,
-    rules::Rule,
+    formats::Format,
+    rules::{Rule, catalog::Analysis},
 };
 
 /// An input whose loading and parsing are complete.
@@ -28,6 +29,96 @@ pub enum InputDocument<'a> {
     /// Parsed SVG text and markup.
     Svg(Box<svg::Document<'a>>),
 }
+
+/// Parse a text format's document view.
+///
+/// # Errors
+/// Reports malformed input and formats that have no text document.
+pub fn parse_text<'a>(
+    format: Format,
+    source: &'a str,
+    rules: &[Rule],
+) -> Result<InputDocument<'a>, String> {
+    match format {
+        Format::Email => email::Document::parse(source).map(InputDocument::Email),
+        Format::Json => structured::Document::parse_json(source)
+            .map(structured::Input::from_document)
+            .map(InputDocument::Structured),
+        Format::Yaml => structured::Document::parse_yaml(source)
+            .map(structured::Input::from_document)
+            .map(InputDocument::Structured),
+        Format::Csv => Ok(InputDocument::Structured(structured::Input::parse_csv(
+            source,
+        ))),
+        Format::Jsonl => Ok(InputDocument::Structured(structured::Input::parse_jsonl(
+            source,
+        ))),
+        Format::Svg => svg::Document::parse(source)
+            .map(Box::new)
+            .map(InputDocument::Svg),
+        Format::Html => html::Document::parse(source)
+            .map(InputDocument::Html)
+            .map_err(|error| error.to_string()),
+        Format::Markdown => {
+            let document = if rules
+                .iter()
+                .any(|rule| rule.metadata().analysis() == Analysis::MarkdownMetadata)
+            {
+                markdown::Document::parse_with_front_matter(source)
+                    .map_err(|error| error.to_string())?
+            } else {
+                markdown::Document::parse(source)
+            };
+            Ok(InputDocument::Markdown(document))
+        }
+        Format::Mdx => markdown::Document::parse_mdx(source)
+            .map(InputDocument::Markdown)
+            .map_err(|error| error.to_string()),
+        Format::Pdf
+        | Format::Docx
+        | Format::Image
+        | Format::Website
+        | Format::Text
+        | Format::Toml
+        | Format::Audio
+        | Format::Code(_)
+        | Format::Configured(_) => Err(format!("{} input has no text document", format.name())),
+    }
+}
+
+/// Report input that no view could read, for a host that combines it with the
+/// results of rules that don't need a view. With no rule to fail, the input
+/// itself carries the error.
+#[must_use]
+pub fn unreadable(bytes: Option<&[u8]>, rules: &[Rule], message: &str) -> RunReport {
+    let mut artifact = failed_input(bytes, rules, message);
+    if rules.is_empty() {
+        artifact.fail(Failure::stage(FailureSubject::Input, message.to_owned()));
+    }
+    RunReport::new(vec![artifact.finish()], false)
+}
+
+/// Fail each rule for the same reason, against the snapshot of `bytes`.
+pub(super) fn failed_input(
+    bytes: Option<&[u8]>,
+    rules: &[Rule],
+    message: &str,
+) -> ArtifactAccumulator {
+    let mut artifact = ArtifactAccumulator::new(
+        "<input>".into(),
+        "unevaluated",
+        rules.iter().map(|rule| rule.rule_id().clone()).collect(),
+    )
+    .with_identities(super::evaluation_identities(rules));
+    if let Some(bytes) = bytes {
+        artifact.capture_snapshot(Snapshot::new(bytes));
+    }
+    for rule in rules {
+        artifact.fail(Failure::rule(rule.rule_id().clone(), message.to_owned()));
+    }
+    artifact
+}
+
 impl TextSource for InputDocument<'_> {
     fn resolve_evidence(
         &self,

@@ -27,6 +27,11 @@ pub fn lint_html(document: &html::Document<'_>, rules: &[Rule]) -> RunReport {
         |executor| match executor {
             Executor::Html(check) => Some(check(document, &suppressions)),
             Executor::Headings(check) => Some(check(document, document, &suppressions)),
+            Executor::EmailAddresses(check) => Some(super::rule_executor::email_addresses(
+                check.as_ref(),
+                document,
+                &suppressions,
+            )),
             _ => None,
         },
     );

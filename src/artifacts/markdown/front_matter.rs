@@ -126,7 +126,7 @@ pub(crate) fn body_start(source: &str) -> Result<usize, FrontMatterError> {
     Ok(unmarked)
 }
 
-pub(super) fn parse(source: &str) -> Result<Option<FrontMatter>, FrontMatterError> {
+pub(crate) fn parse(source: &str) -> Result<Option<FrontMatter>, FrontMatterError> {
     let start = usize::from(source.starts_with('\u{feff}')) * '\u{feff}'.len_utf8();
     let (opening, yaml_start) = line(source, start);
     if opening.trim_end_matches([' ', '\t']) != "---" {
@@ -149,7 +149,7 @@ pub(super) fn parse(source: &str) -> Result<Option<FrontMatter>, FrontMatterErro
                     offsets[failure.marker().index().min(offsets.len() - 1)],
                 )
             })?;
-            let root = match documents.first() {
+            let mut root = match documents.first() {
                 Some(node) => convert(node, &offsets, 0, None)?,
                 None => FrontMatterNode {
                     span: yaml_start..yaml_start,
@@ -167,6 +167,7 @@ pub(super) fn parse(source: &str) -> Result<Option<FrontMatter>, FrontMatterErro
                     yaml_start,
                 ));
             }
+            trim(&mut root, source);
             return Ok(Some(FrontMatter {
                 span: 0..next,
                 root,
@@ -175,6 +176,65 @@ pub(super) fn parse(source: &str) -> Result<Option<FrontMatter>, FrontMatterErro
         cursor = next;
     }
     Err(error("unterminated YAML front matter", start))
+}
+
+/// End each scalar's span where its text ends. Saphyr runs a quoted scalar, and a
+/// null that isn't written, on to the next token, over spaces and comments.
+fn trim(node: &mut FrontMatterNode, source: &str) {
+    match &mut node.value {
+        FrontMatterValue::Sequence(items) => {
+            for item in items {
+                trim(item, source);
+            }
+        }
+        FrontMatterValue::Mapping(entries) => {
+            for (key, value) in entries {
+                trim(key, source);
+                trim(value, source);
+            }
+        }
+        FrontMatterValue::String(_) => {
+            let text = without_properties(&source[node.span.clone()]);
+            if let Some(length) = quoted_length(text) {
+                node.span.end = node.span.end - text.len() + length;
+            }
+        }
+        FrontMatterValue::Null => {
+            let text = without_properties(&source[node.span.clone()]);
+            if !text.starts_with(['~', 'n', 'N', '*']) {
+                node.span.end = node.span.start;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A scalar's text after any anchor and tag.
+fn without_properties(mut text: &str) -> &str {
+    while text.starts_with(['&', '!']) {
+        let end = text.find(char::is_whitespace).unwrap_or(text.len());
+        text = text[end..].trim_start();
+    }
+    text
+}
+
+/// The length of a leading quoted scalar, with both quotes.
+fn quoted_length(text: &str) -> Option<usize> {
+    let quote = text.chars().next().filter(|quote| "'\"".contains(*quote))?;
+    let mut characters = text.char_indices().skip(1).peekable();
+    while let Some((index, character)) = characters.next() {
+        if character == quote {
+            // Two single quotes are one escaped quote.
+            if quote == '\'' && characters.next_if(|(_, next)| *next == quote).is_some() {
+                continue;
+            }
+            return Some(index + 1);
+        }
+        if quote == '"' && character == '\\' {
+            characters.next();
+        }
+    }
+    None
 }
 
 pub(crate) fn convert(

@@ -113,6 +113,124 @@ fn collection_uniqueness_exit_codes_and_related_records() {
 }
 
 #[test]
+fn structured_rules_suggest_selecting_the_items_of_a_root_list() {
+    let directory = tempfile::tempdir().unwrap();
+    let list = directory.path().join("l.yaml");
+    std::fs::write(&list, "- id: 1\n- id: 2\n").unwrap();
+    let config = directory.path().join("omnicaliber.json");
+    let bounds = serde_json::json!({"bounds": {"lower": "$.id", "upper": "$.id"}});
+    for (rule, options) in [
+        (
+            "omnicaliber/unique-values",
+            serde_json::json!({"unique": {"key": "$.id"}}),
+        ),
+        ("omnicaliber/numeric-bound", bounds.clone()),
+        ("omnicaliber/date-interval", bounds),
+    ] {
+        let mut settings = serde_json::json!({"rules": {rule: {"options": options}}});
+        std::fs::write(&config, settings.to_string()).unwrap();
+        let args = ["--config", config.to_str().unwrap(), list.to_str().unwrap()];
+        let output = run(&args, b"");
+        assert_eq!(output.status.code(), Some(2));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let expected = format!(
+            "l.yaml: {rule}: the document: $.id is missing. Its root is a list, \
+             so set structured.records to \"$[*]\" to check each item.\n"
+        );
+        assert!(stderr.contains(&expected), "{stderr}");
+        assert_eq!(stderr.matches(rule).count(), 1, "{stderr}");
+
+        settings["structured"] = serde_json::json!({"records": "$[*]"});
+        std::fs::write(&config, settings.to_string()).unwrap();
+        let output = run(&args, b"");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        // The items hold numbers, so only the date rule still can't check them.
+        if rule == "omnicaliber/date-interval" {
+            assert_eq!(output.status.code(), Some(2));
+            let expected = format!("{rule}: record \"/1\": $.id: expected a date string\n");
+            assert!(stderr.contains(&expected), "{stderr}");
+        } else {
+            assert_eq!(output.status.code(), Some(0), "{stderr}");
+        }
+    }
+}
+
+#[test]
+fn a_structured_field_that_matches_nothing_exits_2() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("omnicaliber.json");
+    let titled = directory.path().join("titled.json");
+    let untitled = directory.path().join("untitled.json");
+    std::fs::write(&titled, r#"[{"title":"one — two"}]"#).unwrap();
+    std::fs::write(&untitled, r#"[{"name":"b"}]"#).unwrap();
+    let mut settings = serde_json::json!({
+        "structured": {"fields": ["$.title"]},
+        "rules": {"omnicaliber/no-em-dash": {"severity": "error"}},
+    });
+    std::fs::write(&config, settings.to_string()).unwrap();
+    let config = config.to_str().unwrap();
+    let output = run(&["--config", config, titled.to_str().unwrap()], b"");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains(
+            "titled.json: omnicaliber/no-em-dash: the document: field selector $.title matched \
+             no values. Its root is a list, so set structured.records to \"$[*]\" to check each \
+             item.\n"
+        ),
+        "{stderr}"
+    );
+
+    settings["structured"]["records"] = "$[*]".into();
+    std::fs::write(config, settings.to_string()).unwrap();
+    let output = run(&["--config", config, titled.to_str().unwrap()], b"");
+    assert_eq!(output.status.code(), Some(1));
+    // Each file is checked on its own, and the other file's finding is kept.
+    let output = run(
+        &[
+            "--config",
+            config,
+            titled.to_str().unwrap(),
+            untitled.to_str().unwrap(),
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("omnicaliber/no-em-dash")
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("untitled.json: omnicaliber/no-em-dash: record \"/0\": field selector"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_structured_records_path_that_does_not_exist_exits_2() {
+    let directory = tempfile::tempdir().unwrap();
+    let config = directory.path().join("omnicaliber.json");
+    let file = directory.path().join("t.json");
+    std::fs::write(&file, r#"{"items":[{"title":"one — two"}]}"#).unwrap();
+    for (records, status) in [("$.items[*]", 1), ("$.entries[*]", 2)] {
+        let settings = serde_json::json!({
+            "structured": {"records": records, "fields": ["$.title"]},
+            "rules": {"omnicaliber/no-em-dash": {"severity": "error"}},
+        });
+        std::fs::write(&config, settings.to_string()).unwrap();
+        let args = ["--config", config.to_str().unwrap(), file.to_str().unwrap()];
+        let output = run(&args, b"");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(status), "{stderr}");
+        let expected = "t.json: omnicaliber/no-em-dash: record selector $.entries[*] matched no \
+                        records, because $.entries does not exist\n";
+        assert_eq!(stderr.contains(expected), status == 2, "{stderr}");
+    }
+}
+
+#[test]
 fn structured_bounds_distinguish_clean_violations_and_incomplete_evaluation() {
     let args = [
         "--config",
@@ -150,8 +268,11 @@ fn structured_bounds_distinguish_clean_violations_and_incomplete_evaluation() {
     let stdout = String::from_utf8(mixed.stdout).unwrap();
     assert_eq!(stdout.matches("omnicaliber/numeric-bound:").count(), 2);
     let stderr = String::from_utf8(mixed.stderr).unwrap();
-    assert!(stderr.contains("omnicaliber/numeric-bound"));
-    assert!(stderr.contains("record_line: Some(2)"));
+    assert!(
+        stderr.contains(": omnicaliber/numeric-bound: record at JSONL line 2: $.lower: expected"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("omnicaliber/numeric-bound").count(), 1);
     let output = run(
         &[
             "--config",
@@ -1091,7 +1212,7 @@ fn parallel_baselines_match_serial_and_fail_atomically() {
         .output()
         .unwrap();
     assert_eq!(matched.status.code(), Some(0), "{matched:?}");
-    assert!(matched.stdout.is_empty());
+    assert_eq!(matched.stdout, b"");
     let failed = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .current_dir(&root)
         .args([
@@ -1151,7 +1272,7 @@ fn broken_stdout_exits_while_another_worker_waits_for_stdin() {
         "CLI waited for stdin after stdout failed: {output:?}"
     );
     assert_eq!(output.status.code(), Some(2));
-    assert!(!output.stderr.is_empty());
+    assert_ne!(output.stderr.len(), 0);
 }
 
 #[test]
@@ -1319,7 +1440,7 @@ fn budget_planning_counts_selected_candidates_without_credentials() {
     );
     assert_eq!(output.status.code(), Some(0));
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(report["entries"].as_array().unwrap().is_empty());
+    assert_eq!(report["entries"], serde_json::json!([]));
     assert_eq!(report["optimization"]["savings_percent"], 0.0);
     assert_eq!(report["optimization"]["avoided_requests"], 0);
 }
@@ -1880,7 +2001,7 @@ async fn structured_cli_agrees_with_library_for_partial_input_and_empty_plan() {
     assert_eq!(output.status.code(), Some(0));
     let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(plan["planning"], true);
-    assert!(plan["entries"].as_array().unwrap().is_empty());
+    assert_eq!(plan["entries"], serde_json::json!([]));
 }
 
 #[test]
@@ -2303,19 +2424,28 @@ fn explain_needs_no_input_files_and_conflicts_with_list_rules() {
 
 #[test]
 fn discovers_directories_globs_and_ignores() {
-    // A tree with a nested lintable file, a non-lintable extension, a hidden
-    // file, a gitignored file, and a gitignored directory.
+    // A tree with a nested lintable file, a non-lintable extension, hidden
+    // files, a gitignored file, and a gitignored directory.
     let directory =
         std::env::temp_dir().join(format!("omnicaliber-discovery-{}", std::process::id()));
     let docs = directory.join("docs");
     std::fs::create_dir_all(docs.join("sub")).unwrap();
-    std::fs::create_dir_all(directory.join("node_modules")).unwrap();
+    let version_control = [".git", ".hg", ".jj", ".sl", ".svn"];
+    for name in version_control {
+        std::fs::create_dir_all(directory.join(name)).unwrap();
+        std::fs::write(directory.join(name).join("description.md"), "v—c").unwrap();
+    }
+    for name in [".github", "node_modules"] {
+        std::fs::create_dir_all(directory.join(name)).unwrap();
+    }
     for (path, body) in [
+        (".github/ci.yaml", "name: c—i"),
         ("docs/a.md", "a—one"),
         ("docs/sub/b.md", "b—two"),
         ("docs/c.txt", "c—txt"),
         ("docs/skip.md", "s—kip"),
         ("docs/.hidden.md", "h—idden"),
+        ("docs/.env", "e—nv"),
         ("node_modules/d.md", "n—m"),
     ] {
         std::fs::write(directory.join(path), body).unwrap();
@@ -2335,7 +2465,7 @@ fn discovers_directories_globs_and_ignores() {
     };
     let paths = |output: &Output| String::from_utf8(output.stdout.clone()).unwrap();
 
-    // A glob recurses, respects .gitignore, skips hidden files and non-lintable
+    // A glob recurses, respects .gitignore, reads hidden files, skips non-lintable
     // extensions, and reports in sorted order. omnicaliber/no-em-dash is a warning here, so
     // the run still exits 0; the diagnostics name which files were checked.
     let globbed = invoke(&["docs/**/*.md"]);
@@ -2344,7 +2474,7 @@ fn discovers_directories_globs_and_ignores() {
     assert!(out.contains("docs/a.md:"), "{out}");
     assert!(out.contains("docs/sub/b.md:"), "{out}");
     assert!(!out.contains("skip.md"), "{out}");
-    assert!(!out.contains(".hidden.md"), "{out}");
+    assert!(out.contains("docs/.hidden.md:"), "{out}");
     assert!(!out.contains("c.txt"), "{out}");
     assert!(!out.contains("node_modules"), "{out}");
 
@@ -2354,11 +2484,28 @@ fn discovers_directories_globs_and_ignores() {
     assert!(walked.contains("docs/sub/b.md:"), "{walked}");
     assert!(!walked.contains("skip.md"), "{walked}");
 
-    // --no-ignore stops reading .gitignore, so the ignored file reappears; a
-    // hidden file is still skipped because that is a separate default.
-    let unignored = paths(&invoke(&["--no-ignore", "docs/**/*.md"]));
-    assert!(unignored.contains("docs/skip.md:"), "{unignored}");
-    assert!(!unignored.contains(".hidden.md"), "{unignored}");
+    // --no-ignore stops reading .gitignore, so the ignored file reappears.
+    // Version-control metadata is never project content, so it stays out.
+    let unignored = invoke(&["--no-ignore", "--output-format", "json", "."]);
+    let report: serde_json::Value = serde_json::from_slice(&unignored.stdout).unwrap();
+    let checked: Vec<_> = report["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|artifact| artifact["path"].as_str().unwrap())
+        .collect();
+    assert!(checked.contains(&"docs/skip.md"), "{checked:?}");
+    assert!(checked.contains(&".github/ci.yaml"), "{checked:?}");
+    assert!(
+        !checked.iter().any(|path| version_control
+            .iter()
+            .any(|name| path.starts_with(&format!("{name}/")))),
+        "{checked:?}"
+    );
+
+    // Naming a version-control directory walks it.
+    let named = paths(&invoke(&[".git"]));
+    assert!(named.contains(".git/description.md:"), "{named}");
 
     // A literal path is always checked, even when .gitignore would exclude it:
     // filtering applies to discovery, not to an explicitly named file.
@@ -2371,10 +2518,16 @@ fn discovers_directories_globs_and_ignores() {
     let bracketed = paths(&invoke(&["lit[1].md"]));
     assert!(bracketed.contains("lit[1].md:"), "{bracketed}");
 
-    // An explicit --format treats every discovered file as that format, so the
-    // extension filter no longer applies and the .txt file is checked too.
-    let forced = paths(&invoke(&["--format", "markdown", "docs/**/*"]));
-    assert!(forced.contains("docs/c.txt:"), "{forced}");
+    // --format sets how files are read, not which ones are discovered. Otherwise
+    // a model rule could send a file such as .env to a provider.
+    for input in ["docs", "docs/**/*"] {
+        let forced = paths(&invoke(&["--format", "text", input]));
+        assert!(forced.contains("docs/a.md:"), "{forced}");
+        assert!(!forced.contains("docs/c.txt:"), "{forced}");
+        assert!(!forced.contains("docs/.env:"), "{forced}");
+    }
+    let named = paths(&invoke(&["--format", "text", "docs/.env"]));
+    assert!(named.contains("docs/.env:"), "{named}");
 
     // A glob that matches nothing is a usage error, like an unmatched pattern.
     let unmatched = invoke(&["docs/**/*.rst"]);
@@ -3429,7 +3582,7 @@ fn shared_json_retains_completed_files_beside_input_failures() {
         assert_eq!(artifacts[0]["path"], "a.md");
         assert_eq!(artifacts[0]["findings"].as_array().unwrap().len(), 1);
         assert_eq!(artifacts[1]["path"], "missing.md");
-        assert!(!artifacts[1]["failures"].as_array().unwrap().is_empty());
+        assert_ne!(artifacts[1]["failures"].as_array().unwrap().len(), 0);
     }
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -3918,7 +4071,7 @@ fn unread_text_is_reported_without_changing_the_gate() {
         (output.stdout, stderr)
     };
     let start = source.find("Body").unwrap();
-    let line = "a.md:5:5: not checked by prose rules: CommonMark reads the indented text after \
+    let line = "a.md:5:5: text not checked: CommonMark reads the indented text after \
                 `!!! note` as code";
 
     let (_, stderr) = invoke(&[]);
@@ -3949,4 +4102,36 @@ fn unread_text_is_reported_without_changing_the_gate() {
     .unwrap();
     let (_, stderr) = invoke(&["--config", "headings.json"]);
     assert!(!stderr.contains("not checked"), "{stderr}");
+}
+
+#[test]
+fn unread_email_addresses_make_the_run_incomplete() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("policy.json"),
+        r#"{"rules": {"omnicaliber/email-address-policy": {"options": {"allowlist": ["example.com"]}}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("a.mdx"),
+        "a@example.org\n\n<a href={`mailto:${who}`}>us</a>\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(root.path())
+        .args([
+            "--config",
+            "policy.json",
+            "--output-format",
+            "json",
+            "a.mdx",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["completion"], "partial", "{report}");
+    let artifact = &report["artifacts"][0];
+    assert_eq!(artifact["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(artifact["failures"][0]["location"]["line"], 3, "{report}");
 }

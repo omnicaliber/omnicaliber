@@ -247,7 +247,9 @@ fn candidates(document: &Document<'_>) -> Vec<Evaluation> {
                 {
                     (text.to_string(), false)
                 }
-                NodeKind::JsxBlock(element) | NodeKind::InlineJsx(element) if element.links => {
+                NodeKind::JsxBlock(element) | NodeKind::InlineJsx(element)
+                    if element.href.is_some() =>
+                {
                     (format!("<{} href>", element.name), false)
                 }
                 _ => return None,

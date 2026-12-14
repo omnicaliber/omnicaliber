@@ -7,6 +7,7 @@ use omnicaliber_core::{
 };
 
 use super::applicability::Applicability;
+use super::file_sets::{self, FileSets};
 use super::model_services::{Providers, SessionModels};
 use super::{FileContext, FileResult, Loaded, OutputFormat, composition, read_config_from};
 
@@ -143,15 +144,21 @@ pub(crate) async fn run_structured_lint(
     context.checkout = crate::linked_files::Checkout::new(workspace_root.to_path_buf());
     let host = context.host()?;
     let config = host.configuration();
-    let mut applicability = Applicability::default();
+    let named: Vec<_> = paths.iter().map(|path| workspace_root.join(path)).collect();
+    let due = host.due_file_sets(&file_sets::named(&named), selected)?;
+    let mut applicability = Applicability::for_run(&due);
     let mut inputs = Vec::new();
-    for path in paths {
-        let absolute = workspace_root.join(path);
+    for (path, absolute) in paths.iter().zip(&named) {
+        let known = config.format(None, path);
+        // Only a file-set rule can read a member with an unknown extension.
+        if known.is_err() && due.rules.iter().any(|rule| rule.holds(absolute)) {
+            continue;
+        }
         let input = Some(absolute.as_path());
         let selection = config
             .select(input, selected)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        let rules = match config.format(None, path) {
+        let rules = match known {
             Ok(format) => applicability
                 .narrow(host, path, input, format, selection)
                 .map_err(|error| format!("{}: {error}", path.display()))?,
@@ -159,14 +166,17 @@ pub(crate) async fn run_structured_lint(
             Err(_) => applicability.unreadable(),
         };
         let key = path.to_string_lossy().into_owned();
-        inputs.push((absolute, key, rules));
+        inputs.push((absolute.clone(), key, rules));
     }
     applicability.require(selected)?;
     let models = models
         .connect(&providers, host, inputs.iter().map(|(_, _, rules)| rules))
         .await?;
     context.use_models(models);
+    context.file_sets = FileSets::new(due, workspace_root.to_path_buf());
     let context = Arc::new(context);
+    context.run_file_sets(Vec::new()).await?;
+    let checked: Vec<_> = inputs.iter().map(|(path, ..)| path.clone()).collect();
     let mut report = RunReport::new(Vec::new(), false);
     for (path, key, rules) in inputs {
         if cancel.cancelled() {
@@ -187,6 +197,9 @@ pub(crate) async fn run_structured_lint(
         });
         report = report.merge(result.report);
     }
+    for result in context.unchecked_file_sets(&checked)? {
+        report = report.merge(result.report);
+    }
     Ok((report, applicability))
 }
 
@@ -205,10 +218,16 @@ pub(crate) fn structured_context(
     context.references = config
         .project_inputs()
         .filter(|_| network.is_some())
-        .map(|path| crate::reference_inputs::ReferenceInputs::read(&path, &config))
+        .map(|path| {
+            crate::reference_inputs::ReferenceInputs::read(
+                &path,
+                &config,
+                &crate::read_log::ReadLog::default(),
+            )
+        })
         .transpose()?;
     context.network = network;
-    context.set_config(config, programs)?;
+    context.set_host(omnicaliber_core::plugins::Host::new(config, programs)?);
     context.display.minimum = min_severity;
     context.output_format = Some(OutputFormat::Json);
     Ok(context)
@@ -313,13 +332,20 @@ pub(crate) struct BufferRequest<'a> {
     pub(crate) cancel: omnicaliber_core::cancellation::Cancellation,
 }
 
+/// One failure, and where in the file it happened when that is known.
+#[derive(Debug)]
+pub(crate) struct LocatedError {
+    pub(crate) message: String,
+    pub(crate) span: Option<std::ops::Range<usize>>,
+}
+
 /// What an editor shows for one buffer.
 #[derive(Default)]
 pub(crate) struct BufferReport {
     /// Findings with resolved severity and any fixes.
     pub(crate) findings: Vec<LspFinding>,
     /// Failures, except those of `blocked` rules.
-    pub(crate) errors: Vec<String>,
+    pub(crate) errors: Vec<LocatedError>,
     /// Rules that need a program which the server may not start.
     pub(crate) blocked: std::collections::BTreeSet<String>,
     /// Rules that need a service which the language server doesn't offer.

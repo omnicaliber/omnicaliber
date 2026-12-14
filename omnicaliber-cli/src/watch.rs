@@ -6,9 +6,11 @@
 //! warm in-process across cycles (see [`super::prepare_rules`]); an edit that
 //! leaves a sentence's submitted text unchanged reuses its judgment with no remote
 //! call. Config is re-read every cycle, and the loop watches each file that the
-//! configuration makes a check depend on, so a stale ruleset is never served. A
-//! worker can also read things that no one declared, so a run with worker rules
-//! repeats after an idle interval. A superseding edit or Ctrl-C cancels the
+//! configuration makes a check depend on, so a stale ruleset is never served. The
+//! code that reads linked files and project inputs logs each path, and the loop
+//! watches those too (see [`ReadLog`]). A worker can also read things that no one
+//! declared, and a file outside the log can change a project inventory, so those
+//! runs repeat after an idle interval. A superseding edit or Ctrl-C cancels the
 //! in-flight cycle through a per-cycle [`Cancellation`]: cancellable work (the
 //! remote decision request, a worker, a subprocess-backed OCR extraction) aborts,
 //! while non-cancellable in-process extraction (PDF parsing) runs to completion
@@ -30,15 +32,16 @@ use futures_util::{
     stream,
 };
 use notify::{
-    Config, EventKind, PollWatcher, RecursiveMode, Watcher,
+    Config, ErrorKind, EventKind, PathOp, PollWatcher, Watcher,
     event::{AccessKind, AccessMode, ModifyKind},
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::{Arguments, FileContext, FileResult, OutputFormat, SelectedInput};
-use crate::applicability::Applicability;
+use crate::{applicability::Applicability, read_log::ReadLog};
 use omnicaliber_core::accounting::Account;
 use omnicaliber_core::cancellation::Cancellation;
+use omnicaliber_core::{execution::rule_executor::Executor, plugins::FileSetRule};
 
 type Events = UnboundedReceiver<notify::Result<notify::Event>>;
 
@@ -81,19 +84,23 @@ pub(crate) async fn run(args: Arguments, network: super::Network) -> Result<u8, 
         budget,
         cache: super::model_services::SharedCache::default(),
         skips: Vec::new(),
-        runs_workers: false,
+        reads: ReadLog::recording(),
+        refreshes: false,
         reporter_noted: false,
         reported: String::new(),
     };
     let ended = session.repeat(&mut observed).await;
     let account = session.budget.as_ref().map(|budget| &budget.account);
-    super::write_accounting(account, false, &BTreeMap::new(), None, None)?;
+    super::write_accounting(account, false, &BTreeMap::new(), &[], None, None)?;
     ended.map(|()| 0)
 }
 
 enum Outcome {
     /// The cycle ran to completion, and reported unless a change made it stale.
     Completed,
+    /// The same, but it read files that weren't watched yet, so they may have
+    /// changed since.
+    Unwatched,
     /// A superseding edit arrived mid-cycle; in-flight work was cancelled.
     Superseded,
     /// Ctrl-C arrived; the session should end.
@@ -146,8 +153,11 @@ struct Session {
     budget: Option<Budget>,
     cache: super::model_services::SharedCache,
     skips: Vec<String>,
-    /// Whether the last prepared cycle ran worker rules or format adapters.
-    runs_workers: bool,
+    /// What the cycles' checks read besides their inputs and `dependencies`.
+    reads: ReadLog,
+    /// Whether the last prepared cycle depends on files that can't be watched: it
+    /// ran worker rules, format adapters, or rules that read project inputs.
+    refreshes: bool,
     reporter_noted: bool,
     /// The last report or error, so an idle refresh prints only a different one.
     reported: String,
@@ -160,20 +170,24 @@ impl Session {
         loop {
             match self.cycle(observed, refreshing).await? {
                 // A finished cycle idles until the next change; a superseded one re-runs now.
-                Outcome::Completed => tokio::select! {
-                    () = observed.change() => refreshing = false,
-                    () = self.idle_refresh() => refreshing = true,
-                    signal = self.interrupt.clone() => return signal,
-                },
+                Outcome::Completed => {
+                    let refreshes = self.refreshes || observed.misses_changes();
+                    tokio::select! {
+                        () = observed.change() => refreshing = false,
+                        () = self.idle_refresh(refreshes) => refreshing = true,
+                        signal = self.interrupt.clone() => return signal,
+                    }
+                }
+                Outcome::Unwatched => refreshing = true,
                 Outcome::Superseded => refreshing = false,
                 Outcome::Interrupted => return Ok(()),
             }
         }
     }
 
-    /// Resolve when workers are due to run again without an observed change.
-    async fn idle_refresh(&self) {
-        if self.runs_workers {
+    /// Resolve when the checks are due to run again without an observed change.
+    async fn idle_refresh(&self, refreshes: bool) {
+        if refreshes {
             tokio::time::sleep(Duration::from_secs(self.args.watch.refresh_seconds)).await;
         } else {
             std::future::pending::<()>().await;
@@ -224,7 +238,7 @@ impl Session {
                     eprintln!("omnicaliber: {error}");
                 }
                 self.reported = error;
-                return Ok(Outcome::Completed);
+                return self.observe_reads(observed);
             }
         };
         let finished = {
@@ -247,7 +261,16 @@ impl Session {
         if !observed.has_changed() {
             self.emit(&prepared, finished, refreshing).await?;
         }
-        Ok(Outcome::Completed)
+        self.observe_reads(observed)
+    }
+
+    /// Watch the files that the finished cycle read, and say whether any was new.
+    fn observe_reads(&self, observed: &mut Observed) -> Result<Outcome, String> {
+        Ok(if observed.observe(self.reads.take(), Need::Read)? {
+            Outcome::Unwatched
+        } else {
+            Outcome::Completed
+        })
     }
 
     /// Re-read config, re-select rules, and rebuild the file context for one cycle.
@@ -259,6 +282,7 @@ impl Session {
         let account = self.budget.as_ref().map(Budget::account).transpose()?;
         let super::PreparedRules {
             by_file: rules_by_file,
+            file_sets,
             models,
             host,
             applicability,
@@ -267,7 +291,12 @@ impl Session {
             host.configuration()
                 .uses_format_adapter(args.format.as_deref(), path)
         };
-        self.runs_workers = rules_by_file.iter().any(|rules| !rules.workers.is_empty())
+        let reads_project = |rule: &omnicaliber_core::rules::Rule| {
+            matches!(rule.executor(), Executor::ProjectRelationships(_))
+        };
+        self.refreshes = rules_by_file.iter().any(|(_, rules)| {
+            rules.plugin_rules().next().is_some() || rules.builtin.iter().any(reads_project)
+        }) || !file_sets.rules.is_empty()
             || args.files.iter().any(adapted);
         if host.has_reporter() && args.output_format.is_none() && !self.reporter_noted {
             eprintln!("omnicaliber: the configured reporter doesn't run in watch mode");
@@ -277,28 +306,32 @@ impl Session {
         let summary = applicability.summary();
         if summary != self.skips {
             for line in &summary {
-                eprintln!("{line}");
+                eprintln!("{}", omnicaliber_core::reporting::escape_lines(line));
             }
             self.skips = summary;
         }
-        let references = super::read_project_inputs(args, host.configuration())?;
+        let references = super::read_project_inputs(args, host.configuration(), &self.reads)?;
         let baseline = args
             .baseline
             .as_deref()
             .map(super::baseline::read)
             .transpose()?;
-        let inputs = super::select_inputs(args, rules_by_file, args.baseline.is_some())?;
+        let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+        let file_sets = super::file_sets::FileSets::new(file_sets, cwd);
+        if args.baseline.is_some() {
+            file_sets.require_baseline_paths()?;
+        }
+        let inputs = super::select_inputs(rules_by_file, args.baseline.is_some())?;
         let jobs = super::worker_count(args.jobs, inputs.len());
         let mut context = FileContext::local().with_options(args, Some(cancel.clone()));
+        context.checkout = context.checkout.with_log(self.reads.clone());
         context.output_format.get_or_insert(OutputFormat::Text);
         context.network = Some(self.network.clone());
-        context.set_host(
-            host,
-            omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
-        )?;
+        context.set_host(host);
         context.use_models(models);
         context.references = references;
         context.baseline = Mutex::new(baseline);
+        context.file_sets = file_sets;
         Ok(Prepared {
             context: Arc::new(context),
             inputs,
@@ -326,7 +359,11 @@ impl Session {
             return Ok(());
         }
         self.reported = reported;
-        for line in finished.errors().iter().chain(&notes) {
+        for line in finished.errors().into_iter().chain(
+            notes
+                .iter()
+                .map(|note| omnicaliber_core::reporting::escape_lines(note)),
+        ) {
             eprintln!("{line}");
         }
         io::stdout()
@@ -377,6 +414,10 @@ async fn discard(
 /// [`Cancellation`]. Cancellation then flows through the backend and provider
 /// baked into `context`, not through dropping this future.
 async fn drive(context: &Arc<FileContext>, inputs: &[SelectedInput], jobs: usize) -> FileResult {
+    let failed = |error| FileResult::failed("<worker>", error);
+    if let Err(error) = context.run_file_sets(Vec::new()).await {
+        return failed(error);
+    }
     let mut pending = stream::iter(inputs.iter().map(|(path, key, rules)| {
         let context = Arc::clone(context);
         let (path, key, rules) = (path.clone(), key.clone(), rules.clone());
@@ -386,9 +427,7 @@ async fn drive(context: &Arc<FileContext>, inputs: &[SelectedInput], jobs: usize
                 runtime.block_on(context.check(&path, &key, &rules))
             })
             .await
-            .unwrap_or_else(|error| {
-                FileResult::failed("<worker>", format!("file worker failed: {error}"))
-            })
+            .unwrap_or_else(|error| failed(format!("file worker failed: {error}")))
         }
     }))
     .buffered(jobs);
@@ -397,12 +436,26 @@ async fn drive(context: &Arc<FileContext>, inputs: &[SelectedInput], jobs: usize
         report.report = report.report.merge(result.report);
         report.output.extend_from_slice(&result.output);
     }
+    let unchecked = super::absolute_paths(inputs)
+        .and_then(|checked| context.unchecked_file_sets(&checked))
+        .unwrap_or_else(|error| vec![failed(error)]);
+    for result in unchecked {
+        report.report = report.report.merge(result.report);
+        report.output.extend_from_slice(&result.output);
+    }
     report
+}
+
+/// What a cycle reads besides its inputs.
+struct Dependencies {
+    paths: Vec<PathBuf>,
+    /// The enabled rules that compare files, with their current members.
+    file_sets: Vec<FileSetRule>,
 }
 
 /// The files that a cycle reads besides its inputs. A configuration that doesn't
 /// load contributes what it can, and the cycle reports the error.
-fn dependencies(args: &Arguments) -> Result<Vec<PathBuf>, String> {
+fn dependencies(args: &Arguments) -> Result<Dependencies, String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let mut paths: Vec<_> = args.budget.iter().map(|path| cwd.join(path)).collect();
     if !args.no_env_file {
@@ -411,6 +464,7 @@ fn dependencies(args: &Arguments) -> Result<Vec<PathBuf>, String> {
     // A file that appears closer to the working directory, or the loss of the
     // active one, selects another configuration.
     paths.extend(super::config_file::candidates(args.config.as_deref(), &cwd));
+    let mut file_sets = Vec::new();
     if let Ok((config, root)) = super::read_config(args) {
         paths.extend(config.plugin_manifests(&root));
         let host = config
@@ -425,21 +479,43 @@ fn dependencies(args: &Arguments) -> Result<Vec<PathBuf>, String> {
             host.iter()
                 .flat_map(omnicaliber_core::plugins::Host::observed_files),
         );
+        let requested = super::file_sets::requested(&args.requested);
+        // The cycle reports a host or a rule that can't be prepared.
+        file_sets = host
+            .and_then(|host| host.file_sets(&args.selected))
+            .unwrap_or_default();
+        file_sets.retain(|rule| rule.due(&requested));
+        paths.extend(
+            file_sets
+                .iter()
+                .flat_map(FileSetRule::members)
+                .map(Path::to_path_buf),
+        );
     }
-    // An edit to a link's target doesn't change the link.
-    let targets: Vec<_> = paths
-        .iter()
-        .filter_map(|path| path.canonicalize().ok())
-        .collect();
-    paths.extend(targets);
-    Ok(paths)
+    Ok(Dependencies { paths, file_sets })
+}
+
+/// What happens when a path's directory can't be watched.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Need {
+    /// The timed refresh stands in. The text of a checked file names these paths,
+    /// so they mustn't end the session.
+    Read,
+    /// The session ends. These are the inputs and what the configuration names.
+    Required,
 }
 
 /// The files that trigger a cycle. It only grows, so a file that goes missing is
 /// still noticed when it returns.
 struct Observed {
-    paths: BTreeSet<PathBuf>,
+    paths: BTreeMap<PathBuf, Need>,
     targets: Targets,
+    /// Directories of [`Need::Read`] paths that can't be watched.
+    unwatched: BTreeSet<PathBuf>,
+    /// Paths of the watch errors that already started a cycle.
+    failing: BTreeSet<Vec<PathBuf>>,
+    /// Rules that a new file in a watched directory can concern.
+    file_sets: Vec<FileSetRule>,
     watcher: Box<dyn Watcher + Send>,
     events: Events,
     debounce: Duration,
@@ -452,15 +528,27 @@ impl Observed {
         let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
         let (watcher, events) = start_watcher(args.watch.poll)?;
         let mut observed = Self {
-            paths: BTreeSet::new(),
+            paths: BTreeMap::new(),
             targets: Targets::new(),
+            unwatched: BTreeSet::new(),
+            failing: BTreeSet::new(),
+            file_sets: Vec::new(),
             watcher,
             events,
             debounce: Duration::from_millis(args.watch.debounce_ms),
             changed: false,
         };
-        observed.extend(args.files.iter().map(|path| cwd.join(path)).collect())?;
+        observed.extend(Dependencies {
+            paths: args.files.iter().map(|path| cwd.join(path)).collect(),
+            file_sets: Vec::new(),
+        })?;
         Ok(observed)
+    }
+
+    /// Observe what a cycle reads, and say whether any name or directory was new.
+    fn extend(&mut self, dependencies: Dependencies) -> Result<bool, String> {
+        self.file_sets = dependencies.file_sets;
+        self.observe(dependencies.paths, Need::Required)
     }
 
     /// Observe more files, and say whether any name or directory was new.
@@ -469,19 +557,144 @@ impl Observed {
     /// temporary file and renaming it over the original, which replaces the inode
     /// and silences a watch bound to the old file. A non-recursive directory watch
     /// sees the final name and does not recurse into large trees or exhaust handles.
-    fn extend(&mut self, paths: Vec<PathBuf>) -> Result<bool, String> {
-        self.paths.extend(paths);
-        let mut added = false;
-        for path in &self.paths {
-            let (directory, name) = watch_target(path)?;
-            if !self.targets.contains_key(&directory) {
-                self.watcher
-                    .watch(&directory, RecursiveMode::NonRecursive)
-                    .map_err(|error| format!("{}: cannot watch: {error}", directory.display()))?;
+    fn observe(
+        &mut self,
+        paths: impl IntoIterator<Item = PathBuf>,
+        need: Need,
+    ) -> Result<bool, String> {
+        for path in paths {
+            // An edit to a link's target doesn't change the link.
+            for path in path.canonicalize().into_iter().chain([path]) {
+                let known = self.paths.entry(path).or_insert(need);
+                *known = need.max(*known);
             }
-            added |= self.targets.entry(directory).or_default().insert(name);
+        }
+        let mut names = Vec::new();
+        let mut directories = BTreeMap::new();
+        for (path, need) in &self.paths {
+            let (directory, name) = match watch_target(path) {
+                // A link can lead to `/`, which never changes.
+                Err(_) if *need == Need::Read => continue,
+                target => target?,
+            };
+            if !self.targets.contains_key(&directory)
+                && (*need == Need::Required || !self.unwatched.contains(&directory))
+            {
+                let known = directories.entry(directory.clone()).or_insert(*need);
+                *known = (*need).max(*known);
+            }
+            names.push((directory, name));
+        }
+        self.watch(directories)?;
+        let mut added = false;
+        for (directory, name) in names {
+            if let Some(known) = self.targets.get_mut(&directory) {
+                added |= known.insert(name);
+            }
         }
         Ok(added)
+    }
+
+    /// Watch new directories in one batch, because `FSEvents` rebuilds its whole
+    /// stream for each separate call.
+    fn watch(&mut self, mut directories: BTreeMap<PathBuf, Need>) -> Result<(), String> {
+        let cannot = |directory: &Path, error: &notify::Error| {
+            format!("{}: cannot watch: {error}", directory.display())
+        };
+        // At a limit on watches, the required directories come first.
+        let (required, read): (Vec<_>, Vec<_>) = directories
+            .iter()
+            .partition(|(_, need)| **need == Need::Required);
+        let mut batch: Vec<_> = required
+            .into_iter()
+            .chain(read)
+            .map(|(directory, _)| PathOp::watch_non_recursive(directory))
+            .collect();
+        while !batch.is_empty() {
+            let Err(failure) = self.watcher.update_paths(std::mem::take(&mut batch)) else {
+                break;
+            };
+            let error = failure.source;
+            // At a limit, the watcher may have stopped without saying so.
+            let directory = match failure.origin.map(PathOp::into_path) {
+                Some(directory) if !matches!(error.kind, ErrorKind::MaxFilesWatch) => directory,
+                _ => return self.watch_required_only(directories, &error),
+            };
+            let need = directories.remove(&directory);
+            let gone = match &error.kind {
+                ErrorKind::PathNotFound => true,
+                ErrorKind::Io(error) => error.kind() == io::ErrorKind::NotFound,
+                _ => false,
+            };
+            if gone {
+                // The next cycle finds what is there now.
+                self.changed = true;
+                batch = failure.remaining;
+            } else if need == Some(Need::Required) {
+                return Err(cannot(&directory, &error));
+            } else {
+                self.leave_unwatched(vec![directory], &error);
+                batch = failure.remaining;
+            }
+        }
+        for directory in directories.into_keys() {
+            self.targets.entry(directory).or_default();
+        }
+        Ok(())
+    }
+
+    /// Stop watching every directory that only reads need, and start the watcher
+    /// again with the required ones, including those in `new`.
+    fn watch_required_only(
+        &mut self,
+        new: BTreeMap<PathBuf, Need>,
+        error: &notify::Error,
+    ) -> Result<(), String> {
+        let required: BTreeSet<_> = self
+            .paths
+            .iter()
+            .filter(|(_, need)| **need == Need::Required)
+            .map(|(path, _)| watch_target(path).map(|(directory, _)| directory))
+            .collect::<Result<_, _>>()?;
+        let known = self.targets.keys().cloned().chain(new.into_keys());
+        let (kept, dropped): (BTreeSet<_>, BTreeSet<_>) =
+            known.partition(|directory| required.contains(directory));
+        if dropped.is_empty() {
+            return Err(format!("cannot watch files: {error}"));
+        }
+        let mut batch: Vec<_> = dropped.iter().map(PathOp::unwatch).collect();
+        while let Err(failure) = self.watcher.update_paths(std::mem::take(&mut batch)) {
+            // It never started to watch this one.
+            batch = failure.remaining;
+        }
+        // This also restarts a watcher that stopped.
+        self.watcher
+            .update_paths(kept.iter().map(PathOp::watch_non_recursive).collect())
+            .map_err(|failure| format!("cannot watch files: {}", failure.source))?;
+        self.targets.retain(|directory, _| kept.contains(directory));
+        for directory in kept {
+            self.targets.entry(directory).or_default();
+        }
+        self.leave_unwatched(dropped.into_iter().collect(), error);
+        Ok(())
+    }
+
+    /// Leave directories to the timed refresh, and say so.
+    fn leave_unwatched(&mut self, directories: Vec<PathBuf>, error: &notify::Error) {
+        if let Some(first) = directories.first() {
+            eprintln!(
+                "omnicaliber: cannot watch {} linked director{}, such as {}; checking again at intervals instead: {error}",
+                directories.len(),
+                if directories.len() == 1 { "y" } else { "ies" },
+                first.display(),
+            );
+        }
+        self.unwatched.extend(directories);
+    }
+
+    /// Whether files can change without an event, so only a refresh finds out.
+    fn misses_changes(&self) -> bool {
+        !self.unwatched.is_empty() || !self.failing.is_empty()
     }
 
     /// Resolve once a watched file changes, draining the debounce window afterwards
@@ -534,15 +747,27 @@ impl Observed {
     fn note(&mut self, message: notify::Result<notify::Event>) {
         self.changed |= match message {
             Ok(event) => {
+                if !self.failing.is_empty() {
+                    // It works again, so a later error is news.
+                    self.failing.retain(|paths| {
+                        !paths
+                            .iter()
+                            .any(|path| event.paths.iter().any(|changed| changed.starts_with(path)))
+                    });
+                }
                 // Dropped events may have been for watched files.
                 let lost = event.need_rescan();
                 let moved = self.forget_removed(&event);
-                lost || moved || relevant(&event, &self.targets)
+                lost || moved || relevant(&event, &self.targets, &self.file_sets)
             }
-            // The lost event may have been for a watched file.
+            // The lost event may have been for a watched file. Polling repeats an
+            // error for as long as it lasts, so only the first starts a cycle.
             Err(error) => {
-                eprintln!("omnicaliber: watch error; checking again: {error}");
-                true
+                let first = error.paths.is_empty() || self.failing.insert(error.paths.clone());
+                if first {
+                    eprintln!("omnicaliber: watch error; checking again: {error}");
+                }
+                first
             }
         };
     }
@@ -553,16 +778,17 @@ impl Observed {
 fn watch_target(path: &Path) -> Result<(PathBuf, OsString), String> {
     let mut target = path;
     loop {
-        let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+        let Some(parent) = target.parent() else {
             return Err(format!(
                 "{}: cannot watch a path without a file name",
                 path.display()
             ));
         };
-        if parent.is_dir() {
-            let directory = std::fs::canonicalize(parent).map_err(|error| {
-                format!("{}: cannot watch directory: {error}", parent.display())
-            })?;
+        // A path that ends in `..` has no name of its own.
+        if let Some(name) = target.file_name()
+            && let Ok(directory) = std::fs::canonicalize(parent)
+            && directory.is_dir()
+        {
             return Ok((directory, name.to_os_string()));
         }
         target = parent;
@@ -594,8 +820,9 @@ fn start_watcher(poll: bool) -> Result<(Box<dyn Watcher + Send>, Events), String
 }
 
 /// A watched file changed when an event path sits in a watched directory under a
-/// name we were asked to check. A cycle reads those files, so reads don't count.
-fn relevant(event: &notify::Event, directories: &Targets) -> bool {
+/// name we were asked to check, or one that a file-set rule's patterns match. A
+/// cycle reads those files, so reads don't count.
+fn relevant(event: &notify::Event, directories: &Targets, file_sets: &[FileSetRule]) -> bool {
     let read = matches!(event.kind, EventKind::Access(kind)
         if kind != AccessKind::Close(AccessMode::Write));
     !read
@@ -603,9 +830,9 @@ fn relevant(event: &notify::Event, directories: &Targets) -> bool {
             .paths
             .iter()
             .any(|path| match (path.parent(), path.file_name()) {
-                (Some(parent), Some(name)) => directories
-                    .get(parent)
-                    .is_some_and(|names| names.contains(name)),
+                (Some(parent), Some(name)) => directories.get(parent).is_some_and(|names| {
+                    names.contains(name) || file_sets.iter().any(|rule| rule.matches(path))
+                }),
                 _ => false,
             })
 }
@@ -626,8 +853,11 @@ mod tests {
         let (sender, events) = tokio::sync::mpsc::unbounded_channel();
         let targets = Targets::from([(PathBuf::from("/w"), HashSet::from(["a.md".into()]))]);
         let observed = Observed {
-            paths: BTreeSet::new(),
+            paths: BTreeMap::new(),
             targets,
+            unwatched: BTreeSet::new(),
+            failing: BTreeSet::new(),
+            file_sets: Vec::new(),
             watcher: Box::new(notify::NullWatcher),
             events,
             debounce: Duration::from_millis(20),
@@ -686,17 +916,134 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_watch_error_that_repeats_starts_one_cycle() {
+        let (sender, mut observed) = observed();
+        let fail = || {
+            let error = notify::Error::generic("denied").add_path("/w/secret".into());
+            sender.send(Err(error)).expect("queued");
+        };
+        fail();
+        fail();
+        observed.change().await;
+        fail();
+        assert!(!observed.has_changed());
+        assert!(observed.misses_changes());
+        sender
+            .send(Ok(event(WRITE, "/w/secret/a.md")))
+            .expect("queued");
+        assert!(!observed.has_changed());
+        assert!(!observed.misses_changes());
+        fail();
+        assert!(observed.has_changed());
+    }
+
+    /// Fails for some names, and beyond a number of directories.
+    struct Limited {
+        limit: usize,
+        watched: BTreeSet<PathBuf>,
+    }
+
+    impl Watcher for Limited {
+        fn new<F: notify::EventHandler>(_: F, _: Config) -> notify::Result<Self> {
+            Err(notify::Error::generic("unused"))
+        }
+        fn watch(&mut self, path: &Path, _: notify::RecursiveMode) -> notify::Result<()> {
+            let name = path.file_name().unwrap_or_default();
+            let kind = if name == "denied" {
+                ErrorKind::Io(io::ErrorKind::PermissionDenied.into())
+            } else if name == "gone" {
+                ErrorKind::PathNotFound
+            } else if self.watched.len() >= self.limit && !self.watched.contains(path) {
+                ErrorKind::MaxFilesWatch
+            } else {
+                self.watched.insert(path.into());
+                return Ok(());
+            };
+            Err(notify::Error::new(kind))
+        }
+        fn unwatch(&mut self, path: &Path) -> notify::Result<()> {
+            if self.watched.remove(path) {
+                Ok(())
+            } else {
+                Err(notify::Error::watch_not_found())
+            }
+        }
+        fn kind() -> notify::WatcherKind {
+            notify::WatcherKind::NullWatcher
+        }
+    }
+
+    /// A session that can watch `limit` directories, and a way to name a file in
+    /// a new one.
+    fn limited(root: &tempfile::TempDir, limit: usize) -> (Observed, impl Fn(&str) -> PathBuf) {
+        let root = root.path().canonicalize().expect("path");
+        let (_, mut observed) = observed();
+        observed.targets.clear();
+        observed.watcher = Box::new(Limited {
+            limit,
+            watched: BTreeSet::new(),
+        });
+        let file = move |name: &str| {
+            std::fs::create_dir_all(root.join(name)).expect("created");
+            root.join(name).join("a.md")
+        };
+        (observed, file)
+    }
+
+    #[test]
+    fn only_a_required_directory_that_cannot_be_watched_ends_the_session() {
+        let root = tempfile::tempdir().expect("directory");
+        let (mut observed, file) = limited(&root, 9);
+        let read = ["denied", "fine", "gone"].map(&file);
+        assert_eq!(observed.observe(read.clone(), Need::Read), Ok(true));
+        assert_eq!(observed.targets.len(), 1);
+        assert_eq!(observed.unwatched.len(), 1);
+        assert!(observed.misses_changes());
+        // The next cycle looks again for the directory that went away.
+        assert!(observed.changed);
+        assert_eq!(observed.observe(read, Need::Read), Ok(false));
+        // Nothing can be watched for the root itself.
+        assert_eq!(
+            observed.observe([PathBuf::from("/")], Need::Read),
+            Ok(false)
+        );
+        assert!(observed.observe([file("denied")], Need::Required).is_err());
+    }
+
+    #[test]
+    fn required_directories_take_the_place_of_linked_ones_at_the_limit() {
+        let root = tempfile::tempdir().expect("directory");
+        let (mut observed, file) = limited(&root, 2);
+        assert_eq!(observed.observe([file("input")], Need::Required), Ok(true));
+        assert_eq!(observed.observe([file("a")], Need::Read), Ok(true));
+        assert!(!observed.misses_changes());
+        assert_eq!(observed.observe([file("config")], Need::Required), Ok(true));
+        assert_eq!(observed.targets.len(), 2);
+        assert!(observed.misses_changes());
+        assert_eq!(observed.observe([file("b")], Need::Read), Ok(false));
+        assert_eq!(observed.targets.len(), 2);
+        assert!(observed.observe([file("third")], Need::Required).is_err());
+    }
+
+    const fn files(paths: Vec<PathBuf>) -> Dependencies {
+        Dependencies {
+            paths,
+            file_sets: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
     async fn a_removed_directory_is_watched_again_when_it_returns() {
         let root = tempfile::tempdir().expect("directory");
         let directory = root.path().canonicalize().expect("path").join("docs");
         std::fs::create_dir(&directory).expect("created");
         let (sender, mut observed) = observed();
         let file = directory.join("a.md");
-        assert!(observed.extend(vec![file.clone()]).expect("watched"));
-        assert!(!observed.extend(Vec::new()).expect("watched"));
+        assert!(observed.extend(files(vec![file.clone()])).expect("watched"));
+        assert!(!observed.extend(files(Vec::new())).expect("watched"));
         let removed = Event::new(EventKind::Remove(RemoveKind::Folder)).add_path(directory);
         sender.send(Ok(removed)).expect("queued");
         observed.change().await;
-        assert!(observed.extend(Vec::new()).expect("watched"));
+        assert!(observed.extend(files(Vec::new())).expect("watched"));
     }
 }

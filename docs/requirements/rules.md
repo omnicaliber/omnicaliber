@@ -302,7 +302,8 @@ not reuse a result on the strength of locality alone, and it shall not reuse a
 `Project` result without checking the other files it depended on.
 
 [Worker rules](#worker-plugins) shall report `Project`, because a worker can open
-any file and the host can't see which.
+any file and the host can't see which. A [file-set rule](#rules-over-file-sets) lists its
+files, but it's a worker rule too.
 
 The registry catalog, `describe` JSON, the MCP `list_rules` and `describe`
 tools, and the generated rule reference shall give each rule's locality as
@@ -735,7 +736,7 @@ override to standard error, with its position in `overrides` counted from zero.
 - The line shall give the reason for each pattern. Either no file matches it, it
   matches only files that the run skips, or the override's own `exclude` covers
   every checked file that it matches. For skipped files it shall name one. A file
-  can be skipped because it is ignored, hidden, excluded, or of a type that
+  can be skipped because it is ignored, excluded, or of a type that
   discovery leaves out.
 - To find the reason, the host shall search the configuration's directory without
   ignore files. It shall leave out `.git` and shall not follow symlinks below that
@@ -743,10 +744,13 @@ override to standard error, with its position in `overrides` counted from zero.
   through, or one that it can't read, the line may say only that the pattern
   matches no checked file.
 
-The report is a warning and shall not change the exit status, the findings, or the
-JSON and SARIF documents. With `--error-on-unmatched-overrides`, `check` shall
-exit 2 when it reports a pattern. It shall still check the files and report their
-findings first. The option shall fail at once when the run doesn't cover the whole
+The report is a warning and shall not change the exit status or the findings.
+With `--error-on-unmatched-overrides`, `check` shall exit 2 when it reports a
+pattern. It shall still check the files, report their findings, and write the file
+that `--write-baseline` names. JSON and SARIF reports from `check` shall list
+each pattern as a [command notification](cli.md#command-outcome), at level `error`
+with the option and `warning` without it. The document from `describe` shall not,
+because it describes rules and has no outcome. The option shall fail at once when the run doesn't cover the whole
 project, because passing would claim a check that never ran. It conflicts with
 `--watch`. Watch mode shall report no unmatched overrides, because it fixes its
 list of files when it starts.
@@ -1104,12 +1108,51 @@ language-agnostic driver over the `check` process seam, usable against any rule
 language, and shall not bind to any one SDK's test runner.
 
 A case suite is JSON with a `config` path, the qualified `rule` under test, and
-`cases`. Paths resolve relative to the suite file. Each case shall name exactly
-one of a `fixture` artifact or inline `text` with a `format` suffix, and shall
-carry the complete `expect`ed findings; an empty `expect` asserts silence. Each
-expectation is a qualified `finding` id and a `substring`. Loading shall reject a
-suite whose rule has no negative (silent) case, a case that sets both or neither
-of `fixture`/`text`, and inline `text` without a `format`.
+`cases`. `config` and `fixture` resolve relative to the suite file. Each case shall
+name exactly one of a `fixture` artifact or inline `text`, and shall carry the
+complete `expect`ed findings; an empty `expect` asserts silence. Each expectation
+is a qualified `finding` id and a `substring`. Loading shall reject a suite whose rule has no negative (silent) case, a case that sets both or neither
+of `fixture`/`text`, and inline `text` without a `path` or a `format`. Without a
+`path`, loading shall also reject a `format` beside a `fixture`.
+
+A case may set `path`, a file name relative to the configuration's directory. The
+harness shall check the content of `text` or `fixture` as if it were that file:
+
+- Path overrides and the path signals of [conceptual types](#conceptual-types) shall
+  apply as they do in a run that names the file.
+- A worker shall receive `path` and the configuration's directory as `root`, so the
+  rule can read the project's real neighboring files.
+- The path's extension shall select the format, unless the case also sets `format`,
+  which then works like `--format`.
+- `fixed` shall use the same path for every pass.
+- The content shall stay in memory. The file needn't exist, and the harness shall
+  neither read nor write it. A rule that opens its own path, instead of requiring
+  `source`, can find no file there or different content.
+- Loading shall reject an absolute path, one that contains `..`, and one that names
+  no file.
+
+A case shall fail when its rule is off or skipped for its document, even when the
+case expects no findings, because the rule never ran.
+
+For a [file-set rule](#rules-over-file-sets), a case shall set the `path` or `fixture` of one
+member. The content shall replace that file, and the rule shall read the other members from
+disk. The case shall compare the findings in every file, and shall fail when the rule is
+incomplete.
+
+Without `path`, inline `text` is checked as a temporary file outside the
+configuration's directory, where only base rules apply. A `fixture` is checked at
+its own location.
+
+Comparable tools informed `path` (reviewed 2026-12-13):
+
+| Tool                                                                                                                                                                         | Behavior                                                                                                  | Here                                                                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ESLint](https://github.com/eslint/eslint/blob/main/lib/rule-tester/rule-tester.js) and [typescript-eslint](https://typescript-eslint.io/packages/rule-tester/) `RuleTester` | A case's `filename` is a "fake filename" for code in memory.                                              | Followed. A test needs no files in real project directories.                                                                                                  |
+| The same testers                                                                                                                                                             | An absolute `filename` is accepted: the base path becomes the filesystem root.                            | Rejected. Overrides match paths below the configuration's directory, so a path elsewhere tests only the base rules, and an absolute one works on one machine. |
+| [Stylelint `testRule`](https://github.com/stylelint/jest-preset-stylelint/blob/main/index.d.ts)                                                                              | `codeFilename` can be set for a case or for the whole schema.                                             | The case option is followed. A suite-wide default is left out, because a directory rule needs a different path in each case.                                  |
+| [RuboCop `expect_offense`](https://github.com/rubocop/rubocop/blob/master/lib/rubocop/rspec/cop_helper.rb)                                                                   | A `file` name labels source in memory. Given an open file instead, the helper writes the source to it.    | The name is followed. Writing is rejected, because `path` can name a real project file.                                                                       |
+| [textlint-tester](https://github.com/textlint/textlint/blob/master/packages/textlint-tester/src/test-util.ts)                                                                | `inputPath` is both the content and the path; inline `text` takes only an extension, `ext`.               | Rejected. Content and path are separate here, so a broken example can stay in a test directory.                                                               |
+| [Semgrep `--test`](https://github.com/semgrep/semgrep/blob/develop/cli/src/semgrep/test.py)                                                                                  | A rule's `paths` filters are ignored, because a test file is named after its rule and may not match them. | Rejected. A case states the path that it stands for, so filters can apply, and a mistake in them shows up.                                                    |
 
 Findings shall be identified by stable rule id plus the substring their span
 covers in the original source, never by message text, which may hold
@@ -1121,7 +1164,8 @@ recorded failure detail rather than silently reporting no findings.
 
 The harness shall be reusable from the library (`execution::harness`) and
 surfaced as `omnicaliber plugins test SUITE...`, exiting non-zero when any
-case fails. It tests a rule in isolation and does not certify policy selection,
+case fails. It tests a rule in isolation. A case with a `path` also exercises path
+overrides, but the suite does not certify which rules a whole run selects,
 applicability, or adapter wiring; the host-side
 [contract tests](../../omnicaliber-cli/tests/plugins.rs) remain the integration backstop. No
 blessing command is committed. A case may assert autofix output through an
@@ -1322,10 +1366,10 @@ file counts as one file instead of one field at a time.
 
 PDF, DOCX, images, audio, and website captures shall
 [skip the rule](#rules-that-cant-check-a-file). Text extracted from them has no line
-numbers in the file. Directory and glob arguments still leave out
-[source code, TOML, and `.txt` files](cli.md#linked-source-files), so name those files
-to check them. The browser package doesn't run the rule, because it has no source-text
-stage.
+numbers in the file. Directory and glob arguments leave out
+[`.txt` files](cli.md#plain-text), so name those files to check them. The
+[browser playground](bindings.md#browser-playground) runs the rule on every text format
+that it loads.
 
 A file that doesn't parse shall still get its line count beside the parse error. A file
 that isn't UTF-8 shall fail.
@@ -1531,7 +1575,8 @@ A worker rule's `requires` shall work [as it does for built-in
 rules](#conceptual-types). The host shall classify the file before it starts the
 worker.
 
-The host shall report an invalid suppression directive in source code when only
+The host shall report a [mistake in a suppression
+directive](finding-management.md#mistakes-in-directives) in source code when only
 worker rules run on the file, as it does when a built-in rule runs. It shall
 start a configured comment adapter for this if no rule already did.
 
@@ -1606,7 +1651,11 @@ reject from each.
 - Only responses and [decision requests](#host-managed-decisions) shall go to
   standard output. Any other output shall fail the rule that's running. The host
   shall keep the last 64 KiB of standard error for each request and quote it when
-  the request fails.
+  the request fails, after the label `worker's standard error:`. A request can carry
+  several rules and standard error doesn't say which one wrote to it, so the
+  text can come from a rule other than the one that failed.
+  [Text output](cli.md#unsafe-text-in-comparable-tools) indents and escapes
+  it, and compares this with Cargo, Bazel, and Oxlint.
 - An answer shall be at most 256 MiB, or 8 MiB for an answer that carries
   [facts](#named-fact-inputs).
 
@@ -1665,18 +1714,19 @@ Evidence: [encodings](../../src/adapter_process/encoding.rs) and
 
 ### Document rules
 
-A rule that requires `prose`, `source`, or both shall be a document rule. The host
+A rule that requires any of `prose`, `source`, and `front_matter` shall be a document rule. The host
 shall send one `check` request for the document rules of a plugin that require the
 same inputs, with the document once and each rule's export and options. A worker
 shall send one response for each rule, in order, as it finishes.
 
-| Field      | Content                                                                                                                 |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `root`     | The absolute directory of the configuration.                                                                            |
-| `path`     | The file's path relative to `root`, with `/` separators. Absolute for a file outside `root`. Absent for standard input. |
-| `prose`    | The decoded prose and its word count, for rules that require `prose`.                                                   |
-| `source`   | The exact text, for rules that require `source`.                                                                        |
-| `snapshot` | The digest and length of the source bytes.                                                                              |
+| Field          | Content                                                                                                                 |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `root`         | The absolute directory of the configuration.                                                                            |
+| `path`         | The file's path relative to `root`, with `/` separators. Absolute for a file outside `root`. Absent for standard input. |
+| `prose`        | The decoded prose and its word count, for rules that require `prose`.                                                   |
+| `source`       | The exact text, for rules that require `source`.                                                                        |
+| `front_matter` | The decoded front matter and its locations, for rules that require `front_matter`.                                      |
+| `snapshot`     | The digest and length of the source bytes.                                                                              |
 
 - The host shall not resolve symbolic links in `path`, because the name that the
   user gave is what a naming rule checks. A path that isn't valid UTF-8 shall fail
@@ -1692,14 +1742,15 @@ shall send one response for each rule, in order, as it finishes.
   fragments through `ProseBuilder`. Adapter interpretation remains trusted. Valid
   coordinates don't prove that the adapter read the format correctly.
 - A file that isn't text, such as a PDF, shall be skipped for a rule that requires
-  `source`.
+  `source`. A file that isn't Markdown or MDX shall be skipped for a rule that
+  requires `front_matter`.
 
 Each finding shall name its location:
 
 | Location                                             | Evidence                                                                                          |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `{"kind": "prose", "span": {"start": 0, "end": 4}}`  | The source of that prose, including entities and fragments split across markup.                   |
-| `{"kind": "source", "span": {"start": 0, "end": 4}}` | Those source bytes.                                                                               |
+| `{"kind": "source", "span": {"start": 0, "end": 4}}` | Those source bytes, for a rule that requires `source` or `front_matter`.                          |
 | `{"kind": "file"}`                                   | The empty span at the start of the file, for a problem that no text shows, such as an empty file. |
 
 - Offsets shall be UTF-8 bytes. The host shall check them against the snapshot
@@ -1721,6 +1772,57 @@ Each finding shall name its location:
   [Applying fixes](#applying-fixes-adr-0019). It shall edit prose for a prose
   finding and source for the others.
 
+#### Front matter input
+
+`front_matter` shall carry the YAML that the host decodes for
+[`omnicaliber/front-matter-schema`](#front-matter-schema-validation), so that a
+worker needs no YAML parser and can't disagree with the host about a file.
+
+```json
+{
+  "fields": {"name": "review", "tags": ["git"]},
+  "locations": [
+    {"pointer": "/name", "key": {"start": 4, "end": 8}, "value": {"start": 10, "end": 16}},
+    {"pointer": "/tags", "key": {"start": 17, "end": 21}},
+    {"pointer": "/tags/0", "value": {"start": 24, "end": 27}}
+  ]
+}
+```
+
+- `fields` shall be `null` for a document without front matter, and an empty object
+  for front matter that has no fields. Numbers, booleans, and null shall keep their
+  types. YAML dates are strings. JavaScript rounds integers over 2^53, as it does for
+  any JSON.
+- `locations` shall list every field and list item in source order, each before the
+  ones inside it. Each shall have a JSON Pointer into `fields`. Order in the source
+  shall come from this list, because the keys of a JSON object have no order.
+- `key` and `value` shall be nonempty source spans that a finding can report. A list
+  item has no `key`. A list, a mapping, and an empty value have no `value`. A value's
+  span covers its quotes, tag, and anchor, and the trailing blank lines of a block
+  scalar. It doesn't map each decoded character to the source.
+- The value of an alias to a scalar shall be the alias. Fields inside an aliased list
+  or mapping shall have the locations of the anchor's text, so they can come before
+  the alias in the file.
+- A rule that requires only `front_matter` may report any source span, because the
+  host checks each span against the file.
+- These shall fail each rule that requires `front_matter`, in either
+  [encoding](#message-encodings): malformed YAML, an unclosed block, a block that
+  isn't a mapping, a repeated key, a key that isn't a string, an unsupported tag,
+  infinity, NaN, an integer over 64 bits, and nesting or aliases over the parser's
+  limits. The plugin's other rules shall still run.
+- A file that starts with `---` as a thematic break shall fail those rules too,
+  because the host can't tell it from front matter that is broken. A rule that checks
+  the `---` lines themselves should require `source`.
+- Decoded values omit YAML comments, so a rule about them shall require `source`.
+
+We compared these tools on 2026-12-13:
+
+| Tool                                                                                                                              | What a rule gets                                                                 | What we do                                                            |
+| --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| [markdownlint](https://github.com/DavidAnson/markdownlint/blob/main/doc/CustomRules.md)                                           | `frontMatterLines`, the text of each line. Each rule parses it.                  | Send decoded values. `source` has the text.                           |
+| [Vale](https://docs.vale.sh/formats/front-matter)                                                                                 | A scope for each field that holds a string. Lists and nested mappings have none. | Address fields by name too, but include every type and nested values. |
+| [eslint-plugin-unicorn](https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/require-frontmatter-fields.md) | Its rule for required fields ignores malformed YAML.                             | Fail the rule, because the check didn't run.                          |
+
 Document rules can't receive every view that a built-in rule uses. PDF structure,
 image pixels, website captures, and the parsed structure of HTML and email have no
 worker input. Rules over structured records, code comments, declarations, and
@@ -1729,6 +1831,271 @@ mapped text use [named inputs](#named-fact-inputs).
 Evidence: [requests](../../src/plugins/adapters.rs),
 [locations](../../src/execution/plugins.rs), and
 [contract tests](../../omnicaliber-cli/tests/worker_protocol.rs).
+
+### Rules over file sets
+
+[ADR 0064](../decisions/0064-worker-rules-over-file-sets.md) gives the reasons and
+[compares other tools](../decisions/0064-worker-rules-over-file-sets.md#comparable-tools-and-research).
+
+A file-set rule is a [worker rule](#worker-plugins) that names one or more sets of files.
+It collects facts from each file, then compares them once. A file in a set is a member.
+
+#### Declaring a set
+
+The manifest shall name each set and the input that the rule reads from its members:
+
+```json
+{
+  "rules": {
+    "flag-has-entry": {
+      "sets": {
+        "usages": {"requires": ["source"]},
+        "registry": {"requires": ["source"]}
+      },
+      "options_schema": {"type": "object", "additionalProperties": false}
+    }
+  }
+}
+```
+
+The configuration shall say which files are in each set:
+
+```json
+{
+  "rules": {
+    "project/flag-has-entry": {
+      "sets": {
+        "usages": {"files": ["src/**/*.ts"], "exclude": ["src/**/*.test.ts"]},
+        "registry": {"files": ["config/flags.json"]}
+      }
+    }
+  }
+}
+```
+
+- `requires` shall accept the inputs of a [document rule](#document-rules): `prose`,
+  `source`, and `front_matter`.
+- A rule entry shall give `files` for every set in the manifest and no others. A missing
+  or unknown set shall fail loading, including for a disabled rule.
+- An export with `sets` shall not also have a top-level `requires` or `inputs`.
+- A rule entry shall reject `projections` and `requires` for a file-set rule, and the
+  manifest shall not request host-managed decisions.
+- An override may set only `severity` and `enabled: false`. It shall apply to findings in
+  the files that it matches. Those files shall stay in the set. When the run reports
+  [overrides that match no file](#overrides-that-match-no-file), a member of a selected rule
+  that the override configures shall count as one of the run's files.
+- The rule's [locality](#rule-locality-and-incremental-execution) shall be `Project`.
+
+#### Finding the members
+
+The host shall expand the patterns from the configuration's directory, using the glob
+syntax of [overrides](#path-scoped-overrides). The result shall not depend on the
+command's arguments, on `--no-ignore`, or on `--force-exclude`.
+
+- Hidden files and directories shall match. Version-control directories shall not.
+- `.gitignore` files shall apply, from the root of the Git work tree that holds the
+  configuration, or from the configuration's directory when there is none. `.ignore` files,
+  `.git/info/exclude`, and global ignore files shall not.
+- The configuration's top-level `exclude` shall not apply. A set's own `exclude` shall.
+- A path without glob characters shall be a member even when an ignore file matches it.
+- The host shall not walk through a symlink to a directory. One that a pattern's path could
+  pass through shall make the set [incomplete](#completeness), unless `.gitignore` or the
+  set's `exclude` covers it.
+- A symlink to a file shall be a member under its own path, unless the file that it leads
+  to is also a member. A broken link, or one that leaves the configuration's directory,
+  shall be a failed member.
+- A pattern in `files` that matches no member shall fail the rule in every run that
+  selects it, whatever the inputs are. The error shall name the rule, the set, and the pattern.
+
+#### When the rule runs
+
+| Inputs of the run                                                 | Result                                                                                             |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| At least one is a member, or a directory or glob that reaches one | The rule runs once, over every member of all its sets.                                             |
+| None is a member                                                  | The rule is skipped, and the run reports it with the [other skips](#rules-that-cant-check-a-file). |
+| None is a member, and the caller named the rule                   | The run fails.                                                                                     |
+
+The host shall compare the command's arguments with the list of members, before it filters
+its inputs by ignore files, `exclude`, or extension. A directory reaches the members below
+it, and a glob reaches those that it matches. A symlink to a member counts as that member.
+Standard input is never a member.
+
+An argument shall also select the rule when its path matches a set's pattern below a
+directory that the host didn't list. A directory or glob does so when the pattern can reach
+below it, or below the directory before the glob's first special character. The rule is then [incomplete](#completeness). Otherwise,
+the host shall judge completeness only when the rule runs.
+
+The run shall report a skip even when it checked no file. The message then names no file.
+
+These cases change the [command line's input rules](cli.md#inputs-and-output):
+
+- `--force-exclude` can leave no files to check. If an argument is a member, the file-set
+  rule shall still run.
+- A directory or glob that reaches a member shall not fail for having no file to lint.
+- A named member with an unknown extension shall not fail. Only file-set rules shall read it.
+
+The host shall report every finding, including those in files that the run didn't name. A
+file that only a file-set rule reports on shall have an artifact in the report that lists
+only that rule. Its path shall be relative to the current directory, or to the workspace for
+MCP, and absolute when it's outside. The top-level `exclude` shall not hide a finding.
+
+#### Collecting
+
+The host shall send one `collect` request for each member and set, with the fields of a
+document request. The response shall have a `facts` array and may have an `errors` array.
+
+- A fact shall have a JSON `value`. It may have a `location`, which shall be the `prose` or
+  `source` location of a [document rule's finding](#document-rules), with the same checks. A
+  set that requires both inputs has two texts, so a bare span wouldn't say which one it means.
+- A fact with an invalid location shall be dropped and shall fail the member.
+- An entry in `errors` shall fail the member and keep its facts. A rule shall return one when
+  it can't parse a member. The host can't tell an unparsed file from one without facts.
+- A member whose format can't supply the required input shall be a failed member. This
+  departs from document rules, which skip such a file.
+- The host may collect from several members at once. The order shall not affect the
+  compare request.
+
+#### Comparing
+
+The host shall send one `compare` request when every collect request has finished. It shall
+have the rule's options and, for each set, `complete` and a `files` array in path order.
+Each file shall have its `path`, its `status`, the reason if it failed, and the values of its
+facts. The host shall keep their locations. A member with no facts shall still be listed. The
+host shall send the request even when no member has facts, but not when every collect
+request failed.
+
+The response shall have a `findings` array and may have an `errors` array. An entry in
+`errors` shall leave the rule incomplete and keep its valid findings. Each finding shall have:
+
+| Field               | Meaning                                                                                       |
+| ------------------- | --------------------------------------------------------------------------------------------- |
+| `message`           | The text of the finding.                                                                      |
+| `primary`           | One fact, or one whole file. Required.                                                        |
+| `related`           | Other facts or files that explain it. Optional.                                               |
+| `requires_complete` | The sets that must be complete for the finding to hold. The default is every set of the rule. |
+
+- A fact shall be named by its set, path, and index. A fact without a location shall locate its
+  whole file. A reference to a fact or file that isn't in the request shall fail
+  [only its finding](#invalid-worker-findings).
+- A finding that names an unknown set in `requires_complete` shall be invalid.
+- Two findings with the same primary location and message shall be reported once. A withheld
+  one shall not hide one that holds.
+- A finding with a `fix` shall be invalid.
+
+#### Completeness
+
+A set shall be complete only when the host listed every directory that the patterns can
+reach, read every member, and got valid facts from each.
+
+- A failed member, an unreadable directory, a directory symlink that the host didn't walk, or
+  a `.gitignore` file that can't be read shall make its set incomplete.
+- When any set is incomplete, the rule shall be incomplete and the run shall exit 2. The
+  failure shall name the set and the first failed file, and count the others.
+- The host shall withhold a finding when a set in its `requires_complete` is incomplete. The
+  failure shall say how many findings it withheld. Other findings shall be reported.
+- A failed `compare` request shall fail the rule, and no finding shall be reported.
+
+#### Limits on file sets
+
+- One rule shall have at most 10,000 members.
+- One collect response and the compare request shall each fit 8 MiB. Over a limit, the rule
+  shall fail. The host shall never drop members or facts to fit.
+- The plugin's `timeout_seconds` shall bound each collect answer and the compare answer.
+- Members being collected shall count toward `source_memory_mib`. The host may release a
+  member's text after it collects the facts. It shall then read the file again before it
+  quotes it, and fail the rule if the digest has changed. It shall keep the text of a member
+  whose fixed content isn't on disk.
+
+#### Suppressions and baselines
+
+The file that holds the primary location owns the finding.
+
+- An inline directive shall hide a finding only in its owner. The host shall read directives
+  in the formats, and the two comment forms, that it accepts for a
+  [source-text rule](finding-management.md#directives-and-source-text-rules). A set can hold
+  YAML and code, so neither form alone is enough. Each directive shall cover its
+  [usual lines](finding-management.md#inline-suppressions). JSON has no comments, so use an
+  override or a baseline.
+- `omnicaliber/unused-suppression` shall judge a directive that names a file-set rule only in
+  the formats where it judges source-text rules, and only when the rule was complete and the
+  run checked that file. When the rule was incomplete, bare directives in its members shall
+  stay unjudged too.
+- A baseline shall match on the rule and the primary location. A whole-file finding shall
+  also match on its message, as [document rules](#document-rules) do. Related evidence and the
+  list of members shall not count.
+- `--baseline` and `--write-baseline` already need every file to be inside the current
+  directory. They shall fail before any check when a selected file-set rule has a member
+  outside it, and the message shall say to run from the configuration's directory.
+- The rule's [evaluation identity](finding-management.md#evaluation-identity) shall include
+  its sets' patterns.
+
+#### Reporting file sets
+
+The run report shall have a record for each file-set rule that ran or failed. It shall have
+the patterns of each set, whether the set was complete, and each member's path with its
+digest or error. JSON output shall have these records in `file_sets`, and shall omit the
+field when there is none. The record shall count toward the run's completion and gate. Related
+evidence shall appear as `relatedLocations` in SARIF.
+
+#### File sets in each host
+
+- The [MCP server](mcp.md#the-same-rules-as-the-command-line) shall run the same rules as the
+  command line on the same paths, and shall return findings in files that the call didn't
+  name.
+- [Watch mode](cli.md#watch-mode) shall expand the patterns again in each cycle. It shall
+  observe every member and the directories that hold one. Its timed refresh finds files in
+  other directories, and applies edits to `.gitignore`.
+- The [language server](lsp.md#rules-that-need-a-service) shall leave these rules out and
+  name them in its one warning.
+- `--fix`, `--fix-dry-run`, and the MCP `fix` tool shall run these rules once, after the last
+  pass. A member that the run fixed shall be collected from its fixed text, also when the run
+  doesn't write it to disk.
+- `describe` and `--plan` shall show the patterns without starting a worker.
+- The bindings' `check_file` and `suggest` shall treat them as they treat
+  [other worker rules](#hosts-that-dont-run-workers).
+
+#### File-set acceptance cases
+
+The first example is `one-action-version`. It reports each `uses:` line whose version isn't
+the most common one for its action, and breaks a tie by the first path.
+
+- Two workflows use different versions of an action. A run on either file, on the directory,
+  and on both files in either order gives the same one finding.
+- One worker process and several give the same report.
+- A third workflow isn't valid UTF-8. That finding is withheld, because the third file could
+  change which version is the most common. The failure counts it, and the run exits 2.
+- A rule with two sets reports a flag that has no registry entry. When another source file
+  fails, the finding is still reported and the run exits 2. When the registry fails, the
+  finding is withheld.
+- A member is a PDF, a workflow that the rule can't parse, or below a symlinked directory.
+  The rule is incomplete.
+- A baseline accepts one whole-file finding. A second one in the same file, with another
+  message, is new.
+- The pattern matches no file. The run exits 2, whatever its inputs are.
+- No member has a fact. The compare step still runs.
+- A run on a file outside the set reports a skip and exits 0. With `--rule`, it exits 2.
+- A new workflow in a watched directory changes the next cycle's result.
+- A directive above the reported line hides the finding, also when the run named only the
+  other file.
+- Adding an unrelated workflow keeps a baselined finding accepted.
+- The MCP server and the command line give the same findings.
+
+#### File sets in comparable tools
+
+The ADR has every comparison. These decide the parts that users notice:
+
+| Behavior                              | Follows                                                                                                                                    | Rejected, and why                                                                                                                                                           |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One changed file checks the whole set | [RuboCop](https://github.com/rubocop/rubocop/pull/15481)'s project index                                                                   | [Semgrep](https://docs.semgrep.dev/deployment/customize-ci-jobs.md), which leaves cross-file rules out of pull request scans.                                               |
+| An unmatched pattern fails            | [Bazel](https://github.com/bazelbuild/bazel/issues/8195) `glob()`                                                                          | [Gradle](https://docs.gradle.org/current/userguide/incremental_build.html)'s `NO-SOURCE`, which succeeds.                                                                   |
+| The finding names its file            | [manypkg](https://github.com/Thinkmill/manypkg/blob/327e4ac7673134f4d49b8414679849daa2e2eaef/packages/cli/src/checks/EXTERNAL_MISMATCH.ts) | [Pylint](https://github.com/pylint-dev/pylint/issues/2368)'s fallback to the last file checked.                                                                             |
+| `exclude` doesn't remove members      | [Knip](https://knip.dev/guides/configuring-project-files), which still reads the files that it ignores.                                    | Hiding the findings in those files, as Knip does, because the set named them.                                                                                               |
+| A skipped rule is reported            | [pre-commit](https://pre-commit.com/)                                                                                                      | [Regal](https://github.com/open-policy-agent/regal/blob/6189089eff8c384af8a0e821f2ef9bad594970e9/pkg/linter/linter.go#L453), which skips a run on one file with no message. |
+
+Evidence: [member discovery](../../src/plugins/file_sets.rs),
+[requests](../../src/plugins/set_calls.rs), [the stage](../../src/execution/file_sets.rs),
+[tests](../../omnicaliber-cli/tests/file_sets.rs), and an
+[example](../../examples/file-sets/README.md).
 
 ### Invalid worker findings
 
@@ -1777,6 +2144,14 @@ with both.
 HTML. Each item shall carry its snapshot-local ID, scope, positive rank, and
 original UTF-8 envelope. Array order and outline semantics shall follow
 [omnicaliber/heading-increment](#heading-increment). Package-part evidence is unsupported.
+
+`omnicaliber/email-addresses@1` shall expose the [email address facts](#email-addresses)
+of Markdown, MDX, and HTML, in document order. Each item shall carry its
+snapshot-local ID, address, `form`, `context`, `valid` flag, and original UTF-8
+envelope. When the host can't read an address, `complete` shall be false, and
+`outcomes` shall name the line and column of each place. The host shall also report
+each one as a failure of the rule. The host shall not report blocks that may be
+prose. Their addresses have the `code` label.
 
 `omnicaliber/structured-fields@1` shall expose named scalar projections from a single
 JSON/YAML root record. Each input's required `fields` map shall associate nonempty
@@ -1834,6 +2209,7 @@ Evidence: [fact transport](../../src/plugins/facts.rs),
 
 Each `inputs` entry shall declare a `capability` and, for scalar projections, a
 `fields` map. The supported names are `omnicaliber/headings@1`,
+`omnicaliber/email-addresses@1`,
 `omnicaliber/structured-fields@1`, `omnicaliber/structured-records@1`, `omnicaliber/code-comments@1`, and
 `omnicaliber/declarations@1`. The `omnicaliber/` namespace belongs to the
 host. Unqualified capability names are unsupported.
@@ -2281,6 +2657,98 @@ exclusions and no heading baseline entries. The
 [Markdown](../../examples/heading-increment.md) and
 [HTML](../../examples/heading-increment.html) versions of the same passing outline.
 
+## Email addresses
+
+Markdown, MDX, and HTML shall share one set of email address facts. Each fact is
+one occurrence, with its own original span. It shall give:
+
+- The decoded address, without `mailto:` or its query.
+- How the document spells it: an `autolink` such as `<help@acme.com>`, a `mailto`
+  link, or plain `text`.
+- Whether it is in `prose` or in `code`.
+- Whether its syntax is valid. Nothing checks that the mailbox or domain exists.
+
+The [Markdown](markdown.md#email-addresses) and [HTML](html.md#email-addresses)
+specs say what each format reads and leaves out. Other formats have no email
+address facts, so a rule that needs them doesn't apply to those files.
+
+A `mailto:` link shall give one fact for each recipient in its path and in its
+`to`, `cc`, and `bcc` fields. A recipient that isn't a valid address shall stay in
+the facts, marked invalid. A link with no recipient, such as
+`mailto:?subject=Hello`, gives none. A destination without `mailto:` is never an
+address, so a link to `a@example.md` is a file reference. When a link's label
+repeats the address that the link points to, the two count once.
+
+Plain text shall match an ASCII name, an `@`, and a domain with at least two
+labels. These don't count:
+
+- Part of a longer name, such as `@user@example.social`, `josé.garcia@example.com`, or
+  `foo&bar@example.com`.
+- Part of a URL, including text that follows it without a space. An unmatched
+  closing bracket or CJK punctuation ends the URL.
+- A Git remote, such as `git@github.com:owner/repository`.
+- A version, such as `package@1.2.3`.
+- A spelled-out address, such as `name [at] example.com`.
+
+A file name such as `icon@2x.png` and a login such as `ssh deploy@host.example.com`
+have the same form as an address, so they do count.
+
+When an adapter can't read an address, the rule shall fail at that position and the
+run shall be incomplete. Findings elsewhere in the file shall still be reported. An
+indented block or an MDX expression that
+[may be prose](prose.md#text-that-isnt-read) is different, because its addresses are in the facts with the `code` label. The run
+shall report it as unread when it holds an address.
+
+### Email address policy
+
+`omnicaliber/email-address-policy` is off by default. Its options are two lists and
+a switch:
+
+| `allowlist` | `denylist` | What the rule reports                                                   |
+| ----------- | ---------- | ----------------------------------------------------------------------- |
+| Set         | Not set    | Every address that no `allowlist` entry matches                         |
+| Not set     | Set        | Every address that a `denylist` entry matches                           |
+| Set         | Set        | Both of the above. An address that matches both lists shall be reported |
+| Not set     | Not set    | Nothing. This is a configuration error                                  |
+
+An entry has one of three forms, and letter case doesn't matter:
+
+- `acme.com` matches addresses at that domain, but not at its subdomains.
+- `*.acme.com` matches addresses at every subdomain, but not at `acme.com`.
+- `help@acme.com` matches that address.
+
+An empty list and an entry in any other form shall be configuration errors. So shall
+an `allowlist` entry that a `denylist` entry covers completely, such as
+`help@acme.com` with `acme.com` denied, because it could never take effect.
+
+An invalid address matches no entry. An `allowlist` therefore reports it, and a
+`denylist` doesn't. The rule shall skip addresses in code unless `include_code` is
+true, because code often holds sample data. Suppressions apply at the start of the
+address's evidence. The rule offers no fix.
+
+### Email addresses in other tools
+
+Checked on 2026-12-13 by reading each tool's source or documentation. None of the
+tools was run.
+
+| Tool                                                                                                                                                                  | What it does                                                                                                               | What we do differently, and why                                                                                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| [lychee 0.24.2](https://github.com/lycheeverse/lychee/blob/lychee-v0.24.2/lychee-lib/src/extract/markdown.rs#L127-L202)                                               | It finds addresses in links and text, and skips code unless `--include-verbatim` is set. It ignores `cc` and `bcc`.        | We read `cc` and `bcc`, because a policy should cover every recipient.                                                                        |
+| [GitHub Flavored Markdown](https://github.github.com/gfm/#extended-email-autolink)                                                                                    | A bare address becomes a link. The name and domain may hold letters, digits, `.`, `-`, and `_`, and the name may hold `+`. | We also accept `%` and `'` in a name. We reject `_` in a domain, and a last label that isn't letters or `xn--`, so that versions don't match. |
+| [`linkify` 0.12.0](https://github.com/robinst/linkify/blob/0.12.0/src/email.rs)                                                                                       | It accepts characters outside ASCII in bare addresses.                                                                     | We don't, because text in a script without spaces would join the address. A `mailto:` link may hold them.                                     |
+| [Presidio 2.2.366](https://github.com/microsoft/presidio/blob/2.2.366/presidio-analyzer/presidio_analyzer/predefined_recognizers/generic/email_recognizer.py#L23-L53) | It requires a public suffix that it recognizes.                                                                            | We have no suffix list to keep current. An unknown suffix still matches.                                                                      |
+| [Microsoft 365](https://learn.microsoft.com/en-us/defender-office-365/tenant-allow-block-list-about)                                                                  | The block list wins. `*.contoso.com` doesn't include `contoso.com`.                                                        | Nothing. Our lists follow it.                                                                                                                 |
+| [Chrome URL lists](https://www.chromium.org/administrators/url-blocklist-filter-format/)                                                                              | The most specific entry wins, and `example.com` includes its subdomains.                                                   | One list always wins, so a reader can predict the result without ranking entries.                                                             |
+| [Microsoft Entra B2B](https://learn.microsoft.com/en-us/entra/external-id/allow-deny-list)                                                                            | It accepts one list or the other, but not both.                                                                            | We accept both, so a project can allow a domain and deny one retired address there.                                                           |
+
+Implementation: [facts](../../src/artifacts/email_addresses.rs),
+[Markdown extraction](../../src/artifacts/markdown/email_addresses.rs),
+[HTML extraction](../../src/artifacts/html.rs), and
+[policy](../../rules-standard/src/evaluation/email_address_policy.rs).
+Acceptance tests: [facts and policy](../../tests/email_addresses.rs) and
+[worker facts](../../tests/worker_facts.rs)
+(`email_addresses_reach_workers_with_labels_evidence_and_gaps`).
+
 ### Host-managed decisions
 
 Named-input rules may declare `services: ["omnicaliber/decisions@1"]` in their
@@ -2359,9 +2827,8 @@ no `formats` entry. A `formats` entry for one of them shall select its adapter
 instead, so workers can replace or add languages.
 
 Core shall read these files through one native view that holds the comment bodies.
-Strings and code shall produce no findings. Directory and glob inputs shall leave
-source code out, because a user who checks a project's documents may not want its
-codebase checked too. Callers shall name code files. `--format` shall accept a
+Strings and code shall produce no findings. Directory and glob inputs shall
+[include source code](cli.md#file-selection-in-comparable-linters). `--format` shall accept a
 language name, such as `python`, for stdin.
 
 An adapter declaring `provides: ["prose", "omnicaliber/code-comments@1"]`
@@ -2615,10 +3082,10 @@ linked file that the rule read under the rule's inputs, with source `linked` and
 its snapshot.
 
 When the commenting declaration's own value isn't literal, the rule reports
-`not-literal` and doesn't read the target. The `unused-suppression` finalizer
-doesn't see this rule's suppressions yet, so a stale
-`omnicaliber-disable-next-line omnicaliber/sync` comment goes unreported. A
-finding's baseline identity includes the target's digest, and the linked files
+`not-literal` and doesn't read the target. In Markdown and MDX,
+`omnicaliber/unused-suppression`
+[reports a stale directive](finding-management.md#directives-and-linked-source-rules)
+that names this rule, except on a block, where a finding depends on the base. A finding's baseline identity includes the target's digest, and the linked files
 are part of the artifact's inputs. Any edit to a target therefore un-accepts
 baselined findings that cite it, and other rules in the checked file lose
 exact-address baseline matching for that run. With a base, the base commit and
@@ -2706,8 +3173,8 @@ Evidence: [rule](../../rules-standard/src/evaluation/sync_consistency.rs) and
 
 ### Stage
 
-The host runs the rule in a source stage beside the format runner and merges
-both results into one artifact report. It reads targets only inside the
+[`lint_file`](cli.md#format-views) runs the rule in a source stage before the file's
+views and combines both results into one artifact report. The host reads targets only inside the
 checkout, at most 32 distinct files for one checked file, and reads them afresh
 on each run. The [browser playground](bindings.md#browser-playground) runs the
 same stage and resolves targets among its loaded files. Rules in the stage that
@@ -2856,7 +3323,8 @@ projections; absence still requires complete coverage for the registered target.
 
 [Watch mode](cli.md#watch-mode) runs all selected work again when an observed file
 changes. It observes declared sources, manifests, worker programs and scripts,
-extractor programs, and the files that their symlinks resolve to. A change that
+extractor programs, the files that built-in rules read through links and project
+inputs, and the files that their symlinks resolve to. A change that
 arrives while a cycle runs discards that cycle's report, even when its checks have
 finished. Superseded work is cancelled and drained, including subprocess and
 temporary-input cleanup, and Ctrl-C follows the same path.

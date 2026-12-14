@@ -40,7 +40,7 @@ pub(crate) struct Options {
     #[arg(long, value_name = "FORMAT")]
     format: Option<String>,
     /// When expanding directory and glob inputs, do not read .gitignore or
-    /// .ignore files. Hidden files and symlinks are still skipped.
+    /// .ignore files. Symlinks and version-control directories are still skipped.
     #[arg(long)]
     no_ignore: bool,
     /// Files or globs. With none, report the repository default ruleset.
@@ -80,6 +80,7 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
         omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
     )?
     .with_format(format.as_deref());
+    let file_sets = host.file_sets(&selected)?;
     let mut applicability = Applicability::default();
     // No paths means the repository default set: base rules, no path overrides.
     // Given paths are expanded like `check`'s inputs so overrides resolve per
@@ -97,23 +98,27 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
             &requested,
             &crate::discovery::Filters {
                 respect_ignore: !no_ignore,
-                extensions: format
-                    .is_none()
-                    .then(|| config.format_extensions().map(str::to_owned).collect()),
+                accepts: &crate::discovery::lintable(config.format_extensions()),
                 exclusions: config.exclusions(),
                 force_exclude: false,
                 baselines: &[],
+                reaches_set: &|_| Ok(false),
             },
         )?;
         if crate::unmatched_overrides::covers_project(&requested, &root) {
-            unmatched = crate::unmatched_overrides::report(&config, &paths, &cwd);
+            unmatched = crate::unmatched_overrides::find(&config, &paths, &file_sets, &cwd);
         }
         paths
             .iter()
             .map(|path| {
                 let absolute = cwd.join(path);
-                let (rules, facets) =
-                    applicability.describe(&host, path, &absolute, format.as_deref(), &selected)?;
+                let (rules, facets) = applicability.describe(
+                    &host,
+                    &file_sets,
+                    (path, &absolute),
+                    format.as_deref(),
+                    &selected,
+                )?;
                 Ok::<_, String>(FileDescription {
                     path: Some(path.display().to_string()),
                     rules,
@@ -123,8 +128,11 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
             .collect::<Result<Vec<_>, _>>()?
     };
     applicability.require(&selected)?;
-    for line in applicability.summary().iter().chain(&unmatched) {
+    for line in applicability.summary() {
         eprintln!("{line}");
+    }
+    for entry in &unmatched {
+        eprintln!("{}", entry.line());
     }
     let document = Description::new(host.run_settings()?, files);
     let rendered = match output_format {
@@ -197,6 +205,9 @@ fn render_text(document: &Description) -> String {
             }
             if let Some(projections) = &rule.projections {
                 lines.push(format!("    projections: {projections}"));
+            }
+            if let Some(sets) = &rule.sets {
+                lines.push(format!("    sets: {sets}"));
             }
             lines.extend(rule.summary.iter().map(|summary| format!("    {summary}")));
         }
@@ -276,6 +287,9 @@ fn render_markdown(document: &Description) -> String {
             }
             if let Some(derivations) = &rule.derivations {
                 lines.push(format!("  - Derivations: `{}`", derivations.join("`, `")));
+            }
+            if let Some(sets) = &rule.sets {
+                lines.push(format!("  - Sets of files: `{sets}`"));
             }
         }
         for facet in &file.facets {

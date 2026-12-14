@@ -116,6 +116,8 @@ impl TypeGate {
                 .filter(|rule| self.admits(rule.id()))
                 .cloned()
                 .collect(),
+            // These rules ran already, and `requires` doesn't apply to them.
+            file_sets: selected.file_sets.clone(),
             left_out: selected.left_out.iter().chain(failed).cloned().collect(),
         }
     }

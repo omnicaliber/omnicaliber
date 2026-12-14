@@ -189,6 +189,337 @@ async fn rejects_ambiguous_ids_and_invalid_field_selections() {
 }
 
 #[tokio::test]
+async fn selection_errors_on_a_root_list_suggest_selecting_its_items() {
+    let source = r#"[{"id":"a","text":"x"},{"id":"b","text":"y"}]"#;
+    let hint = ". Its root is a list, so set structured.records to \"$[*]\" to check each item.";
+    for (options, error) in [
+        (
+            json!({"record_id":"$.id"}),
+            "record_id must select exactly one nonempty string",
+        ),
+        (
+            json!({"fields":["$.text"],"require_match":true}),
+            "field selector $.text matched no values",
+        ),
+    ] {
+        let input = Input::from_document(Document::parse_json(source).unwrap());
+        let result = check(&input, options.clone(), &[]).await;
+        assert_eq!(result.execution_errors().len(), 1);
+        assert_eq!(
+            result.execution_errors()[0].message,
+            format!("the document: {error}{hint}")
+        );
+        // The setting applies to every JSONL line, so a list on one line doesn't suggest it.
+        let result = check(&Input::parse_jsonl(source), options, &[]).await;
+        assert_eq!(
+            result.execution_errors()[0].message,
+            format!("record at JSONL line 1: {error}")
+        );
+    }
+    let input = Input::from_document(Document::parse_json(source).unwrap());
+    // A selector that matched reaches into the list on purpose. With `$[*]` it would
+    // match nothing in the items, so the suggestion would only swap one error for another.
+    let result = check(&input, json!({"fields":["$[0]"]}), &[]).await;
+    assert_eq!(
+        result.execution_errors()[0].message,
+        "the document: selected field \"/0\" must be a string"
+    );
+    let options = json!({"records":"$[*]","record_id":"$.id","fields":["$.text"]});
+    assert!(
+        check(&input, options, &[])
+            .await
+            .execution_errors()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_field_selector_that_matches_nothing_in_a_file_is_an_error() {
+    let hint = ". Its root is a list, so set structured.records to \"$[*]\" to check each item.";
+    let list = r#"[{"title":"one — two"},{"name":"b"}]"#;
+    let items = json!({"records":"$[*]","fields":["$.title"]});
+    let cases = [
+        (
+            r#"{"title":"one — two"}"#,
+            json!({"fields":["$..heading"]}),
+            vec!["the document: field selector $..heading matched no values".to_owned()],
+            0,
+        ),
+        (
+            list,
+            json!({"fields":["$.title"]}),
+            vec![format!(
+                "the document: field selector $.title matched no values{hint}"
+            )],
+            0,
+        ),
+        (
+            list,
+            json!({"records":"$[*]","fields":["$.heading"]}),
+            vec!["field selector $.heading matched no values in any of the 2 records".to_owned()],
+            0,
+        ),
+        // One record has the field, so it's optional in the other.
+        (list, items.clone(), vec![], 1),
+        ("[]", items, vec![], 0),
+        // A selector that matches doesn't hide the ones that don't, and keeps its finding.
+        (
+            list,
+            json!({"records":"$[*]","fields":["$.heading","$.title","$.body"]}),
+            vec![
+                "field selector $.heading matched no values in any of the 2 records".to_owned(),
+                "field selector $.body matched no values in any of the 2 records".to_owned(),
+            ],
+            1,
+        ),
+        (
+            list,
+            json!({"records":"$[*]","fields":["$.title"],"require_match":true}),
+            vec!["record \"/1\": field selector $.title matched no values".to_owned()],
+            0,
+        ),
+        (
+            "[]",
+            json!({"records":"$[*]","fields":["$.title"],"require_match":true}),
+            vec!["the document: record selector matched no records".to_owned()],
+            0,
+        ),
+    ];
+    for (source, options, errors, findings) in cases {
+        let input = Input::from_document(Document::parse_json(source).unwrap());
+        let rules = [common::rule("omnicaliber/no-em-dash", json!({}))];
+        let result = check(&input, options.clone(), &rules).await;
+        let messages: Vec<_> = result
+            .execution_errors()
+            .iter()
+            .map(|error| error.message.clone())
+            .collect();
+        assert_eq!(messages, errors, "{source} {options}");
+        assert_eq!(result.findings().len(), findings, "{source} {options}");
+        assert_eq!(result.completed().is_empty(), !errors.is_empty());
+    }
+}
+
+/// The run errors from a schema rule, which reads records but not fields.
+async fn record_errors(input: &Input<'_>, records: &str, require_match: bool) -> Vec<String> {
+    let rules = [common::rule(
+        "omnicaliber/json-schema",
+        json!({"schema":{"type":"object"}}),
+    )];
+    let options = json!({"records":records,"require_match":require_match});
+    let result = check(input, options, &rules).await;
+    assert_eq!(
+        result.completed().is_empty(),
+        !result.execution_errors().is_empty()
+    );
+    result
+        .execution_errors()
+        .iter()
+        .map(|error| error.message.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_record_selector_fails_on_a_missing_path_but_not_an_empty_list() {
+    let missing = |path: &str| Some(format!("{path} does not exist"));
+    let scalar = |path: &str| Some(format!("{path} is not a list or object"));
+    let root_list =
+        ". Its root is a list, so set structured.records to \"$[*]\" to check each item.";
+    let items = r#"{"items":[{"kind":"a"}]}"#;
+    for (source, selector, reason) in [
+        ("[]", "$[*]", None),
+        (r#"{"items":[]}"#, "$.items[*]", None),
+        (items, "$.entries[*]", missing("$.entries")),
+        (items, "$.entries", missing("$.entries")),
+        // An optional list has the same shape as a typo.
+        ("{}", "$.items[*]", missing("$.items")),
+        (
+            "[]",
+            "$.items[*]",
+            Some(format!("$.items does not exist{root_list}")),
+        ),
+        // The error names the first part of the path that's missing.
+        (items, "$.items[*].parts[*]", missing("$.items[*].parts")),
+        (r#"{"items":[]}"#, "$.items[*].parts[*]", None),
+        // A filter or slice may select nothing from a list, so its own typos pass.
+        (items, "$.items[?@.kind == 'b']", None),
+        (items, "$.items[?@.knid == 'a']", None),
+        (items, "$.items[5:]", None),
+        (items, "$.entries[?@.kind == 'a']", missing("$.entries")),
+        (
+            items,
+            "$.items[?@.kind == 'a'].body",
+            missing("$.items[?@.kind == 'a'].body"),
+        ),
+        // An index asks for one value, like a name.
+        (items, "$.items[5]", missing("$.items[5]")),
+        // One member of a union is enough.
+        (r#"{"items":[]}"#, "$['items','other'][*]", None),
+        (
+            items,
+            "$['entries','other'][*]",
+            missing("$['entries','other']"),
+        ),
+        (items, "$.items['a',5:]", None),
+        // A descendant name has to be somewhere in the file.
+        (r#"{"a":{"items":[]}}"#, "$..items[*]", None),
+        (
+            r#"{"a":{"items":[]}}"#,
+            "$..entries[*]",
+            missing("$..entries"),
+        ),
+        // A value that isn't a list can't be an empty one. Null can.
+        (r#"{"items":"a"}"#, "$.items[*]", scalar("$.items")),
+        (r#"{"items":null}"#, "$.items[*]", None),
+        (r#"{"items":null}"#, "$.items[0:2]", None),
+        // A slice selects from lists only, so an object isn't an empty one.
+        (r#"{"items":{}}"#, "$.items[*]", None),
+        (
+            r#"{"items":{"a":{}}}"#,
+            "$.items[0:2]",
+            Some("$.items is not a list".to_owned()),
+        ),
+        ("3", "$[*]", scalar("$")),
+    ] {
+        let input = Input::from_document(Document::parse_json(source).unwrap());
+        let expected: Vec<_> = reason
+            .into_iter()
+            .map(|reason| {
+                format!("record selector {selector} matched no records, because {reason}")
+            })
+            .collect();
+        assert_eq!(
+            record_errors(&input, selector, false).await,
+            expected,
+            "{source} {selector}"
+        );
+        assert_eq!(
+            record_errors(&input, selector, true).await,
+            ["the document: record selector matched no records"],
+            "{source} {selector}"
+        );
+    }
+    let input = Input::from_document(Document::parse_yaml("items:\n").unwrap());
+    let errors = record_errors(&input, "$.items[*]", false).await;
+    assert_eq!(errors, Vec::<String>::new());
+    // An empty YAML file is null, so like `{}` it doesn't have the path.
+    let input = Input::from_document(Document::parse_yaml("").unwrap());
+    let errors = record_errors(&input, "$.items[*]", false).await;
+    assert_eq!(
+        errors,
+        ["record selector $.items[*] matched no records, because $.items does not exist"]
+    );
+}
+
+#[tokio::test]
+async fn a_missing_records_path_is_judged_over_the_whole_file() {
+    let missing = "record selector $.items[*] matched no records, because $.items does not exist";
+    for (source, expected) in [
+        ("", vec![]),
+        ("{}\n{\"items\":[]}\n", vec![]),
+        ("{}\n{\"items\":[{}]}\n", vec![]),
+        ("{}\n{\"name\":\"a\"}\n", vec![missing]),
+        // The line that has part of the path explains more than the one that has none.
+        (
+            "{}\n{\"items\":1}\n{}\n",
+            vec![
+                "record selector $.items[*] matched no records, because $.items is not a list or object",
+            ],
+        ),
+    ] {
+        let input = Input::parse_jsonl(source);
+        assert_eq!(
+            record_errors(&input, "$.items[*]", false).await,
+            expected,
+            "{source}"
+        );
+    }
+    // The broken line could hold the list, so only the parse error is reported.
+    let errors = record_errors(
+        &Input::parse_jsonl("{}\n{\"items\":\n"),
+        "$.items[*]",
+        false,
+    )
+    .await;
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].starts_with("JSONL line 2"), "{errors:?}");
+
+    let errors = record_errors(&Input::parse_csv("name\n"), "$.items", false).await;
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(
+        record_errors(&Input::parse_csv("name\na\n"), "$.items", false).await,
+        ["record selector $.items matched no records, because $.items does not exist"]
+    );
+}
+
+#[tokio::test]
+async fn unmatched_field_selectors_need_a_fully_read_file() {
+    let rules = [common::rule("omnicaliber/no-em-dash", json!({}))];
+    let options = json!({"fields":["$.title"]});
+    // The broken line could hold the field, so only the parse error is reported.
+    let input = Input::parse_jsonl("{\"name\":\"a\"}\n{\"title\":\n{\"name\":\"b\"}\n");
+    let result = check(&input, options.clone(), &rules).await;
+    assert_eq!(result.execution_errors().len(), 1);
+    assert!(
+        result.execution_errors()[0]
+            .message
+            .starts_with("JSONL line 2")
+    );
+
+    let input = Input::parse_jsonl("{\"title\":\"one — two\"}\nbroken\n");
+    let result = check(&input, options.clone(), &rules).await;
+    assert_eq!(result.execution_errors().len(), 1);
+    assert_eq!(result.findings().len(), 1);
+
+    let input = Input::parse_jsonl("{\"name\":\"a\"}\n{\"name\":\"b\"}\n");
+    let result = check(&input, options.clone(), &rules).await;
+    assert_eq!(
+        result.execution_errors()[0].message,
+        "field selector $.title matched no values in any of the 2 records"
+    );
+
+    for source in ["", "name\n"] {
+        let input = if source.is_empty() {
+            Input::parse_jsonl(source)
+        } else {
+            Input::parse_csv(source)
+        };
+        let result = check(&input, options.clone(), &rules).await;
+        assert!(result.execution_errors().is_empty());
+    }
+    let result = check(&Input::parse_csv("name\na\n"), options, &rules).await;
+    assert_eq!(
+        result.execution_errors()[0].message,
+        "record at CSV line 2: field selector $.title matched no values"
+    );
+}
+
+#[tokio::test]
+async fn an_unmatched_field_selector_leaves_schema_checks_complete() {
+    let input = Input::from_document(Document::parse_json(r#"{"name":"a"}"#).unwrap());
+    let rules = [
+        common::rule("omnicaliber/no-em-dash", json!({})),
+        common::rule(
+            "omnicaliber/json-schema",
+            json!({"schema":{"required":["title"]}}),
+        ),
+    ];
+    let result = check(&input, json!({"fields":["$.title"]}), &rules).await;
+    let error = &result.execution_errors()[0];
+    assert_eq!(
+        error.local.as_ref().unwrap().rule_ids,
+        ["omnicaliber/no-em-dash"]
+    );
+    assert_eq!(result.findings().len(), 1);
+    assert_eq!(result.completed().len(), 1);
+
+    // Without a prose rule, nothing reads the field.
+    let result = check(&input, json!({"fields":["$.title"]}), &rules[1..]).await;
+    assert!(result.execution_errors().is_empty());
+    assert_eq!(result.findings().len(), 1);
+}
+
+#[tokio::test]
 async fn strings_are_independent_and_overlapping_selectors_do_not_duplicate_work() {
     let source = r#"{"a":"This sentence has enough words to count as repeated.","b":"This sentence has enough words to count as repeated.","c":"one—two"}"#;
     let input = Input::from_document(Document::parse_json(source).unwrap());
@@ -830,7 +1161,12 @@ async fn empty_structured_plan_remains_planned() {
         .unwrap()
         .compile()
         .unwrap();
-    for source in ["", "{\"text\":\"\"}", "{\"other\":\"ignored\"}"] {
+    for (source, errors) in [
+        ("", 0),
+        ("{\"text\":\"\"}", 0),
+        // The plan reports a selector that matches nothing before any paid request.
+        ("{\"other\":\"ignored\"}", 1),
+    ] {
         let input = Input::parse_jsonl(source);
         let outcome = lint_structured(
             &input,
@@ -846,7 +1182,7 @@ async fn empty_structured_plan_remains_planned() {
         assert!(report.planned());
         let report = report.into_artifacts().remove(0);
         assert!(report.findings().is_empty());
-        assert!(report.execution_errors().is_empty());
+        assert_eq!(report.execution_errors().len(), errors);
     }
     assert!(account.report().unwrap().entries.is_empty());
 }

@@ -65,7 +65,8 @@ The report shall give its position and the reason.
   way.
 - Unread text shall change neither completion nor the gate, because it may be
   code. A project that uses admonitions would otherwise never pass.
-- Unread text shall be reported only when a selected rule reads prose. The
+- Unread text shall be reported only when a selected rule reads prose, or when it
+  holds an address that an [email address rule](rules.md#email-addresses) reads as code. The
   [CLI](cli.md#machine-readable-output) and [MCP](mcp.md) specs say where it
   appears. The editor server shall not report it, because it would repeat the
   report after every edit.

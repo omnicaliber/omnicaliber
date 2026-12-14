@@ -115,13 +115,7 @@ fn valid_empty_docx_differs_from_invalid_or_missing_document() {
     assert!(report.images.is_empty() && report.errors.is_empty());
     assert!(Docx.extract(b"not a zip", Format::Docx).is_err());
     let broken = package("<broken", "<Relationships/>", &[]);
-    assert!(
-        !Docx
-            .extract(&broken, Format::Docx)
-            .unwrap()
-            .errors
-            .is_empty()
-    );
+    assert_ne!(Docx.extract(&broken, Format::Docx).unwrap().errors.len(), 0);
 }
 
 #[cfg(unix)]
@@ -307,7 +301,7 @@ fn malformed_relationship_preserves_independent_images_and_duplicates_are_ambigu
             &[("word/media/chart.png", &png())],
         );
         let report = Docx.extract(&bytes, Format::Docx).unwrap();
-        assert!(!report.errors.is_empty());
+        assert_ne!(report.errors.len(), 0);
         if extra.contains("broken") {
             assert_eq!(report.images.len(), 1);
         } else {

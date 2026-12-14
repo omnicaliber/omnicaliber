@@ -61,7 +61,8 @@ use the result. The CLI can also show findings from the checks that completed.
 The CLI uses the extension to select a format. If it does not know the extension,
 or if the file has no extension, the check of that file fails.
 
-To select the format, use `--format`. It applies to all the files in the command.
+To select the format, write the name of the file and use `--format`. The format
+applies to all the files in the command.
 
 - For a file that contains Markdown:
 
@@ -76,6 +77,10 @@ To select the format, use `--format`. It applies to all the files in the command
   ```
 
   The CLI then checks all the text in the file, which includes markup and code.
+
+`--format` does not add files from a directory. If the command contains a directory,
+the CLI ignores the files in it that have an unknown extension. Thus, the CLI does
+not send a file such as `.env` to a model by accident.
 
 ## Select the rules
 

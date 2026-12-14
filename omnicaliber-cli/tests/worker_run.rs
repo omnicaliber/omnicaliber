@@ -421,7 +421,7 @@ fn the_configured_reporter_renders_unless_a_format_is_named() {
     let mut config = both_rules();
     config["reporter"] = json!({"id": "team/summary", "options": {}});
     let reporting = format!(
-        "if r['operation'] == 'report':\n    result = {{'text': 'RENDERED ' + r['report']['gate'] + '\\n'}}\nelse:\n{}",
+        "if r['operation'] == 'report':\n    result = {{'text': 'RENDERED ' + r['report']['gate'] + ' ' + r['report']['command']['outcome'] + '\\n'}}\nelse:\n{}",
         FLAG_BAD
             .trim()
             .lines()
@@ -433,7 +433,7 @@ fn the_configured_reporter_renders_unless_a_format_is_named() {
     assert_eq!(run.stderr, "");
     assert_eq!(
         (run.code, run.stdout.as_str()),
-        (Some(1), "RENDERED findings\n")
+        (Some(1), "RENDERED findings succeeded\n")
     );
     let text = project.run(&["--output-format", "text", "a.md"]);
     assert_eq!(text.code, Some(1));
@@ -716,6 +716,82 @@ fn invalid_directives_in_code_fail_a_run_with_only_worker_rules() {
             run.stderr
         );
     }
+}
+
+#[test]
+fn a_directive_can_name_only_rules_that_a_plugin_defines() {
+    let source =
+        "<!-- omnicaliber-disable team/fields -->\n<!-- omnicaliber-disable team/typo -->\n";
+    let code =
+        "# <!-- omnicaliber-disable team/fields -->\n# <!-- omnicaliber-disable team/typo -->\n";
+    for rules in [
+        // Only `team/fields` is unselected, so it is known but doesn't run.
+        json!({"team/check": {}, "team/comments": {}}),
+        json!({"team/check": {}, "team/comments": {}, "omnicaliber/no-em-dash": {}, "omnicaliber/sync": {}}),
+    ] {
+        let project = Project::new(&json!({"rules": rules}), FIND_NOTHING);
+        for (path, text) in [("a.md", source), ("a.html", source), ("a.py", code)] {
+            project.write(path, text);
+            let run = project.run(&[path]);
+            assert_eq!(run.code, Some(2), "{path} {rules}: {}", run.stderr);
+            let lines: Vec<_> = run
+                .stderr
+                .lines()
+                .filter(|line| line.contains("suppressions:"))
+                .collect();
+            assert_eq!(lines.len(), 1, "{path} {rules}: {}", run.stderr);
+            assert!(lines[0].starts_with(&format!("{path}:2:")), "{}", lines[0]);
+            assert!(lines[0].contains("\"team/typo\""), "{}", lines[0]);
+        }
+    }
+}
+
+/// Code, YAML, and TOML comments are read one line at a time.
+#[test]
+fn a_line_of_a_longer_comment_is_not_a_lone_directive() {
+    let rules = json!({"rules": {"omnicaliber/todo-date": {}}});
+    let project = Project::new(&rules, FIND_NOTHING);
+    for (path, marker) in [("a.rs", "//"), ("a.py", "#"), ("a.yaml", "#")] {
+        for (lines, code) in [
+            (
+                [
+                    "The host is built from",
+                    "omnicaliber-example",
+                    "and its tests.",
+                ],
+                0,
+            ),
+            (["", "omnicaliber-ignore", ""], 2),
+        ] {
+            let text = lines.map(|line| format!("{marker} {line}\n")).concat();
+            project.write(path, &text);
+            let run = project.run(&[path]);
+            assert_eq!(run.code, Some(code), "{path} {lines:?}: {}", run.stderr);
+        }
+    }
+}
+
+#[test]
+fn stages_that_read_the_same_comment_report_its_mistake_once() {
+    let rules = json!({"rules": {
+        "team/check": {}, "omnicaliber/no-em-dash": {}, "omnicaliber/sync": {},
+        "omnicaliber/max-lines": {"options": {"max": 1}},
+    }});
+    let project = Project::new(&rules, FIND_NOTHING);
+    project.write(
+        "a.py",
+        "# omnicaliber-enabel\nx = 1\n# <!-- omnicaliber-disabel -->\n",
+    );
+    let report = project.json(&["a.py"]).report();
+    let artifact = &report["artifacts"][0];
+    let lines: Vec<_> = artifact["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| failure["location"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(lines, [1, 3], "{}", artifact["failures"]);
+    assert_eq!(artifact["execution_errors"].as_array().unwrap().len(), 2);
 }
 
 fn typed_rules() -> Value {

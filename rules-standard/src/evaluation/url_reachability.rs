@@ -272,6 +272,7 @@ pub(crate) async fn lint(
 ) -> CheckResult {
     CheckResult {
         claim_analyses: Vec::new(),
+        unread: Vec::new(),
         findings: Vec::new(),
         errors: vec!["omnicaliber/url-reachability is unavailable in the browser".into()],
     }

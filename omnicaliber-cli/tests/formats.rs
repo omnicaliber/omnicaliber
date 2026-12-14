@@ -161,10 +161,12 @@ fn code_files_are_checked_through_their_comments() {
         source
     );
 
-    // Patterns and directories stand for documents, not for a whole codebase.
-    let (status, _, error) = project.run(&["*.py"], "");
-    assert_eq!(status, Some(2));
-    assert!(error.contains("no lintable files"), "{error}");
+    // A file gets the same rules and findings when a directory or glob finds it.
+    for input in [".", "*.py"] {
+        let (status, report) = project.report(&[input], "");
+        assert_eq!(status, Some(1), "{report}");
+        assert_eq!(cited(&report), expected, "{input}");
+    }
 }
 
 #[test]
@@ -532,4 +534,67 @@ fn a_line_limit_starts_an_adapter_only_to_read_directives() {
     let (status, report) = project.report(&["--rule", "omnicaliber/max-lines", "a.notes"], "");
     assert_eq!(status, Some(2), "{report}");
     assert_eq!(cited(&report).len(), 1, "{report}");
+}
+
+#[test]
+fn code_block_and_mdx_comment_references_can_be_suppressed() {
+    let project = Project::new(&json!({
+        "project": "project.json",
+        "rules": {
+            "omnicaliber/references-exist": {},
+            "omnicaliber/unused-suppression": {"severity": "error"},
+        },
+    }));
+    project.write(
+        "project.json",
+        &json!({
+            "projects": [{"name": "local", "root": ".", "revision": "test"}],
+            "reference_types": [{
+                "name": "script",
+                "references": r"(?P<id>scripts/\w+\.sh)",
+                "paths_from": "project",
+                "code_blocks": true,
+            }],
+        })
+        .to_string(),
+    );
+    let body = "```sh\nsh scripts/a.sh\n```\n\n";
+    let rule = "omnicaliber/references-exist";
+    for (path, open, close) in [("a.md", "<!--", "-->"), ("a.mdx", "{/*", "*/}")] {
+        // MDX comments are references, and HTML comments aren't.
+        let comment = format!("{open} scripts/b.sh {close}\n");
+        let source = format!("{body}{comment}");
+        project.write(path, &source);
+        let (status, report) = project.report(&[path], "");
+        assert_eq!(status, Some(1), "{report}");
+        let found: Vec<_> = cited(&report).into_iter().map(|(_, text)| text).collect();
+        let expected: &[_] = if path == "a.mdx" {
+            &["scripts/a.sh", "scripts/b.sh"]
+        } else {
+            &["scripts/a.sh"]
+        };
+        assert_eq!(found, expected, "{path}");
+
+        let region = format!(
+            "{open} omnicaliber-disable {rule} {close}\n\n{source}\n{open} omnicaliber-enable {rule} {close}\n"
+        );
+        project.write(path, &region);
+        let (status, report) = project.report(&[path], "");
+        assert_eq!(status, Some(0), "{report}");
+    }
+    let module = format!(
+        "{{/* omnicaliber-disable {rule} */}}\n\nexport const a = 1 // scripts/a.sh\n\n{{/* omnicaliber-enable {rule} */}}\n"
+    );
+    project.write("a.mdx", &module);
+    let (status, report) = project.report(&["a.mdx"], "");
+    assert_eq!(status, Some(0), "{report}");
+
+    // A directive in the block itself leaves the finding in the report.
+    let inside = format!("// omnicaliber-disable-next-line {rule}\n");
+    project.write(
+        "a.mdx",
+        &format!("export const a = 1\n{inside}export const b = 1 // scripts/a.sh\n"),
+    );
+    let (status, report) = project.report(&["a.mdx"], "");
+    assert_eq!(status, Some(1), "{report}");
 }

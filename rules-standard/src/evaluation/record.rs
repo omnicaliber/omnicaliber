@@ -1,5 +1,5 @@
 //! Built-in ordered-field policies and prepared record evaluators.
-use omnicaliber_core::execution::Finding;
+use omnicaliber_core::execution::{ExecutionError, Finding};
 use omnicaliber_core::{
     artifacts::structured::{Cell, FieldSelector, Record},
     rules::{CheckResult, record::finding},
@@ -14,6 +14,37 @@ pub enum AbsentPolicy {
     Error,
     /// Exclude this record after validating its other present operands.
     Skip,
+}
+
+/// Why a rule couldn't use the value a selector names in one record.
+pub(super) enum Unusable {
+    /// The selector matched nothing.
+    Missing,
+    /// The selected value is null.
+    Null,
+    /// The selector matched something other than one scalar. The text names the selector.
+    Selection(String),
+    /// The selected value has the wrong type or spelling.
+    Value(String),
+}
+impl Unusable {
+    pub(super) fn selection(error: impl std::fmt::Display) -> Self {
+        Self::Selection(error.to_string())
+    }
+    pub(super) fn value(error: impl std::fmt::Display) -> Self {
+        Self::Value(error.to_string())
+    }
+    /// Name `selector`, and suggest the usual fix for a root list. The message omits
+    /// the rule ID, which reporters print, and the record, which the caller names.
+    pub(super) fn error(self, record: &Record<'_>, selector: &str) -> ExecutionError {
+        let problem = match self {
+            Self::Missing => format!("{selector} is missing"),
+            Self::Null => format!("{selector} is null"),
+            Self::Selection(reason) => reason,
+            Self::Value(reason) => format!("{selector}: {reason}"),
+        };
+        format!("{problem}{}", record.list_hint()).into()
+    }
 }
 
 /// Operand selection and boundary policy; the comparison itself is Rust code.
@@ -71,83 +102,76 @@ impl OrderedFields {
         record: &'a Record<'_>,
         id: &'static str,
         convert: impl Fn(&Cell<'a>) -> Result<T, omnicaliber_core::artifacts::structured::ScalarError>,
-    ) -> Result<Vec<Finding>, Box<dyn std::error::Error + Send + Sync>> {
-        let lower = self.lower.select(record)?;
-        let upper = self.upper.select(record)?;
+    ) -> CheckResult {
+        let mut report = CheckResult::default();
+        match self.compare(record, id, convert) {
+            Ok(finding) => report.findings.extend(finding),
+            Err(error) => report.errors.push(error),
+        }
+        report
+    }
+
+    fn compare<'a, T: Ord>(
+        &self,
+        record: &'a Record<'_>,
+        id: &'static str,
+        convert: impl Fn(&Cell<'a>) -> Result<T, omnicaliber_core::artifacts::structured::ScalarError>,
+    ) -> Result<Option<Finding>, ExecutionError> {
+        let Bounds { lower, upper, .. } = &self.bounds;
+        let select = |fields: &FieldSelector, selector: &str| {
+            fields
+                .select(record)
+                .map_err(|error| Unusable::selection(error).error(record, selector))
+        };
+        let lower_cell = select(&self.lower, lower)?;
+        let upper_cell = select(&self.upper, upper)?;
         let low = self
-            .convert_present(lower.as_ref(), &convert)
-            .map_err(|error| format!("{}: {error}", self.bounds.lower))?;
+            .convert_present(lower_cell.as_ref(), &convert)
+            .map_err(|reason| reason.error(record, lower))?;
         let high = self
-            .convert_present(upper.as_ref(), &convert)
-            .map_err(|error| format!("{}: {error}", self.bounds.upper))?;
-        if let (Some(low), Some(high), Some(lower), Some(upper)) = (low, high, lower, upper)
+            .convert_present(upper_cell.as_ref(), &convert)
+            .map_err(|reason| reason.error(record, upper))?;
+        if let (Some(low), Some(high), Some(lower_cell), Some(upper_cell)) =
+            (low, high, lower_cell, upper_cell)
             && (low > high || (!self.bounds.allow_equal && low == high))
         {
-            return Ok(vec![finding(
-                omnicaliber_core::rule_id::RuleId::new(id)?,
-                format!(
-                    "{} must be {} {}",
-                    self.bounds.lower,
-                    if self.bounds.allow_equal {
-                        "less than or equal to"
-                    } else {
-                        "less than"
-                    },
-                    self.bounds.upper
-                ),
-                &lower,
-                &[&upper],
-            )]);
+            let relation = if self.bounds.allow_equal {
+                "less than or equal to"
+            } else {
+                "less than"
+            };
+            return Ok(Some(finding(
+                omnicaliber_core::rule_id::RuleId::from_static(id),
+                format!("{lower} must be {relation} {upper}"),
+                &lower_cell,
+                &[&upper_cell],
+            )));
         }
-        Ok(Vec::new())
+        Ok(None)
     }
     fn convert_present<'a, T>(
         &self,
         cell: Option<&Cell<'a>>,
         convert: impl Fn(&Cell<'a>) -> Result<T, omnicaliber_core::artifacts::structured::ScalarError>,
-    ) -> Result<Option<T>, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<Option<T>, Unusable> {
         match cell {
             None => match self.bounds.missing {
-                AbsentPolicy::Error => Err("missing operand".into()),
+                AbsentPolicy::Error => Err(Unusable::Missing),
                 AbsentPolicy::Skip => Ok(None),
             },
             Some(cell) if cell.value().is_null() => match self.bounds.null {
-                AbsentPolicy::Error => Err("null operand".into()),
+                AbsentPolicy::Error => Err(Unusable::Null),
                 AbsentPolicy::Skip => Ok(None),
             },
-            Some(cell) => Ok(Some(convert(cell)?)),
+            Some(cell) => convert(cell).map(Some).map_err(Unusable::value),
         }
     }
     pub(crate) fn numeric(&self, record: &Record<'_>) -> CheckResult {
-        let mut report = CheckResult::default();
-        report.evaluate(
-            "omnicaliber/numeric-bound",
-            record.address(String::new(), false),
-            |report| {
-                report.findings.extend(self.check(
-                    record,
-                    "omnicaliber/numeric-bound",
-                    |cell| cell.decimal(self.bounds.numeric_strings),
-                )?);
-                Ok(())
-            },
-        );
-        report
+        self.check(record, "omnicaliber/numeric-bound", |cell| {
+            cell.decimal(self.bounds.numeric_strings)
+        })
     }
     pub(crate) fn dates(&self, record: &Record<'_>) -> CheckResult {
-        let mut report = CheckResult::default();
-        report.evaluate(
-            "omnicaliber/date-interval",
-            record.address(String::new(), false),
-            |report| {
-                report.findings.extend(self.check(
-                    record,
-                    "omnicaliber/date-interval",
-                    Cell::date,
-                )?);
-                Ok(())
-            },
-        );
-        report
+        self.check(record, "omnicaliber/date-interval", Cell::date)
     }
 }

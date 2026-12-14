@@ -6,12 +6,11 @@
 //! searched as a result of recursive directory traversal" and Ruff's "files
 //! passed directly are always analyzed". `--force-exclude` applies the
 //! configuration's `exclude` to them too. Directory and glob arguments are
-//! traversed with ignore-file, hidden-file, and symlink handling, then filtered
-//! to the formats the engine can lint and by the configuration's `exclude`.
-//! Glob syntax is the same `globset` matcher used by path-scoped overrides;
-//! traversal and ignore semantics come from the `ignore` crate (ripgrep's
-//! engine). See
-//! `research/input-discovery-and-traversal.md`.
+//! traversed with ignore-file and symlink handling, without version-control
+//! metadata, then filtered to the formats the engine can lint and by the
+//! configuration's `exclude`. Glob syntax is the same `globset` matcher used by
+//! path-scoped overrides; traversal and ignore semantics come from the `ignore`
+//! crate (ripgrep's engine). See `research/input-discovery-and-traversal.md`.
 use std::{
     collections::HashSet,
     path::{Component, Path, PathBuf},
@@ -23,22 +22,27 @@ use std::{
 
 use globset::{GlobSet, GlobSetBuilder};
 use ignore::WalkBuilder;
-use omnicaliber_core::config::{Exclusions, compile_pattern};
+use omnicaliber_core::{
+    config::{Exclusions, VERSION_CONTROL, compile_pattern},
+    formats::Format,
+};
 
 /// What directory and glob traversal leaves out. Literal paths skip all of it,
 /// except `exclusions` under `force_exclude`.
 pub(crate) struct Filters<'a> {
     /// Honor `.gitignore` and `.ignore`.
     pub respect_ignore: bool,
-    /// Keep only lintable extensions: built-in document formats, and these
-    /// configured ones. `None` keeps every file.
-    pub extensions: Option<Vec<String>>,
+    /// Whether the command can read a file, judged by its path.
+    pub accepts: &'a dyn Fn(&Path) -> bool,
     /// Skip files the configuration excludes.
     pub exclusions: &'a Exclusions,
     /// Apply `exclusions` to literal paths too.
     pub force_exclude: bool,
     /// Canonical paths of the run's baseline files, which hold its results.
     pub baselines: &'a [PathBuf],
+    /// Whether a directory or glob without a lintable file still has something to
+    /// check, because it reaches a file that a file-set rule reads.
+    pub reaches_set: &'a dyn Fn(&Path) -> Result<bool, String>,
 }
 
 impl Filters<'_> {
@@ -56,18 +60,22 @@ fn has_glob(token: &str) -> bool {
     token.contains(['*', '?', '[', '{'])
 }
 
-/// Whether a discovered path's extension is one the engine can lint.
-fn is_lintable(path: &Path, configured: &[String]) -> bool {
-    omnicaliber_core::formats::Format::from_path(path)
-        .is_some_and(omnicaliber_core::formats::Format::discovered)
-        || path
-            .extension()
-            .and_then(std::ffi::OsStr::to_str)
-            .is_some_and(|extension| {
-                configured
-                    .iter()
-                    .any(|known| known.eq_ignore_ascii_case(extension))
-            })
+/// Whether `check` picks up a discovered file: its extension must be one that the
+/// engine discovers, or one of the `configured` ones. `--format` doesn't widen
+/// this, because a model rule could then send a file such as `.env` to a provider.
+pub(crate) fn lintable<'a>(configured: impl Iterator<Item = &'a str>) -> impl Fn(&Path) -> bool {
+    let configured: Vec<&str> = configured.collect();
+    move |path| {
+        Format::from_path(path).is_some_and(Format::discovered)
+            || path
+                .extension()
+                .and_then(std::ffi::OsStr::to_str)
+                .is_some_and(|extension| {
+                    configured
+                        .iter()
+                        .any(|known| known.eq_ignore_ascii_case(extension))
+                })
+    }
 }
 
 /// The leading components of a glob that have no metacharacters.
@@ -131,7 +139,7 @@ fn walk(
     let respect_ignore = filters.respect_ignore;
     let mut builder = WalkBuilder::new(root);
     builder
-        .hidden(true)
+        .hidden(false)
         .follow_links(false)
         .git_ignore(respect_ignore)
         .git_global(respect_ignore)
@@ -149,6 +157,12 @@ fn walk(
             Arc::clone(&pruned),
         );
         move |entry| {
+            if VERSION_CONTROL
+                .iter()
+                .any(|name| entry.file_name() == *name)
+            {
+                return false;
+            }
             let skip = entry.file_type().is_some_and(|kind| kind.is_dir())
                 && exclusions.excludes_directory(&cwd.join(entry.path()));
             if skip {
@@ -177,11 +191,7 @@ fn walk(
         if matcher.is_some_and(|set| !set.is_match(&path)) {
             continue;
         }
-        let lintable = filters
-            .extensions
-            .as_ref()
-            .is_none_or(|configured| is_lintable(&path, configured));
-        if !lintable || filters.is_baseline(&path) {
+        if !(filters.accepts)(&path) || filters.is_baseline(&path) {
             continue;
         }
         if filters.exclusions.excludes_file(&cwd.join(&path)) {
@@ -204,8 +214,9 @@ fn walk(
 /// per-file read error rather than aborting. A glob or directory that matches no
 /// lintable file is an error, like `ESLint`'s default for an unmatched pattern.
 /// Results preserve argument order, sort each expansion lexically, and drop
-/// duplicate paths. They are empty only when `force_exclude` skipped every
-/// argument, which is not an error: a hook can't choose which files it is given.
+/// duplicate paths. They are empty when `force_exclude` skipped every argument,
+/// which is not an error because a hook can't choose which files it is given, or
+/// when only a file-set rule reads what the arguments reach.
 ///
 /// # Errors
 /// Returns an error for a non-UTF-8 argument, an invalid glob, a traversal
@@ -227,7 +238,7 @@ pub(crate) fn resolve(files: &[PathBuf], filters: &Filters<'_>) -> Result<Vec<Pa
         }
         let expansion = if token.is_dir() {
             let (found, excluded) = walk(token, None, filters, &cwd);
-            if found.is_empty() {
+            if found.is_empty() && !(filters.reaches_set)(token)? {
                 return Err(format!(
                     "no lintable files found in directory: {text}{}",
                     excluded_note(excluded)
@@ -239,7 +250,7 @@ pub(crate) fn resolve(files: &[PathBuf], filters: &Filters<'_>) -> Result<Vec<Pa
             builder.add(compile_pattern(text)?);
             let matcher = builder.build().map_err(|error| error.to_string())?;
             let (found, excluded) = walk(&walk_root(text), Some(&matcher), filters, &cwd);
-            if found.is_empty() {
+            if found.is_empty() && !(filters.reaches_set)(token)? {
                 return Err(format!(
                     "no lintable files matched pattern: {text}{}",
                     excluded_note(excluded)

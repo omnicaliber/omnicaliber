@@ -33,7 +33,7 @@ let ts = await compile(wrapped, ROOT, {
 // json-schema-to-typescript emits a declaration block per type, separated by
 // blank lines. Split so we can drop the throwaway root and the numeric-suffix
 // duplicates (e.g. `Snapshot1`) it mints for types reached via more than one
-// path — both artifacts of the wrapper trick, not real protocol types.
+// path: both artifacts of the wrapper trick, not real protocol types.
 const blocks = ts.split(/\n(?=\/\*\*|export (?:interface|type) )/);
 const header = blocks.shift(); // eslint banner + file doc comment
 const kept = [];

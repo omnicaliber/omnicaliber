@@ -1,0 +1,1214 @@
+//! Runs the rules that compare sets of files, once for a whole run (ADR 0064).
+//!
+//! The stage runs before the files' own checks. It hands each file the findings that it
+//! owns and what its directives hid, and the run report gets one record for each rule.
+//! Facts stay in memory until the comparison. A file's text doesn't: the host reads a
+//! file again before it quotes it, and fails the rule if the file changed.
+use super::{
+    capture::{self, CheckSink, Fragments},
+    identity::Identities,
+    linked_source::Text,
+    plugins::{WorkerProse, prose_spans, source_span, whole_file_fragment},
+    run_results::{
+        ArtifactAccumulator, Diagnostic, Failure, FailureSubject, FileSetMember, FileSetMembers,
+        FileSetRecord, Fragment, RunReport,
+    },
+    source_text,
+    views::HostServices,
+};
+use crate::{
+    artifacts::evidence::Snapshot,
+    cancellation::Cancellation,
+    extractors::ConfiguredPrograms,
+    finding_management::{suppressions::Suppressions, unused_suppression::OtherStage},
+    plugins::{
+        CollectInput, Comparison, FactCache, FileSetRule, Host, Requested, front_matter, own_path,
+        protocol::{self, FactLocation, SetFindingPrimary, SetFindingRelatedItem},
+        read_stable,
+    },
+    rule_id::RuleId,
+};
+use futures_util::{StreamExt, stream};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    ops::Range,
+    path::{Path, PathBuf},
+};
+
+/// The evidence to capture from each file, by the rule, the finding's position, and a slot.
+/// The primary evidence is slot 0, and the related evidence follows in order.
+fn evidence_by_file(
+    evaluations: &[Evaluation<'_>],
+) -> BTreeMap<PathBuf, Vec<(usize, usize, usize)>> {
+    let mut needed: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (rule, evaluation) in evaluations.iter().enumerate() {
+        for (number, finding) in evaluation.findings.iter().enumerate() {
+            let places = std::iter::once(&finding.primary).chain(&finding.related);
+            for (slot, place) in places.enumerate() {
+                needed
+                    .entry(place.file.clone())
+                    .or_default()
+                    .push((rule, number, slot));
+            }
+        }
+    }
+    needed
+}
+
+/// How a host runs its file-set rules.
+pub struct FileSetOptions<'a> {
+    /// Text to read instead of a file on disk, by path, such as fixed content that the
+    /// run hasn't written.
+    pub texts: &'a [(PathBuf, Vec<u8>)],
+    /// How the run's report names a file.
+    pub display: &'a (dyn Fn(&Path) -> String + Sync),
+    /// List the files and start no worker.
+    pub planning: bool,
+}
+
+/// The file-set rules that a run needs.
+#[derive(Default)]
+pub struct DueFileSets {
+    /// Rules to run. One that can't run is here too, because it fails.
+    pub rules: Vec<FileSetRule>,
+    /// Enabled rules with no member among the run's inputs.
+    pub skipped: Vec<RuleId>,
+}
+
+/// Why a run leaves out a file-set rule.
+pub const NO_MEMBERS: &str = "checks sets of files, and this run has none of them";
+
+/// What the file-set rules of one run found.
+pub struct FileSetRun {
+    records: Vec<FileSetRecord>,
+    rules: Vec<RanRule>,
+    /// The members by [`own_path`].
+    files: HashMap<PathBuf, MemberFile>,
+    /// The member that each resolved path leads to.
+    targets: HashMap<PathBuf, PathBuf>,
+    planning: bool,
+}
+
+struct RanRule {
+    id: RuleId,
+    identity: String,
+    complete: bool,
+}
+
+/// What one member gets from every rule that has it.
+#[derive(Default)]
+struct MemberFile {
+    absolute: PathBuf,
+    snapshot: Option<Snapshot>,
+    /// Positions in [`FileSetRun::rules`].
+    rules: BTreeSet<usize>,
+    findings: Vec<(usize, Diagnostic)>,
+    hidden: Vec<(usize, usize)>,
+    /// What went wrong with the file's comments and directives.
+    comments: Option<RunReport>,
+}
+
+/// One file's share of a [`FileSetRun`].
+pub struct FileSetResult {
+    pub(super) report: RunReport,
+    pub(super) directives: OtherStage,
+}
+
+impl FileSetResult {
+    /// The findings that the file owns, for a file that no other rule checks.
+    #[must_use]
+    pub fn into_report(self) -> RunReport {
+        self.report
+    }
+}
+
+/// One file to collect from, for one set of one rule.
+#[derive(Clone, Copy)]
+struct Job<'a> {
+    rule: usize,
+    set: &'a str,
+    member: usize,
+    path: &'a str,
+}
+
+/// The facts of one file, and why they may not be all of them.
+struct Collected {
+    facts: Vec<Fact>,
+    errors: Vec<String>,
+}
+
+struct Fact {
+    value: serde_json::Value,
+    /// Where the fact is. Without it, the fact is about the whole file.
+    spans: Option<Vec<Range<usize>>>,
+}
+
+/// What collecting from one file returned.
+struct ReadFile {
+    snapshot: Option<Snapshot>,
+    results: Vec<Result<Collected, String>>,
+}
+
+/// A finding before its evidence is captured.
+struct Pending {
+    message: String,
+    primary: Place,
+    related: Vec<Place>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Place {
+    file: PathBuf,
+    spans: Option<Vec<Range<usize>>>,
+}
+
+impl Place {
+    fn start(&self) -> usize {
+        self.spans
+            .as_ref()
+            .and_then(|spans| spans.first())
+            .map_or(0, |span| span.start)
+    }
+
+    fn capture(&self, captured: &Fragments<'_>) -> Result<Vec<Fragment>, String> {
+        match &self.spans {
+            None => Ok(vec![whole_file_fragment(captured)?]),
+            Some(spans) => spans
+                .iter()
+                .map(|span| captured.capture(span.clone()))
+                .collect(),
+        }
+    }
+}
+
+/// A rule while it runs.
+struct Evaluation<'a> {
+    rule: &'a FileSetRule,
+    /// The result of each member by set, in member order.
+    sets: BTreeMap<&'a str, Vec<Option<MemberResult>>>,
+    failures: Vec<String>,
+    findings: Vec<Pending>,
+}
+
+struct MemberResult {
+    snapshot: Option<Snapshot>,
+    collected: Result<Collected, String>,
+}
+
+impl MemberResult {
+    /// Why the set is incomplete with this member.
+    fn error(&self) -> Option<String> {
+        match &self.collected {
+            Err(error) => Some(error.clone()),
+            Ok(collected) => (!collected.errors.is_empty()).then(|| collected.errors.join("; ")),
+        }
+    }
+}
+
+impl Host {
+    /// List the files of the enabled file-set rules, and find the rules that a run on
+    /// `requested` needs. `selected` holds the rules that the caller named.
+    ///
+    /// # Errors
+    /// Rejects a named rule that has no member among the inputs.
+    pub fn due_file_sets(
+        &self,
+        requested: &[Requested],
+        selected: &[String],
+    ) -> Result<DueFileSets, String> {
+        let mut due = DueFileSets::default();
+        for rule in self.file_sets(selected)? {
+            if rule.due(requested) {
+                due.rules.push(rule);
+            } else if selected.is_empty() {
+                due.skipped.push(rule.id().clone());
+            } else {
+                return Err(format!("{}: {NO_MEMBERS}", rule.id()));
+            }
+        }
+        Ok(due)
+    }
+
+    /// Run `rules` over every file of their sets. Failures are in the result.
+    ///
+    /// # Errors
+    /// Rejects a rule that the configuration doesn't define.
+    pub async fn run_file_sets(
+        &self,
+        rules: &[FileSetRule],
+        options: &FileSetOptions<'_>,
+        cancel: &Cancellation,
+    ) -> Result<FileSetRun, String> {
+        // A set doesn't depend on the command's arguments, so each member keeps the
+        // reader of its own extension.
+        if self.named_format.is_some() {
+            let host =
+                Self::new(self.configuration().clone(), self.programs())?.with_jobs(self.jobs);
+            return Box::pin(host.run_file_sets(rules, options, cancel)).await;
+        }
+        let mut evaluations: Vec<_> = rules
+            .iter()
+            .map(|rule| Evaluation {
+                rule,
+                sets: rule
+                    .sets
+                    .iter()
+                    .map(|(name, set)| (name.as_str(), set.members.iter().map(|_| None).collect()))
+                    .collect(),
+                failures: rule.problem.iter().cloned().collect(),
+                findings: Vec::new(),
+            })
+            .collect();
+        if let ConfiguredPrograms::Blocked { hint } = self.programs()
+            && !options.planning
+        {
+            for evaluation in &mut evaluations {
+                if evaluation.failures.is_empty() {
+                    let id = evaluation.rule.id.as_str();
+                    evaluation.failures.push(self.blocked_rule(id, hint)?);
+                }
+            }
+        }
+        if !options.planning {
+            let runnable: Vec<_> = evaluations
+                .iter()
+                .map(|evaluation| evaluation.failures.is_empty())
+                .collect();
+            let before = self.revisions(rules, &runnable, cancel);
+            self.collect_all(&mut evaluations, &runnable, options, cancel)
+                .await?;
+            for (evaluation, _) in evaluations
+                .iter_mut()
+                .zip(&runnable)
+                .filter(|(_, run)| **run)
+            {
+                self.compare_sets(evaluation, options, cancel).await?;
+            }
+            let after = self.revisions(rules, &runnable, cancel);
+            for ((evaluation, before), after) in evaluations.iter_mut().zip(before).zip(after) {
+                let error = match (before, after) {
+                    (Some(Ok(before)), Some(Ok(after))) if before == after => continue,
+                    (None, _) | (_, None) => continue,
+                    (Some(Err(error)), _) | (_, Some(Err(error))) => error,
+                    _ => {
+                        "worker or extractor changed during evaluation; reload and refresh required"
+                            .into()
+                    }
+                };
+                // A program that can't start fails every file with the reason.
+                if evaluation.failures.is_empty() {
+                    evaluation.failures.push(error);
+                }
+            }
+        }
+        self.finish_file_sets(evaluations, options, cancel).await
+    }
+
+    fn revisions(
+        &self,
+        rules: &[FileSetRule],
+        runnable: &[bool],
+        cancel: &Cancellation,
+    ) -> Vec<Option<Result<String, String>>> {
+        rules
+            .iter()
+            .zip(runnable)
+            .map(|(rule, run)| run.then(|| self.file_set_revision(&rule.id, cancel)))
+            .collect()
+    }
+
+    /// Read each file once, and collect its facts for every rule and set that has it.
+    async fn collect_all(
+        &self,
+        evaluations: &mut [Evaluation<'_>],
+        runnable: &[bool],
+        options: &FileSetOptions<'_>,
+        cancel: &Cancellation,
+    ) -> Result<(), String> {
+        let mut jobs: BTreeMap<&Path, Vec<Job<'_>>> = BTreeMap::new();
+        let mut failed = Vec::new();
+        for (index, evaluation) in evaluations.iter().enumerate() {
+            if !runnable[index] {
+                continue;
+            }
+            let rule: &FileSetRule = evaluation.rule;
+            for (set, listed) in &rule.sets {
+                for (position, member) in listed.members.iter().enumerate() {
+                    let job = Job {
+                        rule: index,
+                        set,
+                        member: position,
+                        path: &member.path,
+                    };
+                    match &member.problem {
+                        Some(problem) => failed.push((job, problem.clone())),
+                        None => jobs.entry(&member.absolute).or_default().push(job),
+                    }
+                }
+            }
+        }
+        let ids: Vec<_> = evaluations.iter().map(|item| &item.rule.id).collect();
+        let ids = &ids;
+        let results: Vec<_> = stream::iter(jobs)
+            .map(|(path, jobs)| async move {
+                let read = self.read_member(ids, path, &jobs, options, cancel).await;
+                (jobs, read)
+            })
+            .buffer_unordered(self.jobs.max(1))
+            .collect()
+            .await;
+        let mut store = |job: Job<'_>, result: MemberResult| {
+            if let Some(slot) = evaluations[job.rule]
+                .sets
+                .get_mut(job.set)
+                .and_then(|members| members.get_mut(job.member))
+            {
+                *slot = Some(result);
+            }
+        };
+        for (jobs, read) in results {
+            for (job, collected) in jobs.into_iter().zip(read.results) {
+                let snapshot = read.snapshot.clone();
+                store(
+                    job,
+                    MemberResult {
+                        snapshot,
+                        collected,
+                    },
+                );
+            }
+        }
+        for (job, problem) in failed {
+            store(
+                job,
+                MemberResult {
+                    snapshot: None,
+                    collected: Err(problem),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    async fn read_member(
+        &self,
+        ids: &[&RuleId],
+        path: &Path,
+        jobs: &[Job<'_>],
+        options: &FileSetOptions<'_>,
+        cancel: &Cancellation,
+    ) -> ReadFile {
+        let failed = |snapshot, error: String| ReadFile {
+            snapshot,
+            results: jobs.iter().map(|_| Err(error.clone())).collect(),
+        };
+        if cancel.cancelled() {
+            return failed(None, "cancelled".into());
+        }
+        let text = options.text(path);
+        let admission = self
+            .admit(path, text.map(|text| text.len() as u64), &[], cancel)
+            .await;
+        let captured = match text {
+            Some(text) => Ok(Cow::Borrowed(text)),
+            None => self.read_text(path).map(Cow::Owned),
+        }
+        .and_then(|bytes| {
+            let (sources, permit) = admission.capture(path, &bytes)?;
+            Ok((bytes, sources, permit))
+        });
+        let (bytes, sources, _permit) = match captured {
+            Ok(captured) => captured,
+            Err(error) => return failed(None, error),
+        };
+        let snapshot = Snapshot::new(&bytes);
+        let mut facts = FactCache::with_sources(sources);
+        let mut prose: Option<WorkerProse> = None;
+        let mut fields = None;
+        let mut results = Vec::with_capacity(jobs.len());
+        for job in jobs {
+            results.push(
+                self.collect_job(
+                    ids[job.rule],
+                    job,
+                    (path, &bytes, &snapshot),
+                    (&mut facts, &mut prose, &mut fields),
+                    cancel,
+                )
+                .await,
+            );
+        }
+        ReadFile {
+            snapshot: Some(snapshot),
+            results,
+        }
+    }
+
+    fn read_text(&self, path: &Path) -> Result<Vec<u8>, String> {
+        let limit = u64::from(self.settings().source_memory_mib) * 1_048_576;
+        read_stable(path, limit)
+    }
+
+    async fn collect_job(
+        &self,
+        id: &RuleId,
+        job: &Job<'_>,
+        (path, bytes, snapshot): (&Path, &[u8], &Snapshot),
+        (facts, prose, fields): (
+            &mut FactCache,
+            &mut Option<WorkerProse>,
+            &mut Option<Result<protocol::FrontMatter, String>>,
+        ),
+        cancel: &Cancellation,
+    ) -> Result<Collected, String> {
+        let inputs = self.set_inputs(id, job.set)?;
+        if let Some(reason) = self.lacks(path, inputs) {
+            return Err(reason.into());
+        }
+        let source =
+            std::str::from_utf8(bytes).map_err(|_| "the file isn't valid UTF-8".to_owned())?;
+        if inputs.prose && prose.is_none() {
+            *prose = Some(self.worker_prose(path, source, facts, cancel).await);
+        }
+        let (view, unread) = match prose.as_ref().filter(|_| inputs.prose) {
+            None => (None, [].as_slice()),
+            Some(Ok((view, errors))) => (Some(view), errors.as_slice()),
+            Some(Err(error)) => return Err(error.clone()),
+        };
+        let fields = if inputs.front_matter {
+            let fields = fields.get_or_insert_with(|| front_matter(source));
+            Some(fields.as_ref().map_err(Clone::clone)?)
+        } else {
+            None
+        };
+        let input = CollectInput {
+            set: job.set,
+            path: job.path,
+            snapshot,
+            source: inputs.source.then_some(source),
+            prose: view,
+            front_matter: fields,
+        };
+        let (returned, own) = self
+            .collect(id, input, cancel, |fact| {
+                let spans =
+                    match &fact.location {
+                        None => None,
+                        Some(FactLocation::ProseLocation(location)) => {
+                            Some(prose_spans(location, view)?.1)
+                        }
+                        Some(FactLocation::SourceLocation(location)) => Some(vec![
+                            source_span(location, source, inputs).map_err(|error| {
+                                format!(
+                                    "{error}; leave out the location of a fact about the whole file"
+                                )
+                            })?,
+                        ]),
+                    };
+                Ok(Fact {
+                    value: fact.value,
+                    spans,
+                })
+            })
+            .await?;
+        let mut collected = Collected {
+            facts: Vec::new(),
+            errors: unread.to_vec(),
+        };
+        collected.errors.extend(own);
+        for fact in returned {
+            match fact {
+                Ok(fact) => collected.facts.push(fact),
+                Err(error) => collected.errors.push(error),
+            }
+        }
+        Ok(collected)
+    }
+
+    /// Compare one rule's facts, and keep the findings that its complete sets support.
+    async fn compare_sets(
+        &self,
+        evaluation: &mut Evaluation<'_>,
+        options: &FileSetOptions<'_>,
+        cancel: &Cancellation,
+    ) -> Result<(), String> {
+        let mut incomplete = BTreeMap::new();
+        for (name, set) in &evaluation.rule.sets {
+            let members = set.members.iter().zip(&evaluation.sets[name.as_str()]);
+            let mut errors: Vec<_> = members
+                .filter_map(|(member, result)| {
+                    let error = result.as_ref()?.error()?;
+                    Some((&member.absolute, error))
+                })
+                .chain(
+                    set.gaps
+                        .iter()
+                        .map(|gap| (&gap.absolute, gap.reason.clone())),
+                )
+                .collect();
+            if errors.is_empty() {
+                continue;
+            }
+            let others = errors.len() - 1;
+            let (path, error) = errors.swap_remove(0);
+            let mut message = format!(
+                "set {name} is incomplete: {}: {error}",
+                (options.display)(path)
+            );
+            if others > 0 {
+                let files = if others == 1 { "file" } else { "files" };
+                message = format!("{message} ({others} other {files} failed)");
+            }
+            incomplete.insert(name.clone(), message);
+        }
+        let mut withheld = 0;
+        let mut failures = Vec::new();
+        let collected = evaluation
+            .sets
+            .values()
+            .flatten()
+            .flatten()
+            .any(|result| result.collected.is_ok());
+        if collected {
+            let sets = wire_sets(evaluation, &incomplete);
+            match self.compare(&evaluation.rule.id, sets, cancel).await {
+                Err(error) => failures.push(error),
+                Ok(Comparison { findings, errors }) => {
+                    let mut reported = HashSet::new();
+                    let mut withholding = HashSet::new();
+                    for (index, compared) in findings.into_iter().enumerate() {
+                        let pending = compared.and_then(|compared| {
+                            let pending = evaluation
+                                .place(compared.finding)
+                                .map_err(|error| format!("findings[{index}]: {error}"))?;
+                            let holds = !compared
+                                .requires_complete
+                                .iter()
+                                .any(|set| incomplete.contains_key(set));
+                            Ok((pending, holds))
+                        });
+                        match pending {
+                            Err(error) => failures.push(error),
+                            Ok((pending, holds)) => {
+                                let key = (pending.primary.clone(), pending.message.clone());
+                                if !holds {
+                                    withholding.insert(key);
+                                } else if reported.insert(key) {
+                                    evaluation.findings.push(pending);
+                                }
+                            }
+                        }
+                    }
+                    withheld = withholding.difference(&reported).count();
+                    failures.extend(errors);
+                }
+            }
+        }
+        if !incomplete.is_empty() {
+            let mut message = incomplete.into_values().collect::<Vec<_>>().join("; ");
+            if withheld > 0 {
+                let findings = if withheld == 1 { "finding" } else { "findings" };
+                message = format!("{message}; {withheld} {findings} withheld");
+            }
+            evaluation.failures.push(message);
+        }
+        evaluation.failures.extend(failures);
+        Ok(())
+    }
+
+    /// Capture the evidence, apply the directives, and divide the results by file.
+    async fn finish_file_sets(
+        &self,
+        mut evaluations: Vec<Evaluation<'_>>,
+        options: &FileSetOptions<'_>,
+        cancel: &Cancellation,
+    ) -> Result<FileSetRun, String> {
+        let mut files: HashMap<PathBuf, MemberFile> = HashMap::new();
+        let mut targets = HashMap::new();
+        for (index, evaluation) in evaluations.iter().enumerate() {
+            for (name, set) in &evaluation.rule.sets {
+                for (member, result) in set.members.iter().zip(&evaluation.sets[name.as_str()]) {
+                    let own = own_path(&member.absolute);
+                    if let Ok(target) = member.absolute.canonicalize() {
+                        targets.insert(target, own.clone());
+                    }
+                    let file = files.entry(own).or_default();
+                    file.absolute.clone_from(&member.absolute);
+                    file.rules.insert(index);
+                    if let Some(result) = result {
+                        file.snapshot = file.snapshot.take().or_else(|| result.snapshot.clone());
+                    }
+                }
+            }
+        }
+        self.drop_disabled(&mut evaluations)?;
+        let mut quoted = self
+            .quote(&mut evaluations, &mut files, options, cancel)
+            .await?;
+        for (index, evaluation) in evaluations.iter_mut().enumerate() {
+            let producer = self.rule_producer(evaluation.rule.id.as_str())?;
+            for (number, finding) in std::mem::take(&mut evaluation.findings)
+                .into_iter()
+                .enumerate()
+            {
+                let Some(fragments) = quoted.remove(&(index, number)) else {
+                    continue;
+                };
+                let whole_file = finding.primary.spans.is_none();
+                let identifying = finding.primary.spans.as_ref().map_or(1, Vec::len);
+                let mut diagnostic = match fragments.and_then(|fragments| {
+                    Diagnostic::new(
+                        producer.clone(),
+                        evaluation.rule.id.clone(),
+                        finding.message,
+                        fragments,
+                    )
+                }) {
+                    Ok(diagnostic) => diagnostic,
+                    Err(error) => {
+                        evaluation.failures.push(error);
+                        continue;
+                    }
+                };
+                diagnostic.whole_file = whole_file;
+                diagnostic.identifying = Some(identifying);
+                if let Some(file) = files.get_mut(&own_path(&finding.primary.file)) {
+                    file.findings.push((index, diagnostic));
+                }
+            }
+        }
+        let mut rules = Vec::with_capacity(evaluations.len());
+        for evaluation in &evaluations {
+            rules.push(RanRule {
+                id: evaluation.rule.id.clone(),
+                identity: self.file_set_identity(&evaluation.rule.id, cancel)?,
+                complete: evaluation.failures.is_empty() && !options.planning,
+            });
+        }
+        Ok(FileSetRun {
+            records: evaluations
+                .into_iter()
+                .map(|evaluation| self.record(evaluation, options))
+                .collect(),
+            rules,
+            files,
+            targets,
+            planning: options.planning,
+        })
+    }
+
+    /// Leave out findings in files for which an override disables the rule.
+    fn drop_disabled(&self, evaluations: &mut [Evaluation<'_>]) -> Result<(), String> {
+        let mut settings = HashMap::new();
+        for evaluation in evaluations {
+            let mut kept = Vec::new();
+            for finding in std::mem::take(&mut evaluation.findings) {
+                let file = &finding.primary.file;
+                if !settings.contains_key(file) {
+                    settings.insert(file.clone(), self.file_settings(Some(file))?);
+                }
+                if settings[file].enables(evaluation.rule.id.as_str()) {
+                    kept.push(finding);
+                }
+            }
+            evaluation.findings = kept;
+        }
+        Ok(())
+    }
+
+    /// Capture the fragments of each finding that no directive hides, by the finding's
+    /// rule and position. Each file is read once more and released.
+    async fn quote(
+        &self,
+        evaluations: &mut [Evaluation<'_>],
+        files: &mut HashMap<PathBuf, MemberFile>,
+        options: &FileSetOptions<'_>,
+        cancel: &Cancellation,
+    ) -> Result<HashMap<(usize, usize), Result<Vec<Fragment>, String>>, String> {
+        let mut slots: HashMap<(usize, usize, usize), Result<Vec<Fragment>, String>> =
+            HashMap::new();
+        let mut hidden = HashSet::new();
+        for (path, uses) in evidence_by_file(evaluations) {
+            let own = own_path(&path);
+            let known = files.get(&own).and_then(|file| file.snapshot.clone());
+            let text = match self.quoted_text(&path, known.as_ref(), options) {
+                Ok(text) => text,
+                Err(error) => {
+                    let error = format!("{}: {error}", (options.display)(&path));
+                    for (rule, ..) in &uses {
+                        let evaluation = &mut evaluations[*rule];
+                        evaluation.findings.clear();
+                        if !evaluation.failures.contains(&error) {
+                            evaluation.failures.push(error.clone());
+                        }
+                    }
+                    continue;
+                }
+            };
+            let Ok(source) = std::str::from_utf8(&text) else {
+                let error = format!(
+                    "{}: a finding needs a file that is valid UTF-8",
+                    (options.display)(&path)
+                );
+                slots.extend(uses.into_iter().map(|key| (key, Err(error.clone()))));
+                continue;
+            };
+            let captured = Fragments::new(source);
+            let mut owned = Vec::new();
+            for (rule, number, slot) in uses {
+                // Another file that this rule quotes can have failed the rule already.
+                let Some(finding) = evaluations[rule].findings.get(number) else {
+                    continue;
+                };
+                let place = std::iter::once(&finding.primary)
+                    .chain(&finding.related)
+                    .nth(slot);
+                let Some(place) = place else { continue };
+                let mut fragments = place.capture(&captured);
+                if finding.primary.file != path
+                    && let Ok(fragments) = &mut fragments
+                {
+                    for fragment in fragments {
+                        fragment.path = Some((options.display)(&path));
+                        fragment.source = "related".into();
+                    }
+                }
+                slots.insert((rule, number, slot), fragments);
+                if slot == 0 {
+                    owned.push((rule, number, place.start()));
+                }
+            }
+            if !owned.is_empty()
+                && let Some(file) = files.get_mut(&own)
+            {
+                let ids: Vec<_> = evaluations.iter().map(|item| &item.rule.id).collect();
+                for (rule, number, start) in
+                    self.hidden(&path, source, &ids, &owned, file, cancel).await
+                {
+                    hidden.insert((rule, number));
+                    file.hidden.push((rule, start));
+                }
+            }
+        }
+        let mut quoted = HashMap::new();
+        for (rule, evaluation) in evaluations.iter().enumerate() {
+            for (number, finding) in evaluation.findings.iter().enumerate() {
+                if hidden.contains(&(rule, number)) {
+                    continue;
+                }
+                let fragments = (0..=finding.related.len())
+                    .map(|slot| {
+                        slots
+                            .remove(&(rule, number, slot))
+                            .unwrap_or_else(|| Err("missing evidence".into()))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(|fragments| fragments.into_iter().flatten().collect());
+                quoted.insert((rule, number), fragments);
+            }
+        }
+        Ok(quoted)
+    }
+
+    /// Read a file again, and check that it's the one whose facts were compared.
+    fn quoted_text<'a>(
+        &self,
+        path: &Path,
+        known: Option<&Snapshot>,
+        options: &'a FileSetOptions<'_>,
+    ) -> Result<Cow<'a, [u8]>, String> {
+        let text = match options.text(path) {
+            Some(text) => Cow::Borrowed(text),
+            None => Cow::Owned(self.read_text(path)?),
+        };
+        match known {
+            Some(known) if *known == Snapshot::new(&text) => Ok(text),
+            Some(_) => Err("the file changed while the rule ran; run the check again".into()),
+            None => Err("a finding names a file that the host couldn't read".into()),
+        }
+    }
+
+    /// The findings of one file that its directives hide. Mistakes in the directives are
+    /// recorded for the file.
+    async fn hidden(
+        &self,
+        path: &Path,
+        source: &str,
+        ids: &[&RuleId],
+        owned: &[(usize, usize, usize)],
+        file: &mut MemberFile,
+        cancel: &Cancellation,
+    ) -> Vec<(usize, usize, usize)> {
+        // A file that no built-in reader knows has no comment syntax to read.
+        let Ok(format) = self.configuration().format(None, path) else {
+            return Vec::new();
+        };
+        let services = HostServices {
+            plugins: Some(self),
+            ..HostServices::default()
+        };
+        let text = Text::new(source);
+        let mut artifact = capture::begin(&text, &[]);
+        let comments = match source_text::comments(format, source, services, cancel).await {
+            Ok(comments) => comments.all(),
+            Err(error) => {
+                artifact.fail(Failure::stage(FailureSubject::Comments, error));
+                file.comments = Some(capture::finish(artifact, false));
+                return Vec::new();
+            }
+        };
+        let suppressions = Suppressions::from_comments(&text, comments);
+        let known = self.known_rules();
+        let mistakes = capture::directive_errors(&text, suppressions.errors(Some(&known)));
+        if !mistakes.is_empty() {
+            let mut sink = CheckSink::new(&text, &mut artifact);
+            for mistake in mistakes {
+                sink.error(mistake);
+            }
+            file.comments = Some(capture::finish(artifact, false));
+        }
+        owned
+            .iter()
+            .filter(|(rule, _, start)| suppressions.suppressed(&text, ids[*rule].as_str(), *start))
+            .copied()
+            .collect()
+    }
+
+    fn record(&self, evaluation: Evaluation<'_>, options: &FileSetOptions<'_>) -> FileSetRecord {
+        let Evaluation {
+            rule,
+            mut sets,
+            failures,
+            ..
+        } = evaluation;
+        let configured = self
+            .settings()
+            .rules
+            .get(rule.id.as_str())
+            .and_then(|settings| settings.sets.as_ref());
+        FileSetRecord {
+            rule: rule.id.clone(),
+            sets: rule
+                .sets
+                .iter()
+                .map(|(name, set)| {
+                    let results = sets.remove(name.as_str()).unwrap_or_default();
+                    let read = results.iter().all(Option::is_some);
+                    let members: Vec<_> = set
+                        .members
+                        .iter()
+                        .zip(results)
+                        .map(|(member, result)| FileSetMember {
+                            path: (options.display)(&member.absolute),
+                            error: result
+                                .as_ref()
+                                .map_or_else(|| member.problem.clone(), MemberResult::error),
+                            snapshot: result.and_then(|result| result.snapshot),
+                        })
+                        .collect();
+                    let unlisted: Vec<_> = set
+                        .gaps
+                        .iter()
+                        .map(|gap| FileSetMember {
+                            path: (options.display)(&gap.absolute),
+                            snapshot: None,
+                            error: Some(gap.reason.clone()),
+                        })
+                        .collect();
+                    let members = FileSetMembers {
+                        files: set.patterns(),
+                        exclude: configured
+                            .and_then(|sets| sets.0.get(name))
+                            .map_or_else(Vec::new, |set| set.exclude.clone()),
+                        complete: rule.problem.is_none()
+                            && read
+                            && unlisted.is_empty()
+                            && members.iter().all(|member| member.error.is_none()),
+                        members,
+                        unlisted,
+                    };
+                    (name.clone(), members)
+                })
+                .collect(),
+            failures,
+        }
+    }
+}
+
+impl FileSetOptions<'_> {
+    fn text(&self, path: &Path) -> Option<&[u8]> {
+        if self.texts.is_empty() {
+            return None;
+        }
+        let own = own_path(path);
+        let target = path.canonicalize().ok();
+        self.texts
+            .iter()
+            .find(|(known, _)| {
+                own_path(known) == own || target.is_some() && known.canonicalize().ok() == target
+            })
+            .map(|(_, text)| text.as_slice())
+    }
+}
+
+impl Evaluation<'_> {
+    /// Resolve the files and facts that a finding names.
+    fn place(&self, finding: protocol::SetFinding) -> Result<Pending, String> {
+        let primary = match finding.primary {
+            SetFindingPrimary::FactReference(fact) => self.fact(&fact)?,
+            SetFindingPrimary::FileReference(file) => self.file(&file)?,
+        };
+        let mut related: Vec<Place> = Vec::new();
+        for item in finding.related {
+            let place = match item {
+                SetFindingRelatedItem::FactReference(fact) => self.fact(&fact)?,
+                SetFindingRelatedItem::FileReference(file) => self.file(&file)?,
+            };
+            if place != primary && !related.contains(&place) {
+                related.push(place);
+            }
+        }
+        Ok(Pending {
+            message: finding.message,
+            primary,
+            related,
+        })
+    }
+
+    fn fact(&self, reference: &protocol::FactReference) -> Result<Place, String> {
+        let set = reference.set.as_str();
+        let listed = self
+            .rule
+            .sets
+            .get(set)
+            .ok_or_else(|| format!("unknown set {set:?}"))?;
+        let position = listed
+            .members
+            .iter()
+            .position(|member| member.path == reference.path)
+            .ok_or_else(|| format!("set {set} has no file {:?}", reference.path))?;
+        let fact = self.sets[set][position]
+            .as_ref()
+            .and_then(|result| result.collected.as_ref().ok())
+            .and_then(|collected| {
+                let index = usize::try_from(reference.index).ok()?;
+                collected.facts.get(index)
+            })
+            .ok_or_else(|| format!("{} has no fact {}", reference.path, reference.index))?;
+        Ok(Place {
+            file: listed.members[position].absolute.clone(),
+            spans: fact.spans.clone(),
+        })
+    }
+
+    fn file(&self, reference: &protocol::FileReference) -> Result<Place, String> {
+        let mut known = false;
+        for (name, set) in &self.rule.sets {
+            for (member, result) in set.members.iter().zip(&self.sets[name.as_str()]) {
+                if member.path != reference.path {
+                    continue;
+                }
+                known = true;
+                if result
+                    .as_ref()
+                    .is_some_and(|result| result.snapshot.is_some())
+                {
+                    return Ok(Place {
+                        file: member.absolute.clone(),
+                        spans: None,
+                    });
+                }
+            }
+        }
+        Err(if known {
+            format!("the host couldn't read {}", reference.path)
+        } else {
+            format!("no set has the file {:?}", reference.path)
+        })
+    }
+}
+
+/// The compare request's sets. Every file is listed, also without a fact.
+fn wire_sets(
+    evaluation: &Evaluation<'_>,
+    incomplete: &BTreeMap<String, String>,
+) -> BTreeMap<String, protocol::CollectedSet> {
+    evaluation
+        .rule
+        .sets
+        .iter()
+        .map(|(name, set)| {
+            let files = set
+                .members
+                .iter()
+                .zip(&evaluation.sets[name.as_str()])
+                .map(|(member, result)| {
+                    let reason = result
+                        .as_ref()
+                        .map_or_else(|| Some("not read".into()), MemberResult::error);
+                    let facts = result
+                        .as_ref()
+                        .and_then(|result| result.collected.as_ref().ok())
+                        .map_or_else(Vec::new, |collected| {
+                            let facts = collected.facts.iter();
+                            facts.map(|fact| fact.value.clone()).collect()
+                        });
+                    protocol::CollectedFile {
+                        path: member.path.clone(),
+                        status: if reason.is_some() {
+                            protocol::CollectedFileStatus::Failed
+                        } else {
+                            protocol::CollectedFileStatus::Collected
+                        },
+                        reason,
+                        facts,
+                    }
+                })
+                .collect();
+            let set = protocol::CollectedSet {
+                complete: !incomplete.contains_key(name),
+                files,
+            };
+            (name.clone(), set)
+        })
+        .collect()
+}
+
+impl FileSetRun {
+    /// The rules' records, to merge with the reports of the run's files.
+    #[must_use]
+    pub fn report(&self) -> RunReport {
+        RunReport::of_file_sets(self.records.clone(), self.planning)
+    }
+
+    /// Each rule that ran or failed.
+    #[must_use]
+    pub fn records(&self) -> &[FileSetRecord] {
+        &self.records
+    }
+
+    fn key(&self, path: &Path) -> Option<PathBuf> {
+        let own = own_path(path);
+        if self.files.contains_key(&own) {
+            return Some(own);
+        }
+        self.targets.get(&path.canonicalize().ok()?).cloned()
+    }
+
+    /// Files with something to report that `checked` doesn't include, in path order.
+    #[must_use]
+    pub fn unchecked(&self, checked: &[PathBuf]) -> Vec<PathBuf> {
+        let checked: HashSet<_> = checked.iter().filter_map(|path| self.key(path)).collect();
+        let mut files: Vec<_> = self
+            .files
+            .iter()
+            .filter(|(own, file)| {
+                !checked.contains(*own) && (!file.findings.is_empty() || file.comments.is_some())
+            })
+            .map(|(_, file)| file.absolute.clone())
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// One file's findings and what its directives did. Pass the result to the file's
+    /// own checks.
+    ///
+    /// # Errors
+    /// Reports a path that the configuration can't resolve.
+    pub fn file(&self, host: &Host, path: &Path) -> Result<FileSetResult, String> {
+        let config = host.file_settings(Some(path))?;
+        let enabled = |index: usize| config.enables(self.rules[index].id.as_str());
+        let name = |index: usize| self.rules[index].id.to_string();
+        let Some(file) = self.key(path).and_then(|key| self.files.get(&key)) else {
+            // No finding can be here, so a directive that names a rule is out of use.
+            return Ok(FileSetResult {
+                report: RunReport::new(Vec::new(), false),
+                directives: OtherStage {
+                    completed: (0..self.rules.len())
+                        .filter(|index| self.rules[*index].complete && enabled(*index))
+                        .map(name)
+                        .collect(),
+                    ..OtherStage::default()
+                },
+            });
+        };
+        let selected: Vec<_> = file
+            .rules
+            .iter()
+            .copied()
+            .filter(|index| enabled(*index))
+            .collect();
+        let identities: Identities = selected
+            .iter()
+            .map(|index| &self.rules[*index])
+            .map(|rule| (rule.id.clone(), rule.identity.clone()))
+            .collect();
+        let mut artifact = ArtifactAccumulator::new(
+            "<input>".into(),
+            "file-set-rule",
+            identities.keys().cloned().collect(),
+        )
+        .with_identities(identities)
+        .with_finding_policy(config.finding_policy(&host.registry));
+        if let Some(snapshot) = &file.snapshot {
+            artifact.capture_snapshot(snapshot.clone());
+        }
+        for index in &selected {
+            let rule = &self.rules[*index];
+            let findings = file
+                .findings
+                .iter()
+                .filter(|(owner, _)| owner == index)
+                .map(|(_, finding)| finding.clone());
+            if rule.complete {
+                artifact.record(&rule.id, findings.map(Ok));
+            } else {
+                artifact.record_incomplete(&rule.id, findings);
+            }
+        }
+        let mut report = RunReport::new(vec![artifact.finish()], self.planning);
+        if let Some(comments) = &file.comments {
+            report = report.combine(comments.clone());
+        }
+        Ok(FileSetResult {
+            report,
+            directives: self.directives(host, path, file, &selected),
+        })
+    }
+
+    fn directives(
+        &self,
+        host: &Host,
+        path: &Path,
+        file: &MemberFile,
+        selected: &[usize],
+    ) -> OtherStage {
+        let judged = host
+            .configuration()
+            .format(None, path)
+            .is_ok_and(source_text::view_reads_directives);
+        let mut stage = OtherStage::default();
+        for index in selected {
+            let rule = &self.rules[*index];
+            let hidden: Vec<_> = file
+                .hidden
+                .iter()
+                .filter(|(owner, _)| owner == index)
+                .map(|(_, start)| (rule.id.to_string(), *start))
+                .collect();
+            if !rule.complete {
+                stage.failed.push(rule.id.to_string());
+            } else if judged {
+                stage.completed.push(rule.id.to_string());
+                stage.suppressed.extend(hidden);
+            } else if !hidden.is_empty() {
+                // As for source-text rules, the view judges such a directive against its
+                // own comment, so leave a bare one that was used here.
+                stage.failed.push(rule.id.to_string());
+            }
+        }
+        stage
+    }
+}

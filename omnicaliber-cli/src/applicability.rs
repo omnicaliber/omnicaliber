@@ -11,15 +11,16 @@ use omnicaliber_core::{
     config::Selected,
     describe::{FacetDescription, RuleDescription},
     execution::{
+        file_sets::{DueFileSets, NO_MEMBERS},
         run_results::{RunReport, SkippedRule},
         views,
     },
-    plugins::Host,
+    plugins::{FileSetRule, Host, Requested},
+    rule_id::RuleId,
     rules::Rule,
 };
 
 use crate::inputs::Format;
-use crate::linked_files;
 
 /// A selected rule that did not run on one file.
 #[derive(Clone, Debug)]
@@ -43,10 +44,23 @@ pub(crate) struct SkipGroup<'a, K> {
 pub(crate) struct Applicability {
     skips: Vec<Skip>,
     applied: HashSet<String>,
+    /// File-set rules whose sets hold none of the inputs.
+    without_members: HashSet<RuleId>,
+    /// The same rules for a whole run, to report when no checked file records the skip.
+    skipped_by_run: Vec<RuleId>,
     unreadable: bool,
 }
 
 impl Applicability {
+    /// For a run that needs the file-set rules in `due`.
+    pub(crate) fn for_run(due: &DueFileSets) -> Self {
+        Self {
+            without_members: due.skipped.iter().cloned().collect(),
+            skipped_by_run: due.skipped.clone(),
+            ..Self::default()
+        }
+    }
+
     /// The selection for a file whose format is unknown. Its check fails, so the
     /// run can't pass.
     pub(crate) fn unreadable(&mut self) -> Selected {
@@ -69,20 +83,14 @@ impl Applicability {
         Selected {
             builtin: rules,
             workers,
+            file_sets,
             left_out,
         }: Selected,
     ) -> Result<Selected, String> {
         let config = host.configuration();
-        // The source stage runs linked-source rules beside the format's views.
-        let (linked, evaluated) = linked_files::split(&rules);
-        let mut skipped =
-            views::inapplicable(format, &evaluated, config.structured(input)?.has_fields())?;
-        if !linked_files::reads(path, format) {
-            skipped.extend(linked.iter().map(|rule| views::Inapplicable {
-                rule: rule.rule_id().clone(),
-                reason: "does not read comments in this type of file".into(),
-            }));
-        }
+        let named = (path.as_os_str() != "-").then_some(path);
+        let fields = config.structured(input)?.has_fields();
+        let mut skipped = views::inapplicable(format, named, &rules, fields)?;
         for rule in &workers {
             if let Some(reason) = host.worker_rejection(input.unwrap_or(path), rule.id())? {
                 skipped.push(views::Inapplicable {
@@ -91,6 +99,13 @@ impl Applicability {
                 });
             }
         }
+        let without_members = file_sets
+            .iter()
+            .filter(|rule| self.without_members.contains(rule.id()));
+        skipped.extend(without_members.map(|rule| views::Inapplicable {
+            rule: rule.id().clone(),
+            reason: NO_MEMBERS.into(),
+        }));
         let ids: HashSet<String> = skipped.iter().map(|skip| skip.rule.to_string()).collect();
         self.skips.extend(skipped.into_iter().map(|skip| Skip {
             path: path.display().to_string(),
@@ -102,32 +117,36 @@ impl Applicability {
             .into_iter()
             .filter(|rule| !ids.contains(rule.id()))
             .collect();
-        let workers: Vec<_> = workers
-            .into_iter()
-            .filter(|rule| !ids.contains(rule.id().as_str()))
-            .collect();
+        let [workers, file_sets] = [workers, file_sets].map(|mut rules| {
+            rules.retain(|rule| !ids.contains(rule.id().as_str()));
+            rules
+        });
         self.applied.extend(
-            kept.iter()
-                .map(|rule| rule.id().to_owned())
-                .chain(workers.iter().map(|rule| rule.id().to_string())),
+            kept.iter().map(|rule| rule.id().to_owned()).chain(
+                workers
+                    .iter()
+                    .chain(&file_sets)
+                    .map(|rule| rule.id().to_string()),
+            ),
         );
         Ok(Selected {
             builtin: kept,
             workers,
+            file_sets,
             left_out,
         })
     }
 
     /// Describe the rules that would run on `path`, and their facets. `named`
-    /// overrides format detection.
+    /// overrides format detection. `file_sets` holds the enabled file-set rules.
     ///
     /// # Errors
     /// Reports invalid selections, as [`Self::narrow`] does.
     pub(crate) fn describe(
         &mut self,
         host: &Host,
-        path: &Path,
-        absolute: &Path,
+        file_sets: &[FileSetRule],
+        (path, absolute): (&Path, &Path),
         named: Option<&str>,
         selected: &[String],
     ) -> Result<(Vec<RuleDescription>, Vec<FacetDescription>), String> {
@@ -135,11 +154,33 @@ impl Applicability {
         let name = |error| format!("{}: {error}", path.display());
         let input = Some(absolute);
         let rules = config.select(input, selected).map_err(name)?;
-        let format = config.format(named, path).map_err(name)?;
-        let ids: Vec<String> = self
-            .narrow(host, path, input, format, rules)
-            .map(|kept| kept.ids())
-            .map_err(name)?;
+        let requested = [Requested::File(absolute.to_path_buf())];
+        self.without_members = file_sets
+            .iter()
+            .filter(|rule| !rule.due(&requested))
+            .map(|rule| rule.id().clone())
+            .collect();
+        let kept = match config.format(named, path) {
+            Ok(format) => self
+                .narrow(host, path, input, format, rules)
+                .map_err(name)?,
+            // Only a file-set rule can read a member with an unknown extension.
+            Err(_) if file_sets.iter().any(|rule| rule.holds(absolute)) => {
+                let file_sets: Vec<_> = rules
+                    .file_sets
+                    .into_iter()
+                    .filter(|rule| !self.without_members.contains(rule.id()))
+                    .collect();
+                self.applied
+                    .extend(file_sets.iter().map(|rule| rule.id().to_string()));
+                Selected {
+                    file_sets,
+                    ..Selected::default()
+                }
+            }
+            Err(error) => return Err(name(error)),
+        };
+        let ids = kept.ids();
         // An empty selection means every rule, so it can't stand for none.
         if ids.is_empty() {
             return Ok((Vec::new(), Vec::new()));
@@ -211,11 +252,31 @@ impl Applicability {
             let skipped = artifact.skipped().iter();
             skipped.map(move |skip| ((), path, &*skip.rule, &*skip.reason))
         });
-        group(by_format.chain(by_type))
+        let mut groups = group(by_format.chain(by_type));
+        let rules = self.skipped_without_files();
+        if !rules.is_empty() {
+            groups.push(SkipGroup {
+                kind: (),
+                reason: NO_MEMBERS,
+                rules,
+                paths: Vec::new(),
+            });
+        }
+        groups
+    }
+
+    /// The skipped file-set rules that no file's skips name.
+    fn skipped_without_files(&self) -> Vec<&str> {
+        self.skipped_by_run
+            .iter()
+            .map(RuleId::as_str)
+            .filter(|rule| !self.skips.iter().any(|skip| skip.rule == *rule))
+            .collect()
     }
 
     /// One line for each group of skips.
     pub(crate) fn summary(&self) -> Vec<String> {
+        let without_files = self.skipped_without_files();
         let skips = self
             .skips
             .iter()
@@ -230,6 +291,10 @@ impl Applicability {
                 let rules = group.rules.join(", ");
                 format!("{subject}: skipped {rules}: {}", group.reason)
             })
+            .chain(
+                (!without_files.is_empty())
+                    .then(|| format!("skipped {}: {NO_MEMBERS}", without_files.join(", "))),
+            )
             .collect()
     }
 }

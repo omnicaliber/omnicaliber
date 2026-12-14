@@ -215,6 +215,8 @@ async fn lint_audio_rule(
             project: None,
             workers: None,
             left_out: &[],
+            file_sets: None,
+            linked: None,
         },
         HostServices {
             extractors: Some(&extractors),
@@ -288,7 +290,7 @@ async fn lint_file_checks_audio_transcripts_and_retains_their_gaps() {
             .iter()
             .all(|o| o.input == "audio-transcript")
     );
-    assert!(artifact.completed().is_empty());
+    assert_eq!(artifact.completed(), [""; 0]);
     assert_eq!(report.gate(), Gate::Error);
 }
 
@@ -367,7 +369,7 @@ async fn cancelling_a_running_transcription_stops_the_provider() {
         "{}",
         failure.message
     );
-    assert!(artifact.completed().is_empty());
+    assert_eq!(artifact.completed(), [""; 0]);
 }
 
 /// Extracted text holds no suppression comments, so the finalizer alone

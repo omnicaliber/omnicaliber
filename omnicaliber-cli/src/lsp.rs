@@ -475,7 +475,7 @@ impl Session {
         match &report {
             Ok(report) => {
                 for error in &report.errors {
-                    eprintln!("{SERVER_NAME}: {}: {error}", path.display());
+                    eprintln!("{SERVER_NAME}: {}: {}", path.display(), error.message);
                 }
                 let update = |announced: &Mutex<Announced>, rules: &BTreeSet<String>| {
                     announced
@@ -504,18 +504,22 @@ impl Session {
         report
     }
 
-    /// Map findings to diagnostics. A failure becomes a whole-document
-    /// diagnostic, so a malformed buffer is visible rather than silently clean.
+    /// Map findings and failures to diagnostics. A failure without a location goes
+    /// at the document start, so a malformed buffer is visible rather than
+    /// silently clean.
     fn diagnostics(&self, text: &str, report: &Result<BufferReport, String>) -> Vec<Diagnostic> {
         let report = match report {
             Ok(report) => report,
             Err(error) => return vec![whole_document_error(error)],
         };
         let index = LineIndex::new(text, self.encoding);
-        let errors = report
-            .errors
-            .iter()
-            .map(|error| whole_document_error(error));
+        let errors = report.errors.iter().map(|error| {
+            let mut diagnostic = whole_document_error(&error.message);
+            if let Some(span) = &error.span {
+                diagnostic.range = index.range(span);
+            }
+            diagnostic
+        });
         let findings = report
             .findings
             .iter()
@@ -1003,14 +1007,14 @@ mod tests {
         };
         use serde_json::json;
 
-        // The first-party rule evaluators are registered by the composition root;
-        // a test must install them itself (ADR 0025). Idempotent, so safe here.
-
         let (server, client) = Connection::memory();
-        let root = std::env::temp_dir();
+        // Not the shared temporary directory: a stray `omnicaliber.json` there
+        // would replace the default rules.
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
         let uri = format!("file://{}", root.join("lsp_probe.md").display());
 
-        let server_root = root.clone();
+        let server_root = root.to_path_buf();
         let handle = std::thread::spawn(move || {
             super::serve_connection(server, server_root.clone(), untrusted(&server_root)).unwrap();
         });
@@ -1169,7 +1173,7 @@ mod tests {
             }
         };
         assert_eq!(refresh.method, "workspace/diagnostic/refresh");
-        assert!(codes(3).is_empty());
+        assert_eq!(codes(3), [""; 0]);
         send(Message::Request(WireRequest::new(
             RequestId::from(4),
             "shutdown".to_owned(),
@@ -1191,7 +1195,8 @@ mod tests {
         use serde_json::json;
 
         let (server, client) = Connection::memory();
-        let root = std::env::temp_dir();
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().to_path_buf();
         let handle = std::thread::spawn(move || {
             super::serve_connection(server, root.clone(), untrusted(&root)).unwrap();
         });

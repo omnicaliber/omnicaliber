@@ -36,6 +36,8 @@ fn check(format: Format, source: &[u8], rules: &[Rule]) -> Result<RunReport, Str
         project: None,
         workers: None,
         left_out: &[],
+        file_sets: None,
+        linked: None,
     };
     tokio::runtime::Builder::new_current_thread()
         .build()
@@ -236,7 +238,7 @@ fn every_text_format_counts_the_lines_of_the_file() {
 #[test]
 fn every_format_either_counts_lines_or_skips_the_rule() {
     for format in Format::all() {
-        let skipped = inapplicable(format, &[max_lines(1)], false).unwrap();
+        let skipped = inapplicable(format, None, &[max_lines(1)], false).unwrap();
         assert_eq!(skipped.is_empty(), format.is_text(), "{}", format.name());
     }
     // Text extracted from a PDF has lines that the file doesn't.
@@ -299,7 +301,7 @@ fn a_directive_exempts_every_format_with_comments() {
                 max_lines(2),
                 common::rule("omnicaliber/unused-suppression", json!({})),
             ];
-            if inapplicable(format(name), &rules, false)
+            if inapplicable(format(name), None, &rules, false)
                 .unwrap()
                 .is_empty()
             {
@@ -366,4 +368,63 @@ fn another_rule_on_the_comments_does_not_hide_an_invalid_directive() {
 fn a_region_can_end_in_the_other_comment_form() {
     let source = "# <!-- omnicaliber-disable -->\n# omnicaliber-enable\na = 1\n";
     assert_eq!(lint_as("python", source, 2).len(), 1);
+}
+
+#[test]
+fn text_shortens_a_long_excerpt_that_a_baseline_matches_in_full() {
+    use omnicaliber_core::reporting::{Detail, write_diagnostic};
+
+    let run = |source: &str| check(format("markdown"), source.as_bytes(), &[max_lines(3)]).unwrap();
+    let text = |source: &str, detail| {
+        let mut output = Vec::new();
+        for finding in common::findings(run(source)).unwrap() {
+            write_diagnostic(&mut output, "a.md", &finding, detail).unwrap();
+        }
+        String::from_utf8(output).unwrap()
+    };
+    let source = format!("{}\u{e9} last", "\n".repeat(200_000));
+    let readable = text(&source, Detail::Readable);
+    assert!(readable.len() < 2_000, "{} bytes", readable.len());
+    assert!(
+        readable.contains(r#"\n" [characters left out: 199363] "\n"#),
+        "{readable}"
+    );
+    assert!(readable.ends_with("\\n\u{e9} last\"\n"), "{readable}");
+    assert!(text(&source, Detail::Evidence).len() > 400_000);
+
+    // Only the part that text leaves out differs.
+    let changed = format!(
+        "{} {}\u{e9} last",
+        "\n".repeat(100_000),
+        "\n".repeat(99_999)
+    );
+    assert_eq!(
+        text(&changed, Detail::Readable).lines().nth(1),
+        readable.lines().nth(1)
+    );
+    let baseline = Baseline::from_report(&run(&source)).unwrap();
+    for (source, accepted) in [(&source, true), (&changed, false)] {
+        let mut report = run(source);
+        baseline.apply(&mut report).unwrap();
+        assert_eq!(report.artifacts()[0].findings()[0].accepted(), accepted);
+    }
+}
+
+#[test]
+fn text_keeps_an_excerpt_at_the_length_limit() {
+    for (length, shortened) in [(640, false), (641, true)] {
+        let source = format!("a\n{}", "\u{e9}".repeat(length));
+        let finding = lint(&source, 1).remove(0);
+        let mut output = Vec::new();
+        omnicaliber_core::reporting::write_diagnostic(
+            &mut output,
+            "a.md",
+            &finding,
+            omnicaliber_core::reporting::Detail::Readable,
+        )
+        .unwrap();
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(output.contains("[characters left out: 1]"), shortened);
+        assert_eq!(output.matches('\u{e9}').count(), 640);
+    }
 }

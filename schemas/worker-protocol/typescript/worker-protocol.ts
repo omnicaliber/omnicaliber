@@ -30,12 +30,43 @@ export type CheckRequest = Request & {
    * The file's exact text, present when the rules require `source`.
    */
   source?: string;
+  front_matter?: FrontMatter;
   /**
    * Rules that require the same inputs.
    *
    * @minItems 1
    */
   checks: [RuleCheck, ...RuleCheck[]];
+};
+export type CollectRequest = ExportRequest & {
+  operation: 'collect';
+  /**
+   * The manifest's name for the set that the file is in.
+   */
+  set: string;
+  /**
+   * Absolute path of the configuration's directory.
+   */
+  root: string;
+  /**
+   * The file's path, relative to `root` and separated by `/`.
+   */
+  path: string;
+  snapshot: Snapshot;
+  prose?: Prose;
+  /**
+   * The file's exact text, present when the set requires `source`.
+   */
+  source?: string;
+  front_matter?: FrontMatter;
+};
+export type CompareRequest = ExportRequest & {
+  operation: 'compare';
+  /**
+   * Absolute path of the configuration's directory.
+   */
+  root: string;
+  sets: RecordCollectedSet;
 };
 export type ReportRequest = ExportRequest & {
   operation: 'report';
@@ -44,6 +75,12 @@ export type ReportRequest = ExportRequest & {
 export type FixSafety = 'safe' | 'unsafe' | 'display';
 export type CheckResponse = Response & {
   result: Checked;
+};
+export type CollectResponse = Response & {
+  result: Collected;
+};
+export type CompareResponse = Response & {
+  result: Compared;
 };
 export type AdaptResponse = Response & {
   result: Adapted;
@@ -54,12 +91,15 @@ export type ReportResponse = Response & {
 export type ErrorResponse = Response & {
   error: string;
 };
+export type EmailAddressForm = 'autolink' | 'mailto' | 'text';
+export type EmailAddressContext = 'prose' | 'code';
 export type InputCheckRequest = ExportRequest & {
   operation: 'check-inputs@1';
   plan?: string;
   inputs: {
     [k: string]:
       | HeadingFacts
+      | EmailAddresses
       | StructuredFields
       | StructuredRecords
       | CodeComments
@@ -148,6 +188,29 @@ export interface Prose {
    */
   words: number;
 }
+export interface FrontMatterLocation {
+  /**
+   * A JSON Pointer into `fields`, such as `/tags/0`.
+   */
+  pointer: string;
+  key?: Span;
+  value?: Span;
+}
+export interface FrontMatter {
+  /**
+   * The decoded fields. Empty front matter has no fields, and a document without
+   * front matter has `null`. The order of a JSON object's keys has no meaning, so
+   * use `locations` for the order in the source.
+   */
+  fields: RecordUnknown | null;
+  /**
+   * Every field and list item in source order, each before the ones inside it.
+   */
+  locations: FrontMatterLocation[];
+}
+export interface RecordUnknown {
+  [k: string]: unknown;
+}
 export interface Request {
   /**
    * Protocol version; always 2 for this schema.
@@ -162,15 +225,44 @@ export interface Request {
    */
   operation: string;
 }
-export interface RecordUnknown {
-  [k: string]: unknown;
-}
 export interface RuleCheck {
   /**
    * Exported rule name within the worker.
    */
   export: string;
   options: RecordUnknown;
+}
+export interface CollectedFile {
+  /**
+   * The file's path, relative to the request's `root`.
+   */
+  path: string;
+  /**
+   * `failed` when the host couldn't read the file, or its collect step failed.
+   */
+  status: 'collected' | 'failed';
+  /**
+   * Why the file failed.
+   */
+  reason?: string;
+  /**
+   * The values that the collect step returned, in order. A finding names one by its
+   * index. A failed file can still have some.
+   */
+  facts: unknown[];
+}
+export interface CollectedSet {
+  /**
+   * Whether the host found and read every file, and each collect step succeeded.
+   */
+  complete: boolean;
+  /**
+   * Every file of the set in path order, including those with no facts.
+   */
+  files: CollectedFile[];
+}
+export interface RecordCollectedSet {
+  [k: string]: CollectedSet;
 }
 export interface Edit {
   span: Span;
@@ -198,6 +290,55 @@ export interface Finding {
 }
 export interface Checked {
   findings: Finding[];
+}
+export interface Fact {
+  value: unknown;
+  /**
+   * Where the fact is. A finding on a fact without one reports the whole file.
+   */
+  location?: ProseLocation | SourceLocation;
+}
+export interface Collected {
+  facts: Fact[];
+  /**
+   * Why the facts may not be all of them, such as a file that the rule can't parse.
+   * An entry makes the set incomplete. The host can't tell a file that has no facts
+   * from one that the rule couldn't read.
+   */
+  errors?: string[];
+}
+export interface FactReference {
+  kind: 'fact';
+  set: string;
+  path: string;
+  /**
+   * The fact's position in the file's `facts`.
+   */
+  index: number;
+}
+export interface FileReference {
+  kind: 'file';
+  path: string;
+}
+export interface SetFinding {
+  message: string;
+  primary: FactReference | FileReference;
+  /**
+   * Other facts and files that explain the finding.
+   */
+  related?: (FactReference | FileReference)[];
+  /**
+   * The sets that must be complete for the finding to hold. The host withholds it when
+   * one isn't. Absent means every set of the rule.
+   */
+  requires_complete?: string[];
+}
+export interface Compared {
+  findings: SetFinding[];
+  /**
+   * What the rule couldn't decide. The rule is incomplete, and its findings stay.
+   */
+  errors?: string[];
 }
 export interface MappedText {
   text: string;
@@ -250,6 +391,31 @@ export interface HeadingFacts {
   snapshot: Snapshot;
   complete: true;
   headings: HeadingFact[];
+}
+export interface EmailAddressFact {
+  id: string;
+  address: string;
+  form: EmailAddressForm;
+  context: EmailAddressContext;
+  /**
+   * Whether the syntax is valid. This doesn't show that the mailbox exists.
+   */
+  valid: boolean;
+  span: Span;
+}
+export interface EmailAddresses {
+  source: SourceIdentity;
+  identity: string;
+  capability: 'omnicaliber/email-addresses@1';
+  snapshot: Snapshot;
+  complete: boolean;
+  addresses: EmailAddressFact[];
+  outcomes: ExtractionOutcome[];
+}
+export interface ExtractionOutcome {
+  target: string;
+  status: 'failed' | 'inconclusive';
+  reason: string;
 }
 export interface StringValue {
   kind: 'string';
@@ -409,11 +575,6 @@ export interface RelationshipEdge {
   kind: string;
   evidence: string;
 }
-export interface ExtractionOutcome {
-  target: string;
-  status: 'failed' | 'inconclusive';
-  reason: string;
-}
 export interface DependencyFacts {
   source: SourceIdentity;
   identity: string;
@@ -474,6 +635,7 @@ export interface InputIdentity {
     | 'omnicaliber/mapped-prose@1'
     | 'omnicaliber/relationships@1'
     | 'omnicaliber/headings@1'
+    | 'omnicaliber/email-addresses@1'
     | 'omnicaliber/structured-fields@1'
     | 'omnicaliber/code-comments@1'
     | 'omnicaliber/declarations@1';

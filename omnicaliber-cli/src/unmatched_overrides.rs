@@ -7,7 +7,11 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use globset::GlobMatcher;
 use ignore::WalkBuilder;
-use omnicaliber_core::config::{ScopedConfig, compile_pattern};
+use omnicaliber_core::{
+    config::{ScopedConfig, UnmatchedPattern, compile_pattern},
+    execution::run_results::{Condition, Notification, NotificationLevel},
+    plugins::FileSetRule,
+};
 
 use crate::discovery::literal_prefix;
 
@@ -23,16 +27,84 @@ pub(crate) fn covers_project(inputs: &[PathBuf], root: &Path) -> bool {
     })
 }
 
-/// One line for each override with a pattern that selects none of `files`. The
-/// inputs that gave `files` must satisfy [`covers_project`].
-pub(crate) fn report(config: &ScopedConfig, files: &[PathBuf], cwd: &Path) -> Vec<String> {
+/// An override with patterns that select no file.
+pub(crate) struct StaleOverride {
+    index: usize,
+    /// Whether another pattern selects a file.
+    applies: bool,
+    patterns: Vec<StalePattern>,
+}
+
+struct StalePattern {
+    pattern: String,
+    /// A phrase that follows the pattern, such as `matches no file`.
+    reason: String,
+}
+
+impl StaleOverride {
+    /// The line for standard error.
+    pub(crate) fn line(&self) -> String {
+        let effect = if self.applies {
+            "has unmatched patterns"
+        } else {
+            "applies to no checked file"
+        };
+        let patterns: Vec<String> = self
+            .patterns
+            .iter()
+            .map(|StalePattern { pattern, reason }| format!("{pattern:?} {reason}"))
+            .collect();
+        format!(
+            "overrides[{}] {effect}: {}",
+            self.index,
+            patterns.join("; ")
+        )
+    }
+
+    /// One notification for each pattern.
+    pub(crate) fn notifications(
+        self,
+        level: NotificationLevel,
+    ) -> impl Iterator<Item = Notification> {
+        let Self {
+            index,
+            applies,
+            patterns,
+        } = self;
+        patterns
+            .into_iter()
+            .map(move |StalePattern { pattern, reason }| Notification {
+                level,
+                message: format!("overrides[{index}]: {pattern:?} {reason}"),
+                condition: Condition::UnmatchedOverride {
+                    index,
+                    applies,
+                    pattern,
+                    reason,
+                },
+            })
+    }
+}
+
+/// Each override with a pattern that selects none of `files`, nor a member of a
+/// rule in `file_sets` that the override configures. The inputs that gave `files`
+/// must satisfy [`covers_project`].
+pub(crate) fn find(
+    config: &ScopedConfig,
+    files: &[PathBuf],
+    file_sets: &[FileSetRule],
+    cwd: &Path,
+) -> Vec<StaleOverride> {
     // Stdin has no path, so overrides never apply to it.
     let absolute: Vec<PathBuf> = files
         .iter()
         .filter(|path| path.as_os_str() != "-")
         .map(|path| cwd.join(path))
         .collect();
-    let overrides = config.unmatched_overrides(absolute.iter().map(PathBuf::as_path));
+    let members = file_sets
+        .iter()
+        .flat_map(|rule| rule.members().map(|path| (rule.id().as_str(), path)));
+    let overrides = config.unmatched_overrides(absolute.iter().map(PathBuf::as_path), members);
     let mut searches: Vec<Search> = overrides
         .iter()
         .flat_map(|entry| &entry.patterns)
@@ -41,45 +113,39 @@ pub(crate) fn report(config: &ScopedConfig, files: &[PathBuf], cwd: &Path) -> Ve
         .collect();
     search(config.root(), &mut searches);
     overrides
-        .iter()
-        .map(|entry| {
-            let patterns: Vec<String> = entry
+        .into_iter()
+        .map(|entry| StaleOverride {
+            index: entry.index,
+            applies: entry.applies,
+            patterns: entry
                 .patterns
-                .iter()
-                .map(|unmatched| {
-                    let pattern = &unmatched.pattern;
-                    if unmatched.excluded {
-                        return format!(
-                            "{pattern:?} matches no checked file that the override's `exclude` leaves in"
-                        );
-                    }
-                    let outcome = searches
-                        .iter()
-                        .find(|search| search.pattern == *pattern)
-                        .map_or(&Outcome::Unknown, |search| &search.outcome);
-                    match outcome {
-                        Outcome::Absent => format!("{pattern:?} matches no file"),
-                        Outcome::Found(path) => format!(
-                            "{pattern:?} matches only files that this run skips, such as {}",
-                            // Patterns use `/` on every platform.
-                            path.display().to_string().replace(MAIN_SEPARATOR, "/")
-                        ),
-                        Outcome::Unknown => format!("{pattern:?} matches no checked file"),
-                    }
+                .into_iter()
+                .map(|unmatched| StalePattern {
+                    reason: reason(&unmatched, &searches),
+                    pattern: unmatched.pattern,
                 })
-                .collect();
-            let effect = if entry.applies {
-                "has unmatched patterns"
-            } else {
-                "applies to no checked file"
-            };
-            format!(
-                "overrides[{}] {effect}: {}",
-                entry.index,
-                patterns.join("; ")
-            )
+                .collect(),
         })
         .collect()
+}
+
+fn reason(unmatched: &UnmatchedPattern, searches: &[Search]) -> String {
+    if unmatched.excluded {
+        return "matches no checked file that the override's `exclude` leaves in".into();
+    }
+    match searches
+        .iter()
+        .find(|search| search.pattern == unmatched.pattern)
+        .map_or(&Outcome::Unknown, |search| &search.outcome)
+    {
+        Outcome::Absent => "matches no file".into(),
+        Outcome::Found(path) => format!(
+            "matches only files that this run skips, such as {}",
+            // Patterns use `/` on every platform.
+            path.display().to_string().replace(MAIN_SEPARATOR, "/")
+        ),
+        Outcome::Unknown => "matches no checked file".into(),
+    }
 }
 
 /// What a search of the disk found for one pattern.

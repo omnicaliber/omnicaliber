@@ -291,7 +291,10 @@ mod tests {
                 "HACK(2027-03-01): remove".into()
             )]
         );
-        assert!(parse("a.py", "x = '# TODO(a/b#1)'\n# todo: lowercase\n").is_empty());
+        assert_eq!(
+            parse("a.py", "x = '# TODO(a/b#1)'\n# todo: lowercase\n"),
+            []
+        );
         assert_eq!(parse("a.py", "# TODO\n")[0].1, "");
     }
 

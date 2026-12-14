@@ -91,7 +91,8 @@ what runs without one.
   configured `limit_usd` (when set), the cumulative session `spent_usd`, and the
   count of `skipped_requests` refused by the budget during this call.
 - A per-file failure or unresolved target shall appear in `errors` and shall not imply the inspected
-  files are clean.
+  files are clean. The failure of a [file-set rule](rules.md#rules-over-file-sets) shall appear
+  there too, and its findings can be in files that the call didn't name.
 - `skipped` shall [group the selected rules](#skipped-rules) that
   [can't check a file](rules.md#rules-that-cant-check-a-file). A skip shall not
   set `incomplete`. The call shall fail when a rule in `rules` can check none of
@@ -123,7 +124,8 @@ what runs without one.
   evaluation as `converged`, `capped`, `cycle`, or `incomplete`. A cap or cycle
   shall set the top-level `incomplete` flag, even without execution failures.
 - A file that cannot produce a proposal shall retain an entry with a null
-  `proposal` and an error. Image, PDF, and DOCX inputs shall fail because they
+  `proposal` and an error. A member of a [file set](rules.md#when-the-rule-runs) with an
+  unknown extension shall have a null `proposal` and no error. Image, PDF, and DOCX inputs shall fail because they
   have no editable text source. Input, selection, and evaluation failures shall
   not discard successful proposals from other files. Invalid shared
   configuration shall fail the call.
@@ -237,7 +239,9 @@ with the command line.
 `rules` that were skipped, and the `paths` that they were skipped for. Every rule
 in a group was skipped for every path in it. Files that skipped the same rules for
 the same reason shall share a group, whatever their formats, so the result
-doesn't repeat a reason for each file. The list is never truncated.
+doesn't repeat a reason for each file. The list is never truncated. `paths` shall be empty
+for a [file-set rule](rules.md#when-the-rule-runs) that was skipped when no checked file
+records it.
 
 The groups shall cover both kinds of skip that the
 [CLI reports](rules.md#rules-that-cant-check-a-file): a rule that doesn't support

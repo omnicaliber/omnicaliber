@@ -625,7 +625,7 @@ mod tests {
             ("a: 1\n---\nb: 2\n", ConfigFormat::Yaml),
         ] {
             let result = extract_config_declarations(source, format);
-            assert!(result.declarations.is_empty());
+            assert_eq!(result.declarations, []);
             assert_eq!(result.errors.len(), 1, "{source}");
         }
     }

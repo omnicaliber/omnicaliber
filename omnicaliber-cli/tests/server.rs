@@ -266,7 +266,7 @@ fn blocked_rules_are_named_once_and_add_no_diagnostics() {
         assert_eq!(client.codes(name), ["omnicaliber/no-em-dash"]);
     }
     client.change("a.md", "bad day");
-    assert!(client.codes("a.md").is_empty());
+    assert_eq!(client.codes("a.md"), [""; 0]);
     assert_eq!(client.warnings.len(), 1, "{:?}", client.warnings);
     assert!(client.warnings[0].contains("team/check"));
     assert!(client.warnings[0].contains("--allow-config-commands"));
@@ -282,6 +282,20 @@ fn blocked_rules_are_named_once_and_add_no_diagnostics() {
     std::fs::write(&path, enabled).unwrap();
     client.codes("a.md");
     assert_eq!(client.warnings.len(), 2);
+    client.shut_down();
+}
+
+#[test]
+fn a_mistake_in_a_directive_is_marked_at_the_wrong_word() {
+    let (_directory, root) = prose_workspace();
+    let mut client = Client::launch(&root, &[], &root);
+    client.open("a.md", "Text.\n\n<!-- omnicaliber-enabel -->\n");
+    let items = client.diagnostics("a.md");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(
+        items[0]["range"],
+        json!({"start": {"line": 2, "character": 5}, "end": {"line": 2, "character": 23}})
+    );
     client.shut_down();
 }
 
@@ -305,7 +319,7 @@ fn rules_that_need_a_service_are_named_once_and_add_no_diagnostics() {
         assert_eq!(client.codes(name), ["omnicaliber/no-em-dash"]);
     }
     client.change("a.md", "a day");
-    assert!(client.codes("a.md").is_empty());
+    assert_eq!(client.codes("a.md"), [""; 0]);
     assert_eq!(client.warnings.len(), 1, "{:?}", client.warnings);
     assert!(client.warnings[0].contains("didn't run omnicaliber/unslop-jev,"));
 
@@ -314,6 +328,21 @@ fn rules_that_need_a_service_are_named_once_and_add_no_diagnostics() {
     client.codes("b.md");
     assert_eq!(client.warnings.len(), 2, "{:?}", client.warnings);
     assert!(client.warnings[1].contains("didn't run omnicaliber/url-reachability,"));
+
+    // A rule that compares files needs a run over all of them.
+    let manifest = json!({"protocol": 2, "id": "team", "version": "1.0.0",
+    "command": ["missing-program"], "rules": {"compare": {
+        "sets": {"all": {"requires": ["source"]}}, "options_schema": {"type": "object"},
+    }}});
+    std::fs::write(root.join("team.json"), manifest.to_string()).unwrap();
+    let config = json!({
+        "plugins": [{"manifest": "team.json", "version": "1.0.0"}],
+        "rules": {"team/compare": {"sets": {"all": {"files": ["*.json"]}}}},
+    });
+    std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
+    assert_eq!(client.codes("a.md"), [""; 0]);
+    assert_eq!(client.warnings.len(), 3, "{:?}", client.warnings);
+    assert!(client.warnings[2].contains("didn't run team/compare,"));
 
     // Signals decide the type of one buffer. Only a model could decide the other.
     let config = json!({
@@ -326,10 +355,10 @@ fn rules_that_need_a_service_are_named_once_and_add_no_diagnostics() {
     std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
     client.change("a.md", "a — day");
     assert_eq!(client.codes("a.md"), ["omnicaliber/no-em-dash"]);
-    assert_eq!(client.warnings.len(), 2, "{:?}", client.warnings);
-    assert!(client.codes("b.md").is_empty());
     assert_eq!(client.warnings.len(), 3, "{:?}", client.warnings);
-    assert!(client.warnings[2].contains("didn't run omnicaliber/no-em-dash,"));
+    assert_eq!(client.codes("b.md"), [""; 0]);
+    assert_eq!(client.warnings.len(), 4, "{:?}", client.warnings);
+    assert!(client.warnings[3].contains("didn't run omnicaliber/no-em-dash,"));
     client.shut_down();
 }
 

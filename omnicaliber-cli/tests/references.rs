@@ -3,8 +3,9 @@
 use omnicaliber_core::{
     artifacts::markdown::Document,
     references::{
-        ArtifactRef, HeadingAnchors, Inventory, PathBase, ReferenceIndex, ReferenceKind,
-        ReferenceResolver, ReferenceType, Resolution, Scope, Symlink, SymlinkTarget,
+        ArtifactRef, CodeText, HeadingAnchors, Inventory, PathBase, ReferenceIndex, ReferenceKind,
+        ReferencePattern, ReferenceResolver, ReferenceType, Resolution, Scope, Symlink,
+        SymlinkTarget,
     },
 };
 
@@ -23,6 +24,7 @@ fn adr_type() -> ReferenceType {
         paths_from: None,
         documents: None,
         inline_code: true,
+        code_blocks: false,
     }
 }
 fn inventory() -> Inventory {
@@ -186,6 +188,27 @@ fn local_links_resolve_relative_root_and_percent_encoded_paths() {
     assert_eq!(index.extract(&document, &from).len(), 2);
 }
 
+#[test]
+fn email_autolinks_are_not_file_references() {
+    let index = ReferenceIndex::new(inventory()).unwrap();
+    let from = target("local", "README.md");
+    let document =
+        Document::parse("Mail <support@example.com> about the [notes](missing@example.md).");
+    let references = index.extract(&document, &from);
+    assert_eq!(references.len(), 1);
+    assert_eq!(
+        references[0].kind,
+        ReferenceKind::File("missing@example.md".into())
+    );
+    let report = check(&index, &document, &from);
+    assert!(report.errors.is_empty());
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(
+        &document.source()[report.findings[0].span.clone()],
+        "[notes](missing@example.md)"
+    );
+}
+
 fn directory(path: &str) -> Resolution {
     Resolution::Directory {
         project: "local".into(),
@@ -260,6 +283,7 @@ fn custom_reference_types_work_without_adr_assumptions() {
         paths_from: None,
         documents: None,
         inline_code: true,
+        code_blocks: false,
     }];
     data.targets.push(target("local", "requirements/auth.md"));
     let index = ReferenceIndex::new(data).unwrap();
@@ -770,11 +794,13 @@ fn rule_accepts_custom_resolvers_and_rejects_invalid_source_spans() {
             kind: symbol("0001", None),
             span: 6..14,
             image: false,
+            in_comment: false,
         },
         Reference {
             kind: symbol("0002", None),
             span: 4..5,
             image: false,
+            in_comment: false,
         },
     ];
     let report = check_references(
@@ -792,7 +818,6 @@ fn rule_accepts_custom_resolvers_and_rejects_invalid_source_spans() {
 
 #[test]
 fn rule_defines_its_pattern_and_resolver_without_a_file_index() {
-    use omnicaliber_core::references::ReferencePattern;
     use omnicaliber_core::rules::references::check_references;
     struct Tickets;
     impl ReferenceResolver for Tickets {
@@ -807,7 +832,8 @@ fn rule_defines_its_pattern_and_resolver_without_a_file_index() {
             }
         }
     }
-    let pattern = ReferencePattern::new("ticket", r"TICKET-(?P<id>[0-9]+)", true).unwrap();
+    let pattern =
+        ReferencePattern::new("ticket", r"TICKET-(?P<id>[0-9]+)", CodeText::default()).unwrap();
     let document = Document::parse(
         "TICKET-42 TICKET-99 ADR-9999\n<!-- omnicaliber-disable-next-line tickets/exist -->\nTICKET-88",
     );
@@ -1253,6 +1279,7 @@ fn path_type(base: PathBase) -> ReferenceType {
         paths_from: Some(base),
         documents: None,
         inline_code: true,
+        code_blocks: false,
     }
 }
 
@@ -1380,7 +1407,7 @@ fn a_path_is_literal_and_its_pattern_decides_about_suffixes() {
         );
     }
     let (findings, errors) = check(all, r"`src\real.py`");
-    assert!(findings.is_empty());
+    assert_eq!(findings, [""; 0]);
     assert!(errors[0].contains("backslash"), "{errors:?}");
 }
 
@@ -1395,7 +1422,7 @@ fn a_path_can_name_another_project() {
         missing("platform:src/real.py")
     );
     let (findings, errors) = check("`unknown:src/api.py`");
-    assert!(findings.is_empty());
+    assert_eq!(findings, [""; 0]);
     assert!(errors[0].contains("absent or incomplete"), "{errors:?}");
     config.paths_from = Some(PathBase::Document);
     assert!(ReferenceIndex::new(path_inventory(config)).is_err());
@@ -1617,4 +1644,166 @@ fn fragments_need_content() {
         document.resolve(&link("#there"), &from),
         Resolution::MissingFragment(_)
     ));
+}
+
+/// Each reference that `pattern` finds, as source text.
+fn matches<'a>(document: &Document<'a>, pattern: &str, code: CodeText) -> Vec<&'a str> {
+    ReferencePattern::paths("file", pattern, code, PathBase::Project)
+        .unwrap()
+        .extract(document)
+        .into_iter()
+        .map(|reference| document.source_text(reference.span).unwrap())
+        .collect()
+}
+
+const SCRIPTS: &str = r"(?P<id>scripts/[\w./-]+)";
+
+const BLOCKS: CodeText = CodeText {
+    inline: false,
+    blocks: true,
+};
+
+#[test]
+fn code_blocks_keep_exact_source_positions() {
+    for (source, expected) in [
+        ("```sh\nsh scripts/a.sh\n```", vec!["scripts/a.sh"]),
+        (
+            "~~~\ncafé scripts/a.sh scripts/é.sh\r\nscripts/b.sh\r\n~~~\r\n",
+            vec!["scripts/a.sh", "scripts/é.sh", "scripts/b.sh"],
+        ),
+        (
+            "- Run:\n\n  ```sh\n  sh scripts/a.sh\n\n    scripts/b.sh\n  ```\n",
+            vec!["scripts/a.sh", "scripts/b.sh"],
+        ),
+        (
+            "> - ```sh\n>   sh scripts/a.sh\n>   scripts/b.sh\n>   ```\n",
+            vec!["scripts/a.sh", "scripts/b.sh"],
+        ),
+        ("```\n\tscripts/a.sh\n```", vec!["scripts/a.sh"]),
+        ("-\t```\n\tscripts/a.sh\n\t```", vec!["scripts/a.sh"]),
+        // An unclosed block ends with the file.
+        ("```\nscripts/a.sh", vec!["scripts/a.sh"]),
+        ("```\n```\n\n```\n\n```", vec![]),
+        // The fence and its info string aren't content.
+        ("```sh scripts/info.sh\ntrue\n```", vec![]),
+        // Without `inline`, only blocks are code that counts.
+        ("`scripts/inline.sh`", vec![]),
+    ] {
+        for document in [
+            Document::parse(source),
+            Document::parse_mdx(source).unwrap(),
+        ] {
+            let syntax = document.syntax();
+            assert_eq!(
+                matches(&document, SCRIPTS, BLOCKS),
+                expected,
+                "{syntax:?} {source:?}"
+            );
+            let inline = CodeText {
+                inline: true,
+                blocks: false,
+            };
+            let found = matches(&document, SCRIPTS, inline);
+            assert_eq!(
+                found.is_empty(),
+                !source.starts_with('`') || source.starts_with("``")
+            );
+        }
+    }
+    // Only Markdown has indented code.
+    let source =
+        "Run:\r\n\r\n    sh scripts/a.sh\r\n\r\n\t\tscripts/b.sh\r\n\r\n>     scripts/c.sh\n";
+    assert_eq!(
+        matches(&Document::parse(source), SCRIPTS, BLOCKS),
+        ["scripts/a.sh", "scripts/b.sh", "scripts/c.sh"]
+    );
+}
+
+#[test]
+fn a_code_block_pattern_sees_one_line_without_its_ending() {
+    let whole_line = r"^(?:\$ )?(?P<id>[\w/]+\.sh)$";
+    let source = "> ```\r\n> $ a/b.sh\r\n> c/d.sh --help\r\n> ```\r\n";
+    for document in [
+        Document::parse(source),
+        Document::parse_mdx(source).unwrap(),
+    ] {
+        assert_eq!(matches(&document, whole_line, BLOCKS), ["$ a/b.sh"]);
+        assert_eq!(
+            matches(&document, r"(?s)b\.sh(?P<id>.+)d\.sh", BLOCKS),
+            [""; 0]
+        );
+    }
+}
+
+#[test]
+fn code_blocks_inside_mdx_components_are_read() {
+    let source = "<Tabs>\n  <Tab>\n    ```sh\n    sh scripts/a.sh\n    ```\n  </Tab>\n</Tabs>\n";
+    let document = Document::parse_mdx(source).unwrap();
+    assert_eq!(matches(&document, SCRIPTS, BLOCKS), ["scripts/a.sh"]);
+}
+
+#[test]
+fn mdx_javascript_comments_hold_references() {
+    let source = "{/* ADR-0001 ADR-9991 */}\n\n\
+        // ADR-9992 is text\n\n\
+        import a from 'ADR-8888'\n// See [guide](gone.md) and\n// é ADR-9993.\nexport const b = 'ADR-8888'\n\n\
+        Text {/* ADR-9994 */} {b /* ADR-9995 */}\n\n\
+        > {/* one\n> ADR-9996 */}\n\n\
+        <Tab title={b /* ADR-8888 */} />\n\n\
+        /** ADR-8888 */\n";
+    // A JavaScript comment outside of an export block is text in MDX.
+    let source = source.replace("/** ADR-8888 */", "Done.");
+    let document = Document::parse_mdx(&source).unwrap();
+    let index = ReferenceIndex::new(inventory()).unwrap();
+    let from = target("local", "README.mdx");
+    let report = check(&index, &document, &from);
+    let found: Vec<_> = report
+        .findings
+        .iter()
+        .map(|finding| document.source_text(finding.span.clone()).unwrap())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "ADR-9991",
+            "ADR-9992",
+            "[guide](gone.md)",
+            "ADR-9993",
+            "ADR-9994",
+            "ADR-9995",
+            "ADR-9996"
+        ]
+    );
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+}
+
+/// The pattern that the how-to guide documents for code blocks.
+#[test]
+fn documented_script_pattern_finds_each_path_in_a_command() {
+    let pattern = r#"(?:^|[\s"'=])(?:\./)?(?P<id>scripts/[A-Za-z0-9_./-]+\.sh)\b"#;
+    let source = "```sh\ncp scripts/a.sh ./scripts/b.sh\nsh \"scripts/c.sh\"; scripts/d.sh; other/scripts/e.sh\n```\n";
+    let found = matches(&Document::parse(source), pattern, BLOCKS);
+    assert_eq!(
+        found,
+        [
+            " scripts/a.sh",
+            " ./scripts/b.sh",
+            "\"scripts/c.sh",
+            " scripts/d.sh"
+        ]
+    );
+}
+
+#[test]
+fn indented_mdx_comments_hold_references() {
+    let source = "<Tabs>\n  <Tab>\n    {/*\n      See ADR-9991 and\n      [guide](gone.md?a&b).\n\n          ADR-9992 in a code block\n    */}\n    \
+        {a && <b title=\"a&b\">x &y</b> /* ADR-9993 */}\n  </Tab>\n</Tabs>\n";
+    let document = Document::parse_mdx(source).unwrap();
+    let index = ReferenceIndex::new(inventory()).unwrap();
+    let found: Vec<_> = index
+        .extract(&document, &target("local", "README.mdx"))
+        .into_iter()
+        .map(|reference| document.source_text(reference.span).unwrap())
+        .collect();
+    assert_eq!(found, ["ADR-9991", "[guide](gone.md?a&b)", "ADR-9993"]);
 }

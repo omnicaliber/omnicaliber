@@ -41,6 +41,8 @@ export const initialSettings: Settings = {
     'omnicaliber/unused-suppression',
     'omnicaliber/sync',
     'omnicaliber/todo-date',
+    'omnicaliber/heading-increment',
+    'omnicaliber/max-lines',
   ],
   options: { 'omnicaliber/acronym-expansion': defaultAcronymOptions },
   policies: {},
@@ -86,6 +88,30 @@ export function assumptions(settings: Settings): Assumptions {
     },
   };
 }
+// One policy for a document's metadata, outline, addresses, and length.
+export const documentPolicyOptions: Record<string, string> = {
+  'omnicaliber/front-matter-schema': JSON.stringify(
+    {
+      schema: {
+        type: 'object',
+        required: ['title', 'status'],
+        properties: {
+          title: { type: 'string', minLength: 1 },
+          status: { enum: ['draft', 'approved'] },
+        },
+      },
+    },
+    null,
+    2,
+  ),
+  'omnicaliber/heading-increment': '{}',
+  'omnicaliber/email-address-policy': JSON.stringify(
+    { allowlist: ['example.com', '*.example.com'] },
+    null,
+    2,
+  ),
+  'omnicaliber/max-lines': JSON.stringify({ max: 15 }, null, 2),
+};
 export const examples = {
   markdown: {
     label: 'Markdown · Em dash frequency and source evidence',

@@ -1,5 +1,6 @@
 //! Borrowed CommonMark and MDX snapshots, parsing, prose, and source mappings. No I/O.
 mod comments;
+mod email_addresses;
 pub(crate) mod front_matter;
 pub(crate) mod mdx;
 pub(crate) mod parser;
@@ -111,10 +112,21 @@ pub struct Jsx<'a> {
     pub name: Cow<'a, str>,
     /// Whether it has a `hidden` attribute that isn't an expression.
     pub hidden: bool,
-    /// Whether it has an `href` attribute.
-    pub links: bool,
+    /// Its `href` attribute.
+    pub href: Option<Href<'a>>,
     /// Whether an attribute's JavaScript holds JSX with text.
     pub holds_text: bool,
+    /// JavaScript that holds JSX, from its attributes except `href`.
+    pub scripts: Vec<Cow<'a, str>>,
+}
+
+/// The `href` attribute of an MDX component or element.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Href<'a> {
+    /// A quoted value, decoded. Empty when the attribute has no value.
+    Text(Cow<'a, str>),
+    /// JavaScript in braces, without the braces.
+    Expression(Cow<'a, str>),
 }
 
 /// The syntax used to introduce a link or image.

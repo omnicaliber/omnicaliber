@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
-use super::{ArtifactRef, any_below, canonical};
+use super::{ArtifactRef, canonical, first_below};
 
 /// A symlink inside a project.
 #[derive(Clone, Debug, Deserialize)]
@@ -105,9 +105,9 @@ impl Symlinks {
         Ok(())
     }
 
-    /// Whether a symlink's own path is below `directory`.
-    pub(super) fn any_below(&self, project: &str, directory: &str) -> bool {
-        any_below(&self.0, project, directory)
+    /// The first symlink whose own path is below `directory`.
+    pub(super) fn first_below(&self, project: &str, directory: &str) -> Option<&str> {
+        first_below(&self.0, project, directory)
     }
 
     /// Replace every symlink in `path`, including its parent directories.

@@ -18,6 +18,7 @@ pub struct Element<'a> {
     node: &'a swc_html_ast::Element,
     parent: Option<&'a swc_html_ast::Element>,
     hidden: bool,
+    code: bool,
     source: &'a str,
 }
 
@@ -31,7 +32,13 @@ impl<'a> Structure<'a> {
     /// Source order may differ after parser recovery.
     pub fn elements(self) -> impl Iterator<Item = Element<'a>> {
         let mut elements = Vec::new();
-        collect(self.children, None, false, self.source, &mut elements);
+        collect(
+            self.children,
+            None,
+            (false, false),
+            self.source,
+            &mut elements,
+        );
         elements.into_iter()
     }
 
@@ -49,21 +56,23 @@ impl<'a> Structure<'a> {
 fn collect<'a>(
     children: &'a [Child],
     parent: Option<&'a swc_html_ast::Element>,
-    hidden: bool,
+    (hidden, code): (bool, bool),
     source: &'a str,
     output: &mut Vec<Element<'a>>,
 ) {
     for child in children {
         if let Child::Element(node) = child {
             let hidden = hidden || node.attributes.iter().any(|attr| attr.name == "hidden");
+            let code = code || super::code_tag(&node.tag_name);
             output.push(Element {
                 node,
                 parent,
                 hidden,
+                code,
                 source,
             });
             if node.tag_name != "template" {
-                collect(&node.children, Some(node), hidden, source, output);
+                collect(&node.children, Some(node), (hidden, code), source, output);
             }
         }
     }
@@ -110,6 +119,12 @@ impl Element<'_> {
     #[must_use]
     pub fn hidden(self) -> bool {
         self.hidden
+    }
+
+    /// Whether this element or an ancestor shows code, such as `pre`.
+    #[must_use]
+    pub fn in_code(self) -> bool {
+        self.code
     }
 
     /// Original element envelope; inferred elements have no source span.

@@ -171,6 +171,62 @@ fn mismatches_report_both_values_and_cite_the_target() {
 }
 
 #[test]
+fn directories_and_globs_find_directives_in_code_toml_and_workflows() {
+    let fixture = Fixture::new("discovery", SYNC);
+    fixture.write("limits.py", "LIMIT = 5\n");
+    let files = [
+        (
+            ".github/workflows/ci.yml",
+            "# omnicaliber-sync: /limits.py#LIMIT\nlimit: 6\n",
+        ),
+        (
+            "app/limits.ts",
+            "// omnicaliber-sync: /limits.py#LIMIT\nexport const LIMIT = 6;\n",
+        ),
+        (
+            "app/limits.toml",
+            "# omnicaliber-sync: /limits.py#LIMIT\nlimit = 6\n",
+        ),
+        (
+            "app/generated/limits.rs",
+            "// omnicaliber-sync: /limits.py#LIMIT\nconst LIMIT: u8 = 6;\n",
+        ),
+    ];
+    for (path, source) in files {
+        fixture.write(path, source);
+    }
+    let mismatched = |inputs: &[&str]| -> Vec<String> {
+        fixture.json(inputs)["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|artifact| !artifact["findings"].as_array().unwrap().is_empty())
+            .map(|artifact| artifact["path"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        mismatched(&["."]),
+        [
+            ".github/workflows/ci.yml",
+            "app/generated/limits.rs",
+            "app/limits.toml",
+            "app/limits.ts",
+        ]
+    );
+    assert_eq!(mismatched(&["app/*.ts"]), ["app/limits.ts"]);
+
+    fixture.write(".gitignore", "generated/\n");
+    fixture.write(
+        "omnicaliber.json",
+        &format!(r#"{{"exclude": ["**/*.toml"], "rules": {{{SYNC}}}}}"#),
+    );
+    assert_eq!(
+        mismatched(&["."]),
+        [".github/workflows/ci.yml", "app/limits.ts"]
+    );
+}
+
+#[test]
 fn broken_links_have_distinct_outcomes() {
     let fixture = Fixture::new("broken", SYNC);
     fixture.write(
@@ -376,9 +432,15 @@ fn co_change_reports_a_block_changed_without_its_target() {
 
     // Updating the target too passes, committed or not.
     fixture.write("docs/events.md", DOCS_ARCHIVED);
-    assert!(checks(&fixture.json_with(&["--base", "HEAD"], &["server/events.py"])).is_empty());
+    assert_eq!(
+        checks(&fixture.json_with(&["--base", "HEAD"], &["server/events.py"])),
+        [""; 0]
+    );
     fixture.commit("Archive events");
-    assert!(checks(&fixture.json_with(&["--base", "HEAD~1"], &["server/events.py"])).is_empty());
+    assert_eq!(
+        checks(&fixture.json_with(&["--base", "HEAD~1"], &["server/events.py"])),
+        [""; 0]
+    );
 }
 
 #[test]
@@ -941,4 +1003,308 @@ fn mdx_blocks_are_compared_with_the_base() {
         "{}",
         text(&output)
     );
+}
+
+#[test]
+fn a_bare_directive_that_hides_a_linked_source_finding_is_in_use() {
+    let fixture = Fixture::new(
+        "bare-directive",
+        r#""omnicaliber/no-em-dash": {}, "omnicaliber/todo-date": {"options": {"today": "2026-12-10"}}, "omnicaliber/unused-suppression": {}"#,
+    );
+    let todo = "TODO(2020-01-01): remove this";
+    for (file, source) in [
+        (
+            "line.md",
+            format!("<!-- omnicaliber-disable-next-line -->\n<!-- {todo} -->\n"),
+        ),
+        (
+            "region.md",
+            format!("<!-- omnicaliber-disable -->\n\n<!-- {todo} -->\n"),
+        ),
+        (
+            "line.mdx",
+            format!("{{/* omnicaliber-disable-next-line */}}\n{{/* {todo} */}}\n"),
+        ),
+    ] {
+        fixture.write(file, &source);
+        for args in [&[][..], &["--fix"]] {
+            let output = fixture.check(args, &[file]);
+            assert_eq!(output.status.code(), Some(0), "{file}: {}", text(&output));
+            assert_eq!(fs::read_to_string(fixture.0.join(file)).unwrap(), source);
+        }
+    }
+
+    // Linked-source rules don't read this form in code or any comment in HTML,
+    // so the directive can't be hiding one of their findings.
+    for (file, source) in [
+        ("a.py", "# <!-- omnicaliber-disable-next-line -->\nx = 1\n"),
+        (
+            "a.html",
+            "<!-- omnicaliber-disable-next-line -->\n<p>Text.</p>\n",
+        ),
+    ] {
+        fixture.write(file, source);
+        let output = fixture.check(&[], &[file]);
+        assert_eq!(output.status.code(), Some(1), "{file}: {}", text(&output));
+        assert!(text(&output).contains("omnicaliber/unused-suppression"));
+    }
+}
+
+#[test]
+fn a_linked_source_rule_spares_bare_directives_only_in_files_of_its_type() {
+    let fixture = Fixture::new("bare-directive-type", "");
+    fixture.write(
+        "omnicaliber.json",
+        r#"{
+            "facets": {"genre": {"signals": [
+                {"type": "genre/adr@1", "paths": ["adr/**"]},
+                {"type": "genre/guide@1", "paths": ["guides/**"]}
+            ]}},
+            "rules": {
+                "omnicaliber/no-em-dash": {},
+                "omnicaliber/todo-date": {"requires": "genre/adr@1", "options": {"today": "2026-12-10"}},
+                "omnicaliber/unused-suppression": {}
+            }
+        }"#,
+    );
+    let todo = "<!-- TODO(2020-01-01): remove this -->\n";
+    let source = format!("<!-- omnicaliber-disable-next-line -->\n{todo}");
+    for (file, code, fixed) in [("adr/a.md", 0, source.as_str()), ("guides/a.md", 1, todo)] {
+        fixture.write(file, &source);
+        let output = fixture.check(&[], &[file]);
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{file}: {}",
+            text(&output)
+        );
+        let output = fixture.check(&["--fix"], &[file]);
+        assert_eq!(output.status.code(), Some(0), "{file}: {}", text(&output));
+        assert_eq!(fs::read_to_string(fixture.0.join(file)).unwrap(), fixed);
+    }
+}
+
+#[test]
+fn unused_directives_are_judged_beside_linked_source_rules() {
+    let fixture = Fixture::new(
+        "unused-directive",
+        r#""omnicaliber/todo-date": {"options": {"today": "2026-12-10"}}, "omnicaliber/unused-suppression": {}"#,
+    );
+    for (file, source, fixed) in [
+        (
+            "bare.md",
+            "<!-- omnicaliber-disable-next-line -->\nText.\n",
+            "Text.\n",
+        ),
+        (
+            "bare.mdx",
+            "{/* omnicaliber-disable-next-line */}\n{/* TODO(2030-01-01): later */}\n",
+            "{/* TODO(2030-01-01): later */}\n",
+        ),
+        (
+            "stale.md",
+            "<!-- omnicaliber-disable-next-line omnicaliber/todo-date -->\n<!-- TODO(2030-01-01): later -->\n",
+            "<!-- TODO(2030-01-01): later -->\n",
+        ),
+    ] {
+        fixture.write(file, source);
+        let output = fixture.check(&[], &[file]);
+        assert_eq!(output.status.code(), Some(1), "{file}: {}", text(&output));
+        assert!(
+            text(&output).contains("omnicaliber/unused-suppression"),
+            "{file}: {}",
+            text(&output)
+        );
+        let output = fixture.check(&["--fix"], &[file]);
+        assert_eq!(output.status.code(), Some(0), "{file}: {}", text(&output));
+        assert_eq!(fs::read_to_string(fixture.0.join(file)).unwrap(), fixed);
+    }
+}
+
+#[test]
+fn a_directive_on_a_block_is_in_use_whatever_the_base() {
+    let fixture = Fixture::new(
+        "directive-without-base",
+        r#""omnicaliber/sync": {}, "omnicaliber/unused-suppression": {}"#,
+    );
+    let directive = "<!-- omnicaliber-disable-next-line omnicaliber/sync -->\n";
+    let block = |target: &str, body: &str| {
+        format!(
+            "{directive}<!-- omnicaliber-sync-begin: {target} -->\n{body}\n<!-- omnicaliber-sync-end -->\n"
+        )
+    };
+    fixture.git(&["init", "-q", "-b", "main"]);
+    fixture.write("a.ts", "const A = 1;\n");
+    fixture.write("page.md", &block("a.ts", "Before."));
+    fixture.commit("base");
+    fixture.write("page.md", &block("a.ts", "After."));
+    for args in [&[][..], &["--base", "HEAD"]] {
+        let output = fixture.check(args, &["page.md"]);
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {}", text(&output));
+    }
+    // The next change doesn't touch the block, so the directive hides nothing now.
+    fixture.commit("change");
+    for args in [&["--base", "HEAD"][..], &["--base", "HEAD", "--fix"]] {
+        let output = fixture.check(args, &["page.md"]);
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {}", text(&output));
+    }
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("page.md")).unwrap(),
+        block("a.ts", "After.")
+    );
+}
+
+#[test]
+fn one_failed_linked_source_rule_leaves_the_others_to_judge_directives() {
+    let fixture = Fixture::new(
+        "fix-beside-failed-rule",
+        r#""omnicaliber/sync": {}, "omnicaliber/todo-date": {"options": {"today": "2026-12-10"}}, "omnicaliber/unused-suppression": {}"#,
+    );
+    let block =
+        "<!-- omnicaliber-sync-begin: data.unknown -->\nText.\n<!-- omnicaliber-sync-end -->\n";
+    let stale = "<!-- omnicaliber-disable-next-line omnicaliber/todo-date -->\n";
+    fixture.write("data.unknown", "Text.\n");
+    fixture.write("page.md", &format!("{block}\n{stale}Text.\n"));
+    let output = fixture.check(&["--fix"], &["page.md"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("page.md")).unwrap(),
+        format!("{block}\nText.\n"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn unreadable_files_keep_findings_and_fail_each_linked_source_rule() {
+    let fixture = Fixture::new(
+        "unreadable",
+        r#""omnicaliber/sync": {}, "omnicaliber/todo-date": {"options": {"today": "2026-12-10"}}, "omnicaliber/unique-values": {"options": {"unique": {"key": "$.id"}}}"#,
+    );
+    // The records don't parse, but the comment does.
+    fixture.write("a.yaml", "# TODO(2020-01-01): remove this.\na: [\nb: 2\n");
+    let report = fixture.json(&["a.yaml"]);
+    let artifact = &report["artifacts"][0];
+    assert_eq!(
+        artifact["findings"][0]["rule_id"], "omnicaliber/todo-date",
+        "{report}"
+    );
+    assert_ne!(artifact["failures"], serde_json::json!([]), "{report}");
+
+    fs::write(fixture.0.join("a.md"), b"\xff\n").unwrap();
+    let report = fixture.json(&["a.md"]);
+    let failures = report["artifacts"][0]["failures"].to_string();
+    for rule in ["omnicaliber/sync", "omnicaliber/todo-date"] {
+        assert!(failures.contains(rule), "{rule}: {report}");
+    }
+}
+
+/// A block that changed since the base, and the region it links. On disk the region
+/// holds an unused directive, so it differs from the base until `--fix` removes it.
+fn fixed_region(target: &str) -> (impl Fn(&str) -> String, impl Fn(&str) -> String) {
+    let target = target.to_owned();
+    (
+        move |body: &str| {
+            format!(
+                "<!-- omnicaliber-sync-begin: {target}#events -->\n{body}\n<!-- omnicaliber-sync-end -->\n"
+            )
+        },
+        |directive: &str| {
+            format!(
+                "<!-- omnicaliber-label: events -->\n{directive}Text.\n<!-- omnicaliber-label-end -->\n"
+            )
+        },
+    )
+}
+
+const FIX_RULES: &str = r#""omnicaliber/sync": {}, "omnicaliber/unused-suppression": {}"#;
+const UNUSED: &str = "<!-- omnicaliber-disable-next-line -->\n";
+
+#[test]
+fn fixing_a_file_that_links_itself_checks_the_fixed_text() {
+    let fixture = Fixture::new("fix-self-link", FIX_RULES);
+    let (block, region) = fixed_region("page.md");
+    let page = |body: &str, directive: &str| format!("{}\n{}", block(body), region(directive));
+    fixture.git(&["init", "-q", "-b", "main"]);
+    fixture.write("page.md", &page("Before.", ""));
+    fixture.commit("base");
+    fixture.write("page.md", &page("After.", UNUSED));
+    let output = fixture.check(&["--base", "HEAD", "--fix"], &["page.md"]);
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("page.md")).unwrap(),
+        page("After.", "")
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("omnicaliber/sync"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn a_file_checked_after_a_fix_reads_the_fixed_text_of_its_target() {
+    let fixture = Fixture::new("fix-linked", FIX_RULES);
+    let (block, region) = fixed_region("b.md");
+    fixture.git(&["init", "-q", "-b", "main"]);
+    fixture.write("a.md", &block("Before."));
+    fixture.write("b.md", &region(""));
+    fixture.write("c.md", &block("Before."));
+    fixture.commit("base");
+    fixture.write("a.md", &block("After."));
+    fixture.write("b.md", &region(UNUSED));
+    fixture.write("c.md", &block("After."));
+    // `a.md` reads `b.md` before the run fixes it, and `c.md` reads it afterwards.
+    let output = fixture.check(&["--base", "HEAD", "--fix"], &["a.md", "b.md", "c.md"]);
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("b.md")).unwrap(),
+        region("")
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(text(&output).contains("c.md:1:"), "{}", text(&output));
+}
+
+#[test]
+fn a_linked_source_failure_neither_blocks_fixes_nor_judges_its_directives() {
+    let fixture = Fixture::new(
+        "fix-beside-failure",
+        r#""omnicaliber/sync": {}, "omnicaliber/no-em-dash": {}, "omnicaliber/unused-suppression": {}"#,
+    );
+    let block =
+        "<!-- omnicaliber-sync-begin: data.unknown -->\nText.\n<!-- omnicaliber-sync-end -->\n";
+    let bare = "<!-- omnicaliber-disable-next-line -->\nText.\n";
+    let stale = "<!-- omnicaliber-disable-next-line omnicaliber/no-em-dash -->\nText.\n";
+    fixture.write("data.unknown", "Text.\n");
+    fixture.write("page.md", &format!("{block}\n{bare}\n{stale}"));
+    let output = fixture.check(&["--fix"], &["page.md"]);
+    // The directive that names another rule is fixed. The rule that failed may have
+    // needed the bare one, so it stays.
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("page.md")).unwrap(),
+        format!("{block}\n{bare}\nText.\n"),
+        "{}",
+        text(&output)
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("omnicaliber/sync"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn a_suppressed_block_makes_no_model_call() {
+    let decisions = Decisions::start();
+    decisions.answer(0.96, 0.95);
+    let fixture = consistency("consistency-suppressed", &decisions);
+    fixture.write(
+        "server/events.py",
+        &format!("# omnicaliber-disable-next-line omnicaliber/sync-consistency\n{EVENTS_ARCHIVED}"),
+    );
+    let (output, report) = judged(&fixture, &["--no-cache"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert_eq!(report["artifacts"][0]["findings"], serde_json::json!([]));
+    assert_eq!(report["completion"], "complete", "{report}");
+    assert_eq!(decisions.requests(), 0);
 }

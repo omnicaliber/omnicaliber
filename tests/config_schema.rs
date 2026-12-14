@@ -120,7 +120,7 @@ fn example_configs_match_schema() {
         })
         .collect();
     paths.sort();
-    assert!(!paths.is_empty());
+    assert_ne!(paths.len(), 0);
     for path in paths {
         check_config(&path, &validator);
     }
@@ -141,6 +141,7 @@ fn plugin_configs_match_schema() {
         "examples/docs/python-worker/policy.json",
         "examples/docs/spec-driven-text-status/omnicaliber.json",
         "examples/docs/spec-driven/omnicaliber.json",
+        "examples/file-sets/omnicaliber.json",
         "examples/live-website/website.json",
         "examples/live-website/website-semantic.json",
         "examples/spec-driven/policy.json",
@@ -184,6 +185,9 @@ fn worker_rules_are_open_outside_the_first_party_scope() {
         json!({"rules": {}, "overrides": [{"files": ["a"], "rules": {"omnicaliber/unknown": {}}}]}),
         json!({"rules": {"omnicaliber/no-em-dash": {"projections": {}}}}),
         json!({"rules": {"phrases/avoid": {"phrase": "synergy"}}}),
+        json!({"rules": {"phrases/avoid": {"sets": {"all": {"files": []}}}}}),
+        json!({"rules": {"phrases/avoid": {"sets": {"all": {"files": ["!a"]}}}}}),
+        json!({"rules": {"omnicaliber/no-em-dash": {"sets": {"all": {"files": ["a"]}}}}}),
         json!({"rules": {"phrases/avoid": {"confidence_threshold": 0.5}}}),
         json!({"rules": {"phrases/avoid": {"derivations": ["pdf-text"]}}}),
         json!({"rules": {}, "plugins": [{"manifest": "phrases.json"}]}),

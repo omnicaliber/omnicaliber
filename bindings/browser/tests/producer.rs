@@ -47,11 +47,12 @@ fn extracted_text_uses_selected_options_and_finding_policy() -> Result<(), Strin
     )?;
     assert_eq!(incomplete["findings"].as_array().map(Vec::len), Some(1));
     assert_eq!(incomplete["report"]["completion"], "partial");
-    assert!(
-        !incomplete["errors"]
+    assert_ne!(
+        incomplete["errors"]
             .as_array()
             .ok_or("missing errors")?
-            .is_empty()
+            .len(),
+        0
     );
     Ok(())
 }

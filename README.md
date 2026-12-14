@@ -13,7 +13,9 @@ bindings, browser bindings, example rules, and developer documentation.
 
 Download a prebuilt CLI from the [releases page](https://github.com/omnicaliber/omnicaliber/releases).
 The [installation guide](docs-site/src/content/docs/how-to/install.md) covers
-supported platforms, checksums, and what a version number promises.
+supported platforms, checksums, and what a version number promises. To run
+OmniCaliber before each commit, use the
+[pre-commit hook](docs-site/src/content/docs/how-to/pre-commit.md), which installs the CLI.
 
 ## Build and test
 

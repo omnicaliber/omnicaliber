@@ -26,6 +26,7 @@ fn fixture() -> tempfile::TempDir {
         "_channel.py",
         "_limits.py",
         "document.py",
+        "file_sets.py",
         "prose.py",
     ] {
         fs::copy(
@@ -178,7 +179,7 @@ async fn plans_cancellation_and_empty_selections_remain_distinct() {
         .await
         .unwrap();
     assert_eq!(cancelled.gate(), Gate::Error);
-    assert!(cancelled.artifacts()[0].completed().is_empty());
+    assert_eq!(cancelled.artifacts()[0].completed(), [""; 0]);
 }
 
 #[test]
@@ -583,4 +584,49 @@ fn check_file_runs_no_adapters_even_where_the_caller_allows_programs() {
         .as_array()
         .unwrap();
     assert_eq!(findings.len(), 1, "{result}");
+}
+
+#[test]
+fn check_file_leaves_a_bare_directive_that_a_rule_it_cannot_run_might_use() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let reports_unused = |path: &str, source: &str, rules: Value| {
+        let mut config = serde_json::json!({
+            "plugins": [
+                {"manifest": "plugins/phrases.json", "version": "1.0.0"},
+                {"manifest": "file-sets/project.json", "version": "1.0.0"}
+            ],
+            "rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/unused-suppression": {}}
+        });
+        for (id, rule) in rules.as_object().unwrap() {
+            config["rules"][id] = rule.clone();
+        }
+        let result = sdk::check_file_json(
+            common::registry(),
+            &sdk::FileCheck {
+                data: source.as_bytes(),
+                format: None,
+                config: &config.to_string(),
+                config_dir: &directory,
+                path,
+                programs: omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
+            },
+            None,
+            false,
+        )
+        .unwrap();
+        result.contains("This suppression directive matched no finding")
+    };
+    let document = "<!-- omnicaliber-disable-next-line -->\nText.\n";
+    let todo = || serde_json::json!({"omnicaliber/todo-date": {}});
+    assert!(reports_unused("a.md", document, serde_json::json!({})));
+    assert!(!reports_unused("a.md", document, todo()));
+    let worker = serde_json::json!({"phrases/avoid": {"options": {"phrase": "Text"}}});
+    assert!(!reports_unused("a.md", document, worker));
+    let file_set = serde_json::json!({"project/one-action-version": {
+        "sets": {"workflows": {"files": ["*.md"]}}
+    }});
+    assert!(!reports_unused("a.md", document, file_set));
+    // Linked-source rules don't read this form in code.
+    let code = "# <!-- omnicaliber-disable-next-line -->\nx = 1\n";
+    assert!(reports_unused("a.py", code, todo()));
 }

@@ -1,7 +1,12 @@
 //! Browser composition root and JSON contract, also runnable natively for parity tests.
 use core::{
-    artifacts::markdown::Document, config::Config, execution::comments::Language,
-    execution::run_results::RunReport, formats::Format, rules::Rule,
+    artifacts::markdown::Document,
+    config::Config,
+    execution::comments::Language,
+    execution::input::{InputDocument, parse_text},
+    execution::run_results::RunReport,
+    formats::{Format, InputKind},
+    rules::{Rule, catalog::Analysis},
 };
 use omnicaliber_core as core;
 use serde_json::Value;
@@ -13,6 +18,7 @@ mod content;
 pub use content::{lint_extracted_json, lint_records_json};
 mod inspection;
 mod linked;
+mod stages;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -77,18 +83,19 @@ fn prepare(
     let registry = rule_registry()?;
     let rules = config.select(&registry, &[])?;
     for rule in &rules {
-        if !rule.metadata().available_in_browser()
-            || !matches!(
-                rule.metadata().analysis(),
-                core::rules::catalog::Analysis::Prose
-                    | core::rules::catalog::Analysis::LinkedSource
-            )
-        {
+        if !rule.metadata().available_in_browser() || !checks_text(rule.metadata().analysis()) {
             return Err(format!("{} is unavailable in the browser", rule.id()));
         }
     }
     let policy = config.finding_policy(&registry);
     Ok((config, rules, policy))
+}
+
+/// Whether the text entry points run an analysis: in the Markdown view, or in a
+/// stage beside the file's view.
+fn checks_text(analysis: Analysis) -> bool {
+    matches!(analysis, Analysis::LinkedSource | Analysis::SourceText)
+        || InputKind::Markdown.analyses().contains(&analysis)
 }
 
 fn validate_config(config: &Config) -> Result<(), String> {
@@ -114,43 +121,72 @@ pub fn lint_json(source: &str, config: &str, options: &RunOptions) -> Result<Val
 
 fn lint_config(source: &str, config: Config, options: &RunOptions) -> Result<Value, String> {
     options.validate()?;
-    let (config, rules, policy) = prepare(source, config)?;
-    let (linked, mut rules) = linked::split(&rules);
+    let (_, rules, policy) = prepare(source, config)?;
+    let (stage, mut rules) = stages::run(stages::format(options), source, &rules, options);
     if let Some(language) = code_language(options)? {
         // Without a provider or URL service, no comment rule awaits I/O, so the
         // run completes on its first poll. A rule that yields here reports the
         // error below; `local_code_rules_finish_without_services` guards this.
-        let config = linked::without(&config, &linked);
-        let run = lint_code(
-            source,
-            &config,
-            language,
-            core::execution::Services::new(None),
-            None,
-        );
-        let mut run = std::pin::pin!(run);
-        let std::task::Poll::Ready(report) = run
-            .as_mut()
-            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
-        else {
-            return Err("comment checks did not complete without asynchronous services".into());
+        let report = {
+            let run = lint_code(
+                source,
+                &rules,
+                language,
+                core::execution::Services::new(None),
+                None,
+            );
+            let mut run = std::pin::pin!(run);
+            let std::task::Poll::Ready(report) = run
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+            else {
+                return Err("comment checks did not complete without asynchronous services".into());
+            };
+            report
         };
-        let report = linked::combine(report?, source, linked, &mut rules, options)?;
-        return serialize_code(source, report, &rules, &policy, options);
+        let report = stage.combine(report?, &mut rules);
+        return serialize_plain(source, report, &rules, &policy, options);
     }
-    let document = parse(source, options)?;
+    if is_plain_text(options) {
+        // A `.txt` file has no comments, so linked-source rules don't apply.
+        let document = content::Transcript::plain_text(source)?;
+        let report = core::execution::lint_prose_sync(&document, &rules);
+        let report = stage.combine(report, &mut rules);
+        return content::serialize_literal(&document, report, &rules, &policy, options);
+    }
+    let document = match parse(source, options, &rules) {
+        Ok(document) => document,
+        Err(message) => {
+            let report = stage.unreadable(source, &mut rules, message)?;
+            return serialize_plain(source, report, &rules, &policy, options);
+        }
+    };
     let report = core::execution::lint_document_sync(&document, &rules);
-    let report = linked::combine(report, source, linked, &mut rules, options)?;
+    let report = stage.combine(report, &mut rules);
     serialize_document(&document, report, &rules, &policy, options)
 }
 
 /// The document, read as MDX or Markdown like the CLI does for the same path.
-fn parse<'a>(source: &'a str, options: &RunOptions) -> Result<Document<'a>, String> {
-    let format = options.path.as_deref().and_then(Format::from_path);
-    if format == Some(Format::Mdx) {
-        return Document::parse_mdx(source).map_err(|error| error.to_string());
+fn parse<'a>(
+    source: &'a str,
+    options: &RunOptions,
+    rules: &[Rule],
+) -> Result<Document<'a>, String> {
+    let format = options
+        .path
+        .as_deref()
+        .and_then(Format::from_path)
+        .filter(|format| *format == Format::Mdx)
+        .unwrap_or(Format::Markdown);
+    match parse_text(format, source, rules)? {
+        InputDocument::Markdown(document) => Ok(document),
+        _ => Err("the file has no Markdown document".into()),
     }
-    Ok(Document::parse(source))
+}
+
+/// Whether the CLI would read the artifact path as plain text.
+fn is_plain_text(options: &RunOptions) -> bool {
+    options.path.as_deref().and_then(Format::from_path) == Some(Format::Text)
 }
 
 /// The linked grammar selected by the artifact path's extension, if any.
@@ -165,19 +201,21 @@ fn code_language(options: &RunOptions) -> Result<Option<Language>, String> {
 /// Check comment bodies extracted with the engine's linked grammar for `language`.
 async fn lint_code(
     source: &str,
-    config: &Config,
+    rules: &[Rule],
     language: Language,
     services: core::execution::Services<'_>,
     cancel: Option<&core::cancellation::Cancellation>,
 ) -> Result<RunReport, String> {
-    let registry = rule_registry()?;
-    let extraction = core::execution::comments::extract(source, language);
+    let mut extraction = core::execution::comments::extract(source, language);
+    if rules.is_empty() {
+        // As in the CLI, a syntax error matters only to a rule that reads comments.
+        extraction.errors.clear();
+    }
     let uncancelled = core::cancellation::Cancellation::default();
-    core::execution::comments::lint(
-        &registry,
+    core::execution::comments::lint_rules(
         source,
         &extraction,
-        config,
+        rules.to_vec(),
         services,
         None,
         cancel.unwrap_or(&uncancelled),
@@ -185,7 +223,9 @@ async fn lint_code(
     .await
 }
 
-fn serialize_code(
+/// Serialize a report without a claim overlay, which needs a document. Comment
+/// bodies don't support one.
+fn serialize_plain(
     source: &str,
     report: RunReport,
     rules: &[Rule],
@@ -193,7 +233,6 @@ fn serialize_code(
     options: &RunOptions,
 ) -> Result<Value, String> {
     let mut output = output::serialize(source, report, rules, policy, options)?;
-    // Claim overlays are unsupported on comment bodies.
     output["overlay"] = serde_json::json!({"captures": []});
     Ok(output)
 }
@@ -209,11 +248,7 @@ pub async fn lint_remote_json(
     options: &RunOptions,
 ) -> Result<Value, String> {
     let config = serde_json::from_str(config).map_err(|_| "invalid configuration JSON")?;
-    let (config, rules, policy) = prepare(source, config)?;
-    lint_remote_prepared(
-        source, &config, &rules, &policy, provider, None, cancel, options,
-    )
-    .await
+    lint_remote_config(source, config, provider, None, cancel, options).await
 }
 
 /// Run deterministic checks and the linked-source rules that await `issues`.
@@ -228,81 +263,102 @@ pub async fn lint_local_json(
     cancel: &core::cancellation::Cancellation,
 ) -> Result<Value, String> {
     options.validate()?;
-    let (config, rules, policy) = prepare(source, config)?;
-    let (linked, mut rules) = linked::split(&rules);
+    let (_, rules, policy) = prepare(source, config)?;
     let services = core::execution::Services {
         issues,
         ..core::execution::Services::default()
     };
+    let format = stages::format(options);
+    let (stage, mut rules) =
+        stages::run_with(format, source, &rules, options, services, cancel).await;
     if let Some(language) = code_language(options)? {
-        let config = linked::without(&config, &linked);
         let report = lint_code(
             source,
-            &config,
+            &rules,
             language,
             core::execution::Services::new(None),
             Some(cancel),
         )
         .await?;
-        let report = linked::combine_with(
-            report, source, linked, &mut rules, options, services, cancel,
-        )
-        .await?;
-        return serialize_code(source, report, &rules, &policy, options);
+        let report = stage.combine(report, &mut rules);
+        return serialize_plain(source, report, &rules, &policy, options);
     }
-    let document = parse(source, options)?;
+    if is_plain_text(options) {
+        // A `.txt` file has no comments, so linked-source rules don't apply.
+        let document = content::Transcript::plain_text(source)?;
+        let report = core::execution::lint_prose_sync(&document, &rules);
+        let report = stage.combine(report, &mut rules);
+        return content::serialize_literal(&document, report, &rules, &policy, options);
+    }
+    let document = match parse(source, options, &rules) {
+        Ok(document) => document,
+        Err(message) => {
+            let report = stage.unreadable(source, &mut rules, message)?;
+            return serialize_plain(source, report, &rules, &policy, options);
+        }
+    };
     let report = core::execution::lint_document_sync(&document, &rules);
-    let report = linked::combine_with(
-        report, source, linked, &mut rules, options, services, cancel,
-    )
-    .await?;
+    let report = stage.combine(report, &mut rules);
     serialize_document(&document, report, &rules, &policy, options)
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the prepared run and its host services are independent inputs"
-)]
-async fn lint_remote_prepared(
+/// Run any file that the CLI reads as text. The path selects the reader, so
+/// record files keep their record rules beside rules that use the provider.
+async fn lint_remote_config(
     source: &str,
-    config: &Config,
-    rules: &[Rule],
-    policy: &core::finding_management::FindingPolicy,
+    config: Config,
     provider: &core::decisions::OpenRouter,
     issues: Option<&core::issue_state::IssueStates>,
     cancel: &core::cancellation::Cancellation,
     options: &RunOptions,
 ) -> Result<Value, String> {
     options.validate()?;
-    let (linked, mut rules) = linked::split(rules);
     let services = core::execution::Services {
         issues,
         ..core::execution::Services::new(Some(provider))
     };
-    if let Some(language) = code_language(options)? {
-        let config = linked::without(config, &linked);
+    if let Some(format) = content::record_format(options) {
+        return content::lint_records_config(source, format, config, options, services, cancel)
+            .await;
+    }
+    let (_, rules, policy) = prepare(source, config)?;
+    let language = code_language(options)?;
+    if options.extracted_text {
+        // Extracted media text has no source facts and isn't a file, so the
+        // linked-source and source-text stages don't apply to it.
+        let (_, rules) = linked::split(&rules);
+        let document = content::Transcript::new(source)?;
+        let outcome = core::semantic::lint_prose_async(&document, &rules, Some(provider)).await;
+        return content::serialize_extracted(&document, outcome, &rules, &policy, options);
+    }
+    let format = stages::format(options);
+    let (stage, mut rules) =
+        stages::run_with(format, source, &rules, options, services, cancel).await;
+    if let Some(language) = language {
         let report = lint_code(
             source,
-            &config,
+            &rules,
             language,
             core::execution::Services::new(Some(provider)),
             Some(cancel),
         )
         .await?;
-        let report = linked::combine_with(
-            report, source, linked, &mut rules, options, services, cancel,
-        )
-        .await?;
-        return serialize_code(source, report, &rules, policy, options);
+        let report = stage.combine(report, &mut rules);
+        return serialize_plain(source, report, &rules, &policy, options);
     }
-    if options.extracted_text {
-        // Extracted media text has no source facts, so the source stage
-        // doesn't apply to it.
-        let document = content::Transcript::new(source)?;
+    if is_plain_text(options) {
+        let document = content::Transcript::plain_text(source)?;
         let outcome = core::semantic::lint_prose_async(&document, &rules, Some(provider)).await;
-        return content::serialize_extracted(&document, outcome, &rules, policy, options);
+        let outcome = stage.combine(outcome, &mut rules);
+        return content::serialize_literal(&document, outcome, &rules, &policy, options);
     }
-    let document = parse(source, options)?;
+    let document = match parse(source, options, &rules) {
+        Ok(document) => document,
+        Err(message) => {
+            let report = stage.unreadable(source, &mut rules, message)?;
+            return serialize_plain(source, report, &rules, &policy, options);
+        }
+    };
     let outcome = core::semantic::lint_async(
         &document,
         &rules,
@@ -310,11 +366,8 @@ async fn lint_remote_prepared(
         cancel,
     )
     .await;
-    let outcome = linked::combine_with(
-        outcome, source, linked, &mut rules, options, services, cancel,
-    )
-    .await?;
-    serialize_document(&document, outcome, &rules, policy, options)
+    let outcome = stage.combine(outcome, &mut rules);
+    serialize_document(&document, outcome, &rules, &policy, options)
 }
 
 fn serialize_document(

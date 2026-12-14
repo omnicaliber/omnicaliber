@@ -21,9 +21,14 @@ pub enum HeadingAnchors {
     Gfm,
 }
 
-/// Content of inventoried files. The index asks for a file only when a link
-/// names a fragment in it.
+/// The host's side of the inventory. The index asks for a file's content only
+/// when a link names a fragment in it.
 pub trait TargetSource: Send + Sync {
+    /// Learn that a result depends on what is at a project-relative path, so a
+    /// host can check again when that changes. The path might not exist, and it
+    /// can lead through symlinks. It is never the project root.
+    fn looked_up(&self, _project: &str, _path: &str) {}
+
     /// The file's UTF-8 source.
     ///
     /// # Errors
@@ -173,6 +178,15 @@ static SHOWN_TAG: LazyLock<Regex> = LazyLock::new(|| {
 impl Fragments {
     pub(super) fn set_source(&mut self, source: Box<dyn TargetSource>) {
         self.source = Some(source);
+    }
+
+    /// Tell the host which path a result depends on.
+    pub(super) fn looked_up(&self, project: &str, path: &str) {
+        if let Some(source) = &self.source
+            && !path.is_empty()
+        {
+            source.looked_up(project, path);
+        }
     }
 
     /// Look up a decoded, nonempty `fragment` in `target`. `query` is the link's

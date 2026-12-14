@@ -12,7 +12,8 @@ mod rustdoc;
 pub use comments::{Comment, DEFAULT_CONTEXT_BYTES, Extraction, Fragment, extract_comments};
 pub use declarations::{Declaration, Declarations, Kind, extract_declarations};
 pub use embedded::{
-    BracketCounter, Brackets, Embedded, has_separate_statements, holds_text, is_complete_javascript,
+    BracketCounter, Brackets, Embedded, has_separate_statements, holds_jsx, holds_text,
+    is_complete_javascript,
 };
 pub use literals::{Value, canonical_decimal};
 pub use rustdoc::{Documentation, Owner, rust_documentation};

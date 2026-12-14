@@ -456,7 +456,7 @@ fn report_revision(
         .map(|(i, finding)| {
             let identity = diagnostic_fingerprint(finding)?;
             let counts = finding
-                .fragments()
+                .identifying_fragments()
                 .iter()
                 .map(|f| f.context_occurrences)
                 .collect();
@@ -468,7 +468,11 @@ fn report_revision(
             );
             item.evaluation.complete = artifact.completed().contains(&finding.rule_id);
             item.evaluation.semantics = rule_identity(artifact, &finding.rule_id)?;
-            item.positions = finding.fragments().iter().map(|f| f.span.clone()).collect();
+            item.positions = finding
+                .identifying_fragments()
+                .iter()
+                .map(|f| f.span.clone())
+                .collect();
             Ok(item)
         })
         .collect::<Result<_, String>>()?;
@@ -555,7 +559,7 @@ fn diagnostic_fingerprint(
     finding: &crate::execution::run_results::Diagnostic,
 ) -> Result<Fingerprint, String> {
     let mut fragments = Vec::new();
-    for fragment in finding.fragments() {
+    for fragment in finding.identifying_fragments() {
         let span = &fragment.context_span;
         if fragment.context.get(span.clone()) != Some(fragment.excerpt.as_str()) {
             return Err(format!(

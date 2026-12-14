@@ -147,7 +147,7 @@ async fn remote_browser_and_native_share_low_confidence_error_gate() -> Result<(
     assert_eq!(browser["report"]["gate"], json!(native.gate()));
     assert_eq!(browser["report"]["gate"], "clean");
     let findings = browser["findings"].as_array().ok_or("missing findings")?;
-    assert!(!findings.is_empty());
+    assert_ne!(findings.len(), 0);
     assert!(
         findings
             .iter()

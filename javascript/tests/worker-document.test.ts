@@ -82,6 +82,101 @@ test('findings use byte spans of the text that they name', () => {
   );
 });
 
+test('front matter keeps source order and is a copy', () => {
+  // The host sorts the keys of `fields`, and the locations give the order.
+  const document = new Document(
+    requestFor(['rule'], {
+      front_matter: {
+        fields: { a: { b: [1], 'y/': null }, z: 'last' },
+        locations: ['/z', '/a', '/a/y~1', '/a/b', '/a/b/0'].map((pointer) => ({
+          pointer,
+        })),
+      },
+    }),
+  );
+  const fields = document.frontMatter as { a: { b: number[] }; z: string };
+  assert.deepEqual(fields, { a: { b: [1], 'y/': null }, z: 'last' });
+  assert.deepEqual(Object.keys(fields), ['z', 'a']);
+  assert.deepEqual(Object.keys(fields.a), ['y/', 'b']);
+  fields.a.b.push(2);
+  assert.deepEqual(document.frontMatter?.a, { b: [1], 'y/': null });
+});
+
+test('missing front matter differs from empty', () => {
+  for (const [fields, expected] of [
+    [null, undefined],
+    [{}, {}],
+  ] as const) {
+    const front_matter = { fields, locations: [] };
+    const document = new Document(requestFor(['rule'], { front_matter }));
+    assert.deepEqual(document.frontMatter, expected);
+  }
+  assert.throws(
+    () => new Document(requestFor(['rule'])).frontMatter,
+    /must list "front_matter"/u,
+  );
+});
+
+test('a field finding covers the value or the nearest key', () => {
+  // The source is `tags: [[a]]` after the opening line.
+  const key = { start: 4, end: 8 };
+  const value = { start: 12, end: 13 };
+  const document = new Document(
+    requestFor(['rule'], {
+      front_matter: {
+        fields: { tags: [['a']] },
+        locations: [
+          { pointer: '/tags', key },
+          { pointer: '/tags/0' },
+          { pointer: '/tags/0/0', value },
+        ],
+      },
+    }),
+  );
+  for (const [pointer, span] of [
+    ['/tags', key],
+    ['/tags/0', key],
+    ['/tags/0/0', value],
+  ] as const) {
+    assert.deepEqual(document.fieldFinding(pointer, 'message').wire.location, {
+      kind: 'source',
+      span,
+    });
+  }
+  for (const pointer of ['', '/name', '/tags/1']) {
+    assert.throws(() => document.fieldFinding(pointer, 'message'), /no field/u);
+  }
+});
+
+test('a fix can replace a front matter value', () => {
+  const source = "\u{FEFF}---\né: '😀 b'\nn:\n---\n";
+  // The host counts bytes, and the range counts UTF-16 units.
+  const document = new Document(
+    requestFor(['rule'], {
+      source,
+      front_matter: {
+        fields: { é: '😀 b', n: null },
+        locations: [
+          {
+            pointer: '/é',
+            key: { start: 7, end: 9 },
+            value: { start: 11, end: 19 },
+          },
+          { pointer: '/n', key: { start: 20, end: 21 } },
+        ],
+      },
+    }),
+  );
+  const [start, end] = document.fieldRange('/é') ?? [0, 0];
+  assert.equal(source.slice(start, end), "'😀 b'");
+  assert.equal(document.fieldRange('/n'), undefined);
+  const { wire } = document.fieldFinding('/é', 'message', {
+    safety: 'safe',
+    edits: [{ start, end, replacement: 'c' }],
+  });
+  assert.deepEqual(wire.fix?.edits[0].span, { start: 11, end: 19 });
+});
+
 test('text that the manifest does not require is an error', () => {
   const document = new Document(requestFor(['rule'], { source: '' }));
   assert.throws(() => document.prose, /must list "prose"/u);

@@ -43,6 +43,10 @@ const FACT_CAPABILITIES: &[(&str, &str)] = &[
         "complete native heading sequence; no selectors",
     ),
     (
+        "omnicaliber/email-addresses@1",
+        "email addresses in links, text, and code; no selectors",
+    ),
+    (
         "omnicaliber/structured-fields@1",
         "named JSONPath scalar selectors over one JSON/YAML root; missing has no evidence",
     ),
@@ -92,6 +96,7 @@ pub(crate) fn validate_inputs(inputs: &BTreeMap<String, FactInput>) -> Result<()
             "omnicaliber/code-diagnostics@1"
             | "omnicaliber/code-dependencies@1"
             | "omnicaliber/headings@1"
+            | "omnicaliber/email-addresses@1"
             | "omnicaliber/code-comments@1"
             | "omnicaliber/declarations@1"
             | "omnicaliber/mapped-prose@1"

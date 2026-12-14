@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use swc_atoms::Atom;
 use swc_common::{BytePos, input::StringInput};
-use swc_html_ast::{Child, Element, Token, TokenAndSpan};
+use swc_html_ast::{Child, Element, Text, Token, TokenAndSpan};
 use swc_html_parser::{
     error::Error,
     lexer::{Lexer, State},
@@ -14,7 +14,8 @@ use swc_html_parser::{
 };
 
 use super::{
-    prose::{ProseBuilder, ProseError, ProseView},
+    email_addresses::{Collector, Context, EmailAddressArtifact, EmailAddressFacts, Link, Target},
+    prose::{ProseBuilder, ProseError, ProseView, UnreadRegion},
     text::{Position, ProseArtifact, SourceComment, SourceIndex, TextSource},
 };
 
@@ -26,6 +27,7 @@ pub struct Document<'a> {
     tree: swc_html_ast::Document,
     line_index: SourceIndex,
     prose: ProseView,
+    code: ProseView,
     comments: Vec<SourceComment>,
 }
 
@@ -82,12 +84,15 @@ impl<'a> Document<'a> {
         let mut prose = ProseBuilder::new(source);
         let mut comments = Vec::new();
         extract(&tree.children, &characters, &mut prose, &mut comments)?;
+        let mut code = ProseBuilder::new(source);
+        extract_code(&tree.children, &characters, false, &mut code);
         comments.sort_by_key(|comment| comment.start);
         Ok(Self {
             source,
             tree,
             line_index: SourceIndex::default(),
             prose: prose.finish(),
+            code: code.finish(),
             comments,
         })
     }
@@ -308,23 +313,7 @@ fn extract(
                     prose.separator();
                 }
             }
-            Child::Text(text) => {
-                let span = text.span.lo.0 as usize..text.span.hi.0 as usize;
-                let first = characters.partition_point(|ch| ch.span.end <= span.start);
-                let selected: Vec<_> = characters[first..]
-                    .iter()
-                    .take_while(|ch| ch.span.start < span.end)
-                    .collect();
-                let decoded: String = selected.iter().map(|ch| ch.value).collect();
-                if decoded != text.data.as_ref() {
-                    return Err(ProseError(
-                        "cannot map recovered HTML text to original source".into(),
-                    ));
-                }
-                for ch in selected {
-                    prose.push(ch.value.encode_utf8(&mut [0; 4]), ch.span.clone())?;
-                }
-            }
+            Child::Text(text) => push_text(text, characters, prose)?,
             Child::Comment(comment) => comments.push(SourceComment {
                 start: comment.span.lo.0 as usize,
                 text: comment.data.to_string(),
@@ -335,12 +324,80 @@ fn extract(
     Ok(())
 }
 
+/// Append a text node's characters, each with its original spelling.
+fn push_text(
+    text: &Text,
+    characters: &[Character],
+    view: &mut ProseBuilder<'_>,
+) -> Result<(), ProseError> {
+    let span = text.span.lo.0 as usize..text.span.hi.0 as usize;
+    let first = characters.partition_point(|ch| ch.span.end <= span.start);
+    let selected: Vec<_> = characters[first..]
+        .iter()
+        .take_while(|ch| ch.span.start < span.end)
+        .collect();
+    let decoded: String = selected.iter().map(|ch| ch.value).collect();
+    if decoded != text.data.as_ref() {
+        return Err(ProseError(
+            "cannot map recovered HTML text to original source".into(),
+        ));
+    }
+    for ch in selected {
+        view.push(ch.value.encode_utf8(&mut [0; 4]), ch.span.clone())?;
+    }
+    Ok(())
+}
+
+/// Read the text of code elements, which the prose view leaves out. Unlike
+/// prose, code that can't be mapped is unread and doesn't fail the document.
+fn extract_code(
+    children: &[Child],
+    characters: &[Character],
+    inside: bool,
+    code: &mut ProseBuilder<'_>,
+) {
+    for child in children {
+        match child {
+            Child::Element(element) => {
+                let here = code_tag(&element.tag_name);
+                if hidden(element) || (excluded_tag(&element.tag_name) && !here) {
+                    code.separator();
+                    continue;
+                }
+                let joined = inline(&element.tag_name);
+                if !joined {
+                    code.separator();
+                }
+                extract_code(&element.children, characters, inside || here, code);
+                if !joined {
+                    code.separator();
+                }
+            }
+            Child::Text(text) if inside => {
+                if let Err(error) = push_text(text, characters, code) {
+                    let span = text.span.lo.0 as usize..text.span.hi.0 as usize;
+                    code.unread(span, error.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn excluded(element: &Element) -> bool {
-    excluded_tag(&element.tag_name)
-        || element
-            .attributes
-            .iter()
-            .any(|attribute| attribute.name == "hidden")
+    excluded_tag(&element.tag_name) || hidden(element)
+}
+
+fn hidden(element: &Element) -> bool {
+    element
+        .attributes
+        .iter()
+        .any(|attribute| attribute.name == "hidden")
+}
+
+/// Excluded elements that show code to a reader.
+pub(in crate::artifacts) fn code_tag(name: &str) -> bool {
+    matches!(name, "code" | "pre" | "kbd" | "samp")
 }
 
 pub(super) fn excluded_tag(name: &str) -> bool {
@@ -468,5 +525,41 @@ impl super::headings::HeadingArtifact for Document<'_> {
             super::evidence::Snapshot::new(self.source().as_bytes()),
             headings,
         )
+    }
+}
+
+impl EmailAddressArtifact for Document<'_> {
+    fn email_addresses(&self) -> EmailAddressFacts {
+        let mut addresses = Collector::new(self.source);
+        let mut links = Vec::new();
+        for element in self
+            .structure()
+            .elements()
+            .filter(|element| !element.hidden())
+        {
+            let Some(href) = element.attribute("href") else {
+                continue;
+            };
+            let (Some(span), Some(envelope)) = (href.span, element.span()) else {
+                // Every attribute is in the source, so this is only a parser error.
+                addresses.gap(UnreadRegion {
+                    span: element.span().unwrap_or(0..self.source.len()),
+                    reason: "an `href` has no original source envelope".into(),
+                });
+                continue;
+            };
+            links.push(Link {
+                target: Target::Url(href.text),
+                context: if element.in_code() {
+                    Context::Code
+                } else {
+                    Context::Prose
+                },
+                span,
+                envelope,
+            });
+        }
+        addresses.links(links);
+        addresses.finish(&self.prose, &self.code, &[])
     }
 }

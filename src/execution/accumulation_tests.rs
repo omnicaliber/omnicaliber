@@ -61,7 +61,7 @@ fn late_target_uncertainty_prevents_completion() {
         let report = run(capture);
         assert_eq!(report.completion(), Completion::Partial);
         assert_eq!(report.gate(), Gate::Error);
-        assert!(report.artifacts()[0].completed().is_empty());
+        assert_eq!(report.artifacts()[0].completed(), [""; 0]);
         assert_eq!(report.artifacts()[0].findings().len(), 1);
     }
 }
@@ -118,7 +118,7 @@ fn failed_input_and_host_cancellation_prevent_clean_results() {
     );
     let report = run(capture);
     assert_eq!(report.gate(), Gate::Error);
-    assert!(report.artifacts()[0].completed().is_empty());
+    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
     let mut cancelled = self::capture(&[]);
     cancelled.fail(Failure::stage(FailureSubject::Input, "cancelled"));
     assert_eq!(run(cancelled).completion(), Completion::Partial);
@@ -218,7 +218,7 @@ fn finding_identity_mismatch_cannot_complete_selected_work() {
     capture.record(&id("test/other"), [Ok(finding())]);
     let report = run(capture);
     assert_eq!(report.gate(), Gate::Error);
-    assert!(report.artifacts()[0].completed().is_empty());
+    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
     assert_eq!(report.artifacts()[0].findings().len(), 1);
 }
 
@@ -240,7 +240,7 @@ fn native_streamed_findings_validate_identity() {
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.completion(), Completion::Partial);
     let artifact = &report.artifacts()[0];
-    assert!(artifact.completed().is_empty());
+    assert_eq!(artifact.completed(), [""; 0]);
     assert_eq!(artifact.findings().len(), 1);
     assert!(!artifact.findings()[0].accepted());
     assert_eq!(artifact.failures()[0].subject.as_str(), "test/other");
@@ -293,7 +293,7 @@ fn streamed_findings_require_a_selected_returned_check() {
     missing.push_finding(&id("test/check"), finding());
     let report = run(missing);
     assert_eq!(report.gate(), Gate::Error);
-    assert!(report.artifacts()[0].completed().is_empty());
+    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
 
     let mut unselected = capture(&[]);
     unselected.push_finding(&id("test/check"), finding());
@@ -459,7 +459,7 @@ fn stopped_targets_keep_their_status_and_position() {
             false,
         );
         assert_eq!(report.completion(), Completion::Partial);
-        assert!(report.artifacts()[0].completed().is_empty());
+        assert_eq!(report.artifacts()[0].completed(), [""; 0]);
         report.artifacts()[0].failures()[0].clone()
     };
     let unsure = check(super::ExecutionError::inconclusive(
@@ -494,7 +494,7 @@ fn planned_failure_retains_both_states_and_error_attribution() {
     assert_eq!(report.completion(), Completion::Partial);
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(report.artifacts()[0].execution_errors().len(), 1);
-    assert!(report.artifacts()[0].completed().is_empty());
+    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
     assert!(crate::finding_management::baseline::Baseline::from_report(&report).is_err());
 }
 
@@ -545,7 +545,7 @@ fn qualified_confidence_policy_survives_report_finalization() {
             entry["revision"]["occurrences"].as_array().unwrap().len(),
             1
         );
-        assert!(entry["accepted"].as_array().unwrap().is_empty());
+        assert_eq!(entry["accepted"], serde_json::json!([]));
         baseline.apply(&mut report).unwrap();
         assert!(!report.artifacts()[0].findings()[0].accepted());
         let mut report = RunReport::new(report.into_artifacts(), false);
@@ -571,7 +571,7 @@ fn raw_capture_rejects_unqualified_selected_identities() {
         false,
     );
     assert_eq!(report.completion(), Completion::Partial);
-    assert!(report.artifacts()[0].completed().is_empty());
+    assert_eq!(report.artifacts()[0].completed(), [""; 0]);
     assert!(
         report.artifacts()[0].failures()[0]
             .message

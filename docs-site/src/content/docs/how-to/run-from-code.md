@@ -115,7 +115,7 @@ notes.md:3:7 omnicaliber/no-em-dash Avoid em dashes in prose; use a comma, colon
 1. Install the SDK.
 
    - Python: run `pip install /path/to/omnicaliber` in the virtual
-     environment of your project. Rust and Python 3.15 or later are necessary.
+     environment of your project. Rust and Python 3.14 or later are necessary.
    - JavaScript: do step 1 of
      [Write a rule in JavaScript](/omnicaliber/docs/how-to/javascript-rule/).
 

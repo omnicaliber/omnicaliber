@@ -1,0 +1,19 @@
+{
+  "protocol": 2,
+  "id": "project",
+  "version": "1.0.0",
+  "command": ["python3", "./rules.py"],
+  "rules": {
+    "one-action-version": {
+      "sets": { "workflows": { "requires": ["source"] } },
+      "options_schema": { "type": "object", "additionalProperties": false }
+    },
+    "flag-has-entry": {
+      "sets": {
+        "usages": { "requires": ["source"] },
+        "registry": { "requires": ["source"] }
+      },
+      "options_schema": { "type": "object", "additionalProperties": false }
+    }
+  }
+}

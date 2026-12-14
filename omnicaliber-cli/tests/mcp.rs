@@ -330,7 +330,7 @@ fn fix_retains_findings_when_deterministic_evaluation_fails() {
     assert_eq!(result["incomplete"], true);
     assert_eq!(result["blocking"], true);
     assert_eq!(result["findings"][0]["rule"], "omnicaliber/unique-values");
-    assert!(!result["errors"].as_array().unwrap().is_empty());
+    assert_ne!(result["errors"].as_array().unwrap().len(), 0);
     assert_eq!(
         std::fs::read_to_string(client.root.join("a.jsonl")).unwrap(),
         source
@@ -1102,6 +1102,30 @@ fn bare_directives_stay_when_a_rule_is_left_out() {
         let proposal = &fixed["files"][0]["proposal"];
         assert_eq!(proposal["proposed_content"], text, "{fixed}");
     }
+}
+
+#[test]
+fn a_bare_directive_that_hides_a_linked_source_finding_stays() {
+    let mut client = Client::new(
+        "bare-linked",
+        &json!({"rules": {
+            "omnicaliber/no-em-dash": {},
+            "omnicaliber/todo-date": {"options": {"today": "2026-12-10"}},
+            "omnicaliber/unused-suppression": {}
+        }}),
+    );
+    let text = "<!-- omnicaliber-disable-next-line -->\n<!-- TODO(2020-01-01): remove this -->\n";
+    std::fs::write(client.root.join("a.md"), text).unwrap();
+    let response = client.request(
+        "tools/call",
+        &json!({"name": "lint", "arguments": {"paths": ["a.md"]}}),
+    );
+    let result = &response["result"]["structuredContent"];
+    assert_eq!(result["findings"], json!([]), "{response}");
+    assert_eq!(result["incomplete"], false, "{response}");
+    let fixed = client.fix(&json!({"paths": ["a.md"]}));
+    let proposal = &fixed["files"][0]["proposal"];
+    assert_eq!(proposal["proposed_content"], text, "{fixed}");
 }
 
 #[test]

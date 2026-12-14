@@ -692,7 +692,7 @@ async fn inspection_distinguishes_unrequested_empty_suppressed_and_setup_failure
         failed.claim_analyses()[0].overlay.state(),
         ExtractionState::Failed
     );
-    assert!(!failed.claim_analyses()[0].errors.is_empty());
+    assert_ne!(failed.claim_analyses()[0].errors.len(), 0);
     assert!(requests.lock().unwrap().is_empty());
 }
 
@@ -785,7 +785,7 @@ fn local_inspection_retains_fragments_and_suppressions_without_judgments() {
     let analysis = inspect_claims(&document);
     assert_eq!(analysis.overlay.state(), ExtractionState::Present);
     assert_eq!(analysis.suppressed_candidates, 1);
-    assert!(analysis.errors.is_empty());
+    assert_eq!(analysis.errors, [""; 0]);
     let claims: Vec<_> = analysis.overlay.claims().collect();
     assert_eq!(claims.len(), 1);
     assert_eq!(claims[0].text, "The café is in Paris.");
@@ -853,7 +853,7 @@ fn punctuation_without_words_is_not_a_claim() {
     let markdown = Document::parse("| `created` | Made. |\n| `deleted` |\n");
     let analysis = inspect_claims(&markdown);
     let claims = claim_texts(&analysis);
-    assert!(!claims.is_empty());
+    assert_ne!(claims.len(), 0);
     assert!(
         claims
             .iter()

@@ -62,6 +62,57 @@
       "description": "Decoded prose handed to a rule, with its precomputed word count.",
       "additionalProperties": false
     },
+    "FrontMatterLocation": {
+      "type": "object",
+      "properties": {
+        "pointer": {
+          "type": "string",
+          "description": "A JSON Pointer into `fields`, such as `/tags/0`."
+        },
+        "key": {
+          "$ref": "#/$defs/Span",
+          "description": "The field's name. Absent for a list item."
+        },
+        "value": {
+          "$ref": "#/$defs/Span",
+          "description": "The value as written, with its quotes. Absent for a list, a mapping, and an empty value."
+        }
+      },
+      "required": [
+        "pointer"
+      ],
+      "description": "Where a front matter field is in the source. Both spans are nonempty, so a\nfinding can report either one.",
+      "additionalProperties": false
+    },
+    "FrontMatter": {
+      "type": "object",
+      "properties": {
+        "fields": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RecordUnknown"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The decoded fields. Empty front matter has no fields, and a document without\nfront matter has `null`. The order of a JSON object's keys has no meaning, so\nuse `locations` for the order in the source."
+        },
+        "locations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FrontMatterLocation"
+          },
+          "description": "Every field and list item in source order, each before the ones inside it."
+        }
+      },
+      "required": [
+        "fields",
+        "locations"
+      ],
+      "description": "A document's decoded YAML front matter.",
+      "additionalProperties": false
+    },
     "Request": {
       "type": "object",
       "properties": {
@@ -181,6 +232,10 @@
           "type": "string",
           "description": "The file's exact text, present when the rules require `source`."
         },
+        "front_matter": {
+          "$ref": "#/$defs/FrontMatter",
+          "description": "Present when the rules require `front_matter`."
+        },
         "checks": {
           "type": "array",
           "items": {
@@ -202,6 +257,140 @@
         }
       ],
       "description": "Run rules on one document. The worker writes one response for each entry of\n`checks`, in order, as soon as that rule finishes. The host can then keep the\nfinished rules' findings when a later rule crashes or runs out of time."
+    },
+    "CollectRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "collect"
+        },
+        "set": {
+          "type": "string",
+          "description": "The manifest's name for the set that the file is in."
+        },
+        "root": {
+          "type": "string",
+          "description": "Absolute path of the configuration's directory."
+        },
+        "path": {
+          "type": "string",
+          "description": "The file's path, relative to `root` and separated by `/`."
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "prose": {
+          "$ref": "#/$defs/Prose",
+          "description": "Present when the set requires `prose`."
+        },
+        "source": {
+          "type": "string",
+          "description": "The file's exact text, present when the set requires `source`."
+        },
+        "front_matter": {
+          "$ref": "#/$defs/FrontMatter",
+          "description": "Present when the set requires `front_matter`."
+        }
+      },
+      "required": [
+        "operation",
+        "set",
+        "root",
+        "path",
+        "snapshot"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/ExportRequest"
+        }
+      ],
+      "description": "Collect facts from one file of a file-set rule (ADR 0064). The host sends one\nrequest for each file and set, in no particular order."
+    },
+    "CollectedFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The file's path, relative to the request's `root`."
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "collected"
+            },
+            {
+              "type": "string",
+              "const": "failed"
+            }
+          ],
+          "description": "`failed` when the host couldn't read the file, or its collect step failed."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the file failed."
+        },
+        "facts": {
+          "type": "array",
+          "items": {},
+          "description": "The values that the collect step returned, in order. A finding names one by its\nindex. A failed file can still have some."
+        }
+      },
+      "required": [
+        "path",
+        "status",
+        "facts"
+      ],
+      "description": "What the host knows about one file of a set."
+    },
+    "CollectedSet": {
+      "type": "object",
+      "properties": {
+        "complete": {
+          "type": "boolean",
+          "description": "Whether the host found and read every file, and each collect step succeeded."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CollectedFile"
+          },
+          "description": "Every file of the set in path order, including those with no facts."
+        }
+      },
+      "required": [
+        "complete",
+        "files"
+      ]
+    },
+    "CompareRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "compare"
+        },
+        "root": {
+          "type": "string",
+          "description": "Absolute path of the configuration's directory."
+        },
+        "sets": {
+          "$ref": "#/$defs/RecordCollectedSet",
+          "description": "Each set by its name in the manifest."
+        }
+      },
+      "required": [
+        "operation",
+        "root",
+        "sets"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/ExportRequest"
+        }
+      ],
+      "description": "Compare the facts of every file, after the last collect request."
     },
     "ReportRequest": {
       "type": "object",
@@ -306,7 +495,7 @@
         "kind",
         "span"
       ],
-      "description": "A nonempty range of the request's `source`.",
+      "description": "A nonempty range of the file's source. The rule must require `source` or\n`front_matter`.",
       "additionalProperties": false
     },
     "FileLocation": {
@@ -370,6 +559,169 @@
         "findings"
       ],
       "description": "`check` result: every finding that one rule produced.",
+      "additionalProperties": false
+    },
+    "Fact": {
+      "type": "object",
+      "properties": {
+        "value": {},
+        "location": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProseLocation"
+            },
+            {
+              "$ref": "#/$defs/SourceLocation"
+            }
+          ],
+          "description": "Where the fact is. A finding on a fact without one reports the whole file."
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "description": "One fact that a rule collects from a file. Its value is any JSON value, which the\nhost sends to the compare step unchanged.",
+      "additionalProperties": false
+    },
+    "Collected": {
+      "type": "object",
+      "properties": {
+        "facts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Fact"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Why the facts may not be all of them, such as a file that the rule can't parse.\nAn entry makes the set incomplete. The host can't tell a file that has no facts\nfrom one that the rule couldn't read."
+        }
+      },
+      "required": [
+        "facts"
+      ],
+      "description": "`collect` result.",
+      "additionalProperties": false
+    },
+    "FactReference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "fact"
+          ]
+        },
+        "set": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The fact's position in the file's `facts`."
+        }
+      },
+      "required": [
+        "kind",
+        "set",
+        "path",
+        "index"
+      ],
+      "description": "One fact of the compare request.",
+      "additionalProperties": false
+    },
+    "FileReference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "file"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ],
+      "description": "One whole file of the compare request, in any of its sets.",
+      "additionalProperties": false
+    },
+    "SetFinding": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "primary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FactReference"
+            },
+            {
+              "$ref": "#/$defs/FileReference"
+            }
+          ]
+        },
+        "related": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FactReference"
+              },
+              {
+                "$ref": "#/$defs/FileReference"
+              }
+            ]
+          },
+          "description": "Other facts and files that explain the finding."
+        },
+        "requires_complete": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The sets that must be complete for the finding to hold. The host withholds it when\none isn't. Absent means every set of the rule."
+        }
+      },
+      "required": [
+        "message",
+        "primary"
+      ],
+      "description": "One finding of a file-set rule. It belongs to the file of its primary location.",
+      "additionalProperties": false
+    },
+    "Compared": {
+      "type": "object",
+      "properties": {
+        "findings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SetFinding"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the rule couldn't decide. The rule is incomplete, and its findings stay."
+        }
+      },
+      "required": [
+        "findings"
+      ],
+      "description": "`compare` result.",
       "additionalProperties": false
     },
     "MappedText": {
@@ -465,6 +817,38 @@
       "properties": {
         "result": {
           "$ref": "#/$defs/Checked"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "CollectResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/Collected"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "CompareResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/Compared"
         }
       },
       "required": [
@@ -623,6 +1007,130 @@
         "headings"
       ],
       "additionalProperties": false
+    },
+    "EmailAddressFact": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "address": {
+          "type": "string"
+        },
+        "form": {
+          "$ref": "#/$defs/EmailAddressForm"
+        },
+        "context": {
+          "$ref": "#/$defs/EmailAddressContext"
+        },
+        "valid": {
+          "type": "boolean",
+          "description": "Whether the syntax is valid. This doesn't show that the mailbox exists."
+        },
+        "span": {
+          "$ref": "#/$defs/Span",
+          "description": "The link, `href` attribute, or text in the original source."
+        }
+      },
+      "required": [
+        "id",
+        "address",
+        "form",
+        "context",
+        "valid",
+        "span"
+      ],
+      "description": "One address, decoded and without `mailto:` or its query.",
+      "additionalProperties": false
+    },
+    "EmailAddressForm": {
+      "type": "string",
+      "enum": [
+        "autolink",
+        "mailto",
+        "text"
+      ],
+      "description": "How a document spells an address."
+    },
+    "EmailAddressContext": {
+      "type": "string",
+      "enum": [
+        "prose",
+        "code"
+      ],
+      "description": "Whether an address is in text for a reader or in code."
+    },
+    "EmailAddresses": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/SourceIdentity"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string",
+          "const": "omnicaliber/email-addresses@1"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "addresses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EmailAddressFact"
+          }
+        },
+        "outcomes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtractionOutcome"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "identity",
+        "capability",
+        "snapshot",
+        "complete",
+        "addresses",
+        "outcomes"
+      ],
+      "description": "Email addresses in document order. Each of `outcomes` names the line and column\nof a part whose addresses the host couldn't read.",
+      "additionalProperties": false
+    },
+    "ExtractionOutcome": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "failed"
+            },
+            {
+              "type": "string",
+              "const": "inconclusive"
+            }
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "status",
+        "reason"
+      ]
     },
     "StringValue": {
       "type": "object",
@@ -904,6 +1412,9 @@
             "anyOf": [
               {
                 "$ref": "#/$defs/HeadingFacts"
+              },
+              {
+                "$ref": "#/$defs/EmailAddresses"
               },
               {
                 "$ref": "#/$defs/StructuredFields"
@@ -1326,34 +1837,6 @@
         "evidence"
       ]
     },
-    "ExtractionOutcome": {
-      "type": "object",
-      "properties": {
-        "target": {
-          "type": "string"
-        },
-        "status": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "failed"
-            },
-            {
-              "type": "string",
-              "const": "inconclusive"
-            }
-          ]
-        },
-        "reason": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "target",
-        "status",
-        "reason"
-      ]
-    },
     "DependencyFacts": {
       "type": "object",
       "properties": {
@@ -1622,6 +2105,10 @@
             {
               "type": "string",
               "const": "omnicaliber/headings@1"
+            },
+            {
+              "type": "string",
+              "const": "omnicaliber/email-addresses@1"
             },
             {
               "type": "string",
@@ -2462,6 +2949,13 @@
       "type": "object",
       "properties": {},
       "additionalProperties": {}
+    },
+    "RecordCollectedSet": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {
+        "$ref": "#/$defs/CollectedSet"
+      }
     },
     "RecordString": {
       "type": "object",

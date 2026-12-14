@@ -1,0 +1,160 @@
+"""Rules that collect facts from sets of files, then compare them."""
+
+import unittest
+
+from omnicaliber_worker import FileSetRule, Incomplete, Worker
+
+COLLECT = {
+    "protocol": 2,
+    "request": 1,
+    "operation": "collect",
+    "export": "rule",
+    "options": {},
+    "root": "/project",
+    "set": "usages",
+    "path": "docs/é.md",
+    "source": "---\nname: x\n---\né flag",
+    "prose": {"text": "é flag", "words": 2},
+    "front_matter": {
+        "fields": {"name": "x"},
+        "locations": [
+            {"pointer": "", "value": {"start": 4, "end": 11}},
+            {
+                "pointer": "/name",
+                "key": {"start": 4, "end": 8},
+                "value": {"start": 10, "end": 11},
+            },
+        ],
+    },
+}
+
+COMPARE = {
+    "protocol": 2,
+    "request": 2,
+    "operation": "compare",
+    "export": "rule",
+    "options": {"minimum": 1},
+    "root": "/project",
+    "sets": {
+        "usages": {
+            "complete": False,
+            "files": [
+                {"path": "a.ts", "status": "collected", "facts": ["x", "y"]},
+                {
+                    "path": "b.ts",
+                    "status": "failed",
+                    "reason": "unreadable",
+                    "facts": [],
+                },
+            ],
+        },
+        "registry": {"complete": True, "files": []},
+    },
+}
+
+
+def nothing(_given, _options):
+    return None
+
+
+def respond(request, collect=nothing, compare=nothing):
+    worker = Worker("team", "1.0.0", {"rule": FileSetRule(collect, compare)})
+    (response,) = worker.respond(request)
+    return response
+
+
+class FileSetTests(unittest.TestCase):
+    def test_a_member_gives_located_facts(self):
+        seen = []
+
+        def collect(member, _options):
+            seen.append((member.set, member.name))
+            yield member.source_fact(18, 22, "source")
+            yield member.prose_fact(2, 6, "prose")
+            yield member.field_fact("/name", "field")
+            yield member.file_fact([None])
+
+        def at(kind, start, end):
+            return {"kind": kind, "span": {"start": start, "end": end}}
+
+        result = respond(COLLECT, collect)["result"]
+        self.assertEqual(seen, [("usages", "é.md")])
+        self.assertEqual(
+            result,
+            {
+                "facts": [
+                    {"value": "source", "location": at("source", 19, 23)},
+                    {"value": "prose", "location": at("prose", 3, 7)},
+                    {"value": "field", "location": at("source", 10, 11)},
+                    {"value": [None]},
+                ],
+                "errors": [],
+            },
+        )
+
+    def test_facts_before_an_error_are_kept(self):
+        def incomplete(member, _options):
+            yield member.file_fact(1)
+            yield Incomplete("unparsed")
+
+        def failed(member, _options):
+            yield member.file_fact(1)
+            raise ValueError("unparsed")
+
+        for collect, error in (
+            (incomplete, "unparsed"),
+            (failed, "ValueError: unparsed"),
+        ):
+            with self.subTest(error):
+                self.assertEqual(
+                    respond(COLLECT, collect)["result"],
+                    {"facts": [{"value": 1}], "errors": [error]},
+                )
+
+    def test_findings_name_facts_and_files_of_the_request(self):
+        def compare(sets, options):
+            self.assertEqual(options, {"minimum": 1})
+            self.assertEqual(list(sets), ["usages", "registry"])
+            self.assertTrue(sets["registry"].complete)
+            first, second = sets["usages"].facts
+            failed = sets["usages"].files[1]
+            self.assertEqual(failed.reason, "unreadable")
+            yield second.finding(
+                f"unlike {first.value}",
+                related=[first, failed],
+                requires_complete=["registry"],
+            )
+            yield failed.finding("whole file")
+            yield "not a finding"
+
+        def fact(index):
+            return {"kind": "fact", "set": "usages", "path": "a.ts", "index": index}
+
+        whole = {"kind": "file", "path": "b.ts"}
+        result = respond(COMPARE, compare=compare)["result"]
+        self.assertEqual(
+            result["findings"],
+            [
+                {
+                    "primary": fact(1),
+                    "message": "unlike x",
+                    "related": [fact(0), whole],
+                    "requires_complete": ["registry"],
+                },
+                {"primary": whole, "message": "whole file"},
+            ],
+        )
+        self.assertEqual(len(result["errors"]), 1)
+        self.assertIn("SetFinding or Incomplete, not str", result["errors"][0])
+
+    def test_steps_that_return_nothing_find_nothing(self):
+        self.assertEqual(respond(COLLECT)["result"], {"facts": [], "errors": []})
+        self.assertEqual(respond(COMPARE)["result"], {"findings": [], "errors": []})
+
+    def test_other_operations_are_an_error(self):
+        request = {**COMPARE, "operation": "check-inputs@1", "inputs": {}}
+        self.assertIn("collect and compare", respond(request)["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

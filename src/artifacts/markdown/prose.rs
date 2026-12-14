@@ -6,7 +6,10 @@ use regex::Regex;
 use omnicaliber_syntax::{Embedded, holds_text};
 
 use super::ProseView;
-use crate::artifacts::html::{self, fragment};
+use crate::artifacts::html::{
+    self,
+    fragment::{self, Select},
+};
 use crate::artifacts::markdown::{Document, Jsx, NodeId, NodeKind};
 use crate::artifacts::prose::{ProseBuilder, ProseError};
 
@@ -46,7 +49,7 @@ pub(super) fn extract(document: &Document<'_>) -> ProseView {
             }
             NodeKind::HtmlBlock => {
                 view.block_break();
-                if let Err(error) = html(document, id, &mut view) {
+                if let Err(error) = html(document, id, Select::Prose, &mut view) {
                     view.unread(node.span(), error.to_string());
                 }
                 view.block_break();
@@ -169,9 +172,10 @@ impl Boundary {
 
 /// Read an HTML block. Its events omit quote and list prefixes, so join them
 /// and keep the source range of each.
-fn html(
+pub(super) fn html(
     document: &Document<'_>,
     block: usize,
+    select: Select<'_>,
     view: &mut ProseBuilder<'_>,
 ) -> Result<(), ProseError> {
     let mut joined = String::new();
@@ -190,7 +194,7 @@ fn html(
         };
         offset(range.start)..offset(range.end - 1) + 1
     };
-    fragment::extract(&joined, locate, view)
+    fragment::extract(&joined, locate, select, view)
 }
 
 /// The admonition line of the paragraph `before` a code block.
@@ -223,7 +227,7 @@ fn holds_prose(document: &Document<'_>, block: usize) -> bool {
         .any(|(id, node)| match node.kind() {
             NodeKind::HtmlBlock => {
                 let mut text = ProseBuilder::new(body.source());
-                html(&body, id, &mut text).is_err() || text.finish().words() > 0
+                html(&body, id, Select::Prose, &mut text).is_err() || text.finish().words() > 0
             }
             NodeKind::Text(text) => {
                 text.contains(char::is_alphanumeric)

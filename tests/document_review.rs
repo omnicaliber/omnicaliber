@@ -499,7 +499,7 @@ async fn plain_text_is_not_markdown_and_empty_selection_is_an_error() {
     .unwrap();
     assert!(report.evaluations.is_empty());
     assert_eq!(report.omitted, 1);
-    assert!(!report.errors.is_empty());
+    assert_ne!(report.errors.len(), 0);
 }
 
 #[tokio::test]
@@ -1084,7 +1084,7 @@ async fn suitability_and_salience_gate_retrieval_without_hiding_candidates() {
         if expected != "supported" {
             assert!(calls.calls.lock().unwrap().is_empty());
             assert!(evaluation.evidence.is_empty());
-            assert!(evaluation.trace.is_empty());
+            assert_eq!(evaluation.trace, [] as [Value; 0]);
         }
     }
 }

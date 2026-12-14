@@ -92,6 +92,7 @@ async fn comments_reuse_adr_and_relative_file_resolution() {
             paths_from: None,
             documents: None,
             inline_code: true,
+            code_blocks: false,
         }],
     })
     .unwrap();
@@ -133,8 +134,8 @@ async fn blank_code_is_complete_but_unsupported_language_is_rejected() {
         )
         .await
         .unwrap();
-    assert!(extraction.comments.is_empty());
-    assert!(extraction.errors.is_empty());
+    assert_eq!(extraction.comments, []);
+    assert_eq!(extraction.errors, [""; 0]);
     assert!(
         host()
             .extract_comments(Path::new("sample.go"), "", &Cancellation::default())

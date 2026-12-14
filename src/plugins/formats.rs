@@ -68,6 +68,14 @@ impl Host {
                 return Ok(Some("needs a text file".into()));
             }
         }
+        if document.is_some_and(|inputs| inputs.front_matter)
+            && !matches!(
+                Format::from_extension(&self.extension(path)),
+                Some(Format::Markdown | Format::Mdx)
+            )
+        {
+            return Ok(Some("needs a Markdown or MDX file".into()));
+        }
         if document.is_some_and(|inputs| !inputs.prose) {
             return Ok(None);
         }

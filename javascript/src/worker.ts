@@ -16,6 +16,19 @@ export {
   Scalars,
 } from './worker/fields.ts';
 export {
+  CollectedFact,
+  CollectedFile,
+  CollectedSet,
+  type CollectedSets,
+  Fact,
+  type FileSetRule,
+  fileSetRule,
+  Incomplete,
+  Member,
+  SetFinding,
+  type SetFindingOptions,
+} from './worker/file-sets.ts';
+export {
   type CheckItem,
   type CheckOutput,
   Finding,

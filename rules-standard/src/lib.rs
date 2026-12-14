@@ -3,6 +3,7 @@ mod acronym_expansion;
 mod date_interval;
 mod documentation;
 mod documentation_jev;
+mod email_address_policy;
 mod email_address_valid;
 mod email_body_required;
 mod email_broken_cid;
@@ -57,6 +58,9 @@ pub use acronym_expansion::build as acronym_expansion;
 pub use date_interval::build as date_interval;
 pub use documentation::build as documentation;
 pub use documentation_jev::build as documentation_jev;
+pub use email_address_policy::{
+    Options as EmailAddressPolicyOptions, build as email_address_policy,
+};
 pub use email_address_valid::build as email_address_valid;
 pub use email_body_required::build as email_body_required;
 pub use email_broken_cid::build as email_broken_cid;

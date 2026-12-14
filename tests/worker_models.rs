@@ -90,6 +90,7 @@ fn fixture() -> tempfile::TempDir {
         "_channel.py",
         "_limits.py",
         "document.py",
+        "file_sets.py",
         "prose.py",
     ] {
         fs::copy(

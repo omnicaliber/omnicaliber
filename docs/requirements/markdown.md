@@ -90,7 +90,8 @@ Rules that read comments, such as `omnicaliber/sync` and `omnicaliber/todo-date`
 read the JavaScript comments in an MDX file's expressions and in its import and
 export blocks. Exported constants shall be declarations that a
 [sync directive](rules.md#synced-values) can compare. Comments inside component props
-aren't read.
+aren't read. `omnicaliber/references-exist` shall check the
+[references in these comments](references.md#comments-in-mdx).
 
 Some malformed input makes the parser panic. Native builds shall report that as a
 failure of the file. WebAssembly can't catch a panic, so in the browser it stops the
@@ -179,6 +180,42 @@ page that acorn rejects passed.
 
 Evidence: [MDX reader](../../src/artifacts/markdown/mdx.rs),
 [JavaScript checks](../../syntax/src/embedded.rs), and [tests](../../tests/mdx.rs).
+
+## Email addresses
+
+The [email address facts](rules.md#email-addresses) of a Markdown document shall
+come from:
+
+- Email autolinks, inline links, and reference links.
+- Prose, as a reader sees it, so `a&#64;example.com` gives `a@example.com`.
+- Inline code and code blocks, with the `code` label.
+- `href` attributes and text in raw HTML. A `code`, `pre`, `kbd`, or `samp` element
+  in an HTML block gives the `code` label.
+- In MDX, an `href` that is a string, and the JavaScript in expressions, imports,
+  and exports. The JavaScript has the `code` label.
+
+A link's evidence is the whole link, an HTML attribute, or, in MDX, the whole
+element. Text gives only the address itself.
+
+In MDX, these shall be reported as not read:
+
+- An `href` that builds a `mailto:` URL in JavaScript.
+- A prop that holds an address inside JSX.
+- JavaScript whose JSX builds a `mailto:` URL from parts, percent-encodes a recipient,
+  or writes the `@` as a character reference.
+
+These shall give no addresses, and nothing shall report them:
+
+- Image destinations, link titles, and reference definitions that no link uses.
+- Comments, hidden elements in HTML blocks, and the
+  [elements that HTML leaves out](html.md#email-addresses).
+- An address that an inline HTML tag splits, such as `a@<b>example</b>.com`.
+- HTML attributes and MDX props other than `href`, unless a prop holds an address
+  inside JSX.
+- An MDX `href` whose JavaScript doesn't contain `mailto:`.
+- Front matter, when the document is parsed with it. MDX always is. The CLI parses
+  Markdown front matter only when a selected rule reads it. Otherwise, and for
+  plugins, front matter is ordinary text, as it is for prose rules.
 
 ## YAML front matter
 

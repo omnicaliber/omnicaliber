@@ -630,6 +630,42 @@
       "title": "FrequencyOptions",
       "type": "object"
     },
+    "omnicaliber/email-address-policy": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The addresses that documents may use. At least one list is required.",
+      "properties": {
+        "allowlist": {
+          "description": "The only addresses that documents may use. An entry is a domain\n(`acme.com`), all its subdomains (`*.acme.com`), or one address\n(`help@acme.com`). Without this list, every address that the denylist\ndoesn't match is allowed.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "denylist": {
+          "description": "Addresses that documents must not use, even when the allowlist matches\nthem. Entries have the same forms.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "include_code": {
+          "default": false,
+          "description": "Also check addresses in inline code and code blocks.",
+          "type": "boolean"
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
     "omnicaliber/email-address-valid": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

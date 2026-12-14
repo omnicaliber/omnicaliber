@@ -71,6 +71,7 @@ impl Runner {
                 Executor::Prose(_)
                     | Executor::AsyncProse(_)
                     | Executor::Headings(_)
+                    | Executor::EmailAddresses(_)
                     | Executor::Markdown(_)
                     | Executor::AsyncMarkdown(_)
                     | Executor::SuppressionFinalizer(_)
@@ -84,6 +85,7 @@ impl Runner {
                 executor,
                 Executor::Prose(_)
                     | Executor::Headings(_)
+                    | Executor::EmailAddresses(_)
                     | Executor::Html(_)
                     | Executor::SuppressionFinalizer(_)
             ),
@@ -164,6 +166,9 @@ impl Runner {
                             match rule.analysis() {
                                 Analysis::Headings => {
                                     "heading checks require complete heading facts"
+                                }
+                                Analysis::EmailAddresses => {
+                                    "email address checks require Markdown or HTML"
                                 }
                                 Analysis::Prose => "remote prose rules require an async runner",
                                 Analysis::MarkdownStructure => {

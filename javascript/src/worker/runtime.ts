@@ -4,6 +4,10 @@ import { PassThrough } from 'node:stream';
 import type {
   Checked,
   CheckRequest,
+  Collected,
+  CollectRequest,
+  Compared,
+  CompareRequest,
   DecisionReply,
   InputCheckRequest,
   InputPlanRequest,
@@ -14,9 +18,12 @@ import { Channel } from './channel.ts';
 import { WorkerDecisions } from './decisions.ts';
 import { Document, DocumentRule } from './document.ts';
 import type { Scalars } from './fields.ts';
+import { FileSetRule } from './file-sets.ts';
 import { type CheckOutput, Invocation, validateScalars } from './invocation.ts';
 
 export type Request = InputCheckRequest | InputPlanRequest;
+export type SetRequest = CollectRequest | CompareRequest;
+export type AnyRule = WorkerRule | DocumentRule | FileSetRule;
 export interface WorkerRule {
   evaluate(
     request: Request,
@@ -112,26 +119,26 @@ export interface WorkerResponse {
   export: string;
   id: string;
   version: string;
-  result?: Checked | InputsChecked | InputsPlanned;
+  result?: Checked | Collected | Compared | InputsChecked | InputsPlanned;
   error?: string;
 }
 
 export class Worker {
   readonly #identity: string;
   readonly #version: string;
-  readonly #rules: Readonly<Record<string, WorkerRule | DocumentRule>>;
+  readonly #rules: Readonly<Record<string, AnyRule>>;
 
   constructor(
     identity: string,
     version: string,
-    rules: Record<string, WorkerRule | DocumentRule>,
+    rules: Record<string, AnyRule>,
   ) {
     this.#identity = identity;
     this.#version = version;
     this.#rules = Object.freeze({ ...rules });
   }
 
-  #rule(name: string): WorkerRule | DocumentRule {
+  #rule(name: string): AnyRule {
     if (!Object.hasOwn(this.#rules, name)) {
       throw new RangeError('unknown rule export');
     }
@@ -149,6 +156,14 @@ export class Worker {
     return rule.evaluate(document, check.options);
   }
 
+  async #compareFiles(request: SetRequest): Promise<Collected | Compared> {
+    const rule = this.#rule(request.export);
+    if (!(rule instanceof FileSetRule)) {
+      throw new TypeError(`only file-set rules support ${request.operation}`);
+    }
+    return rule.evaluate(request);
+  }
+
   /**
   Return the result of a request for one export.
   */
@@ -163,6 +178,9 @@ export class Worker {
     if (rule instanceof DocumentRule) {
       throw new TypeError('document rules require check');
     }
+    if (rule instanceof FileSetRule) {
+      throw new TypeError('file-set rules require collect and compare');
+    }
     return rule.evaluate(request, decisions);
   }
 
@@ -171,7 +189,7 @@ export class Worker {
   export that raised it.
   */
   async *respond(
-    request: Request | CheckRequest,
+    request: Request | CheckRequest | SetRequest,
     decisions?: WorkerDecisions,
   ): AsyncGenerator<WorkerResponse> {
     const work: {
@@ -186,6 +204,14 @@ export class Worker {
           evaluate: () => this.#check(document, check),
         });
       }
+    } else if (
+      request.operation === 'collect' ||
+      request.operation === 'compare'
+    ) {
+      work.push({
+        export: request.export,
+        evaluate: () => this.#compareFiles(request),
+      });
     } else {
       work.push({
         export: request.export,
@@ -248,7 +274,7 @@ export class Worker {
         request = await channel.read()
       ) {
         for await (const response of this.respond(
-          request as Request | CheckRequest,
+          request as Request | CheckRequest | SetRequest,
           decisions,
         )) {
           channel.write(response);

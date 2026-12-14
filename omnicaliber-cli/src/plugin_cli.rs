@@ -87,7 +87,12 @@ async fn run_tests(
             writeln!(output, "{status} {} :: {}", outcome.rule, case.name)
                 .map_err(|e| e.to_string())?;
             if let Some(reason) = &case.failure {
-                writeln!(output, "    {reason}").map_err(|e| e.to_string())?;
+                writeln!(
+                    output,
+                    "    {}",
+                    omnicaliber_core::reporting::escape_lines(reason)
+                )
+                .map_err(|e| e.to_string())?;
                 failed = true;
             }
         }

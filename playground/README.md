@@ -4,9 +4,11 @@
 
 The playground uses the shared Rust engine in a Web Worker. OpenRouter decisions
 are optional and use a visitor's session-only key. It supports UTF-8 text,
-Markdown, code, structured records, and TOML, plus the binary formats below.
-Text files use the same Markdown interpretation as the CLI. Each text file is
-limited to 256 KiB; a selection can contain 10 files.
+Markdown, MDX, code, structured records, and TOML, plus the binary formats below.
+The file extension selects the same reader as in the CLI: `.txt` is plain text
+without Markdown syntax, and only the line limit and checks of linked values and
+comments read TOML. Each
+text file is limited to 256 KiB; a selection can contain 10 files.
 
 The shared example picker and uploader support these local checks:
 
@@ -59,7 +61,8 @@ keeps findings from the other pages.
 
 Examples that load more than one file treat the file queue as the checkout.
 `omnicaliber/sync` compares values that `omnicaliber-sync` comments link across
-Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, and Markdown files:
+Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, Markdown, and MDX
+files:
 
 - "Rust and TypeScript · Out-of-sync limit" links one constant in both files.
 - "YAML and JSON · Out-of-sync limit" reports a changed key and a missing one.
@@ -78,6 +81,28 @@ referenced GitHub issue with an unauthenticated request from the page to
 contacts GitHub. A rate limit or network failure leaves that TODO not checked.
 "TODOs waiting on the world" runs only the AI gate in the browser; verifying a
 condition needs the CLI's web-grounded verifier.
+
+## Document policy
+
+"Markdown · Front matter, headings, addresses, and length" checks one document with four
+rules. `omnicaliber/front-matter-schema` checks its metadata,
+`omnicaliber/heading-increment` its outline, and `omnicaliber/email-address-policy` its
+addresses. These three read only Markdown and MDX. `omnicaliber/max-lines` limits the
+number of lines in any text file, including code, records, TOML, and `.txt`. A file that
+doesn't parse still gets its line count.
+
+## MDX and suppression mistakes
+
+"MDX · Prose inside components" checks paragraphs nested in JSX elements, which
+Markdown would read as code. It also checks a TODO in a JavaScript comment.
+Malformed MDX fails the file with a line and column.
+
+"Markdown · Misspelled suppression comment" shows a typo that would otherwise hide
+findings to the end of the file. The page reports the unknown directive under
+Couldn't finish.
+
+Some malformed MDX can crash the parser, which stops the engine. The page reports
+that file as failed and starts the engine again for the next one.
 
 ## Local AI availability
 
@@ -105,7 +130,8 @@ rule shows which files it can check.
 
 Supported local checks start enabled with editable example settings. Em Dash
 Frequency uses a limit of one per 1,000 words; the overlapping No Em Dash check
-starts off. The scoped-suppression example uses No Em Dash instead. Record checks
+starts off. The scoped-suppression example uses No Em Dash instead. Front Matter Schema
+and Email Address Policy start off because their settings depend on your project. Record checks
 start with example selectors for `id`, `lower`, `upper`, `start`, and `end`;
 change those selectors for your own data. AI checks start checked and run when the
 selected provider is ready. An example of specific checks, such as the sync
