@@ -6,20 +6,21 @@ use std::{
     sync::{Mutex, OnceLock, PoisonError},
 };
 
-use omnicaliber_core::execution::linked_source::{
+use crate::execution::linked_source::{
     BaseFile, BaseRevision, Formats, Linked, LinkedFiles, LinkedInputs, SourceFacts, linked_facts,
 };
 
-use crate::{inputs::Format, read_log::ReadLog};
+use super::read_log::ReadLog;
+use crate::{formats::Format, plugins::resolved_path, texts::Texts};
 
 /// The checkout that linked paths resolve against. One value serves one run,
 /// so each run reads linked files afresh.
-pub(crate) struct Checkout {
+pub struct Checkout {
     /// Where to look for the Git work tree.
     start: PathBuf,
     root: OnceLock<Result<PathBuf, String>>,
-    /// Open editor buffers by canonical path, read before the disk.
-    buffers: HashMap<PathBuf, String>,
+    /// Read before the disk.
+    texts: Texts,
     /// Linked files by path.
     cache: Mutex<HashMap<String, Linked>>,
     /// The format that the user named for every file in the run.
@@ -43,11 +44,12 @@ struct GitBase {
 impl Checkout {
     /// A checkout found from `start`: the Git work tree containing it, or
     /// `start` itself outside Git.
-    pub(crate) fn new(start: PathBuf) -> Self {
+    #[must_use]
+    pub fn new(start: PathBuf) -> Self {
         Self {
             start,
             root: OnceLock::new(),
-            buffers: HashMap::new(),
+            texts: Texts::default(),
             cache: Mutex::default(),
             named: None,
             base: None,
@@ -57,20 +59,23 @@ impl Checkout {
     }
 
     /// Log the linked files that the run reads.
-    pub(crate) fn with_log(mut self, log: ReadLog) -> Self {
+    #[must_use]
+    pub fn with_log(mut self, log: ReadLog) -> Self {
         self.log = log;
         self
     }
 
     /// Compare blocks with their targets at the merge-base of `HEAD` and
     /// `reference` (co-change).
-    pub(crate) fn with_base(mut self, reference: Option<String>) -> Self {
+    #[must_use]
+    pub fn with_base(mut self, reference: Option<String>) -> Self {
         self.base = reference;
         self
     }
 
     /// Read the run's Markdown and MDX files as the format that `--format` names.
-    pub(crate) fn with_format(mut self, named: Option<&str>) -> Self {
+    #[must_use]
+    pub fn with_format(mut self, named: Option<&str>) -> Self {
         self.named = named.and_then(Format::from_name);
         self
     }
@@ -137,15 +142,10 @@ impl Checkout {
             .map_err(Clone::clone)
     }
 
-    /// Read these editor buffers instead of their files on disk.
-    pub(crate) fn with_buffers(
-        mut self,
-        buffers: impl IntoIterator<Item = (PathBuf, String)>,
-    ) -> Self {
-        self.buffers = buffers
-            .into_iter()
-            .map(|(path, text)| (canonical(&path), text))
-            .collect();
+    /// Read these texts instead of their files on disk.
+    #[must_use]
+    pub fn with_texts(mut self, texts: Texts) -> Self {
+        self.texts = texts;
         self
     }
 
@@ -171,36 +171,26 @@ impl Checkout {
             .map_err(Clone::clone)
     }
 
-    /// Read linked files again, because the run wrote one.
-    pub(crate) fn refresh(&self) {
+    /// Read linked files again, because the run fixed one.
+    pub fn refresh(&self) {
         self.cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
     }
 
-    /// Access to the files that the file at `path` links.
+    /// Access to the files that the file at the absolute `path` links. Errors call
+    /// it `display`.
     ///
     /// # Errors
     /// Rejects a file outside the checkout, or an unresolvable checkout root.
-    pub(crate) fn reader(&self, path: &Path, format: Format) -> Result<Reader<'_>, String> {
+    pub fn reader(&self, path: &Path, display: &str, format: Format) -> Result<Reader<'_>, String> {
         let root = self.root()?;
-        let absolute = canonical(
-            &std::env::current_dir()
-                .map_err(|e| e.to_string())?
-                .join(path),
-        );
-        let checked = absolute
+        let checked = resolved_path(path)?
             .strip_prefix(root)
-            .map_err(|_| {
-                format!(
-                    "{} is outside the checkout {}",
-                    path.display(),
-                    root.display()
-                )
-            })?
+            .map_err(|_| format!("{display} is outside the checkout {}", root.display()))?
             .to_str()
-            .ok_or_else(|| format!("{} is not UTF-8", path.display()))?
+            .ok_or_else(|| format!("{display} is not UTF-8"))?
             .replace('\\', "/");
         Ok(Reader {
             checkout: self,
@@ -212,7 +202,7 @@ impl Checkout {
 }
 
 /// Cached linked-file access inside the checkout root, for one checked file.
-pub(crate) struct Reader<'a> {
+pub struct Reader<'a> {
     checkout: &'a Checkout,
     root: &'a Path,
     /// The checked file's slash-separated path relative to the root.
@@ -221,7 +211,9 @@ pub(crate) struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    pub(crate) fn inputs(&self) -> LinkedInputs<'_> {
+    /// What the linked-source stage reads beside the checked file.
+    #[must_use]
+    pub fn inputs(&self) -> LinkedInputs<'_> {
         LinkedInputs {
             path: &self.checked,
             files: self,
@@ -246,7 +238,7 @@ impl LinkedFiles for Reader<'_> {
             .entry(path.to_owned())
             .or_insert_with(|| {
                 self.checkout.log.note_below(self.root, path);
-                match load(self.root, &self.checkout.buffers, path) {
+                match load(self.root, &self.checkout.texts, path) {
                     Ok(text) => linked_facts(path, &text, self.formats().facts(path, &text)),
                     Err(linked) => linked,
                 }
@@ -329,11 +321,15 @@ impl LinkedFiles for Reader<'_> {
     }
 }
 
-fn load(root: &Path, buffers: &HashMap<PathBuf, String>, path: &str) -> Result<String, Linked> {
+fn load(root: &Path, texts: &Texts, path: &str) -> Result<String, Linked> {
     let absolute = root.join(path);
-    buffers
-        .get(&absolute)
-        .map_or_else(|| read_inside(root, &absolute), |text| Ok(text.clone()))
+    let Some(text) = texts.get(&absolute) else {
+        return read_inside(root, &absolute);
+    };
+    if !resolved_path(&absolute).is_ok_and(|resolved| resolved.starts_with(root)) {
+        return Err(Linked::OutsideRoot);
+    }
+    String::from_utf8(text.to_vec()).map_err(|_| Linked::Unreadable("not UTF-8 text".into()))
 }
 
 /// Run Git in `root` and return its standard output as text.
@@ -389,18 +385,4 @@ fn read_inside(root: &Path, absolute: &Path) -> Result<String, Linked> {
         Ok(Err(_)) => Err(Linked::Unreadable("not UTF-8 text".into())),
         Err(error) => Err(Linked::Unreadable(error.to_string())),
     }
-}
-
-/// Resolve symlinks in `path`, or in its parent when the file doesn't exist,
-/// such as an unsaved editor buffer.
-fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| {
-        match (
-            path.parent().and_then(|parent| parent.canonicalize().ok()),
-            path.file_name(),
-        ) {
-            (Some(parent), Some(name)) => parent.join(name),
-            _ => path.to_path_buf(),
-        }
-    })
 }

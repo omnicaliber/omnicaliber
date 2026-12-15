@@ -1,8 +1,9 @@
-//! Engine-owned suppression finalization definition.
+//! Definitions of the engine's own rules, which check its suppression directives.
 mod generated_registry;
+mod suppression_reason;
 mod unused_suppression;
 
-/// Definitions whose lifecycle belongs to engine finalization.
+/// Definitions of the rules that belong to the engine.
 #[must_use]
 pub fn suite() -> Vec<crate::rule_definition::Descriptor> {
     generated_registry::suite()

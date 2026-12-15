@@ -6,13 +6,13 @@ use omnicaliber_core::execution::Services;
 use omnicaliber_core::{
     config::Config,
     execution::{comments, run_results::Gate},
-    plugins::{Cancellation, Host},
+    plugins::Cancellation,
     references::{ArtifactRef, Inventory, ReferenceIndex, ReferenceType, Scope},
 };
 use std::path::Path;
 
-fn host() -> Host {
-    Host::load(
+fn host() -> common::Checker {
+    common::Checker::load(
         common::registry(),
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins/code-comments-policy.json"),
     )
@@ -56,6 +56,8 @@ async fn parse_failure_does_not_discard_valid_findings() {
 async fn comments_reuse_adr_and_relative_file_resolution() {
     let source = "// See ADR 0001 and ADR 9999.\n// [guide](../docs/guide.md) and [missing](../docs/missing.md).\nfn f() {}";
     let extraction = host()
+        .host()
+        .unwrap()
         .extract_comments(Path::new("sample.rs"), source, &Cancellation::default())
         .await
         .unwrap();
@@ -106,6 +108,7 @@ async fn comments_reuse_adr_and_relative_file_resolution() {
         Services::new(None),
         Some(omnicaliber_core::execution::comments::CommentReferences {
             from: &from,
+            language: Some(comments::Language::Rust),
             index: &index,
             documentation: None,
         }),
@@ -127,6 +130,8 @@ async fn comments_reuse_adr_and_relative_file_resolution() {
 #[tokio::test]
 async fn blank_code_is_complete_but_unsupported_language_is_rejected() {
     let extraction = host()
+        .host()
+        .unwrap()
         .extract_comments(
             Path::new("sample.ts"),
             "const x = 1;",
@@ -138,6 +143,8 @@ async fn blank_code_is_complete_but_unsupported_language_is_rejected() {
     assert_eq!(extraction.errors, [""; 0]);
     assert!(
         host()
+            .host()
+            .unwrap()
             .extract_comments(Path::new("sample.go"), "", &Cancellation::default())
             .await
             .is_err()
@@ -167,6 +174,8 @@ async fn url_findings_map_to_original_comment_links() {
     );
     let source = "// [spec](https://example.invalid/missing)\nfn f() {}";
     let extraction = host()
+        .host()
+        .unwrap()
         .extract_comments(Path::new("sample.rs"), source, &Cancellation::default())
         .await
         .unwrap();
@@ -229,7 +238,6 @@ async fn semantic_workers_use_host_models_and_ground_comment_and_code() {
     use omnicaliber_core::{
         accounting::{Account, Assumptions},
         decisions::{OpenRouter, OpenRouterConfig},
-        execution::model_calls::ModelService,
     };
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("sample.rs");
@@ -249,12 +257,12 @@ async fn semantic_workers_use_host_models_and_ground_comment_and_code() {
     .unwrap()
     .with_account(Account::new(assumptions, false).unwrap())
     .unwrap();
-    let host = Host::load(
+    let host = common::Checker::load(
         common::registry(),
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins/code-comments/semantic-policy.json"),
     )
     .unwrap()
-    .with_models(ModelService::new(provider).unwrap());
+    .with_models(provider);
     let report = host
         .run(
             &[path],
@@ -340,6 +348,8 @@ async fn invalid_extractor_evidence_is_rejected_before_checks() {
 async fn rustdoc_symbols_remain_unavailable_and_code_samples_are_excluded() {
     let source = "/// ```rust\n/// let _ = \"ignored—sample\";\n/// ```\n///\n/// [symbol](crate::Missing)\nfn f() {}";
     let extraction = host()
+        .host()
+        .unwrap()
         .extract_comments(Path::new("sample.rs"), source, &Cancellation::default())
         .await
         .unwrap();
@@ -372,6 +382,7 @@ async fn rustdoc_symbols_remain_unavailable_and_code_samples_are_excluded() {
         Services::new(None),
         Some(omnicaliber_core::execution::comments::CommentReferences {
             from: &from,
+            language: Some(comments::Language::Rust),
             index: &index,
             documentation: None,
         }),
@@ -387,6 +398,8 @@ async fn rustdoc_symbols_remain_unavailable_and_code_samples_are_excluded() {
             .any(|error| error.message.contains("language-aware resolver"))
     );
     let empty = host()
+        .host()
+        .unwrap()
         .extract_comments(
             Path::new("sample.rs"),
             "fn f() {}",
@@ -425,7 +438,7 @@ async fn prose_workers_keep_valid_findings_when_parsing_is_incomplete() {
     let path = dir.path().join("sample.rs");
     let source = "// café rationale\nfn broken( {";
     std::fs::write(&path, source).unwrap();
-    let report = Host::load(common::registry(), &dir.path().join("policy.json"))
+    let report = common::Checker::load(common::registry(), &dir.path().join("policy.json"))
         .unwrap()
         .run(&[path], &[], false, &Cancellation::default())
         .await
@@ -447,7 +460,7 @@ async fn a_baseline_keeps_acceptances_visible_and_blocks_new_findings() {
     let policy = directory.path().join("policy.json");
     let rules = r#"{"rules": {"omnicaliber/no-em-dash": {"severity": "error"}}}"#;
     std::fs::write(&policy, rules).unwrap();
-    let host = Host::load(common::registry(), &policy).unwrap();
+    let host = common::Checker::load(common::registry(), &policy).unwrap();
     let path = directory.path().join("sample.rs");
     let source = "// Accepted rationale — retained for this test.\nfn example() {}\n";
     std::fs::write(&path, source).unwrap();
@@ -522,6 +535,8 @@ async fn documentation_resolver_preserves_unavailable_rendered_links() {
     }
     let source = "/// [known](crate::Known) and [page](struct.Known.html).\nfn f() {}";
     let extraction = host()
+        .host()
+        .unwrap()
         .extract_comments(Path::new("sample.rs"), source, &Cancellation::default())
         .await
         .unwrap();
@@ -552,6 +567,7 @@ async fn documentation_resolver_preserves_unavailable_rendered_links() {
         Services::new(None),
         Some(CommentReferences {
             from: &from,
+            language: Some(comments::Language::Rust),
             index: &index,
             documentation: Some(&Renderer),
         }),
@@ -572,6 +588,8 @@ async fn documentation_resolver_preserves_unavailable_rendered_links() {
 async fn rustdoc_shortcuts_cannot_pass_without_renderer_coverage() {
     let source = "/// See [`Missing`].\nfn example() {}";
     let extraction = host()
+        .host()
+        .unwrap()
         .extract_comments(Path::new("sample.rs"), source, &Cancellation::default())
         .await
         .unwrap();
@@ -602,6 +620,7 @@ async fn rustdoc_shortcuts_cannot_pass_without_renderer_coverage() {
         Services::new(None),
         Some(comments::CommentReferences {
             from: &from,
+            language: Some(comments::Language::Rust),
             index: &index,
             documentation: None,
         }),
@@ -626,6 +645,8 @@ async fn rustdoc_shortcuts_cannot_pass_without_renderer_coverage() {
 async fn reference_rules_without_comment_references_fail_once_per_file() {
     let source = "// See [a](a.md).\nfn f() {}\n// See [b](b.md).\nfn g() {}";
     let extraction = host()
+        .host()
+        .unwrap()
         .extract_comments(Path::new("sample.rs"), source, &Cancellation::default())
         .await
         .unwrap();

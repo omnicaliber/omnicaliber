@@ -37,27 +37,6 @@ impl OtherStage {
         self.failed.extend(other.failed);
         self.suppressed.extend(other.suppressed);
     }
-
-    /// The same record for text embedded in the file. Each pair maps a range of
-    /// the embedded text to a range of the file.
-    #[must_use]
-    pub fn within(&self, mappings: &[(Range<usize>, Range<usize>)]) -> Self {
-        let offset = |original: usize| {
-            mappings.iter().find_map(|(derived, source)| {
-                source
-                    .contains(&original)
-                    .then(|| derived.start + (original - source.start))
-            })
-        };
-        Self {
-            suppressed: self
-                .suppressed
-                .iter()
-                .filter_map(|(rule, original)| Some((rule.clone(), offset(*original)?)))
-                .collect(),
-            ..self.clone()
-        }
-    }
 }
 
 /// Append `omnicaliber/unused-suppression` findings for directives that fired nothing.

@@ -497,6 +497,14 @@ impl OpenRouter {
         self
     }
 
+    /// This client with no verifier, for a rule that declares no web search.
+    pub(crate) fn without_verifier(&self) -> Self {
+        Self {
+            verifier: None,
+            ..self.clone()
+        }
+    }
+
     /// The attached omnicaliber/fact-check verifier, when one was configured.
     #[must_use]
     pub fn verifier(&self) -> Option<&OpenRouter> {

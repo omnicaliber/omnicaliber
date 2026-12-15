@@ -1,0 +1,20 @@
+{
+  "protocol": 2,
+  "id": "typescript-owner",
+  "version": "1.0.0",
+  "command": [
+    "node",
+    "./../../javascript/examples/owner.ts"
+  ],
+  "rules": {
+    "check": {
+      "requires": [
+        "data"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

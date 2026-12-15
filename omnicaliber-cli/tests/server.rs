@@ -3,13 +3,12 @@
 
 #[path = "../../tests/common/mod.rs"]
 mod common;
+mod hosts;
 
+use hosts::Client;
 use serde_json::{Value, json};
 use std::{
-    io::{BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc::{Receiver, channel},
     time::{Duration, Instant},
 };
 
@@ -36,163 +35,6 @@ found = [{'message': f\"{len(terms['headings'])} terms\", 'facts': at}]
 result = {'findings': found, 'inputs': inputs}
 ";
 
-struct Client {
-    child: Child,
-    stdin: ChildStdin,
-    messages: Receiver<lsp_server::Message>,
-    warnings: Vec<String>,
-    refreshes: usize,
-    root: PathBuf,
-    id: i32,
-}
-
-impl Client {
-    fn launch(root: &Path, options: &[&str], launch: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-            .current_dir(launch)
-            .arg("server")
-            .args(options)
-            .env_remove("OPENROUTER_API_KEY")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (sender, messages) = channel();
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            while let Ok(Some(message)) = lsp_server::Message::read(&mut reader) {
-                if sender.send(message).is_err() {
-                    break;
-                }
-            }
-        });
-        let mut client = Self {
-            stdin: child.stdin.take().unwrap(),
-            child,
-            messages,
-            warnings: Vec::new(),
-            refreshes: 0,
-            root: root.to_path_buf(),
-            id: 0,
-        };
-        let capabilities = json!({"workspace": {"diagnostics": {"refreshSupport": true}}});
-        client
-            .request("initialize", &json!({"capabilities": capabilities}))
-            .unwrap();
-        client.notify("initialized", &json!({}));
-        client
-    }
-
-    fn send(&mut self, message: &Value) {
-        let body = message.to_string();
-        write!(self.stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
-    }
-
-    fn notify(&mut self, method: &str, params: &Value) {
-        self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}));
-    }
-
-    fn start(&mut self, method: &str, params: &Value) -> i32 {
-        self.id += 1;
-        self.send(&json!({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params}));
-        self.id
-    }
-
-    /// The response to `id`. Records the warnings and refreshes before it.
-    fn response(&mut self, id: i32) -> Result<Value, lsp_server::ResponseError> {
-        loop {
-            match self.messages.recv_timeout(Duration::from_secs(30)).unwrap() {
-                lsp_server::Message::Response(response) if response.id == id.into() => {
-                    return response.response_result;
-                }
-                lsp_server::Message::Notification(message)
-                    if message.method == "window/showMessage" =>
-                {
-                    self.warnings
-                        .push(message.params["message"].as_str().unwrap().to_owned());
-                }
-                lsp_server::Message::Request(request)
-                    if request.method == "workspace/diagnostic/refresh" =>
-                {
-                    self.refreshes += 1;
-                }
-                message => panic!("{message:?}"),
-            }
-        }
-    }
-
-    fn request(
-        &mut self,
-        method: &str,
-        params: &Value,
-    ) -> Result<Value, lsp_server::ResponseError> {
-        let id = self.start(method, params);
-        self.response(id)
-    }
-
-    fn uri(&self, name: &str) -> String {
-        format!("file://{}", self.root.join(name).display())
-    }
-
-    fn open(&mut self, name: &str, text: &str) {
-        let uri = self.uri(name);
-        self.notify(
-            "textDocument/didOpen",
-            &json!({"textDocument": {"uri": uri, "languageId": "", "version": 1, "text": text}}),
-        );
-    }
-
-    fn change(&mut self, name: &str, text: &str) {
-        let uri = self.uri(name);
-        self.notify(
-            "textDocument/didChange",
-            &json!({"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": text}]}),
-        );
-    }
-
-    fn pull(&mut self, name: &str) -> i32 {
-        let uri = self.uri(name);
-        self.start(
-            "textDocument/diagnostic",
-            &json!({"textDocument": {"uri": uri}}),
-        )
-    }
-
-    fn diagnostics(&mut self, name: &str) -> Vec<Value> {
-        let id = self.pull(name);
-        let report = self.response(id).unwrap();
-        report["items"].as_array().unwrap().clone()
-    }
-
-    fn codes(&mut self, name: &str) -> Vec<String> {
-        self.diagnostics(name)
-            .iter()
-            .map(|item| item["code"].as_str().unwrap_or("error").to_owned())
-            .collect()
-    }
-
-    /// Wait for the worker's next start.
-    fn wait_for_start(&self, count: usize) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while self.starts() < count {
-            assert!(Instant::now() < deadline, "the worker never started");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    fn starts(&self) -> usize {
-        std::fs::read(self.root.join("started")).map_or(0, |log| log.len())
-    }
-
-    fn shut_down(mut self) {
-        self.request("shutdown", &Value::Null).unwrap();
-        self.notify("exit", &Value::Null);
-        assert!(self.child.wait().unwrap().success());
-    }
-}
-
 /// A workspace whose one plugin rule runs `worker`.
 fn workspace(worker: &str, rule: &Value, extra: &Value) -> (tempfile::TempDir, PathBuf) {
     let directory = tempfile::tempdir().unwrap();
@@ -210,7 +52,11 @@ fn workspace(worker: &str, rule: &Value, extra: &Value) -> (tempfile::TempDir, P
         "protocol": 2, "id": "team", "version": "1.0.0",
         "command": ["python3", "./worker.py"], "rules": {"check": rule},
     });
-    std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
+    std::fs::write(
+        root.join("omnicaliber.json"),
+        common::only(config).to_string(),
+    )
+    .unwrap();
     std::fs::write(root.join("team.json"), manifest.to_string()).unwrap();
     std::fs::write(root.join("worker.py"), common::worker("team", worker)).unwrap();
     (directory, root)
@@ -285,6 +131,56 @@ fn blocked_rules_are_named_once_and_add_no_diagnostics() {
     client.shut_down();
 }
 
+/// Each rule here needs a type that the front matter might declare.
+#[test]
+fn malformed_mdx_is_one_error_however_many_rules_need_a_type() {
+    let (_directory, root) = prose_workspace();
+    let config = json!({
+        "plugins": [{"manifest": "team.json", "version": "1.0.0"}],
+        "facets": {"genre": {"signals": [
+            {"type": "genre/email@1", "front_matter": ["email"]},
+        ]}},
+        "rules": {
+            "team/check": {},
+            "omnicaliber/no-em-dash": {"requires": "genre/email@1"},
+            "omnicaliber/repeated-sentence": {"requires": "genre/email@1"},
+        },
+    });
+    std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
+    let mut client = trusting(&root);
+    client.open("a.mdx", "text <Foo bar={\n");
+    let items = client.diagnostics("a.mdx");
+    assert_eq!(items.len(), 1, "{items:#?}");
+    assert!(
+        items[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("invalid MDX"),
+        "{items:?}"
+    );
+    client.shut_down();
+}
+
+/// The command line reports the skips, but the editor doesn't show them.
+#[test]
+fn a_malformed_buffer_shows_its_error_when_every_rule_is_skipped() {
+    let (_directory, root) = prose_workspace();
+    std::fs::write(
+        root.join("omnicaliber.json"),
+        r#"{"rules": {"omnicaliber/no-em-dash": {}}}"#,
+    )
+    .unwrap();
+    let mut client = Client::launch(&root, &[], &root);
+    client.open("a.yaml", "a: !var x\n");
+    let items = client.diagnostics("a.yaml");
+    assert_eq!(items.len(), 1, "{items:?}");
+    let message = items[0]["message"].as_str().unwrap();
+    assert!(message.contains("invalid YAML at line 1"), "{message}");
+    client.open("b.yaml", "a: x\n");
+    assert_eq!(client.codes("b.yaml"), [""; 0]);
+    client.shut_down();
+}
+
 #[test]
 fn a_mistake_in_a_directive_is_marked_at_the_wrong_word() {
     let (_directory, root) = prose_workspace();
@@ -321,13 +217,18 @@ fn rules_that_need_a_service_are_named_once_and_add_no_diagnostics() {
     client.change("a.md", "a day");
     assert_eq!(client.codes("a.md"), [""; 0]);
     assert_eq!(client.warnings.len(), 1, "{:?}", client.warnings);
-    assert!(client.warnings[0].contains("didn't run omnicaliber/unslop-jev,"));
+    assert!(
+        client.warnings[0].contains("didn't run omnicaliber/unslop-jev (needs a decision model),")
+    );
 
     configure(&json!({"omnicaliber/url-reachability": {}}));
     client.codes("a.md");
     client.codes("b.md");
     assert_eq!(client.warnings.len(), 2, "{:?}", client.warnings);
-    assert!(client.warnings[1].contains("didn't run omnicaliber/url-reachability,"));
+    assert!(
+        client.warnings[1]
+            .contains("didn't run omnicaliber/url-reachability (needs URL retrieval),")
+    );
 
     // A rule that compares files needs a run over all of them.
     let manifest = json!({"protocol": 2, "id": "team", "version": "1.0.0",
@@ -342,7 +243,7 @@ fn rules_that_need_a_service_are_named_once_and_add_no_diagnostics() {
     std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
     assert_eq!(client.codes("a.md"), [""; 0]);
     assert_eq!(client.warnings.len(), 3, "{:?}", client.warnings);
-    assert!(client.warnings[2].contains("didn't run team/compare,"));
+    assert!(client.warnings[2].contains("didn't run team/compare (compares several files),"));
 
     // Signals decide the type of one buffer. Only a model could decide the other.
     let config = json!({
@@ -358,7 +259,9 @@ fn rules_that_need_a_service_are_named_once_and_add_no_diagnostics() {
     assert_eq!(client.warnings.len(), 3, "{:?}", client.warnings);
     assert_eq!(client.codes("b.md"), [""; 0]);
     assert_eq!(client.warnings.len(), 4, "{:?}", client.warnings);
-    assert!(client.warnings[3].contains("didn't run omnicaliber/no-em-dash,"));
+    assert!(
+        client.warnings[3].contains("didn't run omnicaliber/no-em-dash (needs a decision model),")
+    );
     client.shut_down();
 }
 
@@ -446,5 +349,28 @@ fn named_sources_use_open_buffers_and_refresh_other_documents() {
     client.open("terms.md", "# One\n\n## Two\n");
     assert_eq!(message(client.diagnostics("draft.md")), ":3:1: 2 terms");
     assert!(client.refreshes > before);
+    client.shut_down();
+}
+
+#[test]
+fn protected_rule_reports_the_comment_and_the_violation() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("omnicaliber.json"),
+        common::only(json!({"rules":{
+            "omnicaliber/no-em-dash":{"allow_inline_suppression":false}
+        }}))
+        .to_string(),
+    )
+    .unwrap();
+    let mut client = Client::launch(root.path(), &[], root.path());
+    client.open("draft.md", "<!-- omnicaliber-disable: fixture -->\na — b");
+    let items = client.diagnostics("draft.md");
+    for id in [
+        "omnicaliber/forbidden-suppression",
+        "omnicaliber/no-em-dash",
+    ] {
+        assert!(items.iter().any(|item| item["code"] == id), "{items:?}");
+    }
     client.shut_down();
 }

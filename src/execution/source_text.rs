@@ -21,7 +21,7 @@ use super::{
 use crate::{
     artifacts::{
         markdown,
-        text::{ProseArtifact, SourceComment},
+        text::{ProseArtifact, SourceComment, TextSource},
     },
     finding_management::{suppressions::Suppressions, unused_suppression::OtherStage},
     formats::Format,
@@ -74,7 +74,8 @@ pub fn lint_source_text(
     }
     let text = Text::new(source);
     let results = check(&text, &selected);
-    let comments = found(&results).then(|| native_comments(format, source));
+    let comments =
+        reads_comments(source, &selected, &results).then(|| native_comments(format, source));
     let stage = finish(
         format,
         &text,
@@ -136,7 +137,7 @@ pub(super) async fn run(
 ) -> StageResult {
     let text = Text::new(source);
     let results = check(&text, rules);
-    let comments = if found(&results) {
+    let comments = if reads_comments(source, rules, &results) {
         Some(comments(format, source, services, cancel).await)
     } else {
         None
@@ -162,12 +163,66 @@ fn check<'a>(text: &Text<'_>, rules: &'a [Rule]) -> Vec<(&'a Rule, CheckResult)>
         .collect()
 }
 
-/// Whether there is a finding that a directive can hide. Otherwise the stage
-/// doesn't read the comments, because an adapter is slow to start.
-fn found(results: &[(&Rule, CheckResult)]) -> bool {
+/// Whether there is a finding that a directive can hide, or a directive for a
+/// rule to check. Otherwise the stage doesn't read the comments, because an
+/// adapter is slow to start.
+fn reads_comments(source: &str, rules: &[Rule], results: &[(&Rule, CheckResult)]) -> bool {
     results
         .iter()
         .any(|(_, result)| !result.findings.is_empty())
+        || source.contains("omnicaliber-disable")
+            && rules.iter().any(|rule| {
+                !rule.allow_inline_suppression
+                    || matches!(rule.executor(), Executor::Suppressions(_))
+            })
+}
+
+/// Run the rules that check the directives themselves.
+fn check_directives<'a>(
+    format: Format,
+    text: &Text<'_>,
+    rules: &'a [Rule],
+    comments: Option<&Comments>,
+    comments_read: bool,
+) -> Vec<(&'a Rule, CheckResult)> {
+    let mut checks = distinct(rules)
+        .filter_map(|rule| match rule.executor() {
+            Executor::Suppressions(check) => Some((rule, check)),
+            _ => None,
+        })
+        .peekable();
+    if checks.peek().is_none() {
+        return Vec::new();
+    }
+    let mut incomplete = comments.map_or_else(Vec::new, |comments| comments.errors.clone());
+    // Those directives matter only if another rule reads the body or fields.
+    if comments_read && unread_directive(format, text.source()) {
+        incomplete.push(
+            "this file has a suppression comment in an email body or a record field, and those aren't checked for a reason".into(),
+        );
+    }
+    // A comment in an MDX import block or expression affects only comment
+    // rules, so `comments` leaves it out. It still hides findings.
+    let directives = comments.map(|comments| match format {
+        Format::Mdx => match format_facts(format, text.source()) {
+            Ok(Some(facts)) => facts.comments,
+            Ok(None) => comments.all(),
+            Err(error) => {
+                incomplete.push(error);
+                comments.all()
+            }
+        },
+        _ => comments.all(),
+    });
+    let suppressions = Suppressions::from_comments(text, directives.unwrap_or_default());
+    checks
+        .map(|(rule, check)| {
+            let mut result = (check.0)(&suppressions);
+            let errors = incomplete.iter().map(|error| error.clone().into());
+            result.errors.extend(errors);
+            (rule, result)
+        })
+        .collect()
 }
 
 /// Apply the directives in `comments`, if they were read, and capture the
@@ -186,31 +241,32 @@ fn finish(
         .with_finding_policy(capture::rule_policy(rules))
         .with_identities(super::evaluation_identities(rules));
     let mut hidden = Vec::new();
+    let read = comments
+        .as_ref()
+        .and_then(|comments| comments.as_ref().ok());
+    let directives = check_directives(format, text, rules, read, comments_read);
     match comments {
         Some(Ok(comments)) => {
-            let suppressions = Suppressions::from_comments(text, comments.all());
+            let suppressions = Suppressions::from_comments(text, comments.all()).for_rules(rules);
+            CheckSink::new(text, &mut artifact).forbidden(&suppressions);
             for (rule, result) in &mut results {
                 result.findings.retain(|finding| {
                     !suppressions.suppressed(text, rule.id(), finding.span.start)
                 });
             }
             hidden = suppressions.hidden();
-            let unreported = if view_reads_directives(format) || comments_read {
-                Suppressions::from_comments(text, comments.plain)
-            } else {
-                suppressions
-            };
-            let mistakes = capture::mistakes_for(text, &unreported, rules);
-            let mut sink = CheckSink::new(text, &mut artifact);
-            for error in mistakes {
-                sink.error(error);
+            if !view_reads_directives(format) || !comments_read {
+                let mut sink = CheckSink::new(text, &mut artifact);
+                for error in capture::mistakes_for(text, &suppressions, rules) {
+                    sink.error(error);
+                }
             }
         }
         Some(Err(error)) => artifact.fail(Failure::stage(FailureSubject::Comments, error)),
         None => {}
     }
     let mut sink = CheckSink::new(text, &mut artifact);
-    for (rule, result) in results {
+    for (rule, result) in results.into_iter().chain(directives) {
         sink.append(attribute(result, text, rule.id()));
     }
     StageResult {
@@ -229,19 +285,32 @@ fn finish(
 pub(super) fn view_reads_directives(format: Format) -> bool {
     matches!(
         format,
-        Format::Markdown | Format::Mdx | Format::Html | Format::Svg
-    )
+        Format::Markdown | Format::Mdx | Format::Html | Format::Svg | Format::Code(_)
+    ) || matches!(format, Format::Configured(id) if id.comments)
+}
+
+/// Whether an email body or a record field holds a directive. Each reads its
+/// own HTML comments, which this stage doesn't see.
+fn unread_directive(format: Format, source: &str) -> bool {
+    matches!(
+        format,
+        Format::Email | Format::Json | Format::Jsonl | Format::Csv
+    ) && source.match_indices("<!--").any(|(start, _)| {
+        source[start + 4..]
+            .trim_start()
+            .starts_with("omnicaliber-disable")
+    })
 }
 
 /// Comments that can hold directives.
 #[derive(Default)]
 pub(super) struct Comments {
-    /// Comments that the format's view also reads: those of a document, and
-    /// HTML comments inside a code comment, which the view reads as Markdown.
+    /// Document comments and HTML comments nested in other comments.
     viewed: Vec<SourceComment>,
-    /// The text of code, YAML, and TOML comments, which no view reads for
-    /// directives. Rules of the linked-source stage accept them too.
+    /// Literal fragments of code, YAML, and TOML comments.
     plain: Vec<SourceComment>,
+    /// Syntax errors in source code, which can hide some of its comments.
+    pub(super) errors: Vec<String>,
 }
 
 impl Comments {
@@ -278,16 +347,33 @@ pub(super) async fn comments(
 /// The file's comments, for formats that core reads itself. Malformed documents
 /// have none, and their view reports the error. JSON, CSV, email, and plain text
 /// have no comment syntax.
-fn native_comments(format: Format, source: &str) -> Result<Comments, String> {
+pub(super) fn native_comments(format: Format, source: &str) -> Result<Comments, String> {
     match format {
         Format::Code(language) => {
             code_comments(source, &super::comments::extract(source, language))
         }
         Format::Configured(_) => Err("the host runs no plugins".into()),
-        Format::Yaml | Format::Toml => Ok(Comments {
-            plain: format_facts(format, source)?.map_or_else(Vec::new, |facts| facts.comments),
-            ..Comments::default()
-        }),
+        Format::Yaml | Format::Toml => {
+            let plain = format_facts(format, source)?.map_or_else(Vec::new, |facts| facts.comments);
+            let mut viewed = Vec::new();
+            for comment in &plain {
+                if comment.text.contains("<!--") {
+                    let start = comment.start
+                        + source[comment.start..]
+                            .find(&comment.text)
+                            .ok_or("missing comment text")?;
+                    for mut embedded in markdown::Document::parse(&comment.text).comments() {
+                        embedded.start += start;
+                        viewed.push(embedded);
+                    }
+                }
+            }
+            Ok(Comments {
+                viewed,
+                plain,
+                ..Comments::default()
+            })
+        }
         _ => Ok(Comments {
             viewed: document_comments(format, source),
             ..Comments::default()
@@ -333,8 +419,14 @@ fn document_comments(format: Format, source: &str) -> Vec<SourceComment> {
     }
 }
 
-fn code_comments(source: &str, extraction: &ExtractedComments) -> Result<Comments, String> {
-    let mut comments = Comments::default();
+pub(super) fn code_comments(
+    source: &str,
+    extraction: &ExtractedComments,
+) -> Result<Comments, String> {
+    let mut comments = Comments {
+        errors: extraction.errors.clone(),
+        ..Comments::default()
+    };
     for comment in &extraction.comments {
         for fragment in &comment.fragments {
             comments.plain.push(SourceComment {

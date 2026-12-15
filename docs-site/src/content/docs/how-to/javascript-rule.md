@@ -199,6 +199,28 @@ not correct YAML, the CLI does not run the rule and the exit code is 2.
 A rule must give the same findings for a document each time. Do not keep results from
 one document for the next document.
 
+## Check a YAML or JSON file
+
+Set `"requires": ["data"]` in the manifest. The CLI decodes the file and keeps
+the location of each key and value. For example, in `{"owner": ""}`, this rule
+reports the key and the empty string separately.
+
+```js
+function* check(document) {
+  const data = document.data;
+  if (data && Object.hasOwn(data, 'owner')) {
+    yield document.keyFinding('/owner', 'Rename owner to team.');
+    if (data.owner === '') {
+      yield document.fieldFinding('/owner', 'Give the team name.');
+    }
+  }
+}
+```
+
+The path is a JSON Pointer. Use `/teams/0` for the first item in `teams` and
+`""` for the root. The CLI reports a skip for other formats. Invalid YAML or
+JSON fails the rule.
+
 ## Compare files
 
 A rule can also compare files with each other. For example, all workflows must use the
@@ -212,7 +234,7 @@ facts from each file. The second function runs one time and compares all the fac
    {
      "rules": {
        "one-action-version": {
-         "sets": { "workflows": { "requires": ["source"] } },
+         "sets": { "workflows": { "requires": ["data"] } },
          "options_schema": { "type": "object", "additionalProperties": false }
        }
      }
@@ -232,19 +254,23 @@ facts from each file. The second function runs one time and compares all the fac
    }
    ```
 
-3. Write the two functions:
+3. Read the steps of each job. The rule ignores `uses:` inside a
+   `run` string because it is part of a shell command.
 
    ```js
    import { fileSetRule, Incomplete, Worker } from 'omnicaliber-javascript/worker';
 
    function* collect(workflow) {
-     for (const match of workflow.source.matchAll(/uses: *([^\s@]+)(?:@(\S+))?/g)) {
-       const [text, action, version] = match;
-       if (version === undefined) {
-         yield new Incomplete(`${action} has no version`);
-       } else {
-         const end = match.index + text.length;
-         yield workflow.sourceFact(match.index, end, [action, version]);
+     for (const [name, job] of Object.entries(workflow.data.jobs)) {
+       for (const [index, step] of (job.steps ?? []).entries()) {
+         if (!Object.hasOwn(step, 'uses')) continue;
+         const [action, version] = step.uses.split('@');
+         if (!version) {
+           yield new Incomplete(`${action} has no version`);
+         } else {
+           const path = `/jobs/${name}/steps/${index}/uses`;
+           yield workflow.fieldFact(path, [action, version]);
+         }
        }
      }
    }

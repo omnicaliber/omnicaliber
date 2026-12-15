@@ -10,6 +10,7 @@ use crate::{
     adapter_process::{Limits, Session, serialize_request},
     execution::model_calls::Decisions,
     extractors::ConfiguredPrograms,
+    rule_services::{RuleService, RuleServices},
 };
 use serde_json::{Value, json};
 use std::num::NonZeroU64;
@@ -52,7 +53,9 @@ impl Host {
                 .manifest
                 .rules
                 .get(&export)
-                .is_some_and(|rule| !rule.services.is_empty());
+                .map(|rule| RuleServices::of_worker(&rule.services))
+                .transpose()?
+                .is_some_and(|services| services.contains(RuleService::DecisionModel));
         let decisions = semantic
             .then(|| {
                 let artifact = artifact.ok_or("semantic check missing target attribution")?;

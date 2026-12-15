@@ -2,7 +2,7 @@ import path from 'node:path';
 import type {
   Checked,
   CheckRequest,
-  FrontMatterLocation,
+  DataLocation,
   Span,
   Finding as WireFinding,
   Fix as WireFix,
@@ -48,7 +48,7 @@ The parts of a request that describe one file.
 */
 export type DocumentInputs = Pick<
   CheckRequest,
-  'root' | 'path' | 'prose' | 'source' | 'front_matter'
+  'root' | 'path' | 'prose' | 'source' | 'front_matter' | 'data'
 >;
 
 /**
@@ -58,27 +58,37 @@ export class Document {
   readonly #request: DocumentInputs;
   readonly #located = new Map<'prose' | 'source', LocatedText>();
 
-  #byPointer: Map<string, FrontMatterLocation> | undefined;
+  #byPointer: Map<string, DataLocation> | undefined;
 
   constructor(request: DocumentInputs) {
     this.#request = request;
   }
 
   /**
-  The front matter's locations by JSON Pointer, in source order.
+  Locations by JSON Pointer, in source order.
   */
-  get #locations(): Map<string, FrontMatterLocation> {
-    const { locations } = required('front_matter', this.#request.front_matter);
+  get #locations(): Map<string, DataLocation> {
+    const { locations } =
+      this.#request.data ??
+      required('front_matter', this.#request.front_matter);
     this.#byPointer ??= new Map(
       locations.map((location) => [location.pointer, location]),
     );
     return this.#byPointer;
   }
 
-  #location(pointer: string): FrontMatterLocation {
+  #copy(value: unknown): unknown {
+    const order = new Map<string, number>();
+    for (const pointer of this.#locations.keys()) {
+      order.set(pointer, order.size);
+    }
+    return ordered(value, '', order);
+  }
+
+  #location(pointer: string): DataLocation {
     const location = this.#locations.get(pointer);
     if (!location) {
-      throw new RangeError(`the front matter has no field at "${pointer}"`);
+      throw new RangeError(`the input has no field at "${pointer}"`);
     }
     return location;
   }
@@ -171,20 +181,22 @@ export class Document {
   */
   get frontMatter(): Record<string, unknown> | undefined {
     const { fields } = required('front_matter', this.#request.front_matter);
-    if (fields === null) {
-      return undefined;
-    }
-    const order = new Map<string, number>();
-    for (const pointer of this.#locations.keys()) {
-      order.set(pointer, order.size);
-    }
-    return ordered(fields, '', order) as Record<string, unknown>;
+    return fields === null
+      ? undefined
+      : (this.#copy(fields) as Record<string, unknown>);
   }
 
   /**
-  The start and end of a front matter field's value in `source`, with any quotes.
+  A fresh copy of the decoded YAML or JSON.
+  */
+  get data(): unknown {
+    return this.#copy(required('data', this.#request.data).value);
+  }
+
+  /**
+  The start and end of a field's value in `source`, with any quotes.
   Absent for a list, a mapping, and an empty value. The rule must require `source`
-  and `front_matter`.
+  and either `front_matter` or `data`.
   */
   fieldRange(pointer: string): [start: number, end: number] | undefined {
     const source = Buffer.from(this.source);
@@ -224,11 +236,21 @@ export class Document {
   }
 
   /**
-  Report a front matter field by its JSON Pointer, such as `/tags/0`. The finding
+  Report the mapping key at a JSON Pointer.
+  */
+  keyFinding(pointer: string, message: string): DocumentFinding {
+    const span = this.#location(pointer).key;
+    if (!span) {
+      throw new RangeError(`no key at "${pointer}"`);
+    }
+    return this.#finding({ kind: 'source', span }, message, 'source');
+  }
+
+  /**
+  Report a field by its JSON Pointer, such as `/tags/0`. The finding
   covers the value. For a list, a mapping, or an empty value, it covers the nearest
-  key. A field that doesn't exist is an error, so use `fileFinding` for a missing
-  one. A fix edits `source`, so it needs the rule to require that. `fieldRange`
-  gives the indexes to edit.
+  key or the file if there is none. Use `fileFinding` for a missing field.
+  A fix requires `source`. Use `fieldRange` for the indexes to edit.
   */
   fieldFinding(
     pointer: string,
@@ -242,10 +264,9 @@ export class Document {
       nearest = nearest.slice(0, nearest.lastIndexOf('/'));
       span = this.#locations.get(nearest)?.key;
     }
-    if (!span) {
-      throw new RangeError(`no source location for "${pointer}"`);
-    }
-    return this.#finding({ kind: 'source', span }, message, 'source', fix);
+    return span
+      ? this.#finding({ kind: 'source', span }, message, 'source', fix)
+      : this.fileFinding(message, fix);
   }
 
   /**
@@ -325,8 +346,8 @@ export class DocumentRule {
 }
 
 /**
-Define a rule for a manifest entry that requires any of `prose`, `source`, and
-`front_matter`.
+Define a rule for a manifest entry that requires any of `prose`, `source`,
+`front_matter`, and `data`.
 */
 export function documentRule<Options>(definition: {
   options: (value: Record<string, unknown>) => Options;

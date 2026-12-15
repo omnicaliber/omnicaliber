@@ -13,6 +13,7 @@ use omnicaliber_core::{
         lint_structured,
     },
     formats::{Format, InputKind},
+    rule_services::RuleServices,
     rules::catalog::Analysis,
 };
 use serde_json::{Value, json};
@@ -81,7 +82,14 @@ pub(super) async fn lint_records_config(
     bounded(source)?;
     super::validate_config(&config)?;
     let registry = super::rule_registry()?;
-    let selected = config.select(&registry, &[])?;
+    let config = config.with_defaults(&registry);
+    let selection = config.structured.compile()?;
+    let (selected, skipped) = super::skip_unrequested(
+        config.select(&registry, &[])?,
+        Runner::synchronous(InputKind::Structured),
+        selection.has_fields(),
+        true,
+    );
     let (linked, rules) = super::linked::split(&selected);
     for rule in &linked {
         if !rule.metadata().available_in_browser() {
@@ -89,8 +97,14 @@ pub(super) async fn lint_records_config(
         }
     }
     for rule in &rules {
+        let missing = rule.metadata().services().missing_from(RuleServices::NONE);
+        if !missing.is_empty() {
+            return Err(format!(
+                "{} needs {missing}, which browser record checks don't offer",
+                rule.id()
+            ));
+        }
         if !rule.metadata().available_in_browser()
-            || rule.metadata().requires_provider()
             || rule.metadata().analysis() != Analysis::SourceText
                 && !Runner::synchronous(InputKind::Structured).supports(rule.metadata())
         {
@@ -100,7 +114,6 @@ pub(super) async fn lint_records_config(
             ));
         }
     }
-    let selection = config.structured.compile()?;
     let (stage, mut rules) =
         super::stages::run_with(format, source, &selected, options, services, cancel).await;
     let report = match parse_text(format, source, &rules) {
@@ -110,7 +123,8 @@ pub(super) async fn lint_records_config(
         Ok(_) => return Err("the file has no records".into()),
         // As in the CLI, the other stages don't need the records.
         Err(message) => {
-            let report = stage.unreadable(source, &mut rules, message)?;
+            let mut report = stage.unreadable(source, &mut rules, message)?;
+            report.record_skipped(super::UNNAMED, skipped);
             return super::serialize_plain(
                 source,
                 report,
@@ -120,7 +134,8 @@ pub(super) async fn lint_records_config(
             );
         }
     };
-    let report = stage.combine(report, &mut rules);
+    let mut report = stage.combine(report, &mut rules);
+    report.record_skipped(super::UNNAMED, skipped);
     super::serialize_plain(
         source,
         report,
@@ -190,7 +205,10 @@ pub fn lint_extracted_json(
     let document = Transcript::new(source)?;
     let config: Config = serde_json::from_str(config).map_err(|error| error.to_string())?;
     let (_, rules, policy) = super::prepare(source, config)?;
-    let report = omnicaliber_core::execution::lint_prose_sync(&document, &rules);
+    let runner = Runner::synchronous(InputKind::Prose);
+    let (rules, skipped) = super::skip_unrequested(rules, runner, false, false);
+    let mut report = omnicaliber_core::execution::lint_prose_sync(&document, &rules);
+    report.record_skipped(super::UNNAMED, skipped);
     serialize_extracted(&document, report, &rules, &policy, options)
 }
 

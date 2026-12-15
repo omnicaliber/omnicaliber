@@ -1097,6 +1097,20 @@ impl RunReport {
         self.completion = Completion::Partial;
         self.gate = Gate::Error;
     }
+    /// Replace the failures whose message is one of `causes` with a single input
+    /// failure. The rules that they name stay incomplete.
+    pub(crate) fn fail_input_once(&mut self, message: &str, causes: &[&str]) {
+        for artifact in &mut self.artifacts {
+            let before = artifact.failures.len();
+            artifact
+                .failures
+                .retain(|failure| !causes.contains(&failure.message.as_str()));
+            if artifact.failures.len() < before {
+                let failure = Failure::stage(FailureSubject::Input, message);
+                artifact.failures.insert(0, failure);
+            }
+        }
+    }
     /// Retain an extraction outcome on the first artifact. Like a failure, it
     /// leaves the run partial and the rule incomplete, but keeps its findings.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1403,6 +1417,16 @@ impl ArtifactAccumulator {
     pub(super) fn selected(&self) -> &[RuleId] {
         &self.selected
     }
+    /// A directive violation belongs to the engine even in a worker-only run.
+    pub(super) fn select_suppression_policy(&mut self) -> RuleId {
+        let id = RuleId::from_static(crate::finding_management::suppressions::FORBIDDEN);
+        if let Err(index) = self.selected.binary_search(&id) {
+            self.identities.insert(id.clone(), "1".into());
+            self.selected.insert(index, id.clone());
+        }
+        id
+    }
+
     /// Record a returned check, retaining findings even when capture failed.
     pub fn record(
         &mut self,

@@ -16,12 +16,13 @@
 use serde::Serialize;
 
 use crate::finding_management::FindingPolicy;
+use crate::rule_services::RuleService;
 use crate::rules::Rule;
 use crate::severity::Severity;
 
 /// Current `describe` JSON document version. A field rename or type change is
 /// breaking and bumps this, governed like the findings document (ADR 0032, 0024).
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// The effective ruleset for one or more paths, as a versioned document.
 #[derive(Debug, Serialize)]
@@ -154,6 +155,8 @@ pub struct RuleDescription {
     /// when the effective severity is "error"; a low-confidence finding (see
     /// `confidence_threshold`) never gates regardless.
     pub blocks: bool,
+    /// Whether comments may suppress findings from this rule.
+    pub allow_inline_suppression: bool,
     /// Artifact analysis a built-in rule needs, e.g. "prose", "html", "pdf".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub analysis: Option<String>,
@@ -162,9 +165,9 @@ pub struct RuleDescription {
     /// "project" (other files too). Worker rules are always "project", because
     /// a worker can open any file.
     pub locality: String,
-    /// Whether the rule needs a remote model; such rules run only on surfaces
-    /// started with a budget.
-    pub requires_remote_model: bool,
+    /// Every host service the rule uses, such as `decision-model`. A host that
+    /// lacks one of them can't run the rule.
+    pub services: Vec<RuleService>,
     /// Effective minimum confidence below which a finding is hidden and never
     /// gates. Present only for rules that carry one (the visual checks, whose
     /// declared default is 0.8), resolved after any override.
@@ -223,9 +226,10 @@ impl RuleDescription {
             id: id.to_owned(),
             severity: severity.id().to_owned(),
             blocks: severity == Severity::Error,
+            allow_inline_suppression: rule.allow_inline_suppression,
             analysis: Some(builtin.analysis().id().to_owned()),
             locality: builtin.locality().id().to_owned(),
-            requires_remote_model: builtin.needs_decision_model(),
+            services: builtin.services().iter().collect(),
             confidence_threshold: policy.confidence_threshold(id),
             requires: None,
             derivations: rule

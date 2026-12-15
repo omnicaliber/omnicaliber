@@ -3,7 +3,7 @@
 use crate::{
     accounting::{RequestContext, context::SourceSnapshot},
     decisions::{DecisionOutcome, NoulQuestion},
-    plugins::{Cancellation, Worker},
+    plugins::Worker,
 };
 use crate::{decisions::OpenRouter, plugins::Host};
 #[cfg(not(target_arch = "wasm32"))]
@@ -30,22 +30,6 @@ impl ModelService {
     }
 }
 impl Host {
-    /// The run's shared provider, attributed to one checked file.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn model_provider(
-        &self,
-        artifact: &str,
-        cancellation: &Cancellation,
-    ) -> Option<OpenRouter> {
-        self.models.as_ref().map(|models| {
-            models
-                .provider
-                .clone()
-                .with_artifact(artifact)
-                .with_cancellation(cancellation.clone())
-        })
-    }
-
     /// Attach the run's shared provider after selection, without exposing credentials.
     #[must_use]
     pub fn with_models(mut self, models: ModelService) -> Self {

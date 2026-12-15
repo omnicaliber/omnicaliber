@@ -108,6 +108,7 @@ pub(crate) fn lint_document_prepared(
         rules,
         prose,
         prepared,
+        &super::markdown_suppressions(document, rules),
         |executor, suppressions| match executor {
             Executor::Headings(check) => Some(check(document, document, suppressions)),
             Executor::EmailAddresses(check) => Some(super::rule_executor::email_addresses(
@@ -125,7 +126,14 @@ pub(crate) fn lint_document_prepared(
 pub fn lint_prose_sync(document: &dyn ProseArtifact, rules: &[Rule]) -> RunReport {
     let prose = document.prose();
     let prepared = prepare_occurrences(document, rules, &prose);
-    run_local(document, rules, &prose, &prepared, |_, _| None)
+    run_local(
+        document,
+        rules,
+        &prose,
+        &prepared,
+        &Suppressions::new(document).for_rules(rules),
+        |_, _| None,
+    )
 }
 
 /// The one synchronous local runner. `stage` evaluates the input's own executors and
@@ -136,15 +144,16 @@ fn run_local(
     rules: &[Rule],
     prose: &ProseView,
     prepared: &PreparedOccurrences,
+    suppressions: &Suppressions,
     stage: impl Fn(&Executor, &Suppressions) -> Option<CheckResult>,
 ) -> RunReport {
-    let suppressions = Suppressions::new(document);
     let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
         .with_finding_policy(super::capture::rule_policy(rules))
         .with_identities(super::evaluation_identities(rules));
     let mut sink = CheckSink::new(document, &mut artifact);
+    sink.forbidden(suppressions);
     sink.unread(prose, rules);
-    let mistakes = super::capture::mistakes_for(document, &suppressions, rules);
+    let mistakes = super::capture::mistakes_for(document, suppressions, rules);
     let mut complete = mistakes.is_empty();
     for error in mistakes {
         sink.error(error);
@@ -152,11 +161,11 @@ fn run_local(
     for rule in distinct(rules) {
         let result = match rule.executor() {
             Executor::Prose(check) => {
-                evaluate_prose_check(check.as_ref(), document, prose, prepared, &suppressions)
+                evaluate_prose_check(check.as_ref(), document, prose, prepared, suppressions)
             }
             Executor::SuppressionFinalizer(_) => continue,
             executor => {
-                stage(executor, &suppressions).unwrap_or_else(|| unsupported(document, rule))
+                stage(executor, suppressions).unwrap_or_else(|| unsupported(document, rule))
             }
         };
         complete &=
@@ -167,7 +176,7 @@ fn run_local(
         crate::finding_management::unused_suppression::append(
             &mut unused,
             document,
-            &suppressions,
+            suppressions,
             &crate::rules::rule_ids(rules),
             crate::execution::rule_executor::other_stage(rules),
         );

@@ -9,20 +9,16 @@ use super::{
     source_text::StageResult,
 };
 use crate::{
-    artifacts::{
-        evidence::{RepresentationKind, Snapshot},
-        html, markdown,
-        text::TextSource,
-    },
+    artifacts::evidence::{RepresentationKind, Snapshot},
     cancellation::Cancellation,
     config::{Config, WorkerRule},
     extractors::ConfiguredPrograms,
     finding_management::{
-        suppressions::{DirectiveError, Suppressions},
+        suppressions::{FORBIDDEN, Suppressions},
         unused_suppression::OtherStage,
     },
     formats::Format,
-    plugins::{Admission, FactCache, Host, resolved_path},
+    plugins::{Admission, FactCache, Host, no_path, resolved_path},
     rule_id::RuleId,
 };
 use std::{ops::Range, path::Path};
@@ -68,45 +64,25 @@ impl StageResult {
 }
 
 /// The file's directives, as its built-in view reads them.
-enum Directives<'a> {
-    /// Directives that cover the whole document.
-    Document(Box<dyn TextSource + 'a>, Suppressions),
-    /// Directives in each comment body, which cover only that body.
-    Bodies(Vec<Body>),
-}
-
-struct Body {
-    text: String,
-    mappings: Vec<(Range<usize>, Range<usize>)>,
+struct Directives<'a> {
+    text: super::linked_source::Text<'a>,
     suppressions: Suppressions,
+    comments: Vec<(Range<usize>, usize)>,
 }
 
 impl Directives<'_> {
-    /// The position at which a directive hides a finding on `span`, if one does.
     fn hidden(&self, rule: &str, span: &Range<usize>) -> Option<usize> {
-        match self {
-            Self::Document(document, suppressions) => suppressions
-                .suppressed(document.as_ref(), rule, span.start)
-                .then_some(span.start),
-            // Evidence for a whole comment starts at its marker, so use the
-            // first body text that the finding covers. A block comment's opening
-            // line can be blank.
-            Self::Bodies(bodies) => bodies.iter().find_map(|body| {
-                let (derived, source) = body.mappings.iter().find(|(derived, source)| {
-                    source.end > span.start
-                        && source.start < span.end
-                        && !body.text[derived.clone()].trim().is_empty()
-                })?;
-                let offset = span.start.max(source.start);
-                body.suppressions
-                    .suppressed(
-                        body.text.as_str(),
-                        rule,
-                        derived.start + (offset - source.start),
-                    )
-                    .then_some(offset)
-            }),
-        }
+        // A whole-comment fact can start on an empty opening line.
+        let offset = self
+            .comments
+            .binary_search_by_key(&span.start, |(range, _)| range.start)
+            .ok()
+            .map(|index| &self.comments[index])
+            .filter(|(range, _)| range == span)
+            .map_or(span.start, |(_, first)| *first);
+        self.suppressions
+            .suppressed(&self.text, rule, offset)
+            .then_some(offset)
     }
 }
 
@@ -137,7 +113,7 @@ impl Host {
         views: ViewDirectives,
         cancel: &Cancellation,
     ) -> Result<StageResult, String> {
-        let path = inputs.path.unwrap_or_else(|| Path::new("-"));
+        let path = inputs.path.unwrap_or(no_path());
         let config = self
             .file_settings(inputs.path)?
             .with_rules(|id| inputs.rules.iter().any(|rule| rule.id().as_str() == id));
@@ -186,22 +162,15 @@ impl Host {
                 format,
                 source,
                 &mut results,
+                &config,
+                &mut artifact,
                 views,
                 &mut facts,
                 cancel,
             )
             .await
         {
-            Ok((suppressed, invalid)) => {
-                if let Some(source) = source {
-                    let text = super::linked_source::Text::new(source);
-                    let mut sink = super::capture::CheckSink::new(&text, &mut artifact);
-                    for error in super::capture::directive_errors(source, invalid) {
-                        sink.error(error);
-                    }
-                }
-                suppressed
-            }
+            Ok(suppressed) => suppressed,
             Err(error) => {
                 artifact.fail(Failure::stage(FailureSubject::Comments, error));
                 Vec::new()
@@ -285,7 +254,7 @@ impl Host {
     }
 
     /// Remove the findings that the file's directives hide. Return each one's
-    /// rule and position, and the invalid directives that no view reports.
+    /// rule and position. Report invalid directives that no view reads.
     #[allow(
         clippy::too_many_arguments,
         reason = "the file, its results, and the run's state stay explicit"
@@ -296,37 +265,49 @@ impl Host {
         format: Format,
         source: Option<&str>,
         results: &mut [(String, RuleFindings)],
+        config: &Config,
+        artifact: &mut super::run_results::ArtifactAccumulator,
         views: ViewDirectives,
         facts: &mut FactCache,
         cancel: &Cancellation,
-    ) -> Result<(Vec<(String, usize)>, Vec<DirectiveError>), String> {
+    ) -> Result<Vec<(String, usize)>, String> {
         let found = results
             .iter()
             .any(|(_, result)| result.as_ref().is_ok_and(|found| !found.is_empty()));
-        let Some(source) = source.filter(|_| found || views == ViewDirectives::Unread) else {
-            return Ok(Default::default());
+        let mut protected = config
+            .rules
+            .iter()
+            .filter(|(_, settings)| !settings.allow_inline_suppression)
+            .map(|(id, _)| id.as_str())
+            .peekable();
+        let Some(source) = source.filter(|text| {
+            found
+                || views == ViewDirectives::Unread
+                || (protected.peek().is_some() && text.contains("omnicaliber-disable"))
+        }) else {
+            return Ok(Vec::new());
         };
-        let Some(directives) = self.directives(path, format, source, facts, cancel).await? else {
-            return Ok(Default::default());
+        let Some(mut directives) = self.directives(path, format, source, facts, cancel).await?
+        else {
+            return Ok(Vec::new());
         };
-        let invalid = match &directives {
-            Directives::Bodies(bodies) if views == ViewDirectives::Unread => {
-                let known = self.known_rules();
-                bodies
-                    .iter()
-                    .flat_map(|body| {
-                        let errors = body.suppressions.errors(Some(&known));
-                        errors.into_iter().map(|error| {
-                            let span =
-                                crate::artifacts::text::original_span(&body.mappings, error.span)?;
-                            Ok(DirectiveError { span, ..error })
-                        })
-                    })
-                    .collect::<Result<_, String>>()?
+        directives.suppressions = directives.suppressions.protect(protected);
+        let mut sink = super::capture::CheckSink::new(&directives.text, artifact);
+        let reported = sink.forbidden(&directives.suppressions);
+        if views == ViewDirectives::Unread
+            && matches!(
+                format,
+                Format::Code(_) | Format::Configured(_) | Format::Yaml | Format::Toml
+            )
+        {
+            let invalid = directives.suppressions.errors(Some(&self.known_rules()));
+            for error in super::capture::directive_errors(source, invalid) {
+                sink.error(error);
             }
-            // `lint_file` reports a document's.
-            _ => Vec::new(),
-        };
+        }
+        if reported {
+            artifact.mark_returned(&RuleId::from_static(FORBIDDEN));
+        }
         let mut suppressed = Vec::new();
         for (id, result) in results {
             let Ok(findings) = result else { continue };
@@ -343,7 +324,7 @@ impl Host {
                 hidden.is_none()
             });
         }
-        Ok((suppressed, invalid))
+        Ok(suppressed)
     }
 
     async fn directives<'a>(
@@ -354,47 +335,43 @@ impl Host {
         facts: &mut FactCache,
         cancel: &Cancellation,
     ) -> Result<Option<Directives<'a>>, String> {
-        if self.comment_adapter(path)? {
-            let extraction = self.cached_comments(path, source, facts, cancel).await?;
-            let bodies = extraction
-                .comments
-                .iter()
-                .map(|comment| {
-                    let (text, mappings) = super::comments::body(source, comment)?;
-                    let suppressions = Suppressions::new(&markdown::Document::parse(&text));
-                    Ok(Body {
-                        text,
-                        mappings,
-                        suppressions,
-                    })
-                })
-                .collect::<Result<_, String>>()?;
-            return Ok(Some(Directives::Bodies(bodies)));
-        }
-        Ok(match format {
-            Format::Markdown => {
-                let document = markdown::Document::parse(source);
-                let suppressions = Suppressions::new(&document);
-                Some(Directives::Document(Box::new(document), suppressions))
+        let mut starts = Vec::new();
+        let comments = if matches!(format, Format::Code(_) | Format::Configured(_)) {
+            let extraction = match format {
+                Format::Code(language) => super::comments::extract(source, language),
+                _ if self.comment_adapter(path)? => {
+                    self.cached_comments(path, source, facts, cancel).await?
+                }
+                _ => return Ok(None),
+            };
+            for comment in &extraction.comments {
+                if let Some(first) = comment
+                    .fragments
+                    .iter()
+                    .find(|part| !part.text.trim().is_empty())
+                {
+                    let span = crate::plugins::comments::span;
+                    starts.push((
+                        span(source, &comment.span)?,
+                        span(source, &first.span)?.start,
+                    ));
+                }
             }
-            Format::Mdx => {
-                // The view reports malformed MDX.
-                let Ok(document) = markdown::Document::parse_mdx(source) else {
-                    return Ok(None);
-                };
-                let suppressions = Suppressions::new(&document);
-                Some(Directives::Document(Box::new(document), suppressions))
-            }
-            Format::Html => {
-                // The view reports malformed HTML.
-                let Ok(document) = html::Document::parse(source) else {
-                    return Ok(None);
-                };
-                let suppressions =
-                    Suppressions::from_comments(&document, document.structure().comments());
-                Some(Directives::Document(Box::new(document), suppressions))
-            }
-            _ => None,
-        })
+            super::source_text::code_comments(source, &extraction)?
+        } else if matches!(
+            format,
+            Format::Yaml | Format::Toml | Format::Markdown | Format::Mdx | Format::Html
+        ) {
+            super::source_text::native_comments(format, source)?
+        } else {
+            return Ok(None);
+        };
+        let text = super::linked_source::Text::new(source);
+        let suppressions = Suppressions::from_comments(&text, comments.all());
+        Ok(Some(Directives {
+            text,
+            suppressions,
+            comments: starts,
+        }))
     }
 }

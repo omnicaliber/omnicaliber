@@ -279,6 +279,25 @@ pub struct FinalizedRun {
     pub baseline_error: Option<String>,
 }
 
+/// Name a report after its file, and apply the file's severity and confidence
+/// `policy`, then the `baseline`. A baseline that can't be compared fails the report
+/// and keeps its findings.
+pub fn resolve_report(
+    report: &mut super::run_results::RunReport,
+    key: &str,
+    policy: &crate::finding_management::FindingPolicy,
+    baseline: Option<&Baseline>,
+) {
+    use super::run_results::{Failure, FailureSubject};
+    report.identify(key);
+    report.apply_policy(policy);
+    if let Some(baseline) = baseline
+        && let Err(message) = apply_baseline(report, baseline)
+    {
+        report.fail(Failure::stage(FailureSubject::Baseline, message));
+    }
+}
+
 /// Preserve comparisons, accepting findings only on fully evaluated artifacts.
 /// # Errors
 /// Rejects invalid evidence or incompatible explicit revision records.
@@ -395,12 +414,13 @@ pub struct FileCheck<'a> {
 /// severity policy, and extractors apply. Linked-source rules need a checkout and
 /// worker rules need a plugin host, so each fails by name. No model provider, URL
 /// retrieval, or project inventory is available, so rules that need them fail or
-/// plan.
+/// plan. A [default rule](crate::rules::Rule::unrequested) that can't check the
+/// format is skipped, and the report lists it.
 ///
 /// # Errors
 /// Rejects an unknown format or file extension, invalid configuration, both `baseline` and
 /// `generate`, a relative `config_dir`,
-/// rules no route from the format reaches, and text input that can't be
+/// rules that `config` names and no route from the format reaches, and text input that can't be
 /// decoded or parsed when no source-text or linked-source rule is selected.
 /// Other failures stay in the report.
 #[cfg(not(target_arch = "wasm32"))]
@@ -412,7 +432,7 @@ pub fn check_file_json(
 ) -> Result<String, String> {
     use super::{
         run_results::Failure,
-        views::{FileInput, FileRequest, HostServices, lint_file, validate},
+        views::{self, FileInput, FileRequest, HostServices, lint_file},
     };
     if baseline.is_some() && generate {
         return Err("baseline matching and generation are mutually exclusive".into());
@@ -422,12 +442,11 @@ pub fn check_file_json(
     let scoped = config.compile(registry, file.config_dir)?;
     let target = file.config_dir.join(file.path);
     let target = Some(target.as_path());
-    let format = scoped.format(file.format, std::path::Path::new(file.path))?;
+    let format = scoped.format(file.format, Some(std::path::Path::new(file.path)))?;
     if format == crate::formats::Format::Website {
         return Err("website captures are directories, not file bytes".into());
     }
     let selected = scoped.select(target, &[])?;
-    let rules = selected.builtin;
     let plugin_rules: Vec<_> = selected
         .workers
         .iter()
@@ -437,7 +456,14 @@ pub fn check_file_json(
     let mut left_out = selected.left_out;
     left_out.extend(plugin_rules.iter().cloned());
     let selection = scoped.structured(target)?;
-    validate(format, &rules, selection.has_fields())?;
+    let (unrequested, mut rules): (Vec<_>, Vec<_>) = selected
+        .builtin
+        .into_iter()
+        .partition(crate::rules::Rule::unrequested);
+    let skipped = views::inapplicable(format, target, &unrequested, selection.has_fields())?;
+    let runs = |rule: &crate::rules::Rule| skipped.iter().all(|skip| skip.rule != *rule.rule_id());
+    rules.extend(unrequested.into_iter().filter(runs));
+    views::validate(format, &rules, selection.has_fields())?;
     let extractors = scoped.extractors(file.programs)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -459,6 +485,7 @@ pub fn check_file_json(
             workers: None,
             file_sets: None,
             left_out: &left_out,
+            unread_is_reported: false,
         },
         HostServices {
             extractors: Some(&extractors),
@@ -472,6 +499,7 @@ pub fn check_file_json(
         "worker rules run only in the CLI",
     ));
     report.identify(file.path);
+    report.record_skipped(file.path, skipped.into_iter().map(Into::into));
     report.apply_policy(&scoped.finding_policy(target)?);
     // As in `check`, a baseline that can't apply is a failure in the report,
     // not a lost run.

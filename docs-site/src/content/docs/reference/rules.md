@@ -223,6 +223,20 @@ Correct the frontmatter to satisfy the schema, or update the schema.
 
 Default severity: `error`. Required analysis: `markdown-metadata`. Locality: `document`.
 
+## `omnicaliber/front-matter-truncated-value`
+
+YAML treats the end of an unquoted frontmatter value as a comment.
+
+A description can lose instructions even when the shortened text passes schema validation.
+
+Quote the entire value to keep the text, or move an intentional comment to its own line.
+
+Limitations:
+
+- Also reports intentional comments after short values.
+
+On by default. Default severity: `warning`. Required analysis: `markdown-metadata`. Locality: `document`.
+
 ## `omnicaliber/heading-increment`
 
 A heading increases by more than one level from the previous heading in its scope.
@@ -371,7 +385,7 @@ Limitations:
 
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
-Default severity: `warning`. Required analysis: `prose`. Locality: `occurrence`.
+On by default. Default severity: `warning`. Required analysis: `prose`. Locality: `occurrence`.
 
 ## `omnicaliber/numeric-bound`
 
@@ -504,6 +518,23 @@ Limitations:
 - References are what the Markdown parser and configured reference types find: inline, reference-style, and image links, and symbolic references. In MDX, references in JavaScript comments are not checked. Links written as raw HTML are not checked, a link's fragment does not change which record it names, and a document's links to itself are never stale.
 
 Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.
+
+## `omnicaliber/suppression-reason`
+
+An omnicaliber-disable directive gives no reason.
+
+A suppression is a decision not to follow a policy. The reason lets a reviewer judge that decision, and lets a later reader see when it no longer applies.
+
+Fix the finding and remove the directive, or write the reason after a colon: omnicaliber-disable-line omnicaliber/no-em-dash: quoted from the source.
+
+Limitations:
+
+- Checks that a reason is present, not that it is a good one.
+- Doesn't check directives in email bodies or in the fields of structured records. A file that has one fails this rule.
+- Doesn't check rules that the configuration disables or findings that a baseline accepts. Explain those in a configuration comment or in the pull request.
+- No directive hides this finding. To exempt files, use a path override.
+
+On by default. Default severity: `error`. Required analysis: `source-text`. Locality: `document`.
 
 ## `omnicaliber/svg-aspect-ratio`
 
@@ -678,7 +709,7 @@ A suppression that protects nothing is drift: the finding it was written for is 
 
 Remove the dead directive, or the dead rule id from it; --fix deletes a wholly dead directive.
 
-Default severity: `error`. Required analysis: `prose`. Locality: `project`.
+On by default. Default severity: `error`. Required analysis: `prose`. Locality: `project`.
 
 ## `omnicaliber/url-reachability`
 

@@ -4,14 +4,24 @@
       "name": "local",
       "root": ".",
       "revision": "working-tree",
-      "gitignore": true
+      "gitignore": true,
+      "heading_anchors": "gfm",
+      "line_links": true
     }
   ],
   "reference_types": [
     {
       "name": "adr",
-      "references": "\\bADR-(?P<id>[0-9]{4})\\b",
+      "references": "\\bADR[ -](?P<id>[0-9]{4})\\b",
       "definitions": "^docs/decisions/(?P<id>[0-9]{4})-[^/]+\\.md$"
+    },
+    {
+      "name": "source-file",
+      "references": "^`(?P<id>(?:src/[\\w./-]+\\.rs|(?:omnicaliber-cli|rules-standard|rules-unslop|tests|scripts|python|bindings)/[\\w./-]+\\.(?:rs|py|sh|ts|js)))(?::[0-9]+)?`$",
+      "paths_from": "project",
+      "documents": [
+        "docs/requirements/*.md"
+      ]
     }
   ],
   "supersession": {

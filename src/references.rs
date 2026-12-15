@@ -132,7 +132,9 @@ pub enum ReferenceKind {
 pub struct Reference {
     /// Meaning of the occurrence.
     pub kind: ReferenceKind,
-    /// Source envelope; for Markdown links this includes the full link syntax.
+    /// Source envelope. For a Markdown link, this includes the full link syntax.
+    /// For a configured reference type, it is the captured path, or the whole
+    /// match of an identifier.
     pub span: Range<usize>,
     /// Whether the occurrence shows its target in place, as a Markdown image does.
     /// A directory can't be shown in place.
@@ -292,20 +294,29 @@ impl ReferencePattern {
                     continue;
                 }
                 let project = captures.name("project").map(|m| m.as_str().into());
-                result.push(Reference {
-                    kind: match self.paths_from {
-                        Some(base) => ReferenceKind::Path {
+                let (kind, found) = match self.paths_from {
+                    // A pattern often has to match the text around a path.
+                    Some(base) => (
+                        ReferenceKind::Path {
                             path: id.as_str().into(),
                             base,
                             project,
                         },
-                        None => ReferenceKind::Symbol {
+                        id,
+                    ),
+                    // Without its prefix, an identifier such as `0001` says little.
+                    None => (
+                        ReferenceKind::Symbol {
                             reference_type: self.name.clone(),
                             id: id.as_str().into(),
                             project,
                         },
-                    },
-                    span: span.start + whole.start()..span.start + whole.end(),
+                        whole,
+                    ),
+                };
+                result.push(Reference {
+                    kind,
+                    span: span.start + found.start()..span.start + found.end(),
                     image: false,
                     in_comment: false,
                 });

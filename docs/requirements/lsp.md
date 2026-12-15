@@ -108,7 +108,9 @@ so an editing session cannot spend.
 - A per-file input or parse failure shall surface as a single `Diagnostic` of
   `Error` severity at the start of the document, so a malformed buffer is visible
   in the editor rather than silently empty, and shall also be logged to standard
-  error.
+  error. This includes a file whose rules are all skipped. The command line
+  [passes such a file](rules.md#rules-that-cant-check-a-file) because it reports the skips,
+  which the editor doesn't show.
 - A failure with a known location, such as a
   [mistake in a directive](finding-management.md#mistakes-in-directives), shall mark
   that location instead.
@@ -148,7 +150,10 @@ trigger a check at any time, and a paid call or a network request at that rate
 isn't something the user asked for.
 
 - When a check leaves out a rule that could check the open document, the server
-  shall send one `window/showMessage` warning. It shall name the rules and say
+  shall send one `window/showMessage` warning. It shall name each rule with the
+  [services](rules.md#services-that-rules-need) that it needs, or say that a
+  file-set rule compares several files. The server doesn't list the files of a set, so
+  it names the rule for any document where the rule is on. It shall say
   that the `omnicaliber` command runs them.
 - The server shall warn again only when a check leaves out a rule that no document
   left out before it, such as one that the user just enabled. The warning shall

@@ -33,14 +33,19 @@ impl Host {
         self.settings().reporter.is_some()
     }
 
-    /// Why a worker rule has nothing to check in `path`, if it doesn't. A
-    /// missing or blocked program is no such reason: that check is due, so the
-    /// rule fails when it runs.
+    /// Why a worker rule has nothing to check in an input, if it doesn't. Standard
+    /// input has no `path`. A missing or blocked program is no such reason: that
+    /// check is due, so the rule fails when it runs.
     ///
     /// # Errors
     /// Reports a named source or an `adapters` entry that can't supply an input
     /// that the rule declares, because no checked file can fix that.
-    pub fn worker_rejection(&self, path: &Path, rule: &RuleId) -> Result<Option<String>, String> {
+    pub fn worker_rejection(
+        &self,
+        path: Option<&Path>,
+        rule: &RuleId,
+    ) -> Result<Option<String>, String> {
+        let path = path.unwrap_or(super::no_path());
         let id = rule.as_str();
         if self.plugins.rule_worker(id)?.manifest.command.is_empty() {
             return Ok(Some("needs a live page".into()));
@@ -75,6 +80,9 @@ impl Host {
             )
         {
             return Ok(Some("needs a Markdown or MDX file".into()));
+        }
+        if document.is_some_and(|inputs| inputs.data) && self.data_format(path).is_none() {
+            return Ok(Some("needs a YAML or JSON file".into()));
         }
         if document.is_some_and(|inputs| !inputs.prose) {
             return Ok(None);

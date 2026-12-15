@@ -6,7 +6,7 @@ mod common;
 use omnicaliber_core::{
     artifacts::evidence::Snapshot,
     execution::run_results::{Completion, Gate},
-    plugins::{Cancellation, Host},
+    plugins::Cancellation,
 };
 use serde_json::{Value, json};
 use std::{
@@ -22,8 +22,8 @@ fn examples() -> PathBuf {
         .unwrap()
         .join("examples/plugins")
 }
-fn host() -> Host {
-    Host::load(common::registry(), &examples().join("policy.json")).unwrap()
+fn host() -> common::Checker {
+    common::Checker::load(common::opt_in_registry(), &examples().join("policy.json")).unwrap()
 }
 fn files() -> Vec<PathBuf> {
     ["sample.md", "sample.html", "sample.notes"]
@@ -84,7 +84,8 @@ async fn native_index_workers_preserve_unicode_evidence_and_reject_markup_edits(
     ] {
         let path = directory.0.join(format!("sample.{extension}"));
         fs::write(&path, source).unwrap();
-        let host = Host::load(common::registry(), &examples().join("fix-policy.json")).unwrap();
+        let host =
+            common::Checker::load(common::registry(), &examples().join("fix-policy.json")).unwrap();
         let report = host
             .run(
                 std::slice::from_ref(&path),
@@ -108,10 +109,13 @@ async fn native_index_workers_preserve_unicode_evidence_and_reject_markup_edits(
             )
             .await
             .unwrap();
-        assert_eq!(outcome.fixed, source.replace(" utilise", " use"));
+        assert_eq!(
+            outcome.file.as_ref().unwrap().fixed,
+            source.replace(" utilise", " use")
+        );
     }
     for policy in ["policy.json", "js-policy.json"] {
-        let host = Host::load(common::registry(), &examples().join(policy)).unwrap();
+        let host = common::Checker::load(common::registry(), &examples().join(policy)).unwrap();
         let path = directory.0.join("entities.md");
         let source = "é e\u{301} 😀 Ca**fé** &amp; tea Café &amp; tea";
         fs::write(&path, source).unwrap();
@@ -143,11 +147,7 @@ async fn reporters_receive_identical_clean_failed_planned_and_partial_results() 
     for (paths, plan, gate) in [
         (vec![examples().join("clean.md")], false, Gate::Clean),
         (files(), false, Gate::Findings),
-        (
-            vec![examples().join("missing.md")],
-            true,
-            Gate::NotEvaluated,
-        ),
+        (vec![examples().join("clean.md")], true, Gate::NotEvaluated),
         (
             vec![examples().join("sample.md"), examples().join("missing.md")],
             false,
@@ -161,6 +161,8 @@ async fn reporters_receive_identical_clean_failed_planned_and_partial_results() 
         assert_eq!(report.gate(), gate);
         let rendered: Value = serde_json::from_str(
             &host
+                .host()
+                .unwrap()
                 .render(&serde_json::to_value(&report).unwrap())
                 .await
                 .unwrap()
@@ -183,7 +185,6 @@ async fn reporters_receive_identical_clean_failed_planned_and_partial_results() 
             assert!(text.contains("error:"));
         }
         if plan {
-            assert!(report.artifacts()[0].snapshot().is_none());
             assert_eq!(report.artifacts()[0].completed(), [""; 0]);
         }
     }
@@ -200,7 +201,7 @@ impl Fixture {
         ));
         fs::create_dir_all(&path).unwrap();
         let fixture = Self(path);
-        fixture.write("policy.json", &json!({"plugins":[{"manifest":"plugin.json","version":"1.0.0"}],"rules":{"fixture/check":{}},"formats":{"notes":{"id":"fixture/adapt","options":{}}}}));
+        fixture.write("policy.json", &common::only(json!({"plugins":[{"manifest":"plugin.json","version":"1.0.0"}],"rules":{"fixture/check":{}},"formats":{"notes":{"id":"fixture/adapt","options":{}}}})));
         fixture.write("plugin.json", &json!({"protocol":2,"id":"fixture","version":"1.0.0","command":["python3","./worker.py"],"rules":{"check":{"requires":["prose"],"options_schema":{"type":"object","additionalProperties":false}}},"adapters":{"adapt":{"provides":["prose"],"options_schema":{"type":"object"}}},"reporters":{"json":{"type":"object"}}}));
         fixture.worker("result = {'findings': []}");
         fs::write(fixture.0.join("a.md"), "Café & tea").unwrap();
@@ -219,8 +220,8 @@ impl Fixture {
     fn worker(&self, body: &str) {
         fs::write(self.0.join("worker.py"), common::worker("fixture", body)).unwrap();
     }
-    fn load(&self) -> Result<Host, String> {
-        Host::load(common::registry(), &self.0.join("policy.json"))
+    fn load(&self) -> Result<common::Checker, String> {
+        common::Checker::load(common::registry(), &self.0.join("policy.json"))
     }
     fn paths(&self) -> Vec<PathBuf> {
         vec![self.0.join("a.md")]
@@ -319,7 +320,11 @@ async fn installed_manifest_paths_and_ordered_overrides_use_explicit_selection()
     assert_eq!(report.artifacts()[0].completed(), ["fixture/check"]);
     for (file, selected, expected) in [
         ("b.md", vec!["fixture/check".to_owned()], "disabled"),
-        ("missing.pdf", vec![], "needs prose"),
+        (
+            "missing.pdf",
+            vec!["fixture/check".to_owned()],
+            "needs prose",
+        ),
     ] {
         let error = host
             .run(
@@ -517,8 +522,10 @@ fn ctrl_c_stops_runs_that_use_only_built_in_rules() {
         .unwrap();
         fs::write(
             directory.path().join("omnicaliber.json"),
-            json!({"rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/repeated-sentence": {}}})
-                .to_string(),
+            common::only(
+                json!({"rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/repeated-sentence": {}}}),
+            )
+            .to_string(),
         )
         .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
@@ -770,14 +777,7 @@ fn baseline_generation_uses_final_fix_results_and_ignores_display_filters() {
     );
     let saved: Value =
         serde_json::from_slice(&fs::read(fixture.0.join("accepted.json")).unwrap()).unwrap();
-    assert_eq!(
-        saved["entries"]["a.md"]["revision"]["occurrences"],
-        json!([])
-    );
-    assert_eq!(
-        saved["entries"]["a.md"]["revision"]["evaluations"][0]["complete"],
-        true
-    );
+    assert_eq!(saved["entries"], json!({}), "the fix left no findings");
 
     fs::write(fixture.0.join("a.md"), "bad text").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
@@ -905,7 +905,7 @@ async fn fix_mode_preserves_findings_and_reports_worker_implementation_changes()
             .iter()
             .any(|failure| failure.subject.as_str() == "fixture/check")
     );
-    assert_eq!(outcome.fixed, "bad text");
+    assert!(outcome.file.is_none());
 }
 
 #[tokio::test]

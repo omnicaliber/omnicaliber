@@ -32,6 +32,7 @@ pub async fn lint_svg(
     }
     let scoped = provider.map(OpenRouter::for_artifact);
     let provider = scoped.as_ref();
+    let granted = super::Granted::new(super::Services::new(provider));
     let prose: Vec<_> = supported
         .iter()
         .filter(|rule| {
@@ -42,7 +43,8 @@ pub async fn lint_svg(
         })
         .cloned()
         .collect();
-    let suppressions = Suppressions::new(document);
+    let suppressions = Suppressions::new(document).for_rules(rules);
+    sink.forbidden(&suppressions);
     let mut complete = crate::semantic::lint_prose_async_with(
         document,
         &prose,
@@ -56,7 +58,9 @@ pub async fn lint_svg(
     for rule in distinct(&supported) {
         let result = match rule.executor() {
             Executor::Svg(check) => check(document, &suppressions),
-            Executor::AsyncSvg(check) => check(document, provider, &suppressions).await,
+            Executor::AsyncSvg(check) => {
+                check(document, granted.to(rule).provider, &suppressions).await
+            }
             _ => continue,
         };
         complete &=

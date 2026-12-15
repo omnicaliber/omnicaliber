@@ -10,14 +10,15 @@ use omnicaliber_core::{
     decisions::DecisionOutcome,
     execution::{
         fix::{Fix, FixSafety},
-        lint_document_sync,
+        lint_document_sync, lint_source_text,
+        run_input::RunInput,
         run_results::Diagnostic,
     },
     formats::Format,
     proposals::{
         Proposal, ProposalCache, ProposalClient, ProposalConfig, ProposalRequest, Validation,
     },
-    rules::Rule,
+    rules::{Rule, catalog::Analysis},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -83,7 +84,7 @@ struct Generation {
 
 #[derive(Serialize)]
 struct FileReport {
-    path: PathBuf,
+    path: String,
     findings: Vec<serde_json::Value>,
     suggestions: Vec<Proposal>,
     errors: Vec<String>,
@@ -110,17 +111,18 @@ fn file_key(path: &std::path::Path) -> Result<PathBuf, String> {
     Ok(file_key(parent)?.join(name))
 }
 
-fn validate_cache(options: &Options, files: &[PathBuf]) -> Result<(), String> {
+fn validate_cache(options: &Options, inputs: &[RunInput]) -> Result<(), String> {
     // SQLite owns sidecar files as well as the database itself.
     for suffix in ["", "-wal", "-shm", "-journal"] {
         let mut name = options.cache.as_os_str().to_os_string();
         name.push(suffix);
         let cache = PathBuf::from(name);
         let cache_key = file_key(&cache)?;
-        for path in files
+        for path in inputs
             .iter()
-            .chain([&options.generation_config, &options.budget])
-            .chain(options.config.iter())
+            .filter_map(RunInput::path)
+            .chain([&*options.generation_config, &*options.budget])
+            .chain(options.config.as_deref())
         {
             if file_key(path)? == cache_key
                 || (cache.exists()
@@ -178,7 +180,7 @@ pub(crate) async fn run(options: Options) -> Result<u8, String> {
         eprintln!("{notice}");
     }
     let config = config.compile(&crate::composition::registry()?, &root)?;
-    let files = crate::discovery::resolve(
+    let inputs = crate::discovery::resolve(
         &options.files,
         &crate::discovery::Filters {
             respect_ignore: !options.no_ignore,
@@ -188,16 +190,17 @@ pub(crate) async fn run(options: Options) -> Result<u8, String> {
             baselines: &[],
             reaches_set: &|_| Ok(false),
         },
+        &cwd,
     )?;
-    validate_cache(&options, &files)?;
+    validate_cache(&options, &inputs)?;
     let client = client(&options, &generation, account.clone()).await;
     let setup_errors: Vec<_> = client.as_ref().err().cloned().into_iter().collect();
     let cancel = Cancellation::default();
     let mut remaining = options.max_candidates;
     let mut reports = Vec::new();
-    for path in files {
+    for input in inputs {
         let mut report = FileReport {
-            path,
+            path: input.display().into(),
             findings: Vec::new(),
             suggestions: Vec::new(),
             errors: Vec::new(),
@@ -208,6 +211,7 @@ pub(crate) async fn run(options: Options) -> Result<u8, String> {
         };
         if let Err(error) = process_file(
             &mut report,
+            &input,
             &config,
             &options,
             &generation,
@@ -249,10 +253,11 @@ pub(crate) async fn run(options: Options) -> Result<u8, String> {
 }
 
 /// How to parse a file that suggestions support.
-fn syntax(path: &std::path::Path) -> Option<Syntax> {
-    match Format::from_path(path)? {
-        Format::Markdown => Some(Syntax::CommonMark),
-        Format::Mdx => Some(Syntax::Mdx),
+fn syntax(path: &std::path::Path) -> Option<(Format, Syntax)> {
+    let format = Format::from_path(path)?;
+    match format {
+        Format::Markdown => Some((format, Syntax::CommonMark)),
+        Format::Mdx => Some((format, Syntax::Mdx)),
         _ => None,
     }
 }
@@ -263,6 +268,7 @@ fn syntax(path: &std::path::Path) -> Option<Syntax> {
 )]
 async fn process_file(
     report: &mut FileReport,
+    input: &RunInput,
     config: &ScopedConfig,
     options: &Options,
     generation: &Generation,
@@ -270,20 +276,21 @@ async fn process_file(
     cancel: &Cancellation,
     remaining: &mut u32,
 ) -> Result<(), String> {
-    let syntax = syntax(&report.path)
+    let (path, (format, syntax)) = input
+        .path()
+        .and_then(|path| Some((path, syntax(path)?)))
         .ok_or("suggest currently requires Markdown or MDX files (.md, .markdown, or .mdx)")?;
-    report.source = std::fs::read_to_string(&report.path).map_err(|e| e.to_string())?;
-    let absolute = std::path::absolute(&report.path).map_err(|e| e.to_string())?;
+    report.source = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     if !config
-        .describe_facets(Some(&absolute), &options.selected)?
+        .describe_facets(Some(path), &options.selected)?
         .is_empty()
     {
         return Err("suggest does not yet support facet-routed rules".into());
     }
-    let rules = crate::only_builtin(config.select(Some(&absolute), &options.selected)?)?.builtin;
+    let rules = crate::only_builtin(config.select(Some(path), &options.selected)?)?.builtin;
     // Unsupported checks fail individually; their failures block generation below.
     let document = parse(&report.source, syntax)?;
-    let (findings, failures) = check(&document, &rules);
+    let (findings, failures) = check(format, &document, &rules);
     report.errors.extend(failures);
     report.findings = findings
         .iter()
@@ -302,7 +309,7 @@ async fn process_file(
         .chain(std::iter::once("proposal-block-structure".into()))
         .collect();
     let rule_config =
-        json!({"revision": 2, "rules": config.describe(Some(&absolute), &options.selected)?});
+        json!({"revision": 2, "rules": config.describe(Some(path), &options.selected)?});
     let structure = structure(&document);
     for finding in &findings {
         if *remaining == 0 {
@@ -313,6 +320,13 @@ async fn process_file(
         }
         // Deterministic remedies already carry their own applicability tier.
         if finding.fix.is_some() {
+            continue;
+        }
+        // A model can't know why someone suppressed a finding, and no edit to one
+        // block shortens the file enough to be a remedy for its length.
+        if rules.iter().any(|rule| {
+            *rule.rule_id() == finding.rule_id && rule.metadata().analysis() == Analysis::SourceText
+        }) {
             continue;
         }
         let Some(editable) = editable(&document, &finding.primary().span) else {
@@ -331,8 +345,7 @@ async fn process_file(
             rule_config: rule_config.clone(),
             validation_scope: scope.clone(),
         };
-        let context =
-            RequestContext::new(report.path.display().to_string(), finding.rule_id.as_str());
+        let context = RequestContext::new(report.path.clone(), finding.rule_id.as_str());
         let result = match client {
             Err(error) => {
                 report.errors.push(format!("{}: {error}", finding.rule_id));
@@ -342,7 +355,7 @@ async fn process_file(
                 result = client.propose(&context, &request, cancel, |text| {
                     let parsed = parse(text, syntax)?;
                     if structure != self::structure(&parsed) { return Err("replacement changed the document structure".into()); }
-                    validated(&parsed, &rules)
+                    validated(format, &parsed, &rules)
                 }) => result,
                 signal = tokio::signal::ctrl_c() => {
                     cancel.cancel();
@@ -369,10 +382,19 @@ fn parse(source: &str, syntax: Syntax) -> Result<Document<'_>, String> {
 }
 
 /// Findings and per-check failures of one synchronous run.
-fn check(document: &Document<'_>, rules: &[Rule]) -> (Vec<Diagnostic>, Vec<String>) {
+fn check(
+    format: Format,
+    document: &Document<'_>,
+    rules: &[Rule],
+) -> (Vec<Diagnostic>, Vec<String>) {
+    let (text, rules) = lint_source_text(format, document.source(), rules, false);
+    let mut report = lint_document_sync(document, &rules);
+    if let Some(text) = text {
+        report = report.combine(text);
+    }
     let mut findings = Vec::new();
     let mut failures = Vec::new();
-    for artifact in lint_document_sync(document, rules).into_artifacts() {
+    for artifact in report.into_artifacts() {
         findings.extend_from_slice(artifact.findings());
         failures.extend(
             artifact
@@ -385,8 +407,12 @@ fn check(document: &Document<'_>, rules: &[Rule]) -> (Vec<Diagnostic>, Vec<Strin
 }
 
 /// A candidate validates only when every check in scope completed.
-fn validated(document: &Document<'_>, rules: &[Rule]) -> Result<Vec<Diagnostic>, String> {
-    let (findings, failures) = check(document, rules);
+fn validated(
+    format: Format,
+    document: &Document<'_>,
+    rules: &[Rule],
+) -> Result<Vec<Diagnostic>, String> {
+    let (findings, failures) = check(format, document, rules);
     if !failures.is_empty() {
         return Err(failures.join("; "));
     }
@@ -450,7 +476,7 @@ fn structure(document: &Document<'_>) -> Vec<String> {
 }
 
 fn print_report(report: &FileReport) {
-    let path = escape_line(&report.path.display().to_string());
+    let path = escape_line(&report.path);
     for finding in &report.findings {
         let offset = finding["fragments"][0]["span"]["start"]
             .as_u64()

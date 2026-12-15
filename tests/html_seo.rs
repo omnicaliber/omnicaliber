@@ -204,7 +204,7 @@ fn configuration_rejects_invalid_options_and_inherits_length_overrides() {
     }
     let root = std::env::current_dir().unwrap();
     let config: Config = serde_json::from_str(r#"{"rules":{"omnicaliber/html-title-length":{ "options": { "max_chars":60 } }},"overrides":[{"files":["short/*.html"],"rules":{"omnicaliber/html-title-length":{ "options": { "max_chars":3 } }}}]}"#).unwrap();
-    let config = config.compile(common::registry(), &root).unwrap();
+    let config = config.compile(common::opt_in_registry(), &root).unwrap();
     let document = Document::parse("<title>Long</title>").unwrap();
     assert!(
         common::lint_html(

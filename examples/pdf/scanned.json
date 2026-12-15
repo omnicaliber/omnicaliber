@@ -1,5 +1,8 @@
 {
   "rules": {
+    "omnicaliber/no-em-dash": {
+      "derivations": ["pdf-rendered-pages", "image-ocr"]
+    },
     "omnicaliber/preferred-terms": {
       "derivations": ["pdf-rendered-pages", "image-ocr"],
       "options": { "terms": { "utilize": "use" } }

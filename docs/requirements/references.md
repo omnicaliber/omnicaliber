@@ -214,6 +214,11 @@ placeholders, and globs aren't references.
 - A captured path that contains a backslash shall be `Unavailable`.
 - A `project` capture shall select that project with `"paths_from": "project"`. With
   `document`, index construction shall reject it.
+- The occurrence's span shall be the `id` capture, without the backticks, spaces,
+  project, or suffix that the pattern also matches. Our regular expressions have no
+  lookbehind, so a pattern often has to match the character before a path. For an
+  identifier, the span shall be the whole match, because `0001` alone is a poor
+  excerpt of `ADR-0001`.
 - A path in a link label or image description shall not be a reference. The
   destination says which file is meant, and it can be in another repository.
 
@@ -237,8 +242,8 @@ code blocks. The default is false. The option works with `definitions` and with
   block's container. The fences and the info string are not content, so
   ```` ```js title="src/app.js" ```` is no reference.
 
-- A finding shall cover the exact source bytes of the match, also in a block inside a
-  list, a block quote, or an MDX component.
+- A finding shall cover the exact source bytes of the path, or of the whole match for
+  an identifier, also in a block inside a list, a block quote, or an MDX component.
 
 - The option applies to every language. The pattern decides what is a path, and
   `documents` limits the files.
@@ -291,7 +296,7 @@ the model to consider.
 `omnicaliber/references-exist` shall check the JavaScript comments in an MDX file's
 expressions and in its import and export blocks, as it checks the comments in a
 `.js` file. Each comment is read as Markdown, so its links, configured references,
-and code count. `{/* See ADR-9999 */}` is a reference to that record.
+and code count. `{/* See ADR-0001 */}` is a reference to that record.
 
 - The JavaScript itself holds no references. `import Tabs from './tabs'` isn't checked,
   with or without `code_blocks`. A bundler or type checker already reports a missing
@@ -559,8 +564,8 @@ extract the document's [reference overlay](#reference-overlay) and pass all of
 them to rules as a `ProjectRelationships` service
 ([ADR 0055](../decisions/0055-core-owned-format-views.md)). Rules read it through the
 `ProjectRelationships` executor stage, which shares the document's suppressions.
-The service is an asynchronous host capability, so these rules declare
-`requires_provider`. Synchronous entry points reject them. The LSP server
+The service is an asynchronous host capability, so these rules declare the
+[`project-files` service](rules.md#services-that-rules-need). Synchronous entry points reject them. The LSP server
 [leaves them out and says so](lsp.md#rules-that-need-a-service), with the
 other rules that need an asynchronous service. An asynchronous run without the service, or with a
 document outside the projects, shall report an execution failure for each
@@ -620,7 +625,7 @@ cycles, missing context, configured inputs, and `gitignore`.
     the text, so `2` can select `0012`. We compare whole numbers and report
     ambiguity.
   - [MADR](https://github.com/adr/madr/blob/develop/template/adr-template.md)
-    writes a padded ID in the status, as in `superseded by ADR-0123`. We read a
+    writes a padded ID in the status, as in `superseded by ADR-0002`. We read a
     separate field and don't parse IDs out of text.
   - PEP headers and
     [Kubernetes enhancement proposals](https://github.com/kubernetes/enhancements/blob/master/api/proposal.go)
@@ -804,7 +809,7 @@ Code-block examples shall not create references unless a reference type sets
 produce a missing finding on the next run with a rebuilt inventory.
 
 [Resolver](../../src/references.rs), [symlinks](../../src/references/symlinks.rs), [overlay](../../src/references/overlay.rs),
-[rule](../../rules-standard/src/references_exist.rs), [CLI inventory loader](../../omnicaliber-cli/src/reference_inputs.rs),
+[rule](../../rules-standard/src/references_exist.rs), [inventory loader](../../src/execution/run/reference_inputs.rs),
 [CLI integration](../../omnicaliber-cli/src/main.rs), and [tests](../../omnicaliber-cli/tests/references.rs).
 
 ## Someday
@@ -1006,7 +1011,8 @@ execution. Inspect the outcome statuses to distinguish a plan from an evaluation
 
 ### Draft evaluation and extensions
 
-Live held-out evaluation and agent comparison are deferred at the user's request.
+Internal issue 350
+calls for a held-out evaluation and a comparison with an agent. Both remain deferred.
 Mock-provider [regressions](../../tests/citation_integrity.rs) establish execution
 behavior only. Automatic remote capture, bibliographic/DOI lookup, PDF locators,
 joint citation-group support, and model-selected evidence subspans remain deferred.

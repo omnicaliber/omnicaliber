@@ -173,6 +173,48 @@ async fn jev_verifier_reports_a_supported_verdict_without_citations() {
 }
 
 #[tokio::test]
+async fn jev_verifier_ignores_a_web_verifier_that_another_rule_needs() {
+    // The run attaches a web verifier for another rule. This rule declares no
+    // web search, so its claims must stay with the decision model.
+    let (jev_url, requests) = server(
+        "authorization: bearer test-key",
+        2,
+        vec![
+            ("open_world_suitable", 0.95),
+            ("salience", 0.9),
+            ("supported", 0.96),
+            ("contradicted", 0.04),
+        ],
+        false,
+    );
+    let parallel = OpenRouter::with_endpoint_dialect(
+        "parallel-key",
+        OpenRouterConfig::default(),
+        "http://127.0.0.1:1/unreachable",
+        Dialect::ParallelGrounded,
+    )
+    .unwrap();
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &jev_url)
+        .unwrap()
+        .with_verifier(parallel);
+    let rules = [common::rule(
+        "omnicaliber/fact-check",
+        serde_json::json!({"fact_check": policy(Verifier::Jev, 0.0)}),
+    )];
+    let findings = findings(
+        &lint_async(
+            &Document::parse(DOC),
+            &rules,
+            Services::new(Some(&client)),
+            &Cancellation::default(),
+        )
+        .await,
+    );
+    assert_eq!(findings[0].finding_code.as_deref(), Some("supported"));
+    assert_eq!(requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn internal_claim_is_withheld_and_never_sent() {
     // The gate judges the claim unsuitable: no verdict call is made at all.
     let (url, requests) = server(
@@ -1001,4 +1043,39 @@ async fn disabled_prior_threshold_always_calls_the_verifier() {
     assert_eq!(findings[0].finding_code.as_deref(), Some("contradicted"));
     assert_eq!(findings[0].confidence, Some(0.96));
     assert_eq!(requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn protected_claim_is_still_sent_for_verification() {
+    let (url, requests) = server(
+        "authorization: bearer test-key",
+        2,
+        vec![
+            ("open_world_suitable", 0.95),
+            ("salience", 0.9),
+            ("supported", 0.96),
+            ("contradicted", 0.04),
+        ],
+        false,
+    );
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
+    let config: omnicaliber_core::config::Config = serde_json::from_value(json!({"rules":{
+        "omnicaliber/fact-check":{"allow_inline_suppression":false,"options":{"fact_check":policy(Verifier::Jev,0.0)}}
+    }})).unwrap();
+    let rules = config.select(common::registry(), &[]).unwrap();
+    let source =
+        format!("<!-- omnicaliber-disable-next-line omnicaliber/fact-check: fixture -->\n{DOC}");
+    let document = Document::parse(&source);
+    let found = findings(
+        &lint_async(
+            &document,
+            &rules,
+            Services::new(Some(&client)),
+            &Cancellation::default(),
+        )
+        .await,
+    );
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    assert_eq!(found[0].rule_id, "omnicaliber/forbidden-suppression");
+    assert_eq!(found[1].finding_code.as_deref(), Some("supported"));
 }

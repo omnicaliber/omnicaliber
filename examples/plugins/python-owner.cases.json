@@ -1,0 +1,38 @@
+{
+  "config": "python-owner-policy.json",
+  "rule": "python-owner/check",
+  "cases": [
+    {
+      "name": "report the YAML key",
+      "format": "yaml",
+      "text": "owner: Platform\n",
+      "expect": [
+        {
+          "finding": "python-owner/check",
+          "substring": "owner"
+        }
+      ]
+    },
+    {
+      "name": "report the JSON key and empty string",
+      "format": "json",
+      "text": "{\"owner\": \"\"}",
+      "expect": [
+        {
+          "finding": "python-owner/check",
+          "substring": "\"owner\""
+        },
+        {
+          "finding": "python-owner/check",
+          "substring": "\"\""
+        }
+      ]
+    },
+    {
+      "name": "ignore a key inside a string",
+      "format": "yaml",
+      "text": "run: |\n  owner: Platform\n",
+      "expect": []
+    }
+  ]
+}

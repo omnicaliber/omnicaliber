@@ -177,6 +177,7 @@ mod tests {
                     text: source.clone(),
                     words: 1,
                 }),
+                data: None,
                 front_matter: Some(FrontMatter {
                     fields: None,
                     locations: Vec::new(),
@@ -304,6 +305,14 @@ mod tests {
                     words: 1,
                 }),
                 source: Some("hello".into()),
+                data: Some(ParsedData {
+                    locations: vec![DataLocation {
+                        key: None,
+                        pointer: String::new(),
+                        value: Some(Span { start: 0, end: 5 }),
+                    }],
+                    value: json!("hello"),
+                }),
                 front_matter: None,
             },
             "CollectRequest",

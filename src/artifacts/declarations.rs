@@ -5,10 +5,9 @@
 //! a backslash, so every path names one key. Array items have no key and are
 //! not declarations. Collections are declared but not evaluable.
 use omnicaliber_syntax::{Declaration, Declarations, Fragment, Kind, Value, canonical_decimal};
-use saphyr::{LoadableYamlNode, MarkedYaml};
 use std::ops::Range;
 
-use crate::artifacts::markdown::{FrontMatterNode, FrontMatterValue};
+use crate::artifacts::markdown::{FrontMatterNode, FrontMatterValue, front_matter};
 
 /// A configuration format with first-party declarations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,6 +49,14 @@ impl ConfigFormat {
 /// A file that does not parse yields an error and no declarations.
 #[must_use]
 pub fn extract_config_declarations(source: &str, format: ConfigFormat) -> Declarations {
+    config_facts(source, format).0
+}
+
+/// Include unnamed scalar spans so a comment reader can skip their contents.
+pub(crate) fn config_facts(
+    source: &str,
+    format: ConfigFormat,
+) -> (Declarations, Vec<Range<usize>>) {
     let mut walker = Walker {
         source,
         declarations: Vec::new(),
@@ -61,20 +68,26 @@ pub fn extract_config_declarations(source: &str, format: ConfigFormat) -> Declar
         ConfigFormat::Toml => walker.toml(),
     };
     if let Err(error) = result {
-        return Declarations {
-            declarations: Vec::new(),
-            errors: vec![error],
-        };
+        return (
+            Declarations {
+                declarations: Vec::new(),
+                errors: vec![error],
+            },
+            Vec::new(),
+        );
     }
     if format != ConfigFormat::Json {
         walker.attach_comments();
     }
     let mut declarations = walker.declarations;
     declarations.sort_by_key(|declaration| (declaration.span.start, declaration.name_span.start));
-    Declarations {
-        declarations,
-        errors: Vec::new(),
-    }
+    (
+        Declarations {
+            declarations,
+            errors: Vec::new(),
+        },
+        walker.values,
+    )
 }
 
 /// Join key-path segments, escaping `.` and `\` within a segment.
@@ -189,28 +202,16 @@ impl Walker<'_> {
     }
 
     fn yaml(&mut self) -> Result<(), String> {
-        let documents =
-            MarkedYaml::load_from_str(self.source).map_err(|error| error.to_string())?;
-        if documents.len() > 1 {
-            return Err("expected a single YAML document".into());
-        }
-        let Some(document) = documents.first() else {
+        let root =
+            front_matter::load_file(self.source).map_err(|error| error.in_file(self.source))?;
+        let Some(root) = root else {
             return Ok(());
         };
-        let offsets: Vec<_> = self
-            .source
-            .char_indices()
-            .map(|(offset, _)| offset)
-            .chain(std::iter::once(self.source.len()))
-            .collect();
-        let root = crate::artifacts::markdown::front_matter::convert(
-            document,
-            &offsets,
-            0,
-            Some(self.source),
-        )
-        .map_err(|error| error.to_string().replace("front matter", "YAML"))?;
-        self.yaml_mapping(&root, &mut Vec::new());
+        if matches!(root.value, FrontMatterValue::Mapping(_)) {
+            self.yaml_mapping(&root, &mut Vec::new());
+        } else {
+            self.yaml_scalars(&root);
+        }
         Ok(())
     }
 

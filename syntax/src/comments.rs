@@ -46,13 +46,69 @@ pub struct Comment {
     pub documentation: bool,
 }
 
+/// A failure and its original source span, when the parser supplied one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtractionError {
+    /// Failure text for callers that report the position separately.
+    pub message: String,
+    /// UTF-8 byte offsets. Missing tokens can have an empty span.
+    pub span: Option<Range<usize>>,
+}
+
+impl From<String> for ExtractionError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            span: None,
+        }
+    }
+}
+
+impl ExtractionError {
+    pub(crate) fn tree_error(node: Node<'_>) -> Self {
+        Self {
+            message: "parse error".into(),
+            span: Some(node.byte_range()),
+        }
+    }
+}
+
+/// Render errors for interfaces that carry only strings.
+#[must_use]
+pub fn error_messages(source: &str, errors: Vec<ExtractionError>) -> Vec<String> {
+    let starts = std::cell::OnceCell::new();
+    errors
+        .into_iter()
+        .map(|error| {
+            let Some(span) = error.span else {
+                return error.message;
+            };
+            let lines = starts.get_or_init(|| {
+                let mut offsets = vec![0];
+                for line in lines(source.as_bytes()) {
+                    if line.ends_with(b"\n") || line.ends_with(b"\r") {
+                        offsets.push(offsets.last().copied().unwrap_or_default() + line.len());
+                    }
+                }
+                offsets
+            });
+            let line = lines.partition_point(|&offset| offset <= span.start);
+            let column = span.start - lines[line - 1] + 1;
+            format!(
+                "{} at {line}:{column} (bytes {}..{})",
+                error.message, span.start, span.end
+            )
+        })
+        .collect()
+}
+
 /// Every usable comment in one snapshot, with the reasons extraction is incomplete.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Extraction {
     /// Comments in source order.
     pub comments: Vec<Comment>,
     /// Parse errors; usable comments survive them, but the extraction is incomplete.
-    pub errors: Vec<String>,
+    pub errors: Vec<ExtractionError>,
 }
 
 /// Extract comments from one immutable snapshot.
@@ -61,13 +117,19 @@ pub struct Extraction {
 /// the comments the parser recovered and are reported in [`Extraction::errors`].
 #[must_use]
 pub fn extract_comments(source: &str, language: Language, context_bytes: usize) -> Extraction {
+    if matches!(
+        language,
+        Language::TypeScript | Language::TypeScriptDefinition | Language::Tsx
+    ) {
+        return crate::typescript::comments(source, language, context_bytes);
+    }
     let data = source.as_bytes();
     let tree = match language.parse(data) {
         Ok(tree) => tree,
         Err(error) => {
             return Extraction {
                 comments: Vec::new(),
-                errors: vec![error],
+                errors: vec![error.into()],
             };
         }
     };
@@ -76,11 +138,7 @@ pub fn extract_comments(source: &str, language: Language, context_bytes: usize) 
     let mut stack: Vec<(Node<'_>, Option<Node<'_>>)> = vec![(tree.root_node(), None)];
     while let Some((node, following)) = stack.pop() {
         if node.is_error() || node.is_missing() {
-            errors.push(format!(
-                "parse error at bytes {}..{}",
-                node.start_byte(),
-                node.end_byte()
-            ));
+            errors.push(ExtractionError::tree_error(node));
         }
         if is_comment(node) {
             // Nested Rust block comments belong to their outer comment.
@@ -109,8 +167,16 @@ pub fn extract_comments(source: &str, language: Language, context_bytes: usize) 
         }
     }
     if tree.root_node().has_error() && errors.is_empty() {
-        errors.push("parser reported incomplete syntax".into());
+        errors.push("parser reported incomplete syntax".to_owned().into());
     }
+    group(data, comments, errors)
+}
+
+pub(crate) fn group(
+    data: &[u8],
+    comments: Vec<Comment>,
+    errors: Vec<ExtractionError>,
+) -> Extraction {
     let mut grouped: Vec<Comment> = Vec::new();
     for comment in comments {
         let comment = match grouped.last_mut() {
@@ -129,7 +195,7 @@ pub(crate) fn is_comment(node: Node<'_>) -> bool {
     COMMENT_KINDS.contains(&node.kind())
 }
 
-fn line_start(data: &[u8], offset: usize) -> usize {
+pub(crate) fn line_start(data: &[u8], offset: usize) -> usize {
     data[..offset]
         .iter()
         .rposition(|byte| *byte == b'\n')
@@ -163,9 +229,23 @@ fn context(
     let Some(candidate) = candidate else {
         return (None, false);
     };
-    let start = candidate.start_byte();
-    let mut end = candidate.end_byte();
-    let complete = end - start <= maximum && !candidate.has_error();
+    bounded(
+        data,
+        candidate.byte_range(),
+        maximum,
+        !candidate.has_error(),
+    )
+}
+
+pub(crate) fn bounded(
+    data: &[u8],
+    span: Range<usize>,
+    maximum: usize,
+    valid: bool,
+) -> (Option<Range<usize>>, bool) {
+    let start = span.start;
+    let mut end = span.end;
+    let complete = end - start <= maximum && valid;
     if end - start > maximum {
         // Truncation is explicit; the retained span must still be valid UTF-8.
         end = start + maximum;
@@ -202,7 +282,7 @@ fn lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
 pub(crate) fn body_fragments(
     source: &str,
     span: Range<usize>,
-    errors: &mut Vec<String>,
+    errors: &mut Vec<ExtractionError>,
 ) -> Vec<Fragment> {
     let data = source.as_bytes();
     let raw = &data[span.clone()];
@@ -253,10 +333,13 @@ pub(crate) fn body_fragments(
                     text: text.to_owned(),
                     span: range,
                 }),
-                None => errors.push(format!(
-                    "comment text at bytes {}..{} splits a character",
-                    range.start, range.end
-                )),
+                None => errors.push(
+                    format!(
+                        "comment text at bytes {}..{} splits a character",
+                        range.start, range.end
+                    )
+                    .into(),
+                ),
             }
         }
         offset += line.len();
@@ -275,7 +358,7 @@ pub(crate) fn is_documentation(raw: &[u8]) -> bool {
 
 /// ASCII whitespace as `bytes.isspace` defines it in Python, including the
 /// vertical tab that `u8::is_ascii_whitespace` omits.
-fn is_blank(bytes: &[u8]) -> bool {
+pub(crate) fn is_blank(bytes: &[u8]) -> bool {
     bytes
         .iter()
         .all(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C))
@@ -350,7 +433,7 @@ mod tests {
         let source =
             "const x = \"// not a comment\";\r\n// café rationale\r\nfunction f() { return 1; }";
         let result = extract(source, Language::JavaScript);
-        assert_eq!(result.errors, Vec::<String>::new());
+        assert_eq!(result.errors, Vec::<crate::ExtractionError>::new());
         let [comment] = result.comments.as_slice() else {
             panic!("expected one comment: {result:?}");
         };
@@ -399,7 +482,7 @@ mod tests {
     fn long_comment_header_keeps_following_context() {
         let source = format!("{}fn f() {{}}", "// rationale\n".repeat(3000));
         let result = extract(&source, Language::Rust);
-        assert_eq!(result.errors, [""; 0]);
+        assert_eq!(result.errors, Vec::<crate::ExtractionError>::new());
         let [comment] = result.comments.as_slice() else {
             panic!("expected one grouped comment");
         };
@@ -490,7 +573,7 @@ mod tests {
     fn python_hash_comments_group_and_strings_are_not_comments() {
         let source = "x = '# not a comment'\n# first\n## second\ndef f():\n    pass\n";
         let result = extract(source, Language::Python);
-        assert_eq!(result.errors, Vec::<String>::new());
+        assert_eq!(result.errors, Vec::<crate::ExtractionError>::new());
         let [comment] = result.comments.as_slice() else {
             panic!("expected one grouped comment: {result:?}");
         };

@@ -14,10 +14,11 @@ const json: Format = {
   encode: (message) => `${JSON.stringify(message)}\n`,
 };
 
+const PROTOTYPE_KEY = Buffer.from('__proto__');
 const BYTE_ORDER_MARK = Buffer.from('\u{FEFF}');
 
 /**
-Decode the strings that a decoder left as bytes.
+Restore raw strings and remove the temporary prefix from each map key.
 */
 function withText(value: unknown): unknown {
   if (value instanceof Uint8Array) {
@@ -32,7 +33,10 @@ function withText(value: unknown): unknown {
   }
   if (typeof value === 'object' && value !== null) {
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, withText(item)]),
+      Object.entries(value).map(([key, item]) => [
+        key.slice(1),
+        withText(item),
+      ]),
     );
   }
   return value;
@@ -50,14 +54,25 @@ async function msgpack(): Promise<Format> {
     );
   }
   const decoder = new library.Decoder();
-  const bytesDecoder = new library.Decoder({ rawStrings: true });
+  // The library assigns keys into plain objects and rejects __proto__.
+  // Prefix every key on this path so none can invoke a prototype setter.
+  // Object.fromEntries restores the original names as own data properties.
+  const bytesDecoder = new library.Decoder({
+    rawStrings: true,
+    keyDecoder: {
+      canBeCached: () => true,
+      decode(bytes, offset, length) {
+        return `:${Buffer.from(bytes.buffer, bytes.byteOffset + offset, length).toString()}`;
+      },
+    },
+  });
   // JSON leaves out undefined properties too.
   const encoder = new library.Encoder({ ignoreUndefined: true });
   return {
     // The library drops a byte order mark from the start of a long string, which
     // would shift every location in a file that starts with one.
     decode: (message) =>
-      message.includes(BYTE_ORDER_MARK)
+      message.includes(BYTE_ORDER_MARK) || message.includes(PROTOTYPE_KEY)
         ? withText(bytesDecoder.decode(message))
         : decoder.decode(message),
     encode(message) {

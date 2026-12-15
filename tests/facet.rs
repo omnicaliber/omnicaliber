@@ -146,7 +146,7 @@ async fn run(
 async fn front_matter_signal_wins_and_activates_the_gated_rule() {
     let root = std::env::temp_dir().join("facet-fm");
     let config = email_demo_config()
-        .compile(common::registry(), &root)
+        .compile(common::opt_in_registry(), &root)
         .unwrap();
     let path = root.join("message.md");
     let document = Document::parse(BODY);
@@ -172,7 +172,7 @@ async fn front_matter_signal_wins_and_activates_the_gated_rule() {
 async fn path_signal_classifies_without_front_matter() {
     let root = std::env::temp_dir().join("facet-path");
     let config = email_demo_config()
-        .compile(common::registry(), &root)
+        .compile(common::opt_in_registry(), &root)
         .unwrap();
     let path = root.join("emails/weekly.md");
     let document = Document::parse(BODY);
@@ -204,7 +204,7 @@ async fn unmatched_deterministic_signal_gates_the_rule_off() {
     }))
     .unwrap();
     let root = std::env::temp_dir().join("facet-off");
-    let config = config.compile(common::registry(), &root).unwrap();
+    let config = config.compile(common::opt_in_registry(), &root).unwrap();
     let path = root.join("notes.md");
     let document = Document::parse(BODY);
     let signals = ArtifactSignals {
@@ -224,7 +224,7 @@ async fn unmatched_deterministic_signal_gates_the_rule_off() {
 async fn model_classifies_the_remainder_and_gates_on_the_calibrated_score() {
     let root = std::env::temp_dir().join("facet-model");
     let config = email_demo_config()
-        .compile(common::registry(), &root)
+        .compile(common::opt_in_registry(), &root)
         .unwrap();
     let path = root.join("ambiguous.md");
     let document = Document::parse(BODY);
@@ -303,7 +303,7 @@ async fn image_modality_classifies_a_chart_and_gates_the_visual_rule() {
     .unwrap();
     let scoped = config
         .compile(
-            common::registry(),
+            common::opt_in_registry(),
             &std::env::temp_dir().join("facet-chart"),
         )
         .unwrap();
@@ -377,7 +377,10 @@ async fn unsatisfiable_requirement_fails_loud() {
     }))
     .unwrap();
     let error = config
-        .compile(common::registry(), &std::env::temp_dir().join("facet-fail"))
+        .compile(
+            common::opt_in_registry(),
+            &std::env::temp_dir().join("facet-fail"),
+        )
         .err()
         .expect("unsatisfiable requirement must fail loud");
     assert!(error.contains("topic/legal@1"), "{error}");

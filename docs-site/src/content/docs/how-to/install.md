@@ -152,7 +152,8 @@ OmniCaliber is alpha software. Its versions have the form `0.MINOR.PATCH`, and
 GitHub shows each release as a prerelease:
 
 - A new minor version, such as `0.2.0`, can break your configuration, scripts,
-  or plugins. It can also change the default rules. Read the release notes first.
+  or plugins. It can also change the default rules. Read the
+  [release notes on GitHub](https://github.com/omnicaliber/omnicaliber/releases) first.
 - A new patch version, such as `0.1.1`, has corrections and additions. A
   corrected rule can give different findings.
 

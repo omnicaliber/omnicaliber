@@ -24,7 +24,7 @@ test('shared catalog shows applicability and validates options before running',a
   await expect(row(page,'numeric-bound')).toContainText('Requires JSON');
   await expect(row(page,'numeric-bound').locator('.rule-scope')).toHaveText('Applies to: JSON, JSONL, YAML, CSV · records');
   await expect(row(page,'no-em-dash').locator('.rule-scope')).toHaveText('Applies to: Markdown, MDX, text, extracted text, and code comments · prose');
-  await expect(row(page,'unslop-jev').locator('.rule-scope')).toHaveText('Applies to: Markdown, MDX, text, extracted text, and code comments · prose');
+  await expect(row(page,'unslop-jev').locator('.rule-scope').first()).toHaveText('Applies to: Markdown, MDX, text, extracted text, and code comments · prose');
   await expect(row(page,'numeric-bound').locator('input[type=checkbox]')).toBeChecked();
   const terms=row(page,'preferred-terms');
   await terms.locator('input[type=checkbox]').check();

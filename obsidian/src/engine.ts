@@ -28,6 +28,10 @@ export function check(source: string): Result {
         'omnicaliber/no-em-dash': {},
         'omnicaliber/repeated-sentence': {},
         'omnicaliber/prose-placeholder': {},
+        // The plugin has no settings, so nobody could turn these defaults off.
+        'omnicaliber/front-matter-truncated-value': { enabled: false },
+        'omnicaliber/suppression-reason': { enabled: false },
+        'omnicaliber/unused-suppression': { enabled: false },
       },
     },
     undefined,

@@ -18,7 +18,8 @@ use crate::{
 /// Failed or unsupported checks remain beside valid findings.
 #[must_use]
 pub fn lint_html(document: &html::Document<'_>, rules: &[Rule]) -> RunReport {
-    let suppressions = Suppressions::from_comments(document, document.structure().comments());
+    let suppressions =
+        Suppressions::from_comments(document, document.structure().comments()).for_rules(rules);
     let result = evaluate(
         document,
         InputKind::Html,
@@ -35,14 +36,14 @@ pub fn lint_html(document: &html::Document<'_>, rules: &[Rule]) -> RunReport {
             _ => None,
         },
     );
-    capture(document, rules, result)
+    capture(document, rules, result, &suppressions)
 }
 
 /// Run selected email policies and synchronous prose rules. Duplicate selections
 /// run once; failed checks remain beside valid findings.
 #[must_use]
 pub fn lint_email(document: &email::Document<'_>, rules: &[Rule]) -> RunReport {
-    let suppressions = Suppressions::new(document);
+    let suppressions = Suppressions::new(document).for_rules(rules);
     let result = evaluate(
         document,
         InputKind::Email,
@@ -53,7 +54,7 @@ pub fn lint_email(document: &email::Document<'_>, rules: &[Rule]) -> RunReport {
             _ => None,
         },
     );
-    capture(document, rules, result)
+    capture(document, rules, result, &suppressions)
 }
 
 /// `stage` evaluates the format's own executors; prose stages are shared.
@@ -87,10 +88,17 @@ fn evaluate(
     output
 }
 
-fn capture(document: &impl TextSource, rules: &[Rule], result: CheckResult) -> RunReport {
+fn capture(
+    document: &impl TextSource,
+    rules: &[Rule],
+    result: CheckResult,
+    suppressions: &Suppressions,
+) -> RunReport {
     let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
         .with_finding_policy(super::capture::rule_policy(rules))
         .with_identities(super::evaluation_identities(rules));
-    super::capture::CheckSink::new(document, &mut artifact).append(result);
+    let mut sink = super::capture::CheckSink::new(document, &mut artifact);
+    sink.forbidden(suppressions);
+    sink.append(result);
     super::capture::finish(artifact, false)
 }

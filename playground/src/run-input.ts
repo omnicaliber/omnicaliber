@@ -1,5 +1,5 @@
-import { applicability, optionsFor } from './checks';
-import { assumptions, createConfig } from './config';
+import { applicability, optionsFor, requiresModel } from './checks';
+import { assumptions, createConfig, defaultsOff } from './config';
 import {
   audioSamples,
   extractDocument,
@@ -40,13 +40,16 @@ export async function runInput(
     };
   }
   const native = selected.filter((rule) => !rule.id.startsWith('browser/'));
-  const config = createConfig({
-    ...settings,
-    enabled: native.map((rule) => rule.id),
-    options: Object.fromEntries(
-      native.map((rule) => [rule.id, optionsFor(rule, settings)]),
-    ),
-  });
+  const config = createConfig(
+    {
+      ...settings,
+      enabled: native.map((rule) => rule.id),
+      options: Object.fromEntries(
+        native.map((rule) => [rule.id, optionsFor(rule, settings)]),
+      ),
+    },
+    catalog,
+  );
   const options = {
     path: input.name,
     extracted_text: ['images', 'audio', 'documents'].includes(input.kind),
@@ -170,7 +173,7 @@ export async function runInput(
     return { id: 0, media, error: errors.join('\n') || undefined };
   }
   progress(`Checking ${input.name}…`);
-  if (shouldUseChrome && native.some((rule) => rule.requires_decision_model)) {
+  if (shouldUseChrome && native.some((rule) => requiresModel(rule))) {
     const paths = [input.name, ...Object.keys(options.files ?? {})];
     if (paths.some((path) => /\.mdx$/i.test(path))) {
       // runChrome uses an engine on the page's own thread, where a parser crash
@@ -181,7 +184,11 @@ export async function runInput(
         source,
         config: {
           ...config,
-          rules: { 'omnicaliber/no-em-dash': {}, 'omnicaliber/sync': {} },
+          rules: {
+            ...defaultsOff(catalog),
+            'omnicaliber/no-em-dash': {},
+            'omnicaliber/sync': {},
+          },
         },
         options: { path: input.name, files: options.files },
       });
@@ -215,8 +222,7 @@ export async function runInput(
         [...errors, response.error].filter(Boolean).join('\n') || undefined,
     };
   }
-  const remote =
-    !!key.trim() && native.some((rule) => rule.requires_decision_model);
+  const remote = !!key.trim() && native.some((rule) => requiresModel(rule));
   const tasks = { text: 'local', records: 'records' } as const;
   const task =
     input.kind === 'text' || input.kind === 'records'

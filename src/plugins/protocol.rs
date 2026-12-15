@@ -340,6 +340,9 @@ impl ::std::convert::From<&BooleanValue> for BooleanValue {
 #[doc = "      },"]
 #[doc = "      \"minItems\": 1"]
 #[doc = "    },"]
+#[doc = "    \"data\": {"]
+#[doc = "      \"$ref\": \"#/$defs/ParsedData\""]
+#[doc = "    },"]
 #[doc = "    \"front_matter\": {"]
 #[doc = "      \"description\": \"Present when the rules require `front_matter`.\","]
 #[doc = "      \"$ref\": \"#/$defs/FrontMatter\""]
@@ -375,6 +378,8 @@ impl ::std::convert::From<&BooleanValue> for BooleanValue {
 pub struct CheckRequest {
     #[doc = "Rules that require the same inputs."]
     pub checks: ::std::vec::Vec<RuleCheck>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub data: ::std::option::Option<ParsedData>,
     #[doc = "Present when the rules require `front_matter`."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub front_matter: ::std::option::Option<FrontMatter>,
@@ -798,6 +803,9 @@ impl ::std::convert::From<&CodeDiagnostics> for CodeDiagnostics {
 #[doc = "    \"snapshot\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"data\": {"]
+#[doc = "      \"$ref\": \"#/$defs/ParsedData\""]
+#[doc = "    },"]
 #[doc = "    \"front_matter\": {"]
 #[doc = "      \"description\": \"Present when the set requires `front_matter`.\","]
 #[doc = "      \"$ref\": \"#/$defs/FrontMatter\""]
@@ -835,6 +843,8 @@ impl ::std::convert::From<&CodeDiagnostics> for CodeDiagnostics {
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct CollectRequest {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub data: ::std::option::Option<ParsedData>,
     #[doc = "Exported adapter, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     #[doc = "Present when the set requires `front_matter`."]
@@ -1463,6 +1473,52 @@ pub struct Compared {
 }
 impl ::std::convert::From<&Compared> for Compared {
     fn from(value: &Compared) -> Self {
+        value.clone()
+    }
+}
+#[doc = "Where a field is in the source. Both spans are nonempty, so a\nfinding can report either one."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Where a field is in the source. Both spans are nonempty, so a\\nfinding can report either one.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"pointer\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"key\": {"]
+#[doc = "      \"description\": \"The field's name. Absent for the root and list items.\","]
+#[doc = "      \"$ref\": \"#/$defs/Span\""]
+#[doc = "    },"]
+#[doc = "    \"pointer\": {"]
+#[doc = "      \"description\": \"A JSON Pointer into the decoded input, such as `/tags/0`.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"value\": {"]
+#[doc = "      \"description\": \"The value as written, with its quotes. Absent for a list, a mapping, and an empty value.\","]
+#[doc = "      \"$ref\": \"#/$defs/Span\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DataLocation {
+    #[doc = "The field's name. Absent for the root and list items."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub key: ::std::option::Option<Span>,
+    #[doc = "A JSON Pointer into the decoded input, such as `/tags/0`."]
+    pub pointer: ::std::string::String,
+    #[doc = "The value as written, with its quotes. Absent for a list, a mapping, and an empty value."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub value: ::std::option::Option<Span>,
+}
+impl ::std::convert::From<&DataLocation> for DataLocation {
+    fn from(value: &DataLocation) -> Self {
         value.clone()
     }
 }
@@ -4495,7 +4551,7 @@ impl ::std::convert::TryFrom<::std::string::String> for FixSafety {
 #[doc = "      \"description\": \"Every field and list item in source order, each before the ones inside it.\","]
 #[doc = "      \"type\": \"array\","]
 #[doc = "      \"items\": {"]
-#[doc = "        \"$ref\": \"#/$defs/FrontMatterLocation\""]
+#[doc = "        \"$ref\": \"#/$defs/DataLocation\""]
 #[doc = "      }"]
 #[doc = "    }"]
 #[doc = "  },"]
@@ -4509,56 +4565,10 @@ pub struct FrontMatter {
     #[doc = "The decoded fields. Empty front matter has no fields, and a document without\nfront matter has `null`. The order of a JSON object's keys has no meaning, so\nuse `locations` for the order in the source."]
     pub fields: ::std::option::Option<RecordUnknown>,
     #[doc = "Every field and list item in source order, each before the ones inside it."]
-    pub locations: ::std::vec::Vec<FrontMatterLocation>,
+    pub locations: ::std::vec::Vec<DataLocation>,
 }
 impl ::std::convert::From<&FrontMatter> for FrontMatter {
     fn from(value: &FrontMatter) -> Self {
-        value.clone()
-    }
-}
-#[doc = "Where a front matter field is in the source. Both spans are nonempty, so a\nfinding can report either one."]
-#[doc = r""]
-#[doc = r" <details><summary>JSON schema</summary>"]
-#[doc = r""]
-#[doc = r" ```json"]
-#[doc = "{"]
-#[doc = "  \"description\": \"Where a front matter field is in the source. Both spans are nonempty, so a\\nfinding can report either one.\","]
-#[doc = "  \"type\": \"object\","]
-#[doc = "  \"required\": ["]
-#[doc = "    \"pointer\""]
-#[doc = "  ],"]
-#[doc = "  \"properties\": {"]
-#[doc = "    \"key\": {"]
-#[doc = "      \"description\": \"The field's name. Absent for a list item.\","]
-#[doc = "      \"$ref\": \"#/$defs/Span\""]
-#[doc = "    },"]
-#[doc = "    \"pointer\": {"]
-#[doc = "      \"description\": \"A JSON Pointer into `fields`, such as `/tags/0`.\","]
-#[doc = "      \"type\": \"string\""]
-#[doc = "    },"]
-#[doc = "    \"value\": {"]
-#[doc = "      \"description\": \"The value as written, with its quotes. Absent for a list, a mapping, and an empty value.\","]
-#[doc = "      \"$ref\": \"#/$defs/Span\""]
-#[doc = "    }"]
-#[doc = "  },"]
-#[doc = "  \"additionalProperties\": false"]
-#[doc = "}"]
-#[doc = r" ```"]
-#[doc = r" </details>"]
-#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct FrontMatterLocation {
-    #[doc = "The field's name. Absent for a list item."]
-    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-    pub key: ::std::option::Option<Span>,
-    #[doc = "A JSON Pointer into `fields`, such as `/tags/0`."]
-    pub pointer: ::std::string::String,
-    #[doc = "The value as written, with its quotes. Absent for a list, a mapping, and an empty value."]
-    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
-    pub value: ::std::option::Option<Span>,
-}
-impl ::std::convert::From<&FrontMatterLocation> for FrontMatterLocation {
-    fn from(value: &FrontMatterLocation) -> Self {
         value.clone()
     }
 }
@@ -5844,6 +5854,44 @@ pub struct NumberValue {
 }
 impl ::std::convert::From<&NumberValue> for NumberValue {
     fn from(value: &NumberValue) -> Self {
+        value.clone()
+    }
+}
+#[doc = "One decoded YAML or JSON file."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"One decoded YAML or JSON file.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"locations\","]
+#[doc = "    \"value\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"locations\": {"]
+#[doc = "      \"description\": \"Root first, then fields and list items in source order.\","]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/DataLocation\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"value\": {}"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ParsedData {
+    #[doc = "Root first, then fields and list items in source order."]
+    pub locations: ::std::vec::Vec<DataLocation>,
+    pub value: ::serde_json::Value,
+}
+impl ::std::convert::From<&ParsedData> for ParsedData {
+    fn from(value: &ParsedData) -> Self {
         value.clone()
     }
 }
@@ -7508,13 +7556,13 @@ impl ::std::convert::From<&SourceIdentity> for SourceIdentity {
         value.clone()
     }
 }
-#[doc = "A nonempty range of the file's source. The rule must require `source` or\n`front_matter`."]
+#[doc = "A nonempty range of the file's source. The rule must require `source`,\n`front_matter` or `data`."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"description\": \"A nonempty range of the file's source. The rule must require `source` or\\n`front_matter`.\","]
+#[doc = "  \"description\": \"A nonempty range of the file's source. The rule must require `source`,\\n`front_matter` or `data`.\","]
 #[doc = "  \"type\": \"object\","]
 #[doc = "  \"required\": ["]
 #[doc = "    \"kind\","]

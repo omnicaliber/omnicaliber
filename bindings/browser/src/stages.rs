@@ -8,13 +8,14 @@ use omnicaliber_core::{
     rules::{Rule, catalog::Analysis},
 };
 
-use super::linked;
+use super::{InputKind, Runner, SkippedRule, linked};
 
 /// The results of the stages that ran, held until the file's view has run.
 #[derive(Default)]
 pub(super) struct Stage {
     report: Option<RunReport>,
     rules: Vec<Rule>,
+    skipped: Vec<SkippedRule>,
 }
 
 /// Run the stages without a host service, and return the rules for the file's
@@ -45,7 +46,11 @@ pub(super) async fn run_with(
 
 impl Stage {
     pub(super) fn new(report: Option<RunReport>, rules: Vec<Rule>) -> Self {
-        Self { report, rules }
+        Self {
+            report,
+            rules,
+            skipped: Vec::new(),
+        }
     }
 
     /// Run the source-text rules among `rules` after this stage, and return the
@@ -66,6 +71,32 @@ impl Stage {
             (Some(linked), Some(text)) => Some(linked.combine(text)),
             (linked, text) => linked.or(text),
         };
+        let others = match format {
+            Format::Text => {
+                let (kept, skipped) = super::skip_unrequested(
+                    others,
+                    Runner::asynchronous(InputKind::Prose),
+                    false,
+                    false,
+                );
+                self.skipped = skipped;
+                kept
+            }
+            Format::Code(_) => others
+                .into_iter()
+                .filter(|rule| {
+                    if rule.unrequested() && !rule.metadata().supports_comment_bodies {
+                        self.skipped.push(SkippedRule {
+                            rule: rule.id().to_owned(),
+                            reason: "does not check code comments".into(),
+                        });
+                        return false;
+                    }
+                    true
+                })
+                .collect(),
+            _ => others,
+        };
         (self, others)
     }
 
@@ -77,10 +108,12 @@ impl Stage {
     /// Fold the results into the view's `report`, and the rules into `evaluated`.
     pub(super) fn combine(self, report: RunReport, evaluated: &mut Vec<Rule>) -> RunReport {
         evaluated.extend(self.rules);
-        match self.report {
+        let mut combined = match self.report {
             Some(stage) => report.combine(stage),
             None => report,
-        }
+        };
+        combined.record_skipped(super::UNNAMED, self.skipped);
+        combined
     }
 
     /// The report for a file that its view can't read, which fails `unread`. As

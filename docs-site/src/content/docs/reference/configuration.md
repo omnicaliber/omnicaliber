@@ -99,11 +99,33 @@ JSON and SARIF reports also contain each pattern and the reason. In JSON, read
 
 ## Rule selection
 
-The `rules` object replaces the default ruleset. Rules that are not in this
-object are disabled.
+These rules are on by default:
 
-Some rules cannot check some types of file. The CLI skips such a rule for
-such a file, and it reports the skip. If `--rule` selects a rule that cannot check
+- `omnicaliber/front-matter-truncated-value`
+- `omnicaliber/no-em-dash`
+- `omnicaliber/suppression-reason`
+- `omnicaliber/unused-suppression`
+
+The `rules` object adds to the default rules. To disable a default rule, set `enabled`
+to `false`:
+
+```json
+{
+  "rules": {
+    "omnicaliber/no-em-dash": { "enabled": false }
+  }
+}
+```
+
+Other rules are disabled if they are not in the `rules` object.
+
+If a default rule cannot check a file, the CLI skips the rule and writes a message.
+In a PDF, DOCX, image, or audio file, `omnicaliber/no-em-dash` reads text that an
+extractor supplies. If the extractor is not available, or if it cannot read a scanned page, the run fails. To
+check these files without their text, disable the rule.
+
+Some rules cannot check some types of file. Use `--verbose` to see which
+rules the CLI skips and why. If `--rule` selects a rule that cannot check
 any of the files, the CLI gives an error.
 
 ## Structured records
@@ -198,10 +220,11 @@ in the source repository gives the full contract.
 ## Suppression comments
 
 A suppression comment in a document hides the findings of a rule for a part of the
-file. The comment contains a directive and the rule IDs, with spaces between them:
+file. The comment contains a directive and the rule IDs, with spaces between them.
+By default, you must give a reason after a colon when you disable a rule.
 
 ```markdown
-<!-- omnicaliber-disable-next-line omnicaliber/no-em-dash -->
+<!-- omnicaliber-disable-next-line omnicaliber/no-em-dash: quoted from the style guide -->
 ```
 
 | Directive                       | Effect                                                                        |
@@ -212,7 +235,75 @@ file. The comment contains a directive and the rule IDs, with spaces between the
 | `omnicaliber-disable-next-line` | Hides findings on the subsequent line.                                        |
 
 A directive without rule IDs applies to all rules. In an MDX file, use
-`{/* omnicaliber-disable-line */}`.
+`{/* omnicaliber-disable-line: quoted from the error message */}`.
+
+In code, put the directive in a comment using the language's comment marker.
+For example, if your project has a rule called `team/pk`, this Python comment
+hides its finding on the next line.
+
+```python
+# omnicaliber-disable-next-line team/pk: this model uses the legacy key
+if self.pk is None:
+    refresh()
+```
+
+You can also wrap the directive in an HTML comment. Both forms work for
+built-in rules and plugins. Count lines in the file, including blank lines.
+A region stays in effect across separate comments until you end it.
+
+```typescript
+// <!-- omnicaliber-disable-next-line omnicaliber/no-em-dash: verbatim quote -->
+// Wait—what?
+```
+
+In YAML and TOML, put either form on its own `#` line outside a value.
+
+### Protect a rule from suppression
+
+Set `allow_inline_suppression` to `false` on a built-in, worker or model rule.
+The default is `true`. For example, this configuration keeps the line limit
+in force even if a comment disables every rule.
+
+```json
+{
+  "rules": {
+    "omnicaliber/max-lines": {
+      "options": { "max": 300 },
+      "severity": "error",
+      "allow_inline_suppression": false
+    }
+  }
+}
+```
+
+A disable that names the rule or names no rules gives an
+`omnicaliber/forbidden-suppression` error at the comment. This applies even if
+the file has 300 lines or fewer. The rule still reports any violation. The comment
+can still hide findings from other rules.
+
+To make an exception, set `allow_inline_suppression` to `true` for that rule
+in a path override. A reason in the comment does not grant permission.
+
+### Give a reason
+
+To give the reason for a suppression, add a colon and the reason after the rule IDs:
+
+```markdown
+<!-- omnicaliber-disable-line omnicaliber/no-em-dash: quoted from the style guide -->
+```
+
+The `omnicaliber/suppression-reason` rule makes a reason mandatory. It is one of the
+default rules. It identifies each directive that hides findings and has no reason. A
+suppression comment cannot hide these findings. To make a reason optional, disable the
+rule:
+
+```json
+{
+  "rules": {
+    "omnicaliber/suppression-reason": { "enabled": false }
+  }
+}
+```
 
 The CLI can report a misspelled directive or an unknown rule ID as an execution
 failure with exit code 2:

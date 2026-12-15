@@ -2,7 +2,9 @@ import { useState } from 'preact/hooks';
 import {
   applicability,
   applicableFiles,
+  neededServices,
   optionsFor,
+  requiresModel,
   ruleScope,
   shortName,
 } from '../checks';
@@ -25,7 +27,7 @@ export function ChecksPanel({ model }: { model: Playground }) {
     (rule) =>
       model.settings.enabled.includes(rule.id) &&
       !Object.hasOwn(model.validation, rule.id) &&
-      (!rule.requires_decision_model || model.hasDecisionProvider),
+      (!requiresModel(rule) || model.hasDecisionProvider),
   );
   const query = search.trim().toLowerCase();
   const visibleRules = model.catalog.filter(
@@ -162,7 +164,7 @@ function CheckRow({
 }) {
   const files = applicableFiles(rule, model.files);
   const enabled = model.settings.enabled.includes(rule.id);
-  const blocked = rule.requires_decision_model && !model.hasDecisionProvider;
+  const blocked = requiresModel(rule) && !model.hasDecisionProvider;
   const error = model.validation[rule.id];
   let state = enabled ? 'Active' : 'Off';
   if (enabled && error) {
@@ -230,6 +232,9 @@ function CheckRow({
         </button>
       </div>
       <p class="rule-scope">Applies to: {ruleScope(rule)}</p>
+      {rule.services.length > 0 && (
+        <p class="rule-scope">Needs: {neededServices(rule)}</p>
+      )}
       <p>{rule.summary}</p>
       {rule.id === 'omnicaliber/no-em-dash' && (
         <p class="hint">Alternative to Em Dash Frequency; off by default.</p>

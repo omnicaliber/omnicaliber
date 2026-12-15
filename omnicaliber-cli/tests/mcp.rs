@@ -224,6 +224,9 @@ fn fix_preserves_successes_and_reports_failed_targets() {
             "missing failure for {failed}: {errors:?}"
         );
     }
+    // Errors name files as the request did.
+    let root = client.root.display().to_string();
+    assert!(!result["errors"].to_string().contains(&root), "{errors:?}");
     assert_eq!(result["incomplete"], true);
     assert_eq!(
         std::fs::read_to_string(client.root.join("a.md")).unwrap(),
@@ -249,7 +252,9 @@ fn fix_preserves_successes_and_reports_failed_targets() {
 fn fix_honors_suppressions_selection_and_configuration_reload() {
     let mut client = Client::new(
         "config",
-        &json!({"rules": {"omnicaliber/repeated-sentence": {}, "omnicaliber/no-em-dash": {}}}),
+        &common::only(
+            json!({"rules": {"omnicaliber/repeated-sentence": {}, "omnicaliber/no-em-dash": {}}}),
+        ),
     );
     let suppressed = "The quick brown fox jumps over the lazy dog.\n<!-- omnicaliber-disable-next-line omnicaliber/repeated-sentence -->\nThe quick brown fox jumps over the lazy dog.\n";
     std::fs::write(client.root.join("a.md"), suppressed).unwrap();
@@ -457,10 +462,13 @@ fn lint_reads_workspace_files_and_retains_relative_identity() {
 fn tools_report_rules_that_cannot_check_a_file() {
     let mut client = Client::new(
         "skipped-rules",
-        &json!({"rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/repeated-sentence": {}}}),
+        &common::only(
+            json!({"rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/repeated-sentence": {}}}),
+        ),
     );
     std::fs::write(client.root.join("draft.md"), "clean").unwrap();
-    std::fs::write(client.root.join("data.json"), "{}").unwrap();
+    // No rule reads the records, so it doesn't matter that they're malformed.
+    std::fs::write(client.root.join("data.json"), b"{\xff").unwrap();
     for tool in ["lint", "fix"] {
         let response = client.request(
             "tools/call",
@@ -519,9 +527,9 @@ fn a_server_without_a_budget_matches_the_command_line() {
     let enabled: serde_json::Map<_, _> = rules.iter().map(|id| ((*id).into(), json!({}))).collect();
     let mut client = Client::new(
         "parity",
-        &json!({
+        &common::only(json!({
             "rules": enabled, "project": "project.json", "decisions": unreachable_provider()
-        }),
+        })),
     );
     let write = |name: &str, text: &str| std::fs::write(client.root.join(name), text).unwrap();
     write(
@@ -808,7 +816,8 @@ fn typed_workspace(name: &str, genre: &Value, decisions: &Value, options: &[&str
         "rules": {"team/check": {"requires": "genre/email@1"}},
         "facets": {"genre": genre}, "decisions": decisions
     });
-    std::fs::write(client.root.join("omnicaliber.json"), config.to_string()).unwrap();
+    let config = common::only(config).to_string();
+    std::fs::write(client.root.join("omnicaliber.json"), config).unwrap();
     // Dropping a client removes its workspace, so take the workspace first.
     let workspace = std::mem::take(&mut client.root);
     let options = [&["--allow-config-commands", root.as_str()], options].concat();
@@ -893,10 +902,10 @@ fn tools_report_rules_skipped_for_the_type_of_a_file() {
 fn skips_give_each_reason_once_for_many_files() {
     let mut client = Client::new(
         "grouped-skips",
-        &json!({"rules": {
+        &common::only(json!({"rules": {
             "omnicaliber/no-em-dash": {}, "omnicaliber/repeated-sentence": {},
             "omnicaliber/todo-date": {}
-        }}),
+        }})),
     );
     for name in ["a.json", "b.json", "c.yaml"] {
         std::fs::write(
@@ -1019,7 +1028,7 @@ fn worker_rules_need_a_trusted_folder() {
         assert_eq!(rule("team/check")["plugin"], "team 1.0.0", "{response}");
         assert_eq!(rule("team/check")["severity"], "warning", "{response}");
         assert_eq!(rule("team/check")["blocks"], false, "{response}");
-        assert_eq!(rule("team/model")["requires_remote_model"], true);
+        assert_eq!(rule("team/model")["services"], json!(["decision-model"]));
         let unavailable = rule("team/model")["unavailable"].to_string();
         assert!(unavailable.contains("--budget"), "{unavailable}");
         assert_eq!(unavailable.contains("--allow-config-commands"), !trusted);
@@ -1089,7 +1098,8 @@ fn bare_directives_stay_when_a_rule_is_left_out() {
             "plugins": [{"manifest": "team.json", "version": "1.0.0"}],
             "rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/unused-suppression": {}, rule: {}}
         });
-        std::fs::write(client.root.join("omnicaliber.json"), config.to_string()).unwrap();
+        let config = common::only(config).to_string();
+        std::fs::write(client.root.join("omnicaliber.json"), config).unwrap();
         let text = "<!-- omnicaliber-disable-next-line -->\nA fine day.\n";
         std::fs::write(client.root.join("draft.md"), text).unwrap();
         let response = client.request(
@@ -1108,11 +1118,11 @@ fn bare_directives_stay_when_a_rule_is_left_out() {
 fn a_bare_directive_that_hides_a_linked_source_finding_stays() {
     let mut client = Client::new(
         "bare-linked",
-        &json!({"rules": {
+        &common::only(json!({"rules": {
             "omnicaliber/no-em-dash": {},
             "omnicaliber/todo-date": {"options": {"today": "2026-12-10"}},
             "omnicaliber/unused-suppression": {}
-        }}),
+        }})),
     );
     let text = "<!-- omnicaliber-disable-next-line -->\n<!-- TODO(2020-01-01): remove this -->\n";
     std::fs::write(client.root.join("a.md"), text).unwrap();
@@ -1130,7 +1140,9 @@ fn a_bare_directive_that_hides_a_linked_source_finding_stays() {
 
 #[test]
 fn a_cancelled_request_starts_no_more_workers() {
-    for tool in ["lint", "fix"] {
+    // More files than `lint` checks at once, so cancelling it leaves some to start.
+    let files: Vec<_> = (0..12).map(|index| format!("{index}.md")).collect();
+    for (tool, at_once) in [("lint", 4), ("fix", 1)] {
         let mut client = worker_workspace(&format!("cancel-{tool}"), true, false);
         std::fs::write(
             client.root.join("worker.py"),
@@ -1139,7 +1151,7 @@ fn a_cancelled_request_starts_no_more_workers() {
              time.sleep(60)\n",
         )
         .unwrap();
-        for name in ["a.md", "b.md", "c.md"] {
+        for name in &files {
             std::fs::write(client.root.join(name), "Text.\n").unwrap();
         }
         client.id += 1;
@@ -1147,7 +1159,7 @@ fn a_cancelled_request_starts_no_more_workers() {
         client.send(&json!({
             "jsonrpc": "2.0", "id": id, "method": "tools/call",
             "params": {"name": tool, "arguments": {
-                "paths": ["a.md", "b.md", "c.md"], "rules": ["team/check"]
+                "paths": files, "rules": ["team/check"]
             }}
         }));
         let ran = client.root.join("ran");
@@ -1160,7 +1172,11 @@ fn a_cancelled_request_starts_no_more_workers() {
             "jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}
         }));
         std::thread::sleep(Duration::from_secs(1));
-        assert_eq!(std::fs::read_to_string(&ran).unwrap(), "x", "{tool}");
+        let started = std::fs::read_to_string(&ran).unwrap().len();
+        assert!(
+            started <= at_once,
+            "{tool}: {started} workers for {at_once} files at once"
+        );
     }
 }
 
@@ -1467,4 +1483,75 @@ fn tools_report_text_that_prose_rules_did_not_read() {
         assert_eq!(result["unread"][0]["path"], "a.md");
         assert_eq!(result["unread"][0]["line"], 3);
     }
+}
+
+#[test]
+fn fix_checks_links_to_a_heading_that_another_proposal_renames() {
+    let mut client = Client::new(
+        "renamed-heading",
+        &json!({
+            "project": "references.json",
+            "rules": {
+                "omnicaliber/preferred-terms": {"options": {"terms": {"utilize": "use"}}},
+                "omnicaliber/references-exist": {},
+            }
+        }),
+    );
+    let docs = client.root.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    std::fs::write(
+        client.root.join("references.json"),
+        json!({"projects": [
+            {"name": "docs", "root": "docs", "revision": "test", "heading_anchors": "gfm"}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(docs.join("guide.md"), "# How to utilize it\n").unwrap();
+    std::fs::write(
+        docs.join("index.md"),
+        "[old](guide.md#how-to-utilize-it) and [new](guide.md#how-to-use-it)\n",
+    )
+    .unwrap();
+    for paths in [
+        ["docs/guide.md", "docs/index.md"],
+        ["docs/index.md", "docs/guide.md"],
+    ] {
+        let result = client.fix(&json!({"paths": paths, "unsafe_fixes": true}));
+        assert_eq!(result["incomplete"], false, "{result}");
+        let files = result["files"].as_array().unwrap();
+        let listed: Vec<_> = files.iter().map(|file| &file["path"]).collect();
+        assert_eq!(listed, paths, "{result}");
+        let findings = result["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 1, "{result}");
+        assert_eq!(findings[0]["path"], "docs/index.md");
+        let message = findings[0]["message"].as_str().unwrap();
+        assert!(message.contains("how-to-utilize-it"), "{result}");
+    }
+}
+
+#[test]
+fn protected_rule_reports_the_comment_and_the_violation() {
+    let mut client = Client::new(
+        "protected",
+        &common::only(json!({"rules":{
+            "omnicaliber/no-em-dash":{"allow_inline_suppression":false}
+        }})),
+    );
+    std::fs::write(
+        client.root.join("draft.md"),
+        "<!-- omnicaliber-disable: fixture -->\na — b",
+    )
+    .unwrap();
+    let response = client.request(
+        "tools/call",
+        &json!({"name":"lint","arguments":{"paths":["draft.md"]}}),
+    );
+    let result = &response["result"]["structuredContent"];
+    assert_eq!(result["incomplete"], false, "{response}");
+    assert_eq!(
+        result["findings"][0]["rule"], "omnicaliber/forbidden-suppression",
+        "{response}"
+    );
+    assert_eq!(result["findings"][1]["rule"], "omnicaliber/no-em-dash");
 }

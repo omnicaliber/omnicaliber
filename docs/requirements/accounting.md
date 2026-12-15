@@ -34,6 +34,13 @@ one estimate per eligible logical request without sending HTTP requests or
 loading API credentials. Local parsing and OCR still run. Planning shall ignore
 admission limits so the report describes all selected remote work.
 
+Planning offers a decision model and web search, and no other
+[service](rules.md#services-that-rules-need). It shall leave out a built-in rule that
+needs another one, such as `omnicaliber/url-reachability`, because that rule has no
+model spend to preview. Standard error shall name the rule and the service.
+Core shall also withhold URL retrieval and issue states from every rule in a planning
+run, so a library host that supplies them makes no request.
+
 Planning shall print a JSON report to stdout and suppress lint findings. Exit
 zero means the estimate completed; it does not mean the documents passed lint.
 Input or rule errors shall exit with code 2. Planning shall reject finding-baseline

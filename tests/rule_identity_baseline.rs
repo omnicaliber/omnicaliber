@@ -10,7 +10,7 @@ use omnicaliber_core::{
         Services, lint_document, lint_document_sync, lint_structured, run_results::RunReport, sdk,
     },
     finding_management::baseline::Baseline,
-    plugins::{Cancellation, Host},
+    plugins::Cancellation,
     rules::Rule,
 };
 use serde_json::json;
@@ -264,16 +264,19 @@ impl Workers {
     }
 
     async fn run(&self) -> RunReport {
-        Host::load(common::registry(), &self.0.path().join("policy.json"))
-            .unwrap()
-            .run(
-                &[self.0.path().join("input.md")],
-                &[],
-                false,
-                &Cancellation::default(),
-            )
-            .await
-            .unwrap()
+        common::Checker::load(
+            common::opt_in_registry(),
+            &self.0.path().join("policy.json"),
+        )
+        .unwrap()
+        .run(
+            &[self.0.path().join("input.md")],
+            &[],
+            false,
+            &Cancellation::default(),
+        )
+        .await
+        .unwrap()
     }
 }
 

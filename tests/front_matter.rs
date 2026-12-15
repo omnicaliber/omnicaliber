@@ -100,6 +100,18 @@ fn invalid_metadata_returns_source_located_errors() {
     let source = "---\nTitle: Café 😀\nBroken: [\n---\n";
     let failure = Document::parse_with_front_matter(source).unwrap_err();
     assert_eq!(failure.span.start, source.rfind("---").unwrap());
+    assert_eq!((failure.position.line, failure.position.column), (4, 1));
+    // Columns count bytes, as they do for findings.
+    let failure = Document::parse_with_front_matter("---\n\"é\": !x y\n---\n").unwrap_err();
+    assert_eq!(
+        failure.to_string(),
+        "invalid front matter at line 2, column 7: unsupported YAML value"
+    );
+    let failure = Document::parse_with_front_matter("---\na: 1\n5: 4\n---\n").unwrap_err();
+    assert_eq!(
+        failure.to_string(),
+        "invalid front matter at line 3, column 1: mapping keys must be strings"
+    );
 }
 
 #[test]

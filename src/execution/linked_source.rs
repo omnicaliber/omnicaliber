@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     artifacts::{
-        declarations::{ConfigFormat, extract_config_declarations},
+        declarations::{ConfigFormat, config_facts},
         evidence::Snapshot,
         markdown::{self, NodeKind},
         text::{ProseArtifact, SourceComment},
@@ -343,10 +343,7 @@ impl Formats<'_> {
 /// Reports malformed MDX, which has no recoverable comments. Other languages
 /// keep their parse errors in the declarations.
 pub fn source_facts(path: &str, source: &str) -> Result<Option<SourceFacts>, String> {
-    let Some((_, extension)) = path.rsplit_once('.') else {
-        return Ok(None);
-    };
-    Format::from_extension(extension).map_or(Ok(None), |format| format_facts(format, source))
+    Format::from_path(path).map_or(Ok(None), |format| format_facts(format, source))
 }
 
 pub(super) fn format_facts(format: Format, source: &str) -> Result<Option<SourceFacts>, String> {
@@ -428,10 +425,10 @@ fn code_facts(extension: &str, source: &str) -> Option<SourceFacts> {
         });
     }
     let format = ConfigFormat::from_extension(extension)?;
-    let declarations = extract_config_declarations(source, format);
+    let (declarations, values) = config_facts(source, format);
     let comments = match format {
         ConfigFormat::Json => Vec::new(),
-        ConfigFormat::Yaml | ConfigFormat::Toml => hash_comments(source, &declarations),
+        ConfigFormat::Yaml | ConfigFormat::Toml => hash_comments(source, values),
     };
     Some(SourceFacts {
         declarations: Some(declarations),
@@ -441,12 +438,7 @@ fn code_facts(extension: &str, source: &str) -> Option<SourceFacts> {
 
 /// YAML and TOML `#` lines. A line inside a value, such as a multi-line string
 /// or a YAML block scalar, is never a comment.
-fn hash_comments(source: &str, declarations: &Declarations) -> Vec<SourceComment> {
-    let mut values: Vec<_> = declarations
-        .declarations
-        .iter()
-        .filter_map(|declaration| declaration.value_span.as_ref())
-        .collect();
+fn hash_comments(source: &str, mut values: Vec<std::ops::Range<usize>>) -> Vec<SourceComment> {
     values.sort_by_key(|span| span.start);
     let mut values = values.into_iter().peekable();
     // The furthest end of the values that start before the current line's text.
@@ -646,6 +638,7 @@ pub fn lint_linked_source(
         &selected,
         Some(Ok(linked)),
         None,
+        None,
         &cancel,
     ));
     // Deterministic checks never await, so the run completes on its first poll.
@@ -681,6 +674,7 @@ pub async fn lint_linked_source_async(
         Some(source.as_bytes()),
         &selected,
         Some(Ok(linked)),
+        None,
         Some(services),
         cancel,
     )
@@ -706,6 +700,7 @@ pub(super) async fn run(
     bytes: Option<&[u8]>,
     rules: &[Rule],
     linked: Option<Result<LinkedInputs<'_>, &str>>,
+    adapted: Option<Result<super::source_text::Comments, String>>,
     services: Option<super::Services<'_>>,
     cancel: &crate::cancellation::Cancellation,
 ) -> StageResult {
@@ -732,17 +727,26 @@ pub(super) async fn run(
                 source,
                 facts: &facts,
             };
-            check(format, &file, rules, linked.files, services, cancel).await
+            check(
+                format,
+                &file,
+                rules,
+                linked.files,
+                adapted,
+                services,
+                cancel,
+            )
+            .await
         }
         Err(message) => not_run(format, bytes, rules, &message),
     }
 }
 
 /// Every rule failed for the same reason. A rule that didn't run might have used
-/// any bare directive that it reads. In Markdown and MDX the view judges those
-/// same directives, so it must leave them alone.
+/// any bare directive that it reads. A view that shares those directives must
+/// leave them unjudged.
 fn not_run(format: Format, bytes: Option<&[u8]>, rules: &[Rule], message: &str) -> StageResult {
-    let shared = matches!(format, Format::Markdown | Format::Mdx);
+    let shared = view_reads_directives(format);
     StageResult {
         report: unreadable(bytes, rules, message),
         directives: OtherStage {
@@ -756,11 +760,42 @@ fn not_run(format: Format, bytes: Option<&[u8]>, rules: &[Rule], message: &str) 
     }
 }
 
+fn directive_comments(
+    format: Format,
+    file: &SourceFile<'_>,
+    adapted: Option<Result<super::source_text::Comments, String>>,
+    artifact: &mut super::run_results::ArtifactAccumulator,
+) -> Vec<SourceComment> {
+    // Keep native declarations and TODOs even when an adapter supplies the directives.
+    let read = adapted.or_else(|| {
+        (matches!(format, Format::Code(_) | Format::Yaml | Format::Toml)
+            && file.source.contains("<!--"))
+        .then(|| super::source_text::native_comments(format, file.source))
+    });
+    match read {
+        Some(Ok(comments)) => {
+            if matches!(format, Format::Configured(_)) {
+                super::capture::errors(artifact, comments.errors.iter().cloned().map(Into::into));
+            }
+            comments.all()
+        }
+        Some(Err(error)) => {
+            artifact.fail(super::run_results::Failure::stage(
+                super::run_results::FailureSubject::Comments,
+                error,
+            ));
+            Vec::new()
+        }
+        None => file.facts.comments.clone(),
+    }
+}
+
 async fn check(
     format: Format,
     file: &SourceFile<'_>,
     rules: &[Rule],
     files: &dyn LinkedFiles,
+    adapted: Option<Result<super::source_text::Comments, String>>,
     services: Option<super::Services<'_>>,
     cancel: &crate::cancellation::Cancellation,
 ) -> StageResult {
@@ -770,15 +805,19 @@ async fn check(
         distinct: std::sync::Mutex::default(),
     };
     let provider = services.and_then(|services| services.provider);
+    let granted = services.map(super::Granted::new);
     let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
         .with_finding_policy(super::capture::rule_policy(rules))
         .with_identities(super::identity::run_identities(rules, provider));
-    let suppressions = Suppressions::from_comments(document, file.facts.comments.iter().cloned());
+    let comments = directive_comments(format, file, adapted, &mut artifact);
+    let suppressions = Suppressions::from_comments(document, comments).for_rules(rules);
     let mut inputs = std::collections::BTreeMap::new();
     let mut completed = Vec::new();
     let mut failed = Vec::new();
+    let mut unplanned = false;
     {
         let mut sink = CheckSink::new(document, &mut artifact);
+        sink.forbidden(&suppressions);
         for error in super::capture::mistakes_for(document, &suppressions, rules) {
             sink.error(error);
         }
@@ -787,16 +826,22 @@ async fn check(
                 files,
                 read: std::sync::Mutex::default(),
             };
-            let result = match (rule.executor(), services) {
+            let result = match (rule.executor(), granted.as_ref()) {
                 (Executor::LinkedSource(check), _) => check(file, &recording, &suppressions),
                 (Executor::SourceFile(check), _) => check(file, &suppressions),
-                (Executor::AsyncLinkedSource(check), Some(services)) => {
-                    check(file, &recording, services, cancel, &suppressions).await
+                (Executor::AsyncLinkedSource(_) | Executor::AsyncSourceFile(_), Some(granted))
+                    if granted.unplanned(rule) =>
+                {
+                    unplanned = true;
+                    continue;
                 }
-                (Executor::AsyncSourceFile(check), Some(services)) => {
+                (Executor::AsyncLinkedSource(check), Some(granted)) => {
+                    check(file, &recording, granted.to(rule), cancel, &suppressions).await
+                }
+                (Executor::AsyncSourceFile(check), Some(granted)) => {
                     let services = super::Services {
                         project: None,
-                        ..services
+                        ..granted.to(rule)
                     };
                     check(file, services, cancel, &suppressions).await
                 }
@@ -827,7 +872,7 @@ async fn check(
     }
     artifact.record_inputs(inputs);
     StageResult {
-        report: super::capture::finish(artifact, false),
+        report: super::capture::finish(artifact, unplanned),
         directives: directives(format, completed, failed, suppressions.hidden()),
     }
 }
@@ -894,6 +939,26 @@ mod tests {
         assert_eq!(notes.comments[0].start, 0);
         let data = source_facts("data.json", "{}").unwrap().unwrap();
         assert!(data.comments.is_empty());
+    }
+
+    #[test]
+    fn directives_inside_unnamed_scalars_are_data() {
+        for directive in ["# omnicaliber-disable", "# <!-- omnicaliber-disable -->"] {
+            for (path, text) in [
+                (
+                    "a.yml",
+                    format!("items:\n  - |\n    {directive}\nc: hello\n"),
+                ),
+                ("a.yml", format!("- |\n  {directive}\n- hello\n")),
+                (
+                    "a.toml",
+                    format!("[[item]]\ntext = \"\"\"\n{directive}\n\"\"\"\nc = 1\n"),
+                ),
+            ] {
+                let facts = source_facts(path, &text).unwrap().unwrap();
+                assert!(facts.comments.is_empty(), "{text}");
+            }
+        }
     }
 
     #[test]

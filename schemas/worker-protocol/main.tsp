@@ -44,14 +44,14 @@ model Prose {
 }
 
 /**
- * Where a front matter field is in the source. Both spans are nonempty, so a
+ * Where a field is in the source. Both spans are nonempty, so a
  * finding can report either one.
  */
-model FrontMatterLocation {
-  /** A JSON Pointer into `fields`, such as `/tags/0`. */
+model DataLocation {
+  /** A JSON Pointer into the decoded input, such as `/tags/0`. */
   pointer: string;
 
-  /** The field's name. Absent for a list item. */
+  /** The field's name. Absent for the root and list items. */
   key?: Span;
 
   /** The value as written, with its quotes. Absent for a list, a mapping, and an empty value. */
@@ -68,7 +68,14 @@ model FrontMatter {
   fields: Record<unknown> | null;
 
   /** Every field and list item in source order, each before the ones inside it. */
-  locations: FrontMatterLocation[];
+  locations: DataLocation[];
+}
+
+/** One decoded YAML or JSON file. */
+model ParsedData {
+  value: unknown;
+  /** Root first, then fields and list items in source order. */
+  locations: DataLocation[];
 }
 
 // ---- Requests: host -> worker -------------------------------------------
@@ -139,6 +146,7 @@ model CheckRequest extends Request {
 
   /** Present when the rules require `front_matter`. */
   front_matter?: FrontMatter;
+  data?: ParsedData;
 
   /** Rules that require the same inputs. */
   @minItems(1)
@@ -171,6 +179,7 @@ model CollectRequest extends ExportRequest {
 
   /** Present when the set requires `front_matter`. */
   front_matter?: FrontMatter;
+  data?: ParsedData;
 }
 
 /** What the host knows about one file of a set. */
@@ -257,8 +266,8 @@ model ProseLocation {
 }
 
 /**
- * A nonempty range of the file's source. The rule must require `source` or
- * `front_matter`.
+ * A nonempty range of the file's source. The rule must require `source`,
+ * `front_matter` or `data`.
  */
 model SourceLocation {
   kind: "source";

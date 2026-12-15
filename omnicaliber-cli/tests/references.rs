@@ -457,7 +457,7 @@ fn suppressed_reference_findings_use_their_directives() {
     let fixture = Fixture::new("suppressed");
     std::fs::write(
         fixture.0.join("rules.json"),
-        r#"{"rules":{"omnicaliber/references-exist":{},"omnicaliber/unused-suppression":{}}}"#,
+        r#"{"rules":{"omnicaliber/references-exist":{},"omnicaliber/suppression-reason":{"enabled":false}}}"#,
     )
     .unwrap();
     let output = fixture.run(
@@ -1727,7 +1727,7 @@ fn a_code_block_pattern_sees_one_line_without_its_ending() {
         Document::parse(source),
         Document::parse_mdx(source).unwrap(),
     ] {
-        assert_eq!(matches(&document, whole_line, BLOCKS), ["$ a/b.sh"]);
+        assert_eq!(matches(&document, whole_line, BLOCKS), ["a/b.sh"]);
         assert_eq!(
             matches(&document, r"(?s)b\.sh(?P<id>.+)d\.sh", BLOCKS),
             [""; 0]
@@ -1786,10 +1786,10 @@ fn documented_script_pattern_finds_each_path_in_a_command() {
     assert_eq!(
         found,
         [
-            " scripts/a.sh",
-            " ./scripts/b.sh",
-            "\"scripts/c.sh",
-            " scripts/d.sh"
+            "scripts/a.sh",
+            "scripts/b.sh",
+            "scripts/c.sh",
+            "scripts/d.sh"
         ]
     );
 }
@@ -1806,4 +1806,78 @@ fn indented_mdx_comments_hold_references() {
         .map(|reference| document.source_text(reference.span).unwrap())
         .collect();
     assert_eq!(found, ["ADR-9991", "[guide](gone.md?a&b)", "ADR-9993"]);
+}
+
+/// The pattern has to match the character before the path, because regular
+/// expressions here have no lookbehind.
+#[test]
+fn a_path_finding_covers_only_the_path() {
+    let fixture = Fixture::new("path-span");
+    std::fs::write(
+        fixture.0.join("references.json"),
+        r#"{"projects":[{"name":"local","root":"local","revision":"worktree"}],"reference_types":[{"name":"skill","references":"(?:^|\\s)(?P<id>skills/[a-z/]+\\.md)","paths_from":"project"}]}"#,
+    )
+    .unwrap();
+    let output = fixture.run("see `cat skills/foo/a.md` now", &[]);
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("README.md:1:10: error:"), "{stdout}");
+    assert!(stdout.contains("\"skills/foo/a.md\""), "{stdout}");
+}
+
+#[test]
+fn an_identifier_keeps_its_whole_match() {
+    let source = "See platform:ADR-0009.";
+    let index = ReferenceIndex::new(inventory()).unwrap();
+    let document = Document::parse(source);
+    let found = index.extract(&document, &target("local", "README.md"));
+    assert_eq!(
+        document.source_text(found[0].span.clone()),
+        Some("platform:ADR-0009")
+    );
+}
+
+/// Check one code file in the `local` project.
+fn run_code(name: &str, file: &str, source: &str, extra: &[&str]) -> (Option<i32>, String) {
+    let fixture = Fixture::new(name);
+    std::fs::write(fixture.0.join("local").join(file), source).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(&fixture.0)
+        .args(["--project", "references.json", "--config", "rules.json"])
+        .args(extra)
+        .arg(format!("local/{file}"))
+        .output()
+        .unwrap();
+    let text = [output.stdout, output.stderr].concat();
+    (output.status.code(), String::from_utf8(text).unwrap())
+}
+
+#[test]
+fn jsdoc_brackets_are_not_links() {
+    let source = "/** @param {string[]} a\n * @param {number} [b=1] items[0] first */\n\
+        function f(a, b) {}\n/** Uses string[] and ADR-9999. */\nfunction g() {}\n\
+        // See [guide](gone.md).\n";
+    for file in ["a.js", "a.ts", "a.tsx"] {
+        let (code, text) = run_code("jsdoc", file, source, &[]);
+        assert_eq!(code, Some(1), "{text}");
+        assert!(text.contains(&format!("{file}:4:23: error:")), "{text}");
+        assert!(text.contains(&format!("{file}:6:8: error:")), "{text}");
+    }
+    // A documentation generator can publish the comment elsewhere.
+    let (code, text) = run_code("jsdoc-link", "a.js", "/** See [guide](guide.md). */\n", &[]);
+    assert_eq!(code, Some(2), "{text}");
+}
+
+#[test]
+fn a_rustdoc_shortcut_fails_at_its_position() {
+    let source = "/// Reads a value.\n///\n/// Café [`Missing`] and [Other].\nfn f() {}\n";
+    for (file, extra) in [("lib.rs", &[][..]), ("lib.inc", &["--format", "rust"])] {
+        let (code, text) = run_code("rustdoc", file, source, extra);
+        assert_eq!(code, Some(2), "{text}");
+        assert!(text.contains(&format!("{file}:3:11: ")), "{text}");
+        assert!(
+            text.contains("documentation shortcuts require a language-aware resolver"),
+            "{text}"
+        );
+    }
 }

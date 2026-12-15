@@ -54,6 +54,32 @@ def unframe(data):
 
 
 class DocumentTests(unittest.TestCase):
+    def test_data_is_ordered_and_copied(self):
+        key = {"start": 1, "end": 4}
+        value = {"start": 5, "end": 6}
+        data = {
+            "value": {"a": None, "z": 1},
+            "locations": [
+                {"pointer": ""},
+                {"pointer": "/z", "key": key, "value": value},
+                {"pointer": "/a"},
+            ],
+        }
+        document = Document(request(1, [], data=data))
+        copy = document.data
+        if not isinstance(copy, dict):
+            self.fail("expected a mapping")
+        self.assertEqual(list(copy), ["z", "a"])
+        copy.clear()
+        self.assertEqual(document.data, data["value"])
+        self.assertEqual(document.key_finding("/z", "key").location["span"], key)
+        self.assertEqual(document.field_finding("/z", "value").location["span"], value)
+        self.assertIsNone(
+            Document(
+                request(1, [], data={"value": None, "locations": [{"pointer": ""}]})
+            ).data
+        )
+
     def test_path_is_resolved_against_the_root(self):
         document = Document(request(1, [], path="skills/a/SKILL.md"))
         self.assertEqual(document.name, "SKILL.md")

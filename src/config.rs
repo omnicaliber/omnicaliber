@@ -19,7 +19,12 @@ use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{plugins::Plugins, rule_definition::Registry, rule_id::RuleId, rules::Rule};
+use crate::{
+    plugins::Plugins,
+    rule_definition::Registry,
+    rule_id::RuleId,
+    rules::{Rule, catalog::Analysis},
+};
 use plugins::{FileSets, Pin, Projections, Selection, unique_map};
 
 /// Common policy and rule-owned options. Omitted `enabled` means true.
@@ -32,6 +37,9 @@ pub struct RuleConfig {
     /// Rule-owned settings, validated by its registered typed factory.
     #[serde(default = "empty_options")]
     pub options: serde_json::Value,
+    /// Whether source comments may hide this rule's findings.
+    #[serde(default = "enabled")]
+    pub allow_inline_suppression: bool,
     /// Override the rule's default severity.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub severity: Option<crate::severity::Severity>,
@@ -53,6 +61,9 @@ pub struct RuleConfig {
     /// The files in each set of a worker rule that compares files (ADR 0064).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sets: Option<FileSets>,
+    /// Whether the entry is a default that no part of the configuration names.
+    #[serde(skip)]
+    unrequested: bool,
 }
 
 fn empty_options() -> serde_json::Value {
@@ -64,12 +75,14 @@ impl Default for RuleConfig {
         Self {
             enabled: true,
             options: empty_options(),
+            allow_inline_suppression: true,
             severity: None,
             confidence_threshold: None,
             requires: None,
             derivations: None,
             projections: None,
             sets: None,
+            unrequested: false,
         }
     }
 }
@@ -131,7 +144,10 @@ const fn default_facet_threshold() -> f64 {
     0.6
 }
 
-/// A complete rule configuration; omitted rules are disabled.
+/// A rule configuration. The [default rules][`Metadata::on_by_default`] that it omits
+/// stay on, and other omitted rules are off.
+///
+/// [`Metadata::on_by_default`]: crate::rule_definition::Metadata::on_by_default
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -226,18 +242,31 @@ impl Default for Config {
             relationship_declarations: Vec::new(),
             reporter: None,
             source_memory_mib: plugins::source_memory_mib(),
-            rules: BTreeMap::from([
-                ("omnicaliber/no-em-dash".into(), RuleConfig::default()),
-                (
-                    "omnicaliber/unused-suppression".into(),
-                    RuleConfig::default(),
-                ),
-            ]),
+            rules: BTreeMap::new(),
         }
     }
 }
 
 impl Config {
+    /// Turn on each of the registry's default rules that this configuration omits.
+    /// [`Self::compile`] does this itself. A host that calls [`Self::select`]
+    /// does it first.
+    #[must_use]
+    pub fn with_defaults(mut self, registry: &Registry) -> Self {
+        for descriptor in registry.definitions() {
+            let metadata = descriptor.metadata();
+            if metadata.on_by_default {
+                self.rules
+                    .entry(metadata.id().to_owned())
+                    .or_insert_with(|| RuleConfig {
+                        unrequested: true,
+                        ..RuleConfig::default()
+                    });
+            }
+        }
+        self
+    }
+
     /// Resolve effective reporting policy from the same assembled definitions as execution.
     #[must_use]
     pub fn finding_policy(&self, registry: &Registry) -> crate::finding_management::FindingPolicy {
@@ -361,7 +390,9 @@ impl Config {
             }
             let rule = registry
                 .configure(id, settings.options.clone())?
-                .with_known_rules(&known);
+                .with_inline_suppression(settings.allow_inline_suppression)
+                .with_known_rules(&known)
+                .with_unrequested(settings.unrequested && !selected.contains(id));
             rules.builtin.push(match &settings.derivations {
                 Some(names) => rule.with_derivations(
                     crate::extractors::validate_names(names)
@@ -405,6 +436,10 @@ pub struct Selected {
     /// Rules that apply to the input but that this host won't run. A bare
     /// directive may hide one of their findings, so it can't be judged unused.
     pub left_out: Vec<RuleId>,
+    /// Whether the host reports that it skipped a rule because of the input's format
+    /// or type. If no other rule reads the input's parsed view, that report is why
+    /// malformed input can pass.
+    pub unread_is_reported: bool,
 }
 
 impl Selected {
@@ -414,6 +449,22 @@ impl Selected {
         let builtin = self.builtin.iter().map(|rule| rule.id().to_owned());
         let workers = self.plugin_rules().map(|rule| rule.id().to_string());
         builtin.chain(workers).collect()
+    }
+
+    /// Note that the host won't run `rule`, though it applies to the input. If it
+    /// reads the input's parsed view, the skips no longer explain why nothing did,
+    /// so malformed input has to fail.
+    pub fn still_needs_view_of(&mut self, rule: &Rule) {
+        self.unread_is_reported &= matches!(
+            rule.metadata().analysis(),
+            Analysis::LinkedSource | Analysis::SourceText
+        );
+    }
+
+    /// Whether every rule was skipped for the input, and the host reports that.
+    #[must_use]
+    pub fn all_skipped(&self) -> bool {
+        self.unread_is_reported && self.ids().is_empty()
     }
 
     /// Every rule that a plugin worker supplies.
@@ -444,6 +495,8 @@ pub struct RuleOverride {
     pub enabled: Option<bool>,
     /// Replace the entire options object; omitted or null inherits the base.
     pub options: Option<serde_json::Value>,
+    /// Override inline suppression for matching paths.
+    pub allow_inline_suppression: Option<bool>,
     /// Replace effective severity.
     pub severity: Option<crate::severity::Severity>,
     /// Replace effective confidence filtering.
@@ -687,11 +740,15 @@ pub(crate) fn patterns(patterns: &[String]) -> Result<GlobSet, String> {
 fn apply(rules: &mut BTreeMap<String, RuleConfig>, patches: &BTreeMap<String, RuleOverride>) {
     for (id, patch) in patches {
         let rule = rules.entry(id.clone()).or_default();
+        rule.unrequested = false;
         if let Some(enabled) = patch.enabled {
             rule.enabled = enabled;
         }
         if let Some(options) = &patch.options {
             rule.options.clone_from(options);
+        }
+        if let Some(allow) = patch.allow_inline_suppression {
+            rule.allow_inline_suppression = allow;
         }
         if let Some(severity) = patch.severity {
             rule.severity = Some(severity);
@@ -808,6 +865,11 @@ impl Config {
     /// Rejects invalid rules, patterns, or plugins, or a relative configuration
     /// directory.
     pub fn compile(self, registry: &Registry, root: &Path) -> Result<ScopedConfig, String> {
+        let config = self.with_defaults(registry);
+        config.compile_complete(registry, root)
+    }
+
+    fn compile_complete(self, registry: &Registry, root: &Path) -> Result<ScopedConfig, String> {
         let plugins = Plugins::load(&self, root)?;
         self.validate(registry, Some(&plugins))?;
         let mut file_sets = BTreeMap::new();
@@ -834,7 +896,7 @@ impl Config {
                 for (id, patch) in &entry.rules {
                     if plugins.compares_files(id) && !patch.suits_file_sets() {
                         return Err(format!(
-                            "{id}: an override of a rule that compares files may set only severity and \"enabled\": false"
+                            "{id}: an override of a rule that compares files may set only severity, allow_inline_suppression and \"enabled\": false"
                         ));
                     }
                 }
@@ -1086,17 +1148,18 @@ impl ScopedConfig {
 
     /// The format `check` reads a file as: the named one, or the one its
     /// extension selects. A `formats` entry takes precedence over the bundled
-    /// reader for its extension.
+    /// reader for its extension. Standard input has no `path`, and reads as
+    /// Markdown.
     ///
     /// # Errors
     /// Reports a name that is neither a format nor a `formats` extension.
     pub fn format(
         &self,
         named: Option<&str>,
-        path: &Path,
+        path: Option<&Path>,
     ) -> Result<crate::formats::Format, String> {
         let extension = named
-            .or_else(|| path.extension().and_then(std::ffi::OsStr::to_str))
+            .or_else(|| path?.extension()?.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
         // A format's name selects the same reader as its extension.
@@ -1127,7 +1190,7 @@ impl ScopedConfig {
 
     /// Whether `check` reads a file through a `formats` adapter.
     #[must_use]
-    pub fn uses_format_adapter(&self, named: Option<&str>, path: &Path) -> bool {
+    pub fn uses_format_adapter(&self, named: Option<&str>, path: Option<&Path>) -> bool {
         matches!(
             self.format(named, path),
             Ok(crate::formats::Format::Configured(_))

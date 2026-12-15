@@ -215,6 +215,7 @@ async fn lint_audio_rule(
             project: None,
             workers: None,
             left_out: &[],
+            unread_is_reported: false,
             file_sets: None,
             linked: None,
         },

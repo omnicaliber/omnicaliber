@@ -53,7 +53,20 @@ fn run(root: &Path) -> Output {
 fn run_with_build_exit(root: &Path, build_exit: u8) -> Output {
     let mut paths = vec![root.join("bin")];
     paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    Command::new("bash")
+    Command::new("python3")
+        .args([
+            "-c",
+            r#"
+import os, signal, subprocess, sys
+with subprocess.Popen(sys.argv[1:], start_new_session=True) as script:
+    try:
+        sys.exit(script.wait(timeout=60))
+    except subprocess.TimeoutExpired:
+        os.killpg(script.pid, signal.SIGKILL)
+        sys.exit("lint-self.sh exceeded 60 seconds")
+"#,
+            "bash",
+        ])
         .arg(root.join("scripts/lint-self.sh"))
         .current_dir(root.join("schemas"))
         .env("PATH", std::env::join_paths(paths).unwrap())
@@ -113,7 +126,7 @@ exec "$SELF_LINT_TEST_BINARY" "$@"
     write(
         &root,
         "docs/decisions/0001-example.md",
-        "---\nvisibility: internal\n---\n\n# Example decision\n",
+        "---\nstatus: accepted\ndate: 2026-12-01\nvisibility: internal\n---\n\n# 0001: Example decision\n",
     );
     write(&root, "README.md", "Project documentation.\n");
     write(&root, "src/lib.rs", "// A comment.\nfn example() {}\n");
@@ -288,12 +301,12 @@ fn self_lint_reports_links_to_wholly_superseded_records() {
     write(
         &root,
         "docs/decisions/0002-replacement.md",
-        "---\nvisibility: internal\n---\n\n# Replacement\n",
+        "---\nstatus: accepted\ndate: 2026-12-02\nvisibility: internal\n---\n\n# 0002: Replacement\n",
     );
     write(
         &root,
         "docs/decisions/0001-example.md",
-        "---\nstatus: superseded\nsuperseded_by: 0002\nvisibility: internal\n---\n\n# Example decision\n",
+        "---\nstatus: superseded\ndate: 2026-12-01\nsuperseded_by: 0002\nvisibility: internal\n---\n\n# 0001: Example decision\n",
     );
     write(
         &root,
@@ -319,10 +332,48 @@ fn self_lint_reports_links_to_wholly_superseded_records() {
     write(
         &root,
         "docs/decisions/0001-example.md",
-        "---\nsuperseded_by: 0002\nvisibility: internal\n---\n\n# Example decision\n",
+        "---\ndate: 2026-12-01\nsuperseded_by: 0002\nvisibility: internal\n---\n\n# 0001: Example decision\n",
     );
     let output = run(&root);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("omnicaliber/front-matter-schema"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn self_lint_checks_spec_references_and_decision_metadata() {
+    let root = fixture("specs");
+    write(
+        &root,
+        "docs/requirements/check.md",
+        "---\nvisibility: internal\n---\n\nADR 0001 and ADR-0001. See `src/lib.rs`.\n",
+    );
+    let output = run(&root);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    write(
+        &root,
+        "docs/requirements/check.md",
+        "---\nvisibility: internal\n---\n\nADR 0098 and ADR-0099. See `src/missing.rs`.\n",
+    );
+    write(&root, "AGENTS.md", "[Missing](README.md#absent)\n");
+    write(
+        &root,
+        "docs/decisions/0001-example.md",
+        "---\nvisibility: internal\nstatus: typo\ndate: 2026-02-31\n---\n",
+    );
+    let output = run(&root);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let diagnostics = String::from_utf8_lossy(&output.stdout);
+    for expected in [
+        "local:adr:0098",
+        "local:adr:0099",
+        "local:src/missing.rs",
+        "reference fragment does not exist",
+        "/status:",
+        "/date:",
+    ] {
+        assert!(diagnostics.contains(expected), "{diagnostics}");
+    }
     fs::remove_dir_all(root).unwrap();
 }

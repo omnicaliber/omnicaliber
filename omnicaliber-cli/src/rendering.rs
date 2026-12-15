@@ -1,9 +1,7 @@
 //! Text output consumes captured findings with policy already applied.
-use std::path::Path;
-
 pub(crate) struct Renderer<'a> {
     pub detail: omnicaliber_core::reporting::Detail,
-    pub path: &'a Path,
+    pub path: &'a str,
     pub output: &'a mut Vec<u8>,
 }
 
@@ -22,12 +20,7 @@ impl Renderer<'_> {
             }
             writeln!(self.output).map_err(|error| error.to_string())?;
         }
-        omnicaliber_core::reporting::write_diagnostic(
-            self.output,
-            &self.path.display().to_string(),
-            finding,
-            self.detail,
-        )
-        .map_err(|error| error.to_string())
+        omnicaliber_core::reporting::write_diagnostic(self.output, self.path, finding, self.detail)
+            .map_err(|error| error.to_string())
     }
 }

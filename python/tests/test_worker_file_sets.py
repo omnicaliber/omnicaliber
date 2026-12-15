@@ -64,6 +64,35 @@ def respond(request, collect=nothing, compare=nothing):
 
 
 class FileSetTests(unittest.TestCase):
+    def test_data_facts_without_source(self):
+        key = {"start": 1, "end": 4}
+        value = {"start": 5, "end": 6}
+        data = {
+            "value": {"a": 1},
+            "locations": [
+                {"pointer": ""},
+                {"pointer": "/a", "key": key, "value": value},
+            ],
+        }
+        request = {
+            k: v for k, v in COLLECT.items() if k not in ("source", "front_matter")
+        }
+
+        def collect(member, _options):
+            self.assertEqual(member.data, {"a": 1})
+            yield member.key_fact("/a", "key")
+            yield member.field_fact("/a", "value")
+            yield member.field_fact("", "root")
+
+        self.assertEqual(
+            respond({**request, "data": data}, collect)["result"]["facts"],
+            [
+                {"value": "key", "location": {"kind": "source", "span": key}},
+                {"value": "value", "location": {"kind": "source", "span": value}},
+                {"value": "root"},
+            ],
+        )
+
     def test_a_member_gives_located_facts(self):
         seen = []
 

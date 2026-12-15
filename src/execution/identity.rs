@@ -1,6 +1,7 @@
 //! What each rule's judgments depend on, so a baseline can tell when one
 //! rule's accepted findings need review without disturbing another's.
 use crate::rule_id::RuleId;
+use crate::rule_services::RuleService;
 use crate::rules::Rule;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -53,10 +54,10 @@ pub(crate) fn run_identities(
     };
     for rule in rules
         .iter()
-        .filter(|rule| rule.metadata().needs_decision_model())
+        .filter(|rule| rule.metadata().needs(RuleService::DecisionModel))
     {
         if let Some(identity) = identities.get_mut(rule.rule_id()) {
-            let model = provider.identity(rule.metadata().requires_web_grounding);
+            let model = provider.identity(rule.metadata().needs(RuleService::WebSearch));
             *identity = extend(identity, &json!({"model": model}));
         }
     }

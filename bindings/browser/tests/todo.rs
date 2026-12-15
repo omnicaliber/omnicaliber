@@ -44,7 +44,7 @@ impl DecisionTransport for NoRequests {
     }
 }
 
-const RULES: &str = r#"{"rules":{"omnicaliber/todo-issue":{},"omnicaliber/todo-date":{"options":{"today":"2026-12-10"}}}}"#;
+const RULES: &str = r#"{"rules":{"omnicaliber/front-matter-truncated-value":{"enabled":false},"omnicaliber/no-em-dash":{"enabled":false},"omnicaliber/suppression-reason":{"enabled":false},"omnicaliber/unused-suppression":{"enabled":false},"omnicaliber/todo-issue":{},"omnicaliber/todo-date":{"options":{"today":"2026-12-10"}}}}"#;
 const SOURCE: &str = "# Notes\n\n<!-- TODO(acme/done#1): ready -->\n<!-- TODO(acme/down#2): offline -->\n<!-- TODO(2026-01-01): expired -->\n";
 
 fn options(path: &str) -> RunOptions {
@@ -142,7 +142,7 @@ fn the_synchronous_entry_point_runs_dates_and_reports_issue_lookups_as_unsupport
 
 #[tokio::test]
 async fn a_bare_directive_that_hides_an_expired_todo_is_in_use() -> Result<(), String> {
-    const CONFIG: &str = r#"{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/unused-suppression":{},"omnicaliber/todo-date":{"options":{"today":"2026-12-10"}}}}"#;
+    const CONFIG: &str = r#"{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/suppression-reason":{"enabled":false},"omnicaliber/unused-suppression":{},"omnicaliber/todo-date":{"options":{"today":"2026-12-10"}}}}"#;
     let provider = OpenRouter::with_transport(
         OpenRouterConfig::default(),
         Arc::new(NoRequests),
@@ -191,7 +191,7 @@ impl IssueTransport for Counted {
 async fn a_suppressed_todo_looks_up_no_issue_and_uses_its_directive() -> Result<(), String> {
     let transport = Arc::new(Counted::default());
     let issues = IssueStates::new(transport.clone(), IssueCacheStorage::Memory);
-    let config = r#"{"rules":{"omnicaliber/todo-issue":{},"omnicaliber/unused-suppression":{}}}"#;
+    let config = r#"{"rules":{"omnicaliber/suppression-reason":{"enabled":false},"omnicaliber/todo-issue":{},"omnicaliber/unused-suppression":{}}}"#;
     let todo = "<!-- TODO(acme/done#1): ready -->\n";
     for (directive, expected, requests) in [
         ("<!-- omnicaliber-disable-next-line -->\n", vec![], 0),

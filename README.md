@@ -61,3 +61,4 @@ must work without access to those documents or the development repository.
 ## License
 
 OmniCaliber is licensed under the [Apache License, Version 2.0](LICENSE).
+See [NOTICE](NOTICE) for copyright information.

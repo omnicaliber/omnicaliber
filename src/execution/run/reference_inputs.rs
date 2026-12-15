@@ -5,7 +5,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use omnicaliber_core::{
+use crate::{
     artifacts::markdown::Document,
     classify::{ArtifactSignals, deterministic},
     config::{NamespacePlan, ScopedConfig},
@@ -20,7 +20,8 @@ use omnicaliber_core::{
 };
 use serde::Deserialize;
 
-use crate::read_log::ReadLog;
+use super::read_log::ReadLog;
+use crate::{plugins::resolved_path, texts::Texts};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,6 +54,7 @@ struct Project {
 struct Roots {
     paths: BTreeMap<String, PathBuf>,
     log: ReadLog,
+    texts: Texts,
 }
 
 impl TargetSource for Roots {
@@ -67,11 +69,12 @@ impl TargetSource for Roots {
             .paths
             .get(&target.project)
             .ok_or("the project has no root")?;
-        std::fs::read_to_string(root.join(&target.path)).map_err(|error| error.to_string())
+        read_text(&root.join(&target.path), &self.texts)
     }
 }
 
-pub(crate) struct ReferenceInputs {
+/// The project inventory that references and project relationships resolve against.
+pub struct ReferenceInputs {
     index: ReferenceIndex,
     targets: BTreeMap<PathBuf, ArtifactRef>,
     supersession: Option<SupersessionOverlay>,
@@ -88,6 +91,9 @@ impl ReferenceInputs {
     /// An entry that can't be inventoried is not an error here: [`Self::project`]
     /// reports it to the rules that read project inputs, so other rules still run.
     ///
+    /// `texts` stand for the files at their paths, except the inputs file itself. One
+    /// below a root joins the inventory even if it has no file.
+    ///
     /// `log` receives the inputs file, a root that is a symlink or can't be used,
     /// each supersession record, and later each path that a reference looks up. It
     /// doesn't receive the rest of the inventory, so a new file that defines an
@@ -97,7 +103,12 @@ impl ReferenceInputs {
     /// # Errors
     /// Rejects an invalid project inputs file, such as one with unknown fields, a
     /// root that is not a directory, or overlapping roots.
-    pub(crate) fn read(path: &Path, config: &ScopedConfig, log: &ReadLog) -> Result<Self, String> {
+    pub fn read(
+        path: &Path,
+        config: &ScopedConfig,
+        log: &ReadLog,
+        texts: &Texts,
+    ) -> Result<Self, String> {
         log.note(path);
         let source =
             std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -146,6 +157,7 @@ impl ReferenceInputs {
             } else {
                 walk.collect(&root)?;
             }
+            walk.collect_texts(texts)?;
             symlinks.extend(walk.symlinks());
             scopes.push(Scope {
                 name: project.name,
@@ -163,11 +175,19 @@ impl ReferenceInputs {
         .with_source(Box::new(Roots {
             paths: roots.clone(),
             log: log.clone(),
+            texts: texts.clone(),
         }));
         let supersession = inputs
             .supersession
             .map(|declaration| {
-                let records = records(&declaration, config, &targets, &roots, &index, &mut gaps)?;
+                let records = records(
+                    &declaration,
+                    config,
+                    (&targets, texts),
+                    &roots,
+                    &index,
+                    &mut gaps,
+                )?;
                 for record in &records {
                     if let Some(root) = roots.get(&record.target.project) {
                         log.note_below(root, &record.target.path);
@@ -195,13 +215,13 @@ impl ReferenceInputs {
     /// # Errors
     /// Names an entry that the inventory lacks. Without it, the inventory can't
     /// show that a target is missing or unique.
-    pub(crate) fn project(&self, path: &Path) -> Result<ProjectInputs<'_>, &str> {
+    pub fn project(&self, path: Option<&Path>) -> Result<ProjectInputs<'_>, &str> {
         if let Some(reason) = &self.unavailable {
             return Err(reason);
         }
         Ok(ProjectInputs {
-            target: std::fs::canonicalize(path)
-                .ok()
+            target: path
+                .and_then(|path| resolved_path(path).ok())
                 .and_then(|path| self.targets.get(&path)),
             index: &self.index,
             supersession: self.supersession.as_ref(),
@@ -217,7 +237,7 @@ impl ReferenceInputs {
 fn records(
     declaration: &SupersessionDeclaration,
     config: &ScopedConfig,
-    targets: &BTreeMap<PathBuf, ArtifactRef>,
+    (targets, texts): (&BTreeMap<PathBuf, ArtifactRef>, &Texts),
     roots: &BTreeMap<String, PathBuf>,
     index: &ReferenceIndex,
     gaps: &mut Gaps,
@@ -257,7 +277,7 @@ fn records(
         if !is_markdown(path) && linked.is_none() {
             continue;
         }
-        let source = match std::fs::read_to_string(path) {
+        let source = match read_text(path, texts) {
             Ok(source) => source,
             Err(error) => {
                 gaps.add(&target.project, Path::new(&target.path), error);
@@ -275,7 +295,7 @@ fn records(
             continue;
         }
         let superseded_by = match &parsed {
-            Err(error) => Err(format!("invalid front matter: {error}")),
+            Err(error) => Err(error.to_string()),
             Ok(document) => field(&source, document, &declaration.field),
         };
         records.push(SupersessionRecord {
@@ -284,6 +304,13 @@ fn records(
         });
     }
     Ok(records)
+}
+
+fn read_text(path: &Path, texts: &Texts) -> Result<String, String> {
+    match texts.get(path) {
+        Some(text) => String::from_utf8(text.to_vec()).map_err(|error| error.to_string()),
+        None => std::fs::read_to_string(path).map_err(|error| error.to_string()),
+    }
 }
 
 fn is_markdown(path: &Path) -> bool {
@@ -310,7 +337,7 @@ fn field(
     document: &Document<'_>,
     name: &str,
 ) -> Result<Option<ReplacementId>, String> {
-    use omnicaliber_core::artifacts::markdown::FrontMatterValue;
+    use crate::artifacts::markdown::FrontMatterValue;
     let Some(mut node) = document
         .front_matter()
         .and_then(|front_matter| front_matter.get(name))
@@ -440,6 +467,26 @@ impl Walk<'_> {
         Ok(())
     }
 
+    /// Inventory each text below the root that has no file.
+    fn collect_texts(&mut self, texts: &Texts) -> Result<(), String> {
+        for path in texts.paths() {
+            let Ok(relative) = path.strip_prefix(self.root) else {
+                continue;
+            };
+            let in_git = relative.components().any(|part| part.as_os_str() == ".git");
+            if path.exists() || in_git {
+                continue;
+            }
+            let below = |directory: &&Path| directory.starts_with(self.root);
+            let directories = path.ancestors().skip(1).take_while(below);
+            self.directories.extend(directories.map(Path::to_path_buf));
+            if let Some(relative) = self.relative(&path)? {
+                self.file(&path, relative)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Walk the root honoring only `.gitignore` files inside it. Parent directories,
     /// global excludes, and `.git/info/exclude` vary by checkout, so they never
     /// change the inventory.
@@ -500,20 +547,32 @@ impl Walk<'_> {
             );
             return Ok(());
         }
-        let relative = path.strip_prefix(self.root).map_err(|e| e.to_string())?;
-        let Some(relative) = relative.to_str() else {
-            self.gap(path, "reference paths must be UTF-8");
+        let Some(relative) = self.relative(path)? else {
             return Ok(());
         };
-        let relative = relative.replace(std::path::MAIN_SEPARATOR, "/");
-        if relative.contains('\\') {
-            self.gap(path, "reference paths must not contain backslashes");
-            return Ok(());
-        }
         if kind.is_symlink() {
             self.symlinks.insert(path.to_path_buf(), relative);
             return Ok(());
         }
+        self.file(path, relative)
+    }
+
+    /// The name of a path in the inventory, or `None` after noting why it can't have one.
+    fn relative(&mut self, path: &Path) -> Result<Option<String>, String> {
+        let relative = path.strip_prefix(self.root).map_err(|e| e.to_string())?;
+        let Some(relative) = relative.to_str() else {
+            self.gap(path, "reference paths must be UTF-8");
+            return Ok(None);
+        };
+        let relative = relative.replace(std::path::MAIN_SEPARATOR, "/");
+        if relative.contains('\\') {
+            self.gap(path, "reference paths must not contain backslashes");
+            return Ok(None);
+        }
+        Ok(Some(relative))
+    }
+
+    fn file(&mut self, path: &Path, relative: String) -> Result<(), String> {
         let target = ArtifactRef {
             project: self.project.name.clone(),
             path: relative,

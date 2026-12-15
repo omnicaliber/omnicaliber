@@ -31,6 +31,7 @@ export type CheckRequest = Request & {
    */
   source?: string;
   front_matter?: FrontMatter;
+  data?: ParsedData;
   /**
    * Rules that require the same inputs.
    *
@@ -59,6 +60,7 @@ export type CollectRequest = ExportRequest & {
    */
   source?: string;
   front_matter?: FrontMatter;
+  data?: ParsedData;
 };
 export type CompareRequest = ExportRequest & {
   operation: 'compare';
@@ -188,9 +190,9 @@ export interface Prose {
    */
   words: number;
 }
-export interface FrontMatterLocation {
+export interface DataLocation {
   /**
-   * A JSON Pointer into `fields`, such as `/tags/0`.
+   * A JSON Pointer into the decoded input, such as `/tags/0`.
    */
   pointer: string;
   key?: Span;
@@ -206,10 +208,17 @@ export interface FrontMatter {
   /**
    * Every field and list item in source order, each before the ones inside it.
    */
-  locations: FrontMatterLocation[];
+  locations: DataLocation[];
 }
 export interface RecordUnknown {
   [k: string]: unknown;
+}
+export interface ParsedData {
+  value: unknown;
+  /**
+   * Root first, then fields and list items in source order.
+   */
+  locations: DataLocation[];
 }
 export interface Request {
   /**

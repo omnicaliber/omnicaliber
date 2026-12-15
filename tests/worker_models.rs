@@ -12,7 +12,7 @@ use omnicaliber_core::{
         model_calls::ModelService,
         run_results::{Completion, Gate},
     },
-    plugins::{Cancellation, Host},
+    plugins::Cancellation,
 };
 use serde_json::{Value, json};
 use std::{
@@ -146,10 +146,10 @@ fn provider(mode: &'static str, budget: f64) -> (OpenRouter, Account, Arc<Fake>)
     .unwrap();
     (provider, account, fake)
 }
-fn host(dir: &Path, provider: OpenRouter) -> Host {
-    Host::load(common::registry(), &dir.join("proposal-policy.json"))
+fn host(dir: &Path, provider: OpenRouter) -> common::Checker {
+    common::Checker::load(common::registry(), &dir.join("proposal-policy.json"))
         .unwrap()
-        .with_models(ModelService::new(provider).unwrap())
+        .with_models(provider)
 }
 fn paths(dir: &Path, names: &[&str]) -> Vec<PathBuf> {
     names.iter().map(|name| dir.join(name)).collect()
@@ -195,7 +195,8 @@ async fn proposal_outcomes_preserve_evidence_and_uncertainty() {
 #[tokio::test]
 async fn planning_and_deterministic_selection_do_not_need_models() {
     let dir = fixture();
-    let host = Host::load(common::registry(), &dir.path().join("proposal-policy.json")).unwrap();
+    let host = common::Checker::load(common::registry(), &dir.path().join("proposal-policy.json"))
+        .unwrap();
     let paths = paths(dir.path(), &["proposal-supported.json"]);
     let selected = vec!["omnicaliber/json-schema".into()];
     let plan = host
@@ -472,7 +473,7 @@ fn attached_verifiers_are_rejected_before_any_dispatch() {
 async fn document_consistency_examples_preserve_findings_and_failures() {
     let dir = fixture();
     let paths = paths(dir.path(), &["review-document.json"]);
-    let local = Host::load(
+    let local = common::Checker::load(
         common::registry(),
         &dir.path().join("review-local-policy.json"),
     )
@@ -486,9 +487,10 @@ async fn document_consistency_examples_preserve_findings_and_failures() {
     assert_eq!(report.artifacts()[0].failures().len(), 1, "{report:#?}");
     for budget in [0.0, 10.0] {
         let (provider, account, _) = provider("success", budget);
-        let host = Host::load(common::registry(), &dir.path().join("review-policy.json"))
-            .unwrap()
-            .with_models(ModelService::new(provider).unwrap());
+        let host =
+            common::Checker::load(common::registry(), &dir.path().join("review-policy.json"))
+                .unwrap()
+                .with_models(provider);
         let report = host
             .run(&paths, &[], false, &Cancellation::default())
             .await
@@ -521,9 +523,9 @@ async fn document_consistency_invalidates_either_input_and_reuses_unchanged_deci
     )
     .await
     .unwrap();
-    let host = Host::load(common::registry(), &dir.path().join("review-policy.json"))
+    let host = common::Checker::load(common::registry(), &dir.path().join("review-policy.json"))
         .unwrap()
-        .with_models(ModelService::new(provider.with_cache(cache)).unwrap());
+        .with_models(provider.with_cache(cache));
     let paths = paths(dir.path(), &["review-document.json"]);
     for (file, key, expected_calls) in [
         (None, "", 5),
@@ -558,7 +560,7 @@ async fn document_consistency_invalidates_either_input_and_reuses_unchanged_deci
 async fn document_consistency_extraction_failure_preserves_another_document() {
     let dir = fixture();
     fs::write(dir.path().join("broken.json"), "{broken").unwrap();
-    let host = Host::load(
+    let host = common::Checker::load(
         common::registry(),
         &dir.path().join("review-local-policy.json"),
     )
@@ -583,7 +585,7 @@ async fn document_consistency_entity_join_retains_failures_and_tracks_catalog_ed
     let policy = dir.path().join("review-entity-policy.json");
     let catalog = dir.path().join("review-entity-catalog.json");
     let paths = paths(dir.path(), &["review-entities.json"]);
-    let host = Host::load(common::registry(), &policy).unwrap();
+    let host = common::Checker::load(common::registry(), &policy).unwrap();
     for step in 0..4 {
         let report = host
             .run(&paths, &[], false, &Cancellation::default())
@@ -652,7 +654,7 @@ async fn document_consistency_entity_join_uses_context_and_rejects_unknown_keys(
             approved["products"][0]["entity"] = Value::Null;
         }
         fs::write(&catalog, approved.to_string()).unwrap();
-        let report = Host::load(common::registry(), &policy_path)
+        let report = common::Checker::load(common::registry(), &policy_path)
             .unwrap()
             .run(
                 std::slice::from_ref(&primary),
@@ -703,7 +705,7 @@ async fn document_consistency_entity_join_supports_compound_keys_in_one_document
         json!({"claims":[claim,missing_key],"catalog":[enterprise,growth]}).to_string(),
     )
     .unwrap();
-    let report = Host::load(common::registry(), &policy_path)
+    let report = common::Checker::load(common::registry(), &policy_path)
         .unwrap()
         .run(&[primary], &[], false, &Cancellation::default())
         .await

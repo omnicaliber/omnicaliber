@@ -68,8 +68,8 @@ used. `.mdx` files and `--format mdx` shall select it.
 - Every span shall hold original bytes, including after entities, escapes, tabs,
   CRLF, and quote or list prefixes.
 
-Malformed MDX shall fail the file, with a message that gives a line and column.
-Other files shall still report. The file shall not be read as Markdown instead,
+Malformed MDX shall fail the file, with a message that gives a line and column. A report
+shall give that message once, and not for each rule. Other files shall still report. The file shall not be read as Markdown instead,
 because Markdown would treat nested text as code and leave it out. Where the cause
 is a common Markdown habit, such as an HTML comment or an autolink, the message
 shall say what to write in MDX.
@@ -220,8 +220,9 @@ These shall give no addresses, and nothing shall report them:
 ## YAML front matter
 
 Rust callers may opt into `Document::parse_with_front_matter`. `Document::parse`
-continues to parse the body alone. The SDKs use that default. The CLI enables front-matter parsing when the
-`omnicaliber/front-matter-schema` rule is selected.
+continues to parse the body alone. The SDKs use that default. The CLI enables front-matter parsing when it selects
+`omnicaliber/front-matter-truncated-value` (on by default) or
+`omnicaliber/front-matter-schema`.
 
 The opt-in parser recognizes an opening `---` line at the start of the source,
 with an optional UTF-8 BOM. A `---` or `...` line closes the block. Delimiters may
@@ -232,7 +233,8 @@ Saphyr parses the enclosed YAML. The root must be a mapping or null for an empty
 block. Mapping keys must be strings. Values may be strings, integers, floats,
 booleans, nulls, sequences, or nested mappings. Duplicate keys, malformed YAML,
 unsupported values such as custom tags, and nesting beyond 128 levels fail with
-an error carrying an original UTF-8 byte location.
+an error carrying an original UTF-8 byte location. Its message gives the line and
+byte column.
 
 `front_matter()` exposes the block and its decoded values. `get` selects a
 case-sensitive mapping key. Sequence items have individual locations. String

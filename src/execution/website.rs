@@ -19,10 +19,11 @@ pub async fn lint(
     if let Err(error) = Runner::asynchronous(InputKind::Website).validate(rules, false) {
         sink.error(error.to_string().into());
     } else {
+        let granted = super::Granted::new(super::Services::new(provider));
         for rule in super::rule_executor::distinct(rules) {
             if let super::rule_executor::Executor::Website(check) = rule.executor() {
                 sink.append(super::rule_executor::attribute(
-                    check(document, provider).await,
+                    check(document, granted.to(rule).provider).await,
                     document,
                     rule.id(),
                 ));

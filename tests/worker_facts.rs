@@ -12,7 +12,7 @@ use omnicaliber_core::{
         self,
         run_results::{Completion, Gate},
     },
-    plugins::{Cancellation, Host},
+    plugins::Cancellation,
 };
 use rules_standard::evaluation::headings;
 use serde_json::{Value, json};
@@ -67,8 +67,8 @@ impl Fixture {
         edit(&mut value);
         self.write(file, &value);
     }
-    fn host(&self) -> Host {
-        Host::load(common::registry(), &self.0.join("policy.json")).unwrap()
+    fn host(&self) -> common::Checker {
+        common::Checker::load(common::opt_in_registry(), &self.0.join("policy.json")).unwrap()
     }
     async fn run(&self, name: &str, source: &str) -> execution::run_results::RunReport {
         let path = self.0.join(name);
@@ -245,7 +245,7 @@ async fn unsupported_capabilities_and_invalid_selectors_fail_preflight() {
             v["rules"]["heading-increment"]["requires"] = requires;
         });
         assert!(
-            Host::load(common::registry(), &fixture.0.join("policy.json"))
+            common::Checker::load(common::opt_in_registry(), &fixture.0.join("policy.json"))
                 .err()
                 .unwrap()
                 .contains("unsupported capability")
@@ -255,14 +255,16 @@ async fn unsupported_capabilities_and_invalid_selectors_fail_preflight() {
     fixture.edit("facts.json", |v| {
         v["rules"]["date-interval"]["inputs"]["document"]["fields"]["lower"] = json!("$[");
     });
-    assert!(Host::load(common::registry(), &fixture.0.join("policy.json")).is_err());
+    assert!(
+        common::Checker::load(common::opt_in_registry(), &fixture.0.join("policy.json")).is_err()
+    );
     let fixture = Fixture::new("heading-increment");
     assert!(
         fixture
             .host()
             .run(
                 &[fixture.0.join("unread.json")],
-                &[],
+                &["facts/heading-increment".into()],
                 true,
                 &Cancellation::default()
             )
@@ -544,7 +546,7 @@ async fn named_inputs_preflight_every_dependency_and_validate_disabled_exports()
                 .host()
                 .run(
                     &[fixture.0.join(format!("unread.{extension}"))],
-                    &[],
+                    &["facts/sale-price".into()],
                     true,
                     &Cancellation::default()
                 )
@@ -557,7 +559,9 @@ async fn named_inputs_preflight_every_dependency_and_validate_disabled_exports()
     fixture.edit("facts.json", |v| {
         v["rules"]["sale-price"]["inputs"]["regular"]["fields"]["value"] = json!("$[");
     });
-    assert!(Host::load(common::registry(), &fixture.0.join("policy.json")).is_err());
+    assert!(
+        common::Checker::load(common::opt_in_registry(), &fixture.0.join("policy.json")).is_err()
+    );
 }
 
 #[tokio::test]
@@ -720,7 +724,10 @@ fn named_manifest_rejects_unknown_versions_empty_inputs_and_invalid_requirements
     ] {
         let fixture = Fixture::new("sale-price");
         fixture.edit("facts.json", |v| v["rules"]["sale-price"] = edit);
-        assert!(Host::load(common::registry(), &fixture.0.join("policy.json")).is_err());
+        assert!(
+            common::Checker::load(common::opt_in_registry(), &fixture.0.join("policy.json"))
+                .is_err()
+        );
     }
 }
 
@@ -936,7 +943,10 @@ fn invalid_projections_fail_loading_even_for_disabled_rules() {
             policy["rules"]["facts/date-interval"] =
                 json!({"enabled": false, "projections": projections});
         });
-        assert!(Host::load(common::registry(), &fixture.0.join("policy.json")).is_err());
+        assert!(
+            common::Checker::load(common::opt_in_registry(), &fixture.0.join("policy.json"))
+                .is_err()
+        );
     }
 }
 
@@ -1695,7 +1705,11 @@ async fn relationship_inventory_preserves_coverage_and_host_failures() {
     ] {
         fs::copy(examples.join(file), fixture.0.join(file)).unwrap();
     }
-    let host = Host::load(common::registry(), &fixture.0.join("coverage-policy.json")).unwrap();
+    let host = common::Checker::load(
+        common::opt_in_registry(),
+        &fixture.0.join("coverage-policy.json"),
+    )
+    .unwrap();
     let path = fixture.0.join("coverage-inventory.json");
     let cancellation = Cancellation::default();
     let paths = [path];
@@ -1868,7 +1882,11 @@ async fn inventory_membership_reruns_include_clean_target_coverage() {
     fixture.edit("coverage-inventory.json", |inventory| {
         inventory["requirements"] = json!([{"id":"REQ-1"}]);
     });
-    let host = Host::load(common::registry(), &fixture.0.join("coverage-policy.json")).unwrap();
+    let host = common::Checker::load(
+        common::opt_in_registry(),
+        &fixture.0.join("coverage-policy.json"),
+    )
+    .unwrap();
     let paths = [fixture.0.join("coverage-inventory.json")];
     let clean = host
         .run(&paths, &[], false, &Cancellation::default())
@@ -2221,12 +2239,16 @@ async fn declarations_for_unsupported_extensions_fail_explicitly() {
     fixture.response("raise RuntimeError('worker must not run')");
     let path = fixture.0.join("limits.go");
     fs::write(&path, "const Max = 1\n").unwrap();
-    let error = fixture
+    let report = fixture
         .host()
         .run(&[path], &[], false, &Cancellation::default())
         .await
-        .unwrap_err();
-    assert!(error.contains("unknown file extension `.go`"), "{error}");
+        .unwrap();
+    let failure = &report.artifacts()[0].failures()[0];
+    assert!(
+        failure.message.contains("unknown file extension `.go`"),
+        "{failure:?}"
+    );
     // An adapter selected for prose alone does not provide declarations.
     fixture.edit("facts.json", |manifest| {
         manifest["adapters"] =
@@ -2239,7 +2261,7 @@ async fn declarations_for_unsupported_extensions_fail_explicitly() {
         .host()
         .run(
             &[fixture.0.join("limits.go")],
-            &[],
+            &["facts/date-interval".into()],
             false,
             &Cancellation::default(),
         )

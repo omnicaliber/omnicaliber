@@ -17,12 +17,19 @@ the `omnicaliber` program on your `PATH`.
    ```json
    {
      "rules": {
-       "omnicaliber/no-em-dash": { "enabled": true }
+       "omnicaliber/no-em-dash": { "enabled": false },
+       "omnicaliber/repeated-sentence": { "enabled": true }
      }
    }
    ```
 
-This configuration selects only `omnicaliber/no-em-dash`. It replaces the default ruleset.
+On `main`, this configuration disables `omnicaliber/no-em-dash` and enables
+`omnicaliber/repeated-sentence`. The other
+[default rules](/omnicaliber/docs/reference/configuration/#rule-selection)
+stay enabled.
+
+In version 0.4.0, the `rules` object replaces the default rules.
+With this configuration, only `omnicaliber/repeated-sentence` runs in 0.4.0.
 
 ## Use the configuration
 

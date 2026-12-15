@@ -21,9 +21,7 @@ impl RuleDefinition for Definition {
                 limitations: &[],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Email,
-            requires_provider: false,
-            needs_decision_model: false,
-            requires_web_grounding: false,
+            services: omnicaliber_core::rule_services::RuleServices::NONE,
             fix_safety: None,
             severity: omnicaliber_core::severity::Severity::Warning,
             locality: omnicaliber_core::rules::Locality::Document,
@@ -31,6 +29,7 @@ impl RuleDefinition for Definition {
             supports_confidence_threshold: false,
             available_in_browser: false,
             supports_comment_bodies: false,
+            on_by_default: false,
             semantics: "1".into(),
         }
     }

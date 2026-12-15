@@ -10,7 +10,7 @@ use omnicaliber_core::{
         sdk,
     },
     finding_management::baseline::Baseline,
-    plugins::{Cancellation, Host},
+    plugins::Cancellation,
 };
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -56,7 +56,7 @@ fn fixture() -> tempfile::TempDir {
 async fn mixed_results_retain_dependencies_and_baselines_ignore_unrelated_reference_edits() {
     let directory = fixture();
     let root = directory.path();
-    let host = Host::load(common::registry(), &root.join("policy.json")).unwrap();
+    let host = common::Checker::load(common::opt_in_registry(), &root.join("policy.json")).unwrap();
     let paths = [root.join("offer.json")];
     // Bind the cancellation token across each future.
     let cancellation = Cancellation::default();
@@ -161,7 +161,11 @@ async fn mixed_results_retain_dependencies_and_baselines_ignore_unrelated_refere
 #[tokio::test]
 async fn plans_cancellation_and_empty_selections_remain_distinct() {
     let directory = fixture();
-    let host = Host::load(common::registry(), &directory.path().join("policy.json")).unwrap();
+    let host = common::Checker::load(
+        common::opt_in_registry(),
+        &directory.path().join("policy.json"),
+    )
+    .unwrap();
     let cancellation = Cancellation::default();
     let planned = host.run(&[], &[], true, &cancellation).await.unwrap();
     assert_eq!(planned.gate(), Gate::NotEvaluated);
@@ -312,7 +316,7 @@ fn malformed_sdk_findings_preserve_valid_siblings() {
 async fn mixed_preflight_rejects_unknown_selection_and_reserves_builtin_namespace() {
     let directory = fixture();
     let policy = directory.path().join("policy.json");
-    let host = Host::load(common::registry(), &policy).unwrap();
+    let host = common::Checker::load(common::opt_in_registry(), &policy).unwrap();
     assert!(
         host.run(
             &[directory.path().join("missing.json")],
@@ -326,7 +330,7 @@ async fn mixed_preflight_rejects_unknown_selection_and_reserves_builtin_namespac
     assert!(
         host.run(
             &[directory.path().join("missing.md")],
-            &[],
+            &["omnicaliber/json-schema".into()],
             true,
             &Cancellation::default()
         )
@@ -338,7 +342,7 @@ async fn mixed_preflight_rejects_unknown_selection_and_reserves_builtin_namespac
     value["id"] = json!("builtin");
     fs::write(manifest, value.to_string()).unwrap();
     assert!(
-        Host::load(common::registry(), &policy)
+        common::Checker::load(common::opt_in_registry(), &policy)
             .err()
             .unwrap()
             .contains("reserved")
@@ -458,6 +462,36 @@ fn successful_rule_completion_resolves_prior_subchecks_only_with_compatible_sema
 }
 
 #[test]
+fn an_incomplete_revision_without_findings_cannot_generate_a_baseline() {
+    let request = |failures: Value, complete: bool| {
+        json!({"path": "input.md", "source": "Clean prose.", "checks": [
+            {"id": "omnicaliber/no-em-dash", "findings": [], "failures": []}
+        ], "revision": {
+            "document": {"namespace": "test", "id": "document"},
+            "snapshot": "one", "representation": "one",
+            "evaluations": [{
+                "check": "22:omnicaliber/no-em-dash-", "semantics": "v1", "extraction": "v1",
+                "scope": "source", "complete": complete, "absence_complete": true
+            }],
+            "occurrences": [], "failures": failures
+        }})
+    };
+    let generate = |request: Value| -> Value {
+        serde_json::from_str(&sdk::finish_json(&request.to_string(), None, true).unwrap()).unwrap()
+    };
+    let valid = generate(request(json!([]), true));
+    assert_eq!(valid["baseline"]["entries"], json!({}));
+    for incomplete in [
+        request(json!(["page 3 unreadable"]), true),
+        request(json!([]), false),
+    ] {
+        let result = generate(incomplete);
+        assert!(result["baseline"].is_null(), "{result}");
+        assert!(result["baseline_error"].is_string(), "{result}");
+    }
+}
+
+#[test]
 fn baseline_acceptance_is_per_artifact_before_or_after_combining_reports() {
     use omnicaliber_core::execution::{lint_document_sync, run_results::Failure};
 
@@ -506,7 +540,7 @@ fn check_file_fails_worker_rules_by_name_and_runs_the_others() {
     let data = fs::read(directory.path().join("offer.json")).unwrap();
     let result: Value = serde_json::from_str(
         &sdk::check_file_json(
-            common::registry(),
+            common::opt_in_registry(),
             &sdk::FileCheck {
                 data: &data,
                 format: None,
@@ -626,7 +660,107 @@ fn check_file_leaves_a_bare_directive_that_a_rule_it_cannot_run_might_use() {
         "sets": {"workflows": {"files": ["*.md"]}}
     }});
     assert!(!reports_unused("a.md", document, file_set));
-    // Linked-source rules don't read this form in code.
     let code = "# <!-- omnicaliber-disable-next-line -->\nx = 1\n";
-    assert!(reports_unused("a.py", code, todo()));
+    assert!(reports_unused("a.py", code, json!({})));
+    assert!(!reports_unused("a.py", code, todo()));
+}
+
+/// The rule is off for the only named file, and still compares the files of its set.
+#[tokio::test]
+async fn a_rule_that_is_off_for_its_member_still_compares_files() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/file-sets/project.json");
+    let directory = tempfile::tempdir().unwrap();
+    let member = directory.path().join("d.yml");
+    fs::write(&member, "on: push\n").unwrap();
+    let policy = directory.path().join("policy.json");
+    let rule = "project/one-action-version";
+    let config = json!({
+        "plugins": [{"manifest": manifest, "version": "1.0.0"}],
+        "rules": {rule: {"sets": {"workflows": {"files": ["*.yml"]}}}},
+        "overrides": [{"files": ["*.yml"], "rules": {rule: {"enabled": false}}}],
+    });
+    fs::write(&policy, config.to_string()).unwrap();
+    let host = common::Checker::load(common::opt_in_registry(), &policy).unwrap();
+    let cancel = Cancellation::default();
+    let report = host.run(&[member], &[], false, &cancel).await.unwrap();
+    assert_eq!(report.completion(), Completion::Complete, "{report:?}");
+    assert_eq!(report.file_sets().len(), 1);
+    assert_eq!(report.file_sets()[0].rule.as_str(), rule);
+}
+
+/// The `rule` of each skip in a report's only artifact.
+fn skipped(report: &Value) -> Vec<&str> {
+    let [artifact] = &report["artifacts"].as_array().unwrap()[..] else {
+        panic!("one artifact: {report}");
+    };
+    let skips = artifact["skipped"].as_array().into_iter().flatten();
+    skips.map(|skip| skip["rule"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn default_rules_that_cannot_check_a_file_are_skipped_in_the_report() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let (data, policy) = (root.join("a.json"), root.join("policy.json"));
+    fs::write(&data, "{}").unwrap();
+    let schema = json!({"options": {"schema": {"required": ["name"]}}});
+    let check = |config: &Value| {
+        sdk::check_file_json(
+            common::registry(),
+            &sdk::FileCheck {
+                data: b"{}",
+                format: None,
+                config: &config.to_string(),
+                config_dir: root,
+                path: "a.json",
+                programs: omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
+            },
+            None,
+            false,
+        )
+        .map(|result| serde_json::from_str::<Value>(&result).unwrap()["report"].clone())
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let host = |config: &Value, selected: &[String], plan| {
+        fs::write(&policy, config.to_string()).unwrap();
+        let host = common::Checker::load(common::registry(), &policy).unwrap();
+        let (files, cancel) = ([data.clone()], Cancellation::default());
+        runtime
+            .block_on(host.run(&files, selected, plan, &cancel))
+            .map(|report| serde_json::to_value(report).unwrap())
+    };
+
+    let config = json!({"rules": {"omnicaliber/json-schema": schema}});
+    let defaults = [
+        "omnicaliber/front-matter-truncated-value",
+        "omnicaliber/no-em-dash",
+        "omnicaliber/unused-suppression",
+    ];
+    for report in [check(&config).unwrap(), host(&config, &[], false).unwrap()] {
+        assert_eq!(skipped(&report), defaults, "{report}");
+        assert_eq!(report["completion"], "complete", "{report}");
+        let findings = report["artifacts"][0]["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 1, "{report}");
+    }
+    let plan = host(&config, &[], true).unwrap();
+    assert_eq!(skipped(&plan), defaults, "{plan}");
+
+    // A library call fails instead for a rule that the configuration names. A run covers
+    // many files, so only a rule that the caller named fails there.
+    let asked = json!({"rules": {"omnicaliber/no-em-dash": {}}});
+    let overridden = json!({
+        "rules": {},
+        "overrides": [{"files": ["*.json"], "rules": {"omnicaliber/no-em-dash": {}}}]
+    });
+    for config in [&asked, &overridden] {
+        assert!(check(config).unwrap_err().contains("fields selectors"));
+        let report = host(config, &[], false).unwrap();
+        assert_eq!(skipped(&report), defaults, "{report}");
+    }
+    let named = ["omnicaliber/no-em-dash".to_owned()];
+    let error = host(&config, &named, false).unwrap_err();
+    assert!(error.contains("no-em-dash"), "{error}");
 }

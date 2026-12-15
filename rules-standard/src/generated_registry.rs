@@ -21,6 +21,7 @@ pub(super) fn suite() -> Vec<Descriptor> {
         Descriptor::of::<super::email_unresolved_template::Definition>(),
         Descriptor::of::<super::fact_check::Definition>(),
         Descriptor::of::<super::front_matter_schema::Definition>(),
+        Descriptor::of::<super::front_matter_truncated_value::Definition>(),
         Descriptor::of::<super::heading_increment::Definition>(),
         Descriptor::of::<super::html_description_length::Definition>(),
         Descriptor::of::<super::html_description_required::Definition>(),

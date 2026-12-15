@@ -27,7 +27,8 @@ fail; it requires the [async runner](decisions.md).
 The `rules-unslop` suite owns its prose definitions, including preferred terminology.
 The `rules-standard` suite owns the other content definitions. Each definition
 supplies its identity, documentation, options, validator and typed factory. Core
-owns the suppression finalizer and shared analysis. Composition roots assemble
+owns shared analysis and the two rules about suppression directives,
+`omnicaliber/suppression-reason` and `omnicaliber/unused-suppression`. Composition roots assemble
 [immutable registries](../../src/rule_definition.rs) explicitly. The
 [configuration defaults](#rule-selection-and-defaults) determine which rules run.
 See [ADR 0047](../decisions/0047-self-contained-rule-definitions.md).
@@ -109,17 +110,56 @@ comments. They shall be skipped for other files and for stdin. JSON has no
 comments, so they shall be skipped for `.json` files, although a directive in
 another file can link to a JSON value.
 
-The file's other rules, and other files, shall still run. A file shall still be
-parsed when no rule is left for it, so malformed input is reported. An image's
-signature shall be checked without decoding its pixels. Source code shall not be
-parsed, and a custom format's adapter shall not start. DOCX and audio have no parser in core, only extractors, and TOML is parsed only for
-comment rules and directives, so those files shall be read but not checked. Every input shall keep its artifact in the report. Files named
-directly and files found by discovery behave the same way. A skip shall not fail
-the run or make it incomplete, and each host shall report it:
+The file's other rules, and other files, shall still run.
 
-- The CLI shall print one line to standard error for each group of files that
-  skipped the same rules for the same reason. `--watch` shall print the lines
-  again only when they change.
+When a host skips a rule for a file, and no remaining rule reads the file's
+[parsed view](cli.md#format-views), the file shall not be parsed. Malformed input
+then doesn't fail the run, because the skip already says what wasn't checked. This
+also applies to a rule that is skipped for the file's
+[conceptual type](#conceptual-types). A remaining rule that can't read the file
+shall still fail, such as a source-text rule on a file that isn't UTF-8. So shall a
+file that the host can't open.
+
+Two skips don't allow malformed input to pass. A file-set rule skipped because the run
+has none of its files says nothing about this file, whose result shall not depend on the
+run's other files. The editor server doesn't show skips, so it shall
+[report the failure](lsp.md#diagnostics) instead.
+
+A file with no rule skipped shall still be parsed, even if its configuration
+selects no rules or only source-text rules. Nothing else in the report would say
+that its content went unread. An image's signature shall then be checked without
+decoding its pixels. Source code shall not be parsed, and a custom format's adapter
+shall not start. DOCX and audio have no parser in core, only extractors, and TOML is
+parsed only for comment rules and directives, so those files shall be read but not
+checked.
+
+Every input shall keep its artifact in the report. A skip shall neither fail
+the run nor make it incomplete. File selection and parsing shall be the same
+at every verbosity.
+
+The CLI shall report skips on standard error. The first matching row applies
+to each skip in text output.
+
+| Condition                                                                                                            | What the CLI prints                                                                            |
+| -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `--verbose`                                                                                                          | Every skip. Group format skips by format, rules and reason. List type skips per file and rule. |
+| A [default rule](#default-rules-that-cant-check-a-file) that no matching configuration or command argument requested | Nothing.                                                                                       |
+| A file-set rule whose sets contain none of the run's inputs                                                          | Nothing, even if the run checked no files.                                                     |
+| A named file or standard input                                                                                       | The usual details, including the rules and reason.                                             |
+| A file found through a directory or glob                                                                             | One line for the run, such as `Some rules don't apply to 3 files. Use --verbose to list them.` |
+
+Count each discovered file once across formats, reasons and rules, including
+skips decided after reading the file's type. A named file takes precedence
+if discovery also finds it. Omit the line when the count is zero. `--watch`
+shall print the same skip messages again only when they change.
+
+Count a skip even if the rule checked another file. Otherwise adding one
+Markdown file could hide the fact that a prose rule read no JSON fields.
+A hook that passes filenames gets the same details as a person who types
+them. [Pre-commit](https://github.com/pre-commit/pre-commit/blob/60fc0f46df50e81255d3db66477bcea4222f5155/pre_commit/commands/run.py#L217)
+normally hides output from a passing hook. On failure the details help
+explain which checks ran.
+
 - JSON and SARIF output shall carry each skip, as
   [machine-readable output](cli.md#machine-readable-output) specifies.
 - MCP shall return the skips in `skipped`, [grouped](mcp.md#skipped-rules) in the
@@ -140,23 +180,42 @@ These cases shall still fail:
   route can't run.
 - A service, credential, or extractor that an applicable rule needs is missing.
 
-[ADR 0057](../decisions/0057-hosts-skip-inapplicable-rules.md) records the
-decision. These comparisons were reviewed on 2026-12-11:
+The command line, MCP, `describe`, and the editor server shall get a file's rules and
+skips from [one core function](../../src/execution/target_rules.rs), so they can't differ.
+Rule tests shall use it too, and shall treat a skip of the tested rule as a failure. The
+[bindings](bindings.md#checking-file-bytes) shall not use it, because `check_file` fails a
+requested rule that can't check the file. They skip only
+[unrequested default rules](#default-rules-that-cant-check-a-file).
 
-| Tool                                                                                        | What it does                                                                                                                                                                        | What we follow                                                                   | What we don't follow, and why                                                                                                                                             |
-| ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Semgrep](https://docs.semgrep.dev/writing-rules/rule-syntax)                               | A rule's `languages` key decides which files it reads. The [scan summary](https://github.com/semgrep/semgrep/blob/develop/cli/src/semgrep/output.py) gives the number of rules run. | Each rule declares what it supports, and other files pass it by without an error | The summary doesn't say which rules missed which files. We name them, so a skipped rule isn't mistaken for a passing one.                                                 |
-| [Vale](https://docs.vale.sh/topics/scopes.md)                                               | A rule's `scope` selects parts of a file, and can name a format. A rule with no matching part reports nothing.                                                                      | One configuration works across formats                                           | Vale gives no notice. We print one.                                                                                                                                       |
-| [pre-commit](https://github.com/pre-commit/pre-commit/blob/main/pre_commit/commands/run.py) | A hook with no matching files prints `(no files to check)` and `Skipped`, and succeeds.                                                                                             | A visible skip that doesn't fail the run                                         | It reports each hook. We group files, because a project can have hundreds of JSON files.                                                                                  |
-| [ESLint](https://github.com/eslint/eslint/blob/main/lib/config/config.js)                   | A rule that doesn't support a file's language is a configuration error. The message says to limit the rule with `files`.                                                            | Failing when the caller asked for the rule specifically                          | ESLint's languages come from plugins that each project sets up. We support many formats by default, so the default rules would fail on any project with a `package.json`. |
+[ADR 0057](../decisions/0057-hosts-skip-inapplicable-rules.md) records the
+decision to skip. [ADR 0067](../decisions/0067-cli-skip-output.md) changes
+which skips the CLI prints by default. ESLint and Biome can skip whole files.
+Here a rule can skip a file that another rule checks. That distinction
+matters for the output choices below (reviewed 2026-12-15).
+
+| Tool                                                                                                                                            | What we follow                                                                                        | What we reject and why                                                                                                                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ESLint](https://github.com/eslint/eslint/blob/953b339487e9f2c5672a7b7b7320ed5659a301a7/docs/src/use/configure/ignore.md#ignored-file-warnings) | Give details for a file the caller named. Directory traversal implies less intent about any one file. | A separate `--no-warn-ignored` switch. Our notes never affect the exit code.                                                                                           |
+| [Semgrep](https://github.com/semgrep/semgrep/blob/b4c8eefe0266a513f5e159ea8bd9ab8a9e7f8fef/cli/src/semgrep/output.py#L756-L773)                 | Point to `--verbose` for skips even on a run that checked other inputs.                               | Totals on every clean run. They would repeat even when nothing was skipped.                                                                                            |
+| [pre-commit](https://github.com/pre-commit/pre-commit/blob/60fc0f46df50e81255d3db66477bcea4222f5155/pre_commit/commands/run.py#L135-L217)       | A hook with no matching files prints `Skipped` and succeeds. We keep the successful exit.             | A separate line for each idle check. A directory can have many rules and formats, so those lines bury findings.                                                        |
+| [Biome](https://biomejs.dev/reference/cli/#verbose)                                                                                             | Put file details behind `--verbose`.                                                                  | Silence about skipped files on a mixed run. A configured rule may have missed files the user expected it to check.                                                     |
+| [Regal](https://github.com/open-policy-agent/regal/blob/6189089eff8c384af8a0e821f2ef9bad594970e9/pkg/linter/linter.go#L453)                     | Regal omits aggregate checks on one file. We omit the routine message when no input belongs to a set. | Using file count to decide whether to run, or losing the skip entirely. One member can trigger the full check, and verbose and machine reports must explain omissions. |
+
+These earlier comparisons concern rule selection (reviewed 2026-12-11).
+
+| Tool                                                                      | What it does                                                                                                                                                                        | What we follow                                                                   | What we don't follow, and why                                                                                                                                             |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Semgrep](https://docs.semgrep.dev/writing-rules/rule-syntax)             | A rule's `languages` key decides which files it reads. The [scan summary](https://github.com/semgrep/semgrep/blob/develop/cli/src/semgrep/output.py) gives the number of rules run. | Each rule declares what it supports, and other files pass it by without an error | The summary doesn't say which rules missed which files. We name them in verbose output.                                                                                   |
+| [Vale](https://docs.vale.sh/topics/scopes.md)                             | A rule's `scope` selects parts of a file, and can name a format. A rule with no matching part reports nothing.                                                                      | One configuration works across formats                                           | Vale gives no notice. We retain the skip in the report.                                                                                                                   |
+| [ESLint](https://github.com/eslint/eslint/blob/main/lib/config/config.js) | A rule that doesn't support a file's language is a configuration error. The message says to limit the rule with `files`.                                                            | Failing when the caller asked for the rule specifically                          | ESLint's languages come from plugins that each project sets up. We support many formats by default, so the default rules would fail on any project with a `package.json`. |
 
 These tools, checked on 2026-12-12, agree that comments depend on the file type:
 
-| Tool                                                                                         | What it does                                                                                               | What we follow                                | What we don't follow, and why                                                                                                                     |
-| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Linguist](https://github.com/github-linguist/linguist/blob/main/lib/linguist/languages.yml) | `.json` is JSON. `.jsonc`, `tsconfig.json`, and similar names are a separate language, JSON with Comments. | `.json` has no comments.                      | Its list of names. Our JSON parser is strict, so a `tsconfig.json` that has comments already fails as malformed, and a skip can't hide its TODOs. |
-| [ESLint JSON plugin](https://github.com/eslint/json)                                         | It has separate languages for JSON, JSONC, and JSON5. Each project maps files to them.                     | The file type decides whether comments exist. | A mapping per project.                                                                                                                            |
-| [Leasot](https://github.com/pgilad/leasot/blob/master/media/supported-languages.md)          | Its table of languages with TODO comments leaves out JSON.                                                 | A TODO check doesn't apply to JSON.           | Nothing                                                                                                                                           |
+| Tool                                                                                         | What it does                                                                                               | What we follow                                | What we don't follow, and why                                                                                                                      |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Linguist](https://github.com/github-linguist/linguist/blob/main/lib/linguist/languages.yml) | `.json` is JSON. `.jsonc`, `tsconfig.json`, and similar names are a separate language, JSON with Comments. | `.json` has no comments.                      | Its list of names. Our JSON parser is strict, so no rule reads the comments in a `tsconfig.json`. The reported skip is the only sign of its TODOs. |
+| [ESLint JSON plugin](https://github.com/eslint/json)                                         | It has separate languages for JSON, JSONC, and JSON5. Each project maps files to them.                     | The file type decides whether comments exist. | A mapping per project.                                                                                                                             |
+| [Leasot](https://github.com/pgilad/leasot/blob/master/media/supported-languages.md)          | Its table of languages with TODO comments leaves out JSON.                                                 | A TODO check doesn't apply to JSON.           | Nothing                                                                                                                                            |
 
 ## Rule documentation
 
@@ -315,7 +374,9 @@ only when a rule can depend on other files.
 | `omnicaliber/no-em-dash`                                          | `Occurrence` | Decoded dash eligibility, source spelling, adjacent numeric-range context, current suppressions |
 | `omnicaliber/em-dash-frequency`                                   | `Document`   | Eligible occurrences, suppressions, word count, frequency policy                                |
 | `omnicaliber/front-matter-schema`                                 | `Document`   | Parsed metadata and compiled schema                                                             |
+| `omnicaliber/front-matter-truncated-value`                        | `Document`   | Parsed metadata and source bytes after each scalar                                              |
 | `omnicaliber/max-lines`                                           | `Document`   | Line count, the limit, current suppressions                                                     |
+| `omnicaliber/suppression-reason`                                  | `Document`   | Suppression directives and their reasons                                                        |
 | `omnicaliber/unslop-jev`                                          | `Document`   | Sentence judgments, segmentation, suppressions, word count, provider settings                   |
 | `omnicaliber/sync`, `omnicaliber/sync-consistency`                | `Project`    | The file's directives, declarations, and blocks, and the files they link                        |
 | `omnicaliber/references-exist`, `omnicaliber/stale-adr-reference` | `Project`    | The document's references, the project inventory, and the records they name                     |
@@ -464,12 +525,20 @@ Tests: [registry contracts](../../tests/registry.rs).
 
 ### Rule selection and defaults
 
-- Without a configuration file, exactly two rules shall be enabled:
-  `omnicaliber/no-em-dash` and `omnicaliber/unused-suppression`. Other built-in rules require explicit
-  configuration.
-- A configuration's `rules` object shall replace that default. Omitted rules
-  shall be disabled; an empty object shall run no rules.
-- Each rule entry shall default to enabled. `enabled: false` shall disable it.
+- Each rule definition shall declare whether it's on by default. The defaults are
+  `omnicaliber/front-matter-truncated-value`,
+  `omnicaliber/no-em-dash`, `omnicaliber/suppression-reason`, and
+  `omnicaliber/unused-suppression`. The default rules of a host are those that it
+  registers, so a host without `rules-unslop` has no `omnicaliber/no-em-dash`.
+- A default rule shall accept empty options, need no host service, and be available
+  in the browser. Otherwise registration shall fail.
+- Without a configuration, only the default rules shall run.
+- A configuration's `rules` object shall add to the default rules. An entry for a
+  default rule changes its settings. An empty object shall run only the default
+  rules. Other rules that the object omits shall be off.
+- Each rule entry shall default to enabled. `enabled: false` shall turn the rule off,
+  and is the only way to turn off a default rule. No setting turns them all off.
+- Set `allow_inline_suppression` to `false` to [forbid directives from disabling a rule](finding-management.md#forbidding-inline-suppression). It defaults to `true`.
 - Each rule entry may set `severity` (`error`, `warning`, or `info`) to override
   the rule's declared default. The visual rules and `omnicaliber/ubiquitous-language-jev` may set
   `confidence_threshold` in `0.0..=1.0`; other rules shall reject it. See
@@ -478,9 +547,83 @@ Tests: [registry contracts](../../tests/registry.rs).
   `max_per_1000_words`, even when disabled. `omnicaliber/no-em-dash` and `omnicaliber/unslop-jev` shall
   reject that option.
 - Unknown rule IDs and unknown configuration fields shall fail validation.
-- Selection shall restrict the configured, enabled set. Selecting an unknown,
-  disabled, or unconfigured rule shall fail. Duplicate selections shall run
-  once. An empty selection shall run every enabled rule.
+- Selection shall restrict the enabled set. Selecting an unknown or disabled rule
+  shall fail, and so shall selecting a rule that is neither configured nor on by
+  default. Duplicate selections shall run once. An empty selection shall run every
+  enabled rule.
+
+#### Default rules that can't check a file
+
+A default rule can run on a file without anyone asking for it. It's _unrequested_ if
+the `rules` object, the overrides that match the file, and the caller's selection all
+leave it out.
+
+Every host shall skip an unrequested rule that can't check the file. The
+[reporting rules](#rules-that-cant-check-a-file) omit it from default CLI text
+and the editor server. Other outputs include it, even for
+hosts that fail a requested rule, which are the
+[bindings](bindings.md#checking-file-bytes) and the browser. For example,
+`omnicaliber/no-em-dash` can't check JSON records without `fields`, and `omnicaliber/suppression-reason` can't check text that was extracted
+from a PDF. Those hosts shall list each skip in the report's `skipped` array.
+
+A missing extractor is different, because the rule could check the file. If an
+unrequested rule needs an extractor that isn't configured or can't start, the rule
+shall [fail by name](cli.md#extractor-configuration), as it does without a
+configuration. For example, `omnicaliber/no-em-dash` needs `docx-text` for a DOCX
+file. The rule shall also fail when the extractor runs but can't read the text, as
+`pdf-text` can't on a scanned PDF page. A project that doesn't check the prose of such
+files can turn the rule off, and one that has OCR can set the rule's `derivations`.
+See [the reasons](#why-a-missing-extractor-fails-a-default-rule).
+
+An SDK `run` call takes a map of rules and reads no configuration, so it shall run
+only the rules in the map.
+
+#### Comparison with other tools
+
+Reviewed on 2026-12-14, from the documentation and, for golangci-lint and Oxlint, the
+source code:
+
+| Tool                                                                                                  | Rules without a configuration | What a configuration does                                                                          | What we follow                                                              | What we don't follow, and why                                                                                            |
+| ----------------------------------------------------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| [RuboCop](https://docs.rubocop.org/rubocop/latest/configuration/inheritance.html)                     | Its default cops              | Every configuration inherits from the default one. `Enabled: false` turns off one cop.             | Adding to the defaults, and turning off one rule by name                    | `AllCops: DisabledByDefault`, which turns off every default. We have four, so naming them is short and shows the choice. |
+| [Cargo and Clippy](https://doc.rust-lang.org/cargo/reference/manifest.html#the-lints-section)         | Several lint groups           | `[lints]` overrides the default level of the lints that it names.                                  | Changing only the named rules                                               | Lint groups. They need selectable presets, which we don't have.                                                          |
+| [Oxlint](https://github.com/oxc-project/oxc/blob/main/crates/oxc_linter/src/config/config_builder.rs) | The `correctness` category    | `correctness` stays on unless `categories` sets it. `rules` changes single rules.                  | Keeping the defaults when a configuration doesn't mention them              | Categories, for the same reason as lint groups                                                                           |
+| [golangci-lint](https://github.com/golangci/golangci-lint/blob/main/pkg/lint/lintersdb/manager.go)    | The `standard` group          | `enable` adds to the group that `linters.default` names, and `disable` removes from it.            | Adding to the defaults                                                      | `linters.default: none`, and separate lists. One entry for each rule also holds its severity and options.                |
+| [Biome](https://biomejs.dev/reference/configuration/)                                                 | Recommended rules             | A setting for a rule or a group overrides the preset. Each rule declares whether it's recommended. | The override, and the declaration in the rule itself                        | `preset: "none"`, which turns off every default. We'll reconsider it when we have presets.                               |
+| [markdownlint](https://github.com/DavidAnson/markdownlint/blob/main/README.md#configuration)          | All rules                     | `default` applies first, and then each key in order.                                               | Keeping the defaults when a configuration names other rules                 | `default: false`, as for Biome, and having every rule on. Many of our rules need settings or a paid model.               |
+| [ESLint](https://eslint.org/docs/latest/use/configure/rules)                                          | None                          | Later objects override earlier ones. A project includes the `recommended` configuration itself.    | The merge, and the declaration in the rule itself (`meta.docs.recommended`) | Starting from nothing. A project that doesn't know about the recommended rules never gets them.                          |
+| [Ruff](https://docs.astral.sh/ruff/settings/)                                                         | A selected set                | `select` replaces the defaults, and `extend-select` adds to them.                                  | Nothing                                                                     | Replacement. Selecting one rule drops the defaults, and nothing says so.                                                 |
+
+These tools don't apply one rule set to several kinds of file as we do, so none has a
+default rule that can't check a file. Biome is the closest: it applies each rule only
+to the rule's own language, and doesn't mention the others. We skip too, but we report
+it, because a skipped rule must not look like a passing one.
+
+#### Why a missing extractor fails a default rule
+
+A skip says that the rule has nothing to check in this kind of file. A missing
+extractor, or a page that the extractor can't read, means that the file can have text
+that nobody checked. Other tools disagree about that case. Reviewed on 2026-12-14, from
+the source code of Vale and actionlint and the documentation of Semgrep:
+
+| Tool                                                                    | When it can't read the input                                                                                                     | What we follow                                                                                                                  | What we don't follow, and why                                                                                      |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| [Vale](https://github.com/errata-ai/vale/blob/v3/internal/lint/dita.go) | It needs the `dita` program to read a DITA file. Without it, the file fails with `dita not found; it's needed to read DITA`.     | The failure, and naming what is missing. It's the closest case: a prose linter that needs another program to get a file's text. | Nothing                                                                                                            |
+| [actionlint](https://github.com/rhysd/actionlint/blob/main/linter.go)   | It runs `shellcheck` on scripts when it finds the program. Otherwise it turns that rule off, and says so only in verbose output. | An explicit way to turn the check off                                                                                           | Turning it off by itself. The same commit could pass on a machine without the program and fail on one that has it. |
+| [Semgrep](https://docs.semgrep.dev/cli-reference)                       | Exit code 3, for a file with invalid syntax, occurs only with `--strict`.                                                        | A separate exit code for a run that didn't finish                                                                               | Making it opt-in. A CI job that reads only the exit code would take unread text for clean text.                    |
+
+We fail for these reasons:
+
+- **It's the least surprising here.** The same file fails without a configuration, and
+  when the project names the rule. Configuring an unrelated rule shouldn't change that.
+  [ADR 0057](../decisions/0057-hosts-skip-inapplicable-rules.md) already separates a
+  rule that doesn't apply from one that the host couldn't run.
+- **It's the least error-prone.** An unwanted failure is visible, and one setting fixes
+  it. An unwanted skip leaves exit code 0, so a broken extractor installation in CI could
+  go unnoticed.
+
+The cost is that a project that checks only the structure of its PDF files can fail on a
+rule that it didn't name. It has to install the extractor or turn the rule off.
 
 ### Configuration schema
 
@@ -591,13 +734,47 @@ other, for relevance, or for fix safety. See
 
 `Pages 10&#8212;20` passes the numeric exception; `Café&#8212;an aside` reports a dash.
 A zero frequency limit fails any eligible dash in a document with words.
-Selecting `omnicaliber/em-dash-frequency` without configuring it is an error.
+Selecting `omnicaliber/em-dash-frequency` without configuring it is an error, because
+it isn't a default rule.
 
 ## Evidence
 
 [Rules](../../src/rules.rs), [configuration](../../src/config.rs),
 [rule tests](../../tests/rules.rs), and
 [frequency cases](../../examples/frequency-cases.json).
+
+## Truncated front matter values
+
+In `description: Fix conflicts on #42`, YAML gives the reader only
+`Fix conflicts on`. A schema that requires a string accepts it.
+`omnicaliber/front-matter-truncated-value` shall warn at the `#` and show
+the text YAML leaves out. Quote the whole value to keep the text, as in
+`description: "Fix conflicts on #42"`. Move an intentional comment to its own
+line. The rule has no options or automatic fix. Only the author knows which
+text belongs in the value.
+
+In Markdown and MDX front matter, check each plain scalar value, including
+nested fields and list items. One or more spaces or tabs between its end
+and a `#` on the same line shall trigger the warning. This includes
+`status: accepted # see notes`. A length cutoff would also miss `title: Fix #42`.
+Skip keys, aliases, empty values, quoted and block scalars, `issue#42`
+and comments on separate lines.
+
+The four-repository scan in internal/741
+found two matches in 493 Markdown files with front matter. Both lost text.
+That's a small sample, but the loss was silent, so the warning is on by default.
+In standalone YAML, at least 159 of about 360 matches were intentional,
+including version notes after pinned actions. The rule skips standalone YAML.
+
+### How other tools handle the example
+
+| Tool                                                                                                                                                          | What it does                                                        | What we follow and why                                   | What we reject and why                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| [yamllint `comments`](https://github.com/adrienverge/yamllint/blob/96246fb0d5fba8c8cba48747342de3351ea64bea/yamllint/rules/comments.py)                       | Expects two spaces before a comment by default.                     | Point at the `#` where YAML stops reading the value.     | Counting spaces. Adding a second space still loses the text.                       |
+| [ansible-lint](https://github.com/ansible/ansible-lint/blob/42cd0481977e35014ec510b35e41be44fcc6f635/src/ansiblelint/rules/yaml.md)                           | Requires yamllint's minimum gap to be one space.                    | Nothing.                                                 | Accepting a single space without warning misses the example.                       |
+| [eslint-plugin-yml `plain-scalar`](https://github.com/ota-meshi/eslint-plugin-yml/blob/52e2f0491c749cb8475238040bfc579a0037f095/docs/rules/plain-scalar.md)   | Can require quotes on all strings.                                  | Recommend quotes because they keep the `#` in the value. | Requiring quotes everywhere would flag correct values like `status: accepted`.     |
+| [Agent Skills reference parser](https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/parser.py) | StrictYAML returned the shortened description in the reported test. | Nothing.                                                 | Treating a successful parse as sufficient. A valid string can lose an instruction. |
+| [agnix](https://github.com/agent-sh/agnix/blob/8baba70573797342196167020692fd512d3533aa/knowledge-base/VALIDATION-RULES.md)                                   | The reported skill check gave no warning about lost text.           | Nothing.                                                 | Silence leaves authors unaware that agents won't see the rest of the description.  |
 
 ## Front-matter schema validation
 
@@ -634,8 +811,10 @@ literal `~` and `/` in YAML keys. String findings underline the whole scalar
 source envelope, including quoted or multiline spelling. Collection violations
 and missing-property errors point to the containing collection's start. With no
 front matter, the anchor is byte zero. Findings use the existing source ordering,
-suppression, and baseline mechanisms; YAML comments do not introduce suppression
-directives.
+suppression, and baseline mechanisms. YAML comments and strings inside front
+matter cannot introduce suppression directives, even in a plain CommonMark
+snapshot. When the block is missing, a Markdown directive on the first line can
+suppress a finding at byte zero.
 
 The example configuration in
 [omnicaliber/front-matter-schema.json](../../examples/front-matter-schema.json) requires
@@ -853,8 +1032,7 @@ apply the result to built-in rules, worker rules, and
 
 - Signals shall decide first: front matter, then `paths`, then `filenames`. When
   one matches, the host shall ask no model.
-- When the type doesn't match, the host shall skip the rule and print one line for
-  that file. A skip shall not make the run incomplete.
+- When the type doesn't match, the host shall [skip and report the rule](#rules-that-cant-check-a-file). A skip shall not make the run incomplete.
 - When no signal matches and the namespace has a `question`, the decision model
   shall decide from the file's text, or from the pixels of a PNG file. Other
   binary files need a signal.
@@ -1132,12 +1310,13 @@ harness shall check the content of `text` or `fixture` as if it were that file:
   no file.
 
 A case shall fail when its rule is off or skipped for its document, even when the
-case expects no findings, because the rule never ran.
+case expects no findings, because the rule never ran. A file-set rule that is off for the
+case's path [still runs](#cases-use-the-same-run-as-the-command-line).
 
 For a [file-set rule](#rules-over-file-sets), a case shall set the `path` or `fixture` of one
 member. The content shall replace that file, and the rule shall read the other members from
 disk. The case shall compare the findings in every file, and shall fail when the rule is
-incomplete.
+incomplete. The member may have an unknown extension, as [in a run](#when-the-rule-runs).
 
 Without `path`, inline `text` is checked as a temporary file outside the
 configuration's directory, where only base rules apply. A `fixture` is checked at
@@ -1179,6 +1358,27 @@ Evidence: [`src/execution/harness.rs`](../../src/execution/harness.rs),
 [`src/plugin_cli.rs`](../../omnicaliber-cli/src/plugin_cli.rs),
 [`tests/harness.rs`](../../tests/harness.rs), and the polyglot suites in
 [`examples/plugins`](../../examples/plugins/README.md).
+
+### Cases use the same run as the command line
+
+A case shall use the [plan and run](cli.md#one-owner-for-a-run) that the command line
+uses ([ADR 0065](../decisions/0065-one-run-in-core.md)), so its rule can read project
+references and linked files. It can also look up GitHub issues. The harness connects no decision
+model, so a case for a rule that needs one shall fail. An invalid
+[project inputs](references.md#cli-project-inputs) file shall fail every case, as it fails the
+command line, even for a rule that reads no references.
+
+When an override turns a [file-set rule](#rules-over-file-sets) off for the case's path, the
+rule shall still run, as it does on the command line. The override shall remove only the
+findings in that file, and the case shall compare the findings in the other files.
+
+Other tools compare as follows. The links are to the revisions that we read.
+
+| Tool          | What we follow                                                                                                                                                                                                                                           | What we reject, and why                                                      |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| ESLint        | [`RuleTester`](https://github.com/eslint/eslint/blob/990a02259ff67868d8fa311ad58eb2a0bfed1040/lib/rule-tester/rule-tester.js#L927) checks a case with the `Linter` class that the command line also uses.                                                | Nothing                                                                      |
+| RuboCop       | Its [test helper](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/rspec/cop_helper.rb#L104) checks a case with the `Team` class that the command line also uses.                                            | Leaving out the runner above that class. Only a whole run can compare files. |
+| golangci-lint | It runs the linters first, and then [removes issues by path](https://github.com/golangci/golangci-lint/blob/d66f575fde87886a95500317dfffbc44fec76394/pkg/lint/runner.go#L98-L102). An exclusion hides findings in its files and doesn't stop the linter. | Nothing                                                                      |
 
 ## Content splitting and parallel files
 
@@ -1223,7 +1423,8 @@ source locations by JSON Pointer. `rules_standard::evaluation::front_matter::Jso
 implementation of that capability. The built-in `Document` shall parse strict
 JSON and single-document YAML. Objects, arrays, and scalar roots are supported;
 empty YAML is null. YAML keys must be strings, numbers must be finite, and
-nesting beyond 128 levels shall fail. JSON retains serde_json's numeric and
+nesting beyond 128 levels shall fail. Malformed YAML and unsupported values
+shall give a line and byte column. JSON retains serde_json's numeric and
 nesting limits. JSON5 and TOML input are not supported.
 
 Each violation shall include its instance pointer and a half-open UTF-8 byte
@@ -1234,7 +1435,8 @@ collection and its descendants use the alias occurrence as their source envelope
 and collection constraints anchor at their parent value. Escaped property names,
 array indices, Unicode, CRLF, and YAML aliases shall retain source coordinates.
 Unknown pointers fall back to the nearest located ancestor. Findings shall be
-sorted by source offset. YAML comments do not define suppression directives.
+sorted by source offset. Standalone YAML files accept
+[suppression comments](finding-management.md#directives-in-code-yaml-and-toml).
 
 `omnicaliber/front-matter-schema` shall use the shared compiled `JsonSchema` validator. Front-matter parsing, empty-object semantics, and suppressions remain
 unchanged. Rust and the CLI expose standalone validation; the existing Python
@@ -1422,6 +1624,12 @@ limits the length of each line with MD013. We found no rule there for a file's l
 [The rule](../../rules-standard/src/max_lines.rs),
 [the stage that runs it](../../src/execution/source_text.rs), and their
 [tests](../../tests/max_lines.rs) define and verify this behavior.
+
+## Reasons for suppressions
+
+The default rule `omnicaliber/suppression-reason` reports a suppression directive that
+doesn't say why. See [Requiring a reason](finding-management.md#requiring-a-reason) for
+its contract and the comparison with other tools.
 
 ## Email validation rules
 
@@ -1714,7 +1922,7 @@ Evidence: [encodings](../../src/adapter_process/encoding.rs) and
 
 ### Document rules
 
-A rule that requires any of `prose`, `source`, and `front_matter` shall be a document rule. The host
+A rule that requires any of `prose`, `source`, `front_matter`, and `data` shall be a document rule. The host
 shall send one `check` request for the document rules of a plugin that require the
 same inputs, with the document once and each rule's export and options. A worker
 shall send one response for each rule, in order, as it finishes.
@@ -1725,6 +1933,7 @@ shall send one response for each rule, in order, as it finishes.
 | `path`         | The file's path relative to `root`, with `/` separators. Absolute for a file outside `root`. Absent for standard input. |
 | `prose`        | The decoded prose and its word count, for rules that require `prose`.                                                   |
 | `source`       | The exact text, for rules that require `source`.                                                                        |
+| `data`         | The decoded YAML or JSON file and its locations, for rules that require `data`.                                         |
 | `front_matter` | The decoded front matter and its locations, for rules that require `front_matter`.                                      |
 | `snapshot`     | The digest and length of the source bytes.                                                                              |
 
@@ -1750,7 +1959,7 @@ Each finding shall name its location:
 | Location                                             | Evidence                                                                                          |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `{"kind": "prose", "span": {"start": 0, "end": 4}}`  | The source of that prose, including entities and fragments split across markup.                   |
-| `{"kind": "source", "span": {"start": 0, "end": 4}}` | Those source bytes, for a rule that requires `source` or `front_matter`.                          |
+| `{"kind": "source", "span": {"start": 0, "end": 4}}` | Those source bytes, for a rule that requires `source`, `front_matter`, or `data`.                 |
 | `{"kind": "file"}`                                   | The empty span at the start of the file, for a problem that no text shows, such as an empty file. |
 
 - Offsets shall be UTF-8 bytes. The host shall check them against the snapshot
@@ -1832,6 +2041,57 @@ Evidence: [requests](../../src/plugins/adapters.rs),
 [locations](../../src/execution/plugins.rs), and
 [contract tests](../../omnicaliber-cli/tests/worker_protocol.rs).
 
+#### Parsed data input
+
+A document rule or a set may require `data` to read one YAML or JSON file.
+The host shall parse the captured text in the file's format. It shall report
+a skip for other formats, including JSONL, CSV, and TOML. For a named set member
+it shall report the reason and mark the set incomplete. Otherwise a rule could
+conclude that a flag is missing from a registry it never read.
+
+- `data.value` shall hold the decoded root, including a list, scalar, or null.
+  Empty YAML gives null. The host shall reject multiple YAML documents, repeated
+  YAML keys, and values it cannot encode, as for front matter. For repeated JSON
+  keys the last entry wins, including its locations.
+- `data.locations` shall use the [front matter](#front-matter-input) location
+  type and source order. The first pointer shall be `""` for the root. Mapping
+  keys and written scalar values shall have separate source spans. In standalone
+  YAML, fields reached through an alias point to the alias occurrence.
+- Python and JavaScript shall expose separate properties because front matter
+  must be a mapping and may be absent. Each read of `data` returns a fresh copy.
+  Both inputs share the helpers for keys and values. A value without a span
+  uses the nearest containing key or, if none exists, the whole file. A key
+  helper shall fail for a root or list item. Only edits and character ranges
+  need `source` too.
+- Malformed data shall fail each rule that requires it. Other rules in the
+  plugin shall still run. A failed collection leaves its set incomplete.
+
+The host shall reject a JSON integer literal outside the signed or unsigned
+64-bit range for `data` instead of sending a rounded value. JavaScript numbers
+can still lose precision above 2^53.
+
+A long key above a list repeats in every item's pointer. To bound that expansion,
+the host shall charge 64 bytes plus the UTF-8 length of each pointer as it walks
+JSON locations or decodes YAML for a worker. Exceeding 32 MiB per document shall
+fail the check. The count includes the root and any JSON entries later replaced
+by a duplicate key.
+
+Locations can cost more than the text. In a compact JSON array of 30,000
+objects like `{"id":0,"name":"example"}`, with IDs from 0 to 29,999, the value
+took 888,891 bytes and the locations took 6,505,568 bytes in JSON. The host
+sends them only on request and shares one document request among rules with
+the same inputs in a plugin.
+
+The comparisons in internal/739
+led to these choices.
+
+| Tool                                                                                                                                   | What we followed and why                                                                          | What we rejected and why                                                                                    |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [ESLint JSON](https://github.com/eslint/json/blob/9fad41217b01bddda11b10f5b76667e69646813b/README.md)                                  | Let the host choose the parser and keep positions so rules agree on the file and can point to it. | Sending a syntax tree would require a tree walker in each SDK.                                              |
+| [Spectral](https://github.com/stoplightio/spectral/blob/764380aac5b4662a2afa59cef186e1ce4a49b422/docs/guides/5-custom-functions.md)    | Give the rule decoded values and paths so it can inspect the whole file and report one field.     | A selector in configuration would split the policy between configuration and code.                          |
+| [Checkov](https://github.com/bridgecrewio/checkov/blob/cff67cf32c09a4d481a096b2b8e0d3ac8ef04f50/checkov/common/parsers/yaml/loader.py) | Use ordinary mappings and lists so rules can iterate over them directly.                          | Injected line numbers would appear as user keys. Returning null on a parse error would hide a failed check. |
+| [Conftest](https://github.com/open-policy-agent/conftest/blob/5a48b1068694cfda32941e810f59e5ba9896efe3/docs/options.md)                | Keep each file's path with its contents so a rule can compare files.                              | A combined result would lose the file and line that need a change.                                          |
+
 ### Rules over file sets
 
 [ADR 0064](../decisions/0064-worker-rules-over-file-sets.md) gives the reasons and
@@ -1850,7 +2110,7 @@ The manifest shall name each set and the input that the rule reads from its memb
     "flag-has-entry": {
       "sets": {
         "usages": {"requires": ["source"]},
-        "registry": {"requires": ["source"]}
+        "registry": {"requires": ["data"]}
       },
       "options_schema": {"type": "object", "additionalProperties": false}
     }
@@ -1874,13 +2134,13 @@ The configuration shall say which files are in each set:
 ```
 
 - `requires` shall accept the inputs of a [document rule](#document-rules): `prose`,
-  `source`, and `front_matter`.
+  `source`, `front_matter`, and `data`.
 - A rule entry shall give `files` for every set in the manifest and no others. A missing
   or unknown set shall fail loading, including for a disabled rule.
 - An export with `sets` shall not also have a top-level `requires` or `inputs`.
 - A rule entry shall reject `projections` and `requires` for a file-set rule, and the
   manifest shall not request host-managed decisions.
-- An override may set only `severity` and `enabled: false`. It shall apply to findings in
+- An override may set only `severity`, `allow_inline_suppression` and `enabled: false`. It shall apply to findings in
   the files that it matches. Those files shall stay in the set. When the run reports
   [overrides that match no file](#overrides-that-match-no-file), a member of a selected rule
   that the override configures shall count as one of the run's files.
@@ -1925,7 +2185,7 @@ directory that the host didn't list. A directory or glob does so when the patter
 below it, or below the directory before the glob's first special character. The rule is then [incomplete](#completeness). Otherwise,
 the host shall judge completeness only when the rule runs.
 
-The run shall report a skip even when it checked no file. The message then names no file.
+Even when the run checked no file, `--verbose` shall report the skip without naming a file.
 
 These cases change the [command line's input rules](cli.md#inputs-and-output):
 
@@ -1933,6 +2193,7 @@ These cases change the [command line's input rules](cli.md#inputs-and-output):
   rule shall still run.
 - A directory or glob that reaches a member shall not fail for having no file to lint.
 - A named member with an unknown extension shall not fail. Only file-set rules shall read it.
+  The command line, MCP, `describe`, and rule tests shall all apply this exception.
 
 The host shall report every finding, including those in files that the run didn't name. A
 file that only a file-set rule reports on shall have an artifact in the report that lists
@@ -2073,7 +2334,7 @@ the most common one for its action, and breaks a tie by the first path.
   message, is new.
 - The pattern matches no file. The run exits 2, whatever its inputs are.
 - No member has a fact. The compare step still runs.
-- A run on a file outside the set reports a skip and exits 0. With `--rule`, it exits 2.
+- A run on a file outside the set exits 0 and reports the skip with `--verbose`. With `--rule`, it exits 2.
 - A new workflow in a watched directory changes the next cycle's result.
 - A directive above the reported line hides the finding, also when the run named only the
   other file.
@@ -2084,13 +2345,13 @@ the most common one for its action, and breaks a tie by the first path.
 
 The ADR has every comparison. These decide the parts that users notice:
 
-| Behavior                              | Follows                                                                                                                                    | Rejected, and why                                                                                                                                                           |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| One changed file checks the whole set | [RuboCop](https://github.com/rubocop/rubocop/pull/15481)'s project index                                                                   | [Semgrep](https://docs.semgrep.dev/deployment/customize-ci-jobs.md), which leaves cross-file rules out of pull request scans.                                               |
-| An unmatched pattern fails            | [Bazel](https://github.com/bazelbuild/bazel/issues/8195) `glob()`                                                                          | [Gradle](https://docs.gradle.org/current/userguide/incremental_build.html)'s `NO-SOURCE`, which succeeds.                                                                   |
-| The finding names its file            | [manypkg](https://github.com/Thinkmill/manypkg/blob/327e4ac7673134f4d49b8414679849daa2e2eaef/packages/cli/src/checks/EXTERNAL_MISMATCH.ts) | [Pylint](https://github.com/pylint-dev/pylint/issues/2368)'s fallback to the last file checked.                                                                             |
-| `exclude` doesn't remove members      | [Knip](https://knip.dev/guides/configuring-project-files), which still reads the files that it ignores.                                    | Hiding the findings in those files, as Knip does, because the set named them.                                                                                               |
-| A skipped rule is reported            | [pre-commit](https://pre-commit.com/)                                                                                                      | [Regal](https://github.com/open-policy-agent/regal/blob/6189089eff8c384af8a0e821f2ef9bad594970e9/pkg/linter/linter.go#L453), which skips a run on one file with no message. |
+| Behavior                              | Follows                                                                                                                                    | Rejected, and why                                                                                                             |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| One changed file checks the whole set | [RuboCop](https://github.com/rubocop/rubocop/pull/15481)'s project index                                                                   | [Semgrep](https://docs.semgrep.dev/deployment/customize-ci-jobs.md), which leaves cross-file rules out of pull request scans. |
+| An unmatched pattern fails            | [Bazel](https://github.com/bazelbuild/bazel/issues/8195) `glob()`                                                                          | [Gradle](https://docs.gradle.org/current/userguide/incremental_build.html)'s `NO-SOURCE`, which succeeds.                     |
+| The finding names its file            | [manypkg](https://github.com/Thinkmill/manypkg/blob/327e4ac7673134f4d49b8414679849daa2e2eaef/packages/cli/src/checks/EXTERNAL_MISMATCH.ts) | [Pylint](https://github.com/pylint-dev/pylint/issues/2368)'s fallback to the last file checked.                               |
+| `exclude` doesn't remove members      | [Knip](https://knip.dev/guides/configuring-project-files), which still reads the files that it ignores.                                    | Hiding the findings in those files, as Knip does, because the set named them.                                                 |
+| No input belongs to the set           | [Regal](#rules-that-cant-check-a-file) for quiet default output                                                                            | Dropping the skip from verbose output would hide why the rule never ran.                                                      |
 
 Evidence: [member discovery](../../src/plugins/file_sets.rs),
 [requests](../../src/plugins/set_calls.rs), [the stage](../../src/execution/file_sets.rs),
@@ -2826,6 +3087,18 @@ library's `plugins::Host`, and the browser engine use it. These extensions need
 no `formats` entry. A `formats` entry for one of them shall select its adapter
 instead, so workers can replace or add languages.
 
+The shared extractor shall use Oxc for both comments and declarations in
+TypeScript and TSX. Files ending in `.d.ts`, `.d.mts`, or `.d.cts` use
+TypeScript declaration syntax (`typescript-definition`). A declaration file
+can omit the initializer in `const limit: number`. An ordinary `.ts` file
+cannot. An explicit format still takes precedence.
+
+A native comment check shall retain each available parser span and report
+the path, one-based line and byte column. String-only comment and declaration
+facts shall include the position and byte range in the error text. A parse
+error leaves the check incomplete even when the parser recovers useful
+comments or declarations.
+
 Core shall read these files through one native view that holds the comment bodies.
 Strings and code shall produce no findings. Directory and glob inputs shall
 [include source code](cli.md#file-selection-in-comparable-linters). `--format` shall accept a
@@ -2850,15 +3123,19 @@ omits the extraction errors. Valid sibling findings shall remain reportable.
 
 Built-in prose and URL-reachability rules shall run on each comment body as
 Markdown, with findings mapped to the original code file. Measurement denominators
-and suppressions shall be local to the comment body. Fixes shall be removed.
+shall be local to the comment body. [Suppressions](finding-management.md#directives-in-code-yaml-and-toml)
+shall use the original file's lines. Fixes shall be removed.
 The reference-aware library runner shall accept `CommentReferences`, containing
 an explicit inventory, code-file target, and optional documentation resolver.
 Ordinary comments shall use source-relative file and symbolic reference resolution.
 Documentation file links shall require renderer-aware resolution and shall never
 be treated as source-relative paths by default. Unavailable resolution shall
 remain incomplete. A supplied documentation resolver shall verify coverage for
-bodies containing possible links, including unresolved shortcut syntax. Rustdoc
-symbol destinations containing `::` shall be offered to this resolver rather
+bodies containing possible links, including unresolved shortcut syntax. Without a
+resolver, shortcut syntax such as `[Name]` shall fail only in a file read as Rust,
+including with `--format rust`, at the line and column of the first bracket in the
+comment. In JSDoc, brackets are types and optional parameters, such as
+`{string[]}` and `[name=value]`. Rustdoc symbol destinations containing `::` shall be offered to this resolver rather
 than discarded as external URL schemes. The project Rustdoc adapter shall bind
 comments to compiler declaration spans and verify original comment ranges and
 source digests. Matching text in another declaration shall not establish
@@ -3188,7 +3465,7 @@ too.
 
 Evidence: [rule](../../rules-standard/src/evaluation/sync.rs),
 [source stage](../../src/execution/linked_source.rs),
-[target reader](../../omnicaliber-cli/src/linked_files.rs),
+[target reader](../../src/execution/run/linked_files.rs),
 [browser reader](../../bindings/browser/src/linked.rs),
 [CLI tests](../../omnicaliber-cli/tests/sync.rs), and
 [browser tests](../../bindings/browser/tests/sync.rs).
@@ -3469,7 +3746,8 @@ records the design that preceded this implementation.
 
 Every first-party rule shall use `omnicaliber/<descriptive-kebab-name>` as its
 canonical ID. The scope shall include separately distributed first-party rules
-and `omnicaliber/unused-suppression`. Package names, suite membership, categories,
+and the core rules `omnicaliber/suppression-reason` and
+`omnicaliber/unused-suppression`. Package names, suite membership, categories,
 providers and loading mechanisms shall not determine identity. Third-party
 manifests and caller-authored callbacks shall not claim the `omnicaliber` scope.
 
@@ -3516,11 +3794,9 @@ Preferred terminology declares its settings directly in the options object:
 }
 ```
 
-Without configuration, the enabled set shall remain the same two checks, now
-named `omnicaliber/no-em-dash` and `omnicaliber/unused-suppression`. An explicit
-rules map shall replace that default. Selection shall restrict enabled,
-configured rules and shall not enable rules. Duplicate selections shall run
-once. Duplicate registrations remain errors.
+A rules map shall add to the [default rules](#rule-selection-and-defaults).
+Selection shall restrict the enabled rules and shall not enable others. Duplicate
+selections shall run once. Duplicate registrations remain errors.
 
 Native path overrides shall preserve omitted or null common controls from the
 previous effective entry. Omitted or null `options` shall likewise inherit;
@@ -3567,6 +3843,61 @@ input requirements, configured options, execution mode, required services and
 host support. It shall distinguish unknown identity, unavailable implementation,
 incompatible input, missing service, disabled selection, and invalid options.
 These failures shall precede extraction, OCR, remote calls and worker startup.
+
+### Services that rules need
+
+Driving issue: internal/705.
+
+Each definition shall declare every host service its rule uses, as one set in its
+metadata. A rule that needs no service declares an empty set. The set can depend
+on the rule's effective options: `omnicaliber/fact-check` needs web search only
+when its `verifier` is `parallel`.
+
+| Service          | What it supplies                                                   |
+| ---------------- | ------------------------------------------------------------------ |
+| `decision-model` | Judgments from a model, which can cost money and need a credential |
+| `web-search`     | Answers that cite web sources, from the model's attached verifier  |
+| `url-retrieval`  | HTTP requests for URLs that the checked file names                 |
+| `issue-states`   | The states of GitHub issues and pull requests                      |
+| `project-files`  | The project inventory that references resolve against              |
+
+- A host shall state which services it offers and compare that set with the rule's.
+  It shall not infer one need from another. A rule that needs any service shall
+  have an asynchronous execution stage.
+- A rule that needs `web-search` shall also declare `decision-model`, because the
+  verifier is attached to the model's client. Registration shall reject it
+  otherwise.
+- Core shall pass a rule only the services that it declared. A rule that uses
+  another one finds it missing, even when the host offers it. A `fact-check` rule
+  with the `jev` verifier therefore never sends claims to a web verifier that
+  another rule in the run needs.
+- When a host leaves out a rule because it lacks a service, the message shall name
+  the service. [`--plan`](accounting.md#planning), the
+  [language server](lsp.md#rules-that-need-a-service), and the browser's record
+  checks do this. `--fix` passes leave the rules out without a message, because the
+  check of the fixed text runs them.
+- A worker rule's manifest declares services by versioned name.
+  `omnicaliber/decisions@1` is `decision-model`. Any other name shall be rejected
+  when the plugin loads.
+- The generated rule catalogs, `describe`, and the MCP tools shall list each rule's
+  services.
+
+The set doesn't cover files that a [linked-source rule](#stage) reads, which come
+with its input. Browser support is declared separately, because it also depends on
+which analyses the browser can run.
+
+These comparisons were checked against each tool's source on 2026-12-14:
+
+| Tool                                                                                                                                                                           | We follow                                                                                                                                                                                                                     | We differ, and why                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [golangci-lint](https://github.com/golangci/golangci-lint/blob/d66f575fde87886a95500317dfffbc44fec76394/pkg/lint/linter/config.go#L36)                                         | Each linter declares what it needs loaded as a set of flags. The runner [combines the sets](https://github.com/golangci/golangci-lint/blob/d66f575fde87886a95500317dfffbc44fec76394/pkg/lint/package.go#L259) and loads once. | Asking for type information also [marks the linter slow](https://github.com/golangci/golangci-lint/blob/d66f575fde87886a95500317dfffbc44fec76394/pkg/lint/linter/config.go#L76). We keep cost and need apart: a URL check is slow but costs no money.                                                                                                                              |
+| [Ruff](https://github.com/astral-sh/ruff/blob/56fa04b14a2e392f63f1e1fc52f45020d5b13ac9/crates/ruff_linter/src/registry.rs#L270)                                                | One declared value per rule decides which passes run, and the compiler requires every rule to have one.                                                                                                                       | Ruff lists every rule in one central match, with one source each. Our definitions [own their metadata](../decisions/0047-self-contained-rule-definitions.md), and a rule can need several services.                                                                                                                                                                                |
+| [typescript-eslint](https://github.com/typescript-eslint/typescript-eslint/blob/d97e372439b0998590dbc06e499e5f44deeb3a04/packages/utils/src/eslint-utils/getParserServices.ts) | A rule that needs type information fails with a message that says what is missing.                                                                                                                                            | A rule states the need in `requiresTypeChecking` and again in the call that gets the services. A test [searches each rule's source text](https://github.com/typescript-eslint/typescript-eslint/blob/d97e372439b0998590dbc06e499e5f44deeb3a04/packages/eslint-plugin/tests/docs.test.mts#L604) to keep the two in step. We pass only declared services, so no such test is needed. |
+
+Evidence: [service set](../../src/rule_services.rs),
+[grants](../../src/execution.rs),
+[isolation tests](../../src/execution/capability_tests.rs), and
+[each rule's services](../../omnicaliber-cli/tests/applicability.rs).
 
 ### Dispatch and completion
 

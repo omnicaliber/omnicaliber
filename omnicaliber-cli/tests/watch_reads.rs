@@ -45,9 +45,11 @@ impl Project {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
         command
             .current_dir(self.root.path())
-            .args(["--no-env-file", "--no-cache", "--output-format", "json"])
-            .args(args)
-            .arg(self.input);
+            .args(["--no-env-file", "--no-cache"]);
+        if !args.contains(&"--output-format") {
+            command.args(["--output-format", "json"]);
+        }
+        command.args(args).arg(self.input);
         command
     }
 
@@ -416,4 +418,28 @@ fn sync_consistency_follows_linked_files() {
     project.write("docs/events.md", "No label.\n");
     assert_ne!(project.fresh(), before);
     session.matches_fresh_run(project.fresh().0.unwrap());
+}
+
+#[test]
+fn watch_reports_changed_skip_summaries_once() {
+    let project = Project::new(
+        &json!({"rules": {"omnicaliber/heading-increment": {}}}),
+        "data",
+        &[("data/a.json", "{}")],
+    );
+    let session = Session::with(&project, &["--output-format", "text"]);
+    let next = || {
+        session
+            .errors
+            .recv_timeout(Duration::from_secs(15))
+            .unwrap()
+    };
+    assert!(next().contains("watching 1 path"));
+    assert_eq!(
+        next(),
+        "Some rules don't apply to 1 file. Use --verbose to list them."
+    );
+    assert_eq!(next(), "omnicaliber: no findings");
+    project.write("data/a.json", "[]");
+    assert_eq!(next(), "omnicaliber: no findings");
 }

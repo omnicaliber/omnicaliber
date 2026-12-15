@@ -1,7 +1,7 @@
 //! `omnicaliber/sync` resolves targets among the other files the host loaded.
 use omnicaliber_browser::{RunOptions, lint_json, lint_records_json};
 
-const SYNC: &str = r#"{"rules":{"omnicaliber/sync":{}}}"#;
+const SYNC: &str = r#"{"rules":{"omnicaliber/front-matter-truncated-value":{"enabled":false},"omnicaliber/no-em-dash":{"enabled":false},"omnicaliber/suppression-reason":{"enabled":false},"omnicaliber/unused-suppression":{"enabled":false},"omnicaliber/sync":{}}}"#;
 
 fn options(path: &str, files: &[(&str, &str)]) -> RunOptions {
     RunOptions {
@@ -95,7 +95,7 @@ fn toml_files_run_the_source_stage() -> Result<(), String> {
 fn other_rules_share_the_artifact() -> Result<(), String> {
     let result = lint_json(
         "# Upload cap—shared.\n# omnicaliber-sync: b.py\nA = 1\n",
-        r#"{"rules":{"omnicaliber/sync":{},"omnicaliber/no-em-dash":{}}}"#,
+        r#"{"rules":{"omnicaliber/suppression-reason":{"enabled":false},"omnicaliber/unused-suppression":{"enabled":false},"omnicaliber/sync":{},"omnicaliber/no-em-dash":{}}}"#,
         &options("a.py", &[("b.py", "A = 2\n")]),
     )?;
     assert_eq!(checks(&result), ["value-mismatch"], "{result}");

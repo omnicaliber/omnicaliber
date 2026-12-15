@@ -78,5 +78,5 @@ baseline effect already described for linked files.
 
 The [rules specification](../requirements/rules.md#co-change) describes pairing
 and outcomes. Evidence: [rule](../../rules-standard/src/evaluation/sync.rs),
-[host reader](../../omnicaliber-cli/src/linked_files.rs), and
+[host reader](../../src/execution/run/linked_files.rs), and
 [CLI tests](../../omnicaliber-cli/tests/sync.rs).

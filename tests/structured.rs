@@ -1314,3 +1314,53 @@ async fn claim_capture_preserves_coarse_csv_evidence() {
         serde_json::to_value(analysis.evaluations[0].evidence[0].as_ref().unwrap()).unwrap();
     assert_eq!(evidence["precision"], "Coarse");
 }
+
+#[test]
+fn a_second_yaml_document_is_located() {
+    let Err(error) = Document::parse_yaml("a: 1\n---\nb: 2\n") else {
+        panic!("two documents were accepted");
+    };
+    assert_eq!(
+        error,
+        "invalid YAML at line 3, column 1: expected a single YAML document"
+    );
+}
+
+#[tokio::test]
+async fn yaml_comments_suppress_fields_but_block_scalar_text_does_not() {
+    for directive in [
+        "omnicaliber-disable-next-line",
+        "<!-- omnicaliber-disable-next-line -->",
+    ] {
+        let source = format!(
+            "# {directive}\na: one—two\nb: |\n  # omnicaliber-disable\nitems:\n  - |\n    # {directive}\nc: three—four\n"
+        );
+        let input = Input::from_document(Document::parse_yaml(&source).unwrap());
+        let result = check(
+            &input,
+            json!({"fields":["$.a", "$.c"]}),
+            &[common::rule("omnicaliber/no-em-dash", json!({}))],
+        )
+        .await;
+        assert!(result.failures().is_empty(), "{:?}", result.failures());
+        assert_eq!(result.findings().len(), 1);
+        assert_eq!(
+            result.findings()[0].primary().span.start,
+            source.rfind('—').unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_yaml_directive_mistake_is_reported_once_across_fields() {
+    let source = "# omnicaliber-enabel\na: one—two\nb: three—four\n";
+    let input = Input::from_document(Document::parse_yaml(source).unwrap());
+    let result = check(
+        &input,
+        json!({"fields":["$.a", "$.b"]}),
+        &[common::rule("omnicaliber/no-em-dash", json!({}))],
+    )
+    .await;
+    assert_eq!(result.failures().len(), 1);
+    assert_eq!(result.findings().len(), 2);
+}

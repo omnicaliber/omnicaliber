@@ -352,7 +352,7 @@ fn invalid_ignore_patterns_are_rejected_and_description_includes_patterns() {
     };
     assert!(invalid.validate().is_err());
     assert!(
-        common::registry()
+        common::opt_in_registry()
             .configure(
                 "omnicaliber/url-reachability",
                 serde_json::json!({"url_reachability": invalid})
@@ -426,7 +426,6 @@ fn strict_and_timeout_defaults_and_description_agree() {
 
 #[tokio::test]
 async fn hosts_isolate_backends_and_cache_policies() {
-    use omnicaliber_core::plugins::Host;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct CountingFetcher {
@@ -458,19 +457,19 @@ async fn hosts_isolate_backends_and_cache_policies() {
         status: 200,
         calls: AtomicUsize::new(0),
     });
-    let cached = Host::load(common::registry(), &policy)
+    let cached = common::Checker::load(common::opt_in_registry(), &policy)
         .unwrap()
-        .with_url_retrieval(Arc::new(url_fetch::UrlRetrieval::new(
+        .with_url_retrieval(url_fetch::UrlRetrieval::new(
             broken.clone(),
             url_fetch::CacheStorage::Memory,
-        )));
-    let uncached = Host::load(common::registry(), &policy)
+        ));
+    let uncached = common::Checker::load(common::opt_in_registry(), &policy)
         .unwrap()
-        .with_url_retrieval(Arc::new(url_fetch::UrlRetrieval::new(
+        .with_url_retrieval(url_fetch::UrlRetrieval::new(
             healthy.clone(),
             url_fetch::CacheStorage::Disabled,
-        )));
-    let absent = Host::load(common::registry(), &policy).unwrap();
+        ));
+    let absent = common::Checker::load(common::opt_in_registry(), &policy).unwrap();
     let paths = [document];
     let cancel = Cancellation::default();
     for reused in [false, true] {
@@ -498,12 +497,12 @@ async fn hosts_isolate_backends_and_cache_policies() {
     assert_eq!(broken.calls.load(Ordering::SeqCst), 1);
     assert_eq!(healthy.calls.load(Ordering::SeqCst), 2);
     // A second memory cache must not inherit the first service's observation.
-    let fresh = Host::load(common::registry(), &policy)
+    let fresh = common::Checker::load(common::opt_in_registry(), &policy)
         .unwrap()
-        .with_url_retrieval(Arc::new(url_fetch::UrlRetrieval::new(
+        .with_url_retrieval(url_fetch::UrlRetrieval::new(
             broken.clone(),
             url_fetch::CacheStorage::Memory,
-        )));
+        ));
     let report = fresh.run(&paths, &[], false, &cancel).await.unwrap();
     assert!(
         !report.artifacts()[0].findings()[0]

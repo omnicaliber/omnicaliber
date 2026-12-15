@@ -6,7 +6,7 @@ use omnicaliber_core::execution::run_results::OutcomeStatus;
 use omnicaliber_core::{
     artifacts::evidence::{Location, Snapshot},
     execution::run_results::{Gate, RunReport},
-    plugins::{Cancellation, Host},
+    plugins::Cancellation,
 };
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -42,7 +42,7 @@ print(json.dumps({'protocol':2,'request':r['request'],'export':r['export'],'id':
         common::write_executable(&path, &format!("#!/usr/bin/env python3\n{body}"));
     }
     async fn run(&self, name: &str) -> RunReport {
-        Host::load(common::registry(), &self.path("policy.json"))
+        common::Checker::load(common::registry(), &self.path("policy.json"))
             .unwrap()
             .run(&[self.path(name)], &[], false, &Cancellation::default())
             .await
@@ -294,7 +294,7 @@ async fn cancellation_terminates_extraction_and_removes_temporary_audio() {
     fs::write(fixture.path("terms.txt"), "terms").unwrap();
     let ready = fixture.path("ready");
     fixture.executable("extractor", &format!("import pathlib,sys,signal\npathlib.Path({:?}).write_text(sys.argv[2])\nsignal.pause()\n", ready.display().to_string()));
-    let host = Host::load(common::registry(), &fixture.path("policy.json")).unwrap();
+    let host = common::Checker::load(common::registry(), &fixture.path("policy.json")).unwrap();
     let cancellation = Cancellation::default();
     let paths = [fixture.path("input.wav")];
     let run = host.run(&paths, &[], false, &cancellation);
@@ -334,7 +334,7 @@ async fn concurrent_selection_does_not_fail_tiny_mapped_inputs_on_admission() {
     fixture.executable("extractor", r"import json
 print(json.dumps({'duration':1,'provider':'fixture','complete':True,'cues':[{'text':'Spoken','start':0,'end':1,'confidence':1}]}))
 ");
-    let report = Host::load(common::registry(), &fixture.path("policy.json"))
+    let report = common::Checker::load(common::registry(), &fixture.path("policy.json"))
         .unwrap()
         .with_jobs(2)
         .run(

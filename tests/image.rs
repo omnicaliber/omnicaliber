@@ -151,6 +151,7 @@ async fn a_missing_ocr_extractor_fails_its_route_by_name() {
                 project: None,
                 workers: None,
                 left_out: &[],
+                unread_is_reported: false,
                 file_sets: None,
                 linked: None,
             },

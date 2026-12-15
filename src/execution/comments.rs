@@ -1,8 +1,9 @@
 //! Apply existing Markdown policies to extracted comment bodies.
 use super::run_results::{Failure, RunReport};
 use crate::{
-    artifacts::text::{Mappings, original_span},
+    artifacts::text::{Mappings, TextSource, original_span},
     config::Config,
+    finding_management::suppressions::Suppressions,
     plugins::protocol,
     references::{
         ArtifactRef, DocumentResolver, ReferenceIndex, ReferenceKind, ReferenceOverlay,
@@ -30,6 +31,9 @@ pub trait DocumentationReferences {
 pub struct CommentReferences<'a> {
     /// Referring source file.
     pub from: &'a ArtifactRef,
+    /// The language that the file was read as, if known. Without `documentation`,
+    /// `[Name]` in a Rust documentation comment is a link that can't be checked.
+    pub language: Option<Language>,
     /// Source-relative paths and configured symbolic references.
     pub index: &'a ReferenceIndex,
     /// Documentation links need their renderer's namespace and symbol context.
@@ -59,28 +63,56 @@ impl ReferenceResolver for Resolver<'_> {
 }
 
 impl Resolver<'_> {
-    fn validate(&self, document: &crate::artifacts::markdown::Document<'_>) -> Result<(), String> {
+    /// The error's span, when present, is a position in the comment body.
+    fn validate(
+        &self,
+        document: &crate::artifacts::markdown::Document<'_>,
+    ) -> Result<(), super::ExecutionError> {
+        use crate::artifacts::markdown::NodeKind;
         if !self.documentation {
             return Ok(());
         }
-        let shortcuts = document
+        let shortcut = document
             .nodes()
             .iter()
-            .any(|node| matches!(node.kind(), crate::artifacts::markdown::NodeKind::Text(text) if text.contains('[')));
-        let links = document.nodes().iter().any(|node| {
-            matches!(
-                node.kind(),
-                crate::artifacts::markdown::NodeKind::Link(_)
-                    | crate::artifacts::markdown::NodeKind::Image(_)
-            )
-        });
-        match self.inputs.documentation {
-            Some(resolver) if shortcuts || links => resolver.validate(self.body, self.inputs.from),
-            None if shortcuts => {
-                Err("documentation shortcuts require a language-aware resolver".into())
-            }
-            _ => Ok(()),
-        }
+            .find(|node| matches!(node.kind(), NodeKind::Text(text) if text.contains('[')))
+            .map(|node| {
+                let span = node.span();
+                // An entity can spell the bracket, so the source might not have one.
+                document.source()[span.clone()]
+                    .find('[')
+                    .map_or(span.clone(), |offset| {
+                        span.start + offset..span.start + offset + 1
+                    })
+            });
+        let Some(resolver) = self.inputs.documentation else {
+            // Rustdoc reads `[Name]` as a link. In JSDoc, brackets are types and
+            // optional parameters.
+            return match shortcut {
+                Some(span) if self.inputs.language == Some(Language::Rust) => {
+                    Err(super::ExecutionError::from(
+                        "documentation shortcuts require a language-aware resolver",
+                    )
+                    .at(span))
+                }
+                _ => Ok(()),
+            };
+        };
+        let link = document
+            .nodes()
+            .iter()
+            .find(|node| matches!(node.kind(), NodeKind::Link(_) | NodeKind::Image(_)))
+            .map(crate::artifacts::markdown::Node::span);
+        let Some(first) = shortcut
+            .into_iter()
+            .chain(link)
+            .min_by_key(|span| span.start)
+        else {
+            return Ok(());
+        };
+        resolver
+            .validate(self.body, self.inputs.from)
+            .map_err(|error| super::ExecutionError::from(error).at(first))
     }
 
     fn occurrences(
@@ -150,22 +182,87 @@ pub async fn lint_rules(
     references: Option<CommentReferences<'_>>,
     cancellation: &crate::cancellation::Cancellation,
 ) -> Result<RunReport, String> {
+    let errors = extraction
+        .errors
+        .iter()
+        .cloned()
+        .map(super::ExecutionError::from)
+        .collect();
+    lint_extracted(
+        source,
+        (extraction, errors),
+        rules,
+        services,
+        references,
+        cancellation,
+    )
+    .await
+}
+
+/// Check a linked language while keeping parser locations outside the string-only
+/// worker protocol.
+///
+/// # Errors
+/// Rejects invalid mappings and rules that cannot read comment bodies.
+pub async fn lint_native(
+    source: &str,
+    language: Language,
+    rules: Vec<crate::rules::Rule>,
+    services: super::Services<'_>,
+    references: Option<CommentReferences<'_>>,
+    cancellation: &crate::cancellation::Cancellation,
+) -> Result<RunReport, String> {
+    let mut native = omnicaliber_syntax::extract_comments(
+        source,
+        language,
+        omnicaliber_syntax::DEFAULT_CONTEXT_BYTES,
+    );
+    let errors = std::mem::take(&mut native.errors)
+        .into_iter()
+        .filter(|_| !rules.is_empty())
+        .map(|failure| {
+            let error = super::ExecutionError::from(failure.message);
+            match failure.span {
+                Some(span) => error.at(span),
+                None => error,
+            }
+        })
+        .collect();
+    let extraction = crate::plugins::comments::wire(source, native);
+    lint_extracted(
+        source,
+        (&extraction, errors),
+        rules,
+        services,
+        references,
+        cancellation,
+    )
+    .await
+}
+
+async fn lint_extracted(
+    source: &str,
+    (extraction, errors): (&protocol::ExtractedComments, Vec<super::ExecutionError>),
+    rules: Vec<crate::rules::Rule>,
+    services: super::Services<'_>,
+    references: Option<CommentReferences<'_>>,
+    cancellation: &crate::cancellation::Cancellation,
+) -> Result<RunReport, String> {
     let provider = services.provider;
     crate::plugins::comments::validate(source, extraction)?;
     validate_rules(&rules)?;
     let mut report = super::capture::begin(source, &crate::rules::rule_ids(&rules))
         .with_finding_policy(crate::execution::capture::rule_policy(&rules))
         .with_identities(super::identity::run_identities(&rules, provider));
-    super::capture::errors(
-        &mut report,
-        extraction.errors.iter().map(|error| error.clone().into()),
-    );
+    let fragments = super::capture::Fragments::new(source);
+    super::capture::errors_in(&mut report, &fragments, errors);
     let rules = runnable(rules, references.is_some(), services, &mut report);
     let index = crate::artifacts::text::SourceIndex::default();
     let file = references
         .as_ref()
         .map(|inputs| inputs.index.within(inputs.from, source));
-    let fragments = super::capture::Fragments::new(source);
+    let text = super::linked_source::Text::new(source);
+    let suppressions = directives(&text, extraction, &rules, &fragments, &mut report)?;
     for comment in &extraction.comments {
         let (body, mappings) = body(source, comment)?;
         if body.is_empty() {
@@ -182,9 +279,13 @@ pub async fn lint_rules(
                 documentation: comment.documentation,
             });
         if let Some(resolver) = &resolver
-            && let Err(error) = resolver.validate(&document)
+            && let Err(mut error) = resolver.validate(&document)
         {
-            super::capture::errors(&mut report, [error.into()]);
+            error.stopped = error.stopped.and_then(|mut stopped| {
+                stopped.span = original_span(&mappings, stopped.span).ok()?;
+                Some(stopped)
+            });
+            super::capture::errors_in(&mut report, &fragments, [error]);
         }
         let overlay = resolver
             .as_ref()
@@ -198,10 +299,10 @@ pub async fn lint_rules(
                 resolver,
                 supersession: None,
             });
-        let rules = rules_for_body(&rules, &mappings);
+        let lines = body_lines(&text, &body, &mappings)?;
         // Each body carries its own overlay, so the body's relationships
         // replace any project the caller passed for the whole file.
-        let checked = super::lint_document(
+        let checked = super::lint_markdown(
             &document,
             &rules,
             super::Services {
@@ -209,6 +310,7 @@ pub async fn lint_rules(
                 ..services
             },
             cancellation,
+            Some(suppressions.for_embedded(lines)),
         )
         .await;
         for captured in checked.artifacts() {
@@ -238,25 +340,75 @@ pub async fn lint_rules(
             }
         }
     }
-    Ok(super::capture::finish(
-        report,
-        provider.is_some_and(crate::decisions::OpenRouter::planning),
-    ))
+    let planning = provider.is_some_and(crate::decisions::OpenRouter::planning);
+    if !planning {
+        finalize(&text, &suppressions, &rules, &mut report);
+    }
+    Ok(super::capture::finish(report, planning))
 }
 
-/// The rules, with the other stage's directives moved to one comment body.
-fn rules_for_body(
+fn directives(
+    text: &dyn TextSource,
+    extraction: &protocol::ExtractedComments,
     rules: &[crate::rules::Rule],
-    mappings: &[(Range<usize>, Range<usize>)],
-) -> Vec<crate::rules::Rule> {
-    let Some(other) = super::rule_executor::other_stage(rules) else {
-        return rules.to_vec();
-    };
-    let other = std::sync::Arc::new(other.within(mappings));
-    rules
-        .iter()
-        .map(|rule| rule.clone().with_other_stage(&other))
-        .collect()
+    fragments: &super::capture::Fragments<'_>,
+    report: &mut super::run_results::ArtifactAccumulator,
+) -> Result<Suppressions, String> {
+    let comments = super::source_text::code_comments(text.source(), extraction)?;
+    let suppressions = Suppressions::from_comments(text, comments.all()).for_rules(rules);
+    super::capture::errors_in(
+        report,
+        fragments,
+        super::capture::mistakes_for(text, &suppressions, rules),
+    );
+    super::capture::CheckSink::new(text, report).forbidden(&suppressions);
+    Ok(suppressions)
+}
+
+fn body_lines(
+    text: &dyn TextSource,
+    body: &str,
+    mappings: &Mappings,
+) -> Result<Vec<usize>, String> {
+    let mut lines = Vec::new();
+    for (derived, original) in mappings {
+        if derived.is_empty() && derived.start == 0 {
+            continue;
+        }
+        let first = text
+            .position(original.start)
+            .ok_or("invalid comment offset")?
+            .line;
+        let breaks = body[derived.clone()].matches('\n').count();
+        lines.extend(first..=first + breaks);
+    }
+    Ok(lines)
+}
+
+fn finalize(
+    text: &dyn TextSource,
+    suppressions: &Suppressions,
+    rules: &[crate::rules::Rule],
+    report: &mut super::run_results::ArtifactAccumulator,
+) {
+    let complete = report.failures().is_empty();
+    let mut sink = super::capture::CheckSink::new(text, report);
+    if !complete {
+        sink.append(super::rule_executor::incomplete_finalizer(text, rules));
+        return;
+    }
+    let mut unused = Vec::new();
+    crate::finding_management::unused_suppression::append(
+        &mut unused,
+        text,
+        suppressions,
+        &crate::rules::rule_ids(rules),
+        super::rule_executor::other_stage(rules),
+    );
+    for finding in &mut unused {
+        finding.fix = None;
+    }
+    sink.findings(unused);
 }
 
 /// Join a comment's literal fragments into the Markdown body that rules read.

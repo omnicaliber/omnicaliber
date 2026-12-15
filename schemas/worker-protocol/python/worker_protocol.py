@@ -27,10 +27,16 @@ class Prose:
 
 
 @dataclass
-class FrontMatterLocation:
+class DataLocation:
     pointer: str
     key: Span | None = None
     value: Span | None = None
+
+
+@dataclass
+class ParsedData:
+    value: Any
+    locations: list[DataLocation]
 
 
 @dataclass
@@ -536,7 +542,7 @@ RecordDependencySource: TypeAlias = dict[str, DependencySource]
 @dataclass
 class FrontMatter:
     fields: RecordUnknown | None
-    locations: list[FrontMatterLocation]
+    locations: list[DataLocation]
 
 
 @dataclass
@@ -568,6 +574,7 @@ class CheckRequest(Request):
     prose: Prose | None = None
     source: str | None = None
     front_matter: FrontMatter | None = None
+    data: ParsedData | None = None
 
 
 @dataclass
@@ -580,6 +587,7 @@ class CollectRequest(ExportRequest):
     prose: Prose | None = None
     source: str | None = None
     front_matter: FrontMatter | None = None
+    data: ParsedData | None = None
 
 
 @dataclass

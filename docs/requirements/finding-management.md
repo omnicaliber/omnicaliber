@@ -31,7 +31,9 @@ suppressions. A rule-specific `enable` after a bare `disable` shall re-enable
 only that rule. Regions shall not nest; an unclosed region shall last to EOF.
 
 Directives shall apply to whole physical lines, including their own line.
-`disable-next-line` shall target the line after the comment's opening delimiter.
+`disable-next-line` shall target the line after the comment's last line, as in
+[ESLint](https://eslint.org/docs/latest/use/configure/rules#comment-descriptions). For a plain directive inside a block comment, the next line is the one after
+the directive itself.
 Region directives on one line shall apply in source order. Line and next-line
 directives shall suppress their target regardless of region state. Examples in
 code or escaped comments shall have no effect.
@@ -41,6 +43,206 @@ retain all prose words in their denominator. The semantic rule shall use the
 sentence's first source position to decide suppression. Suppression shall happen
 before baseline generation and comparison.
 
+### Forbidding inline suppression
+
+A project can require a file to stay under a line limit, yet let an author
+quote a sentence with an em dash. Set `allow_inline_suppression` to `false`
+on `omnicaliber/max-lines` and leave it at its default of `true` on
+`omnicaliber/no-em-dash`. A [path override](rules.md#path-scoped-overrides)
+can restore permission for generated files.
+
+For each protected rule selected for the file, the runner shall report
+`omnicaliber/forbidden-suppression` at each `disable`, `disable-line`, or
+`disable-next-line` that names the rule or names no rules. The finding covers
+the directive and its IDs. The message and finding code identify the protected rule so a baseline can accept one exception at a bare directive without accepting another. An
+`enable` restores checks and needs no report.
+
+- The attempt is an error even with a reason or on a clean line. A bare
+  directive can hide a violation introduced by a later edit. Reporting it
+  now makes the author narrow the exception while they know why they need it.
+- No directive can hide this error. The engine reports it independently of the
+  selected checks, including when only a worker runs. A baseline can still
+  accept findings.
+- The protected rule shall evaluate the same occurrences as if the directive
+  were absent. This includes the numerator of a frequency rule and the claims
+  sent to a model. Keep the original finding with its severity, confidence
+  and fix so the author can see what to change.
+- Other rules shall honor the same directive as before. Only occurrences
+  actually hidden count toward [usage](#unused-suppressions).
+
+The [directive parser](../../src/finding_management/suppressions.rs) applies
+this policy before evaluation. The [worker stage](../../src/execution/worker_stage.rs)
+and [file-set checks](../../src/execution/file_sets.rs) apply it when the
+host reads the file's comments. The [CLI tests](../../omnicaliber-cli/tests/worker_run.rs),
+[MCP tests](../../omnicaliber-cli/tests/mcp.rs) and
+[editor tests](../../omnicaliber-cli/tests/server.rs) cover the shared behavior.
+
+#### How other tools restrict suppressions
+
+- [Stylelint `reportDisables`](https://github.com/stylelint/stylelint/blob/75bd87550d5afcfbc4ff0301ccefb6a211dcf1a1/docs/user-guide/configure.md) puts the switch on the rule and reports the comment. We follow both
+  choices. A reviewer can see the limit and who may waive it in one place.
+  Our setting also says what happens to the original finding.
+- [RuboCop `DisallowedCops`](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/cop/style/disable_cops_within_source_code_directive.rb) catches a disable of all rules and can protect its own check.
+  We follow both choices because a bare comment could otherwise silence the
+  enforcement check itself. We reject a second list of rule IDs because it
+  can fall out of date when rules change.
+- [ESLint `no-restricted-disable`](https://github.com/eslint-community/eslint-plugin-eslint-comments/blob/de11b0e6db111ca9b605661f38521777e99d52bd/docs/rules/no-restricted-disable.md) also catches a bare disable. We follow that behavior but omit the
+  plugin's pattern list. A pattern can silently cover a new rule whose author
+  intended to allow exceptions.
+- [Rust `forbid`](https://github.com/rust-lang/rust/blob/5f505b92bb71ad0d0c7cecfe82f7edac074ddac9/src/doc/rustc/src/lints/levels.md) makes an attempt to lower a lint an error. We follow that consequence
+  but keep the permission separate from severity. A project can warn about
+  long files and still require a reviewer to approve exceptions.
+- [ESLint `noInlineConfig`](https://github.com/eslint/eslint/blob/953b339487e9f2c5672a7b7b7320ed5659a301a7/docs/src/use/configure/rules.md), [Semgrep `--disable-nosem`](https://github.com/semgrep/semgrep/blob/b4c8eefe0266a513f5e159ea8bd9ab8a9e7f8fef/cli/src/semgrep/commands/scan.py), [Ruff `--ignore-noqa`](https://github.com/astral-sh/ruff/blob/b6c60810341b0c8133a29f831c5f70655910cdb9/crates/ruff/src/args.rs) let a project ignore inline controls across the run. We reject a
+  global switch because it would also prevent the exception for quoted text.
+
+### Reasons
+
+A suppression is a decision not to follow a policy. The directive should say why, so
+that a reviewer can judge the decision and a later reader can tell when it no longer
+applies. A colon shall start the reason, after the directive and any rule IDs:
+
+```markdown
+<!-- omnicaliber-disable-line omnicaliber/no-em-dash: quoted from the style guide -->
+<!-- omnicaliber-disable-next-line: generated by the release script -->
+```
+
+Everything after the first colon is the reason, including other colons. It shall not
+change what the directive hides. Rule IDs go before the colon, and a directive that
+has them only after it is a [mistake](#mistakes-in-directives). A
+project can make reasons optional by turning off the rule below. An `enable` can give one too.
+
+In a document, the reason can wrap onto more lines of the comment. Code, YAML, and TOML
+comments are read one line at a time, so start the reason on the directive's line there,
+and keep a `disable-next-line` directive and its reason on one line.
+
+A reason that starts with dashes, as in ESLint, shall be one
+[mistake](#mistakes-in-directives). Its message shall say to use a colon.
+
+#### Requiring a reason
+
+The `omnicaliber/suppression-reason` rule shall report each `disable`, `disable-line`,
+and `disable-next-line` directive that gives no reason. It is one of the
+[default rules](rules.md#rule-selection-and-defaults), so it runs unless a
+configuration turns it off. To make reasons optional, set `enabled` to `false`:
+
+```json
+{ "rules": { "omnicaliber/suppression-reason": { "enabled": false } } }
+```
+
+- Core shall own the rule, as it owns `omnicaliber/unused-suppression`. Both check
+  directives, which are part of the engine, so they need no rule suite.
+- The finding shall cover the directive and its rule IDs. It has no fix, because only
+  the author knows the reason. The default severity is `error`.
+- The directive shall keep hiding its findings, so a missing reason is one finding.
+- Blank text after the colon shall count as no reason. The rule shall not judge the text.
+- No directive shall hide the finding, including one that names this rule. Otherwise a
+  directive could excuse itself. `omnicaliber/unused-suppression` reports a directive
+  that names this rule where it judges directives.
+- A [path override](rules.md#path-scoped-overrides) can exempt files, and a
+  [baseline](#baseline-storage-and-matching) can accept the directives that a project
+  already has.
+
+The rule is a [source-text rule](#directives-and-source-text-rules). It shall check the
+directives that any rule reads in Markdown, MDX, HTML, SVG, source code, YAML, TOML, and
+custom formats that supply comments. In MDX that includes comments in import blocks,
+export blocks, and expressions. If a source file has a syntax error and contains a
+directive, the rule shall fail for that file, because the parser might have missed
+comments.
+
+The rule doesn't check these:
+
+- Directives in email bodies and in the fields of JSON, JSONL, and CSV records.
+  The source-text stage doesn't read those comments. If another selected rule reads the
+  body or the fields, and the file has an HTML comment that starts with
+  `omnicaliber-disable`, the rule shall fail for that file, so the gap isn't reported
+  as a completed check.
+- Rules that the configuration turns off. JSON5 configuration has comments for that.
+- Findings that a baseline accepts. A baseline records many findings at once, when a
+  project adopts a rule.
+
+#### Reasons in other tools
+
+We compared these tools on 2026-12-14, from their documentation or source.
+
+| Tool                                                                                                                                                                                                                       | How to write a reason                       | Can a project require it?                                                                                                                                                                                                               |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ESLint](https://github.com/eslint/eslint/blob/990a02259ff67868d8fa311ad58eb2a0bfed1040/docs/src/use/configure/rules.md)                                                                                                   | After two or more dashes                    | Yes, with the plugin rule [`require-description`](https://github.com/eslint-community/eslint-plugin-eslint-comments/blob/de11b0e6db111ca9b605661f38521777e99d52bd/docs/rules/require-description.md), which also covers `eslint-enable` |
+| [Stylelint](https://github.com/stylelint/stylelint/blob/75bd87550d5afcfbc4ff0301ccefb6a211dcf1a1/docs/user-guide/options.md#reportdescriptionlessdisables)                                                                 | After two dashes                            | Yes, with the option `reportDescriptionlessDisables`                                                                                                                                                                                    |
+| [typescript-eslint](https://github.com/typescript-eslint/typescript-eslint/blob/d97e372439b0998590dbc06e499e5f44deeb3a04/packages/eslint-plugin/docs/rules/ban-ts-comment.mdx)                                             | After `@ts-expect-error`                    | Yes, with `ban-ts-comment`, which can also set a minimum length or a pattern                                                                                                                                                            |
+| [Biome](https://github.com/biomejs/biome/blob/480011558bf1b87f3a16b6df2d4728026ca05d88/crates/biome_suppression/src/lib.rs)                                                                                                | After a colon                               | Always required                                                                                                                                                                                                                         |
+| [Staticcheck](https://github.com/dominikh/go-tools/blob/8371db75e9daf10073dc2ba684c2a24a1d6ead95/lintcmd/directives.go)                                                                                                    | After the check names                       | Always required, and a directive without one hides nothing                                                                                                                                                                              |
+| [golangci-lint](https://github.com/golangci/golangci-lint/blob/8249ae592bd04683ad84a1615f25de738f643915/.golangci.reference.yml)                                                                                           | After `//`                                  | Yes, with the `nolintlint` option `require-explanation`; `allow-no-explanation` exempts linters                                                                                                                                         |
+| [Clippy](https://github.com/rust-lang/rust-clippy/blob/3908db84fa183f43713298ae61603ddaca755559/clippy_lints/src/attrs/mod.rs)                                                                                             | `reason = "..."` in the attribute           | Yes, with the opt-in lint `allow_attributes_without_reason`                                                                                                                                                                             |
+| [StyleCop Analyzers](https://github.com/DotNetAnalyzers/StyleCopAnalyzers/blob/59f14a32f2284c8ecdcbd4518c2ee44ca4247f83/src/StyleCop.Analyzers/MaintainabilityRules/SA1404CodeAnalysisSuppressionMustHaveJustification.cs) | `Justification = "..."` in the attribute    | Yes, with the rule SA1404, which also rejects its own `<Pending>` placeholder                                                                                                                                                           |
+| [RuboCop](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/cop/lint/cop_directive_syntax.rb)                                                                                   | After two dashes                            | We found no setting                                                                                                                                                                                                                     |
+| [Checkov](https://github.com/bridgecrewio/checkov/blob/cff67cf32c09a4d481a096b2b8e0d3ac8ef04f50/docs/2.Basics/Suppressing%20and%20Skipping%20Policies.md)                                                                  | After a colon                               | Optional; the output shows it                                                                                                                                                                                                           |
+| [markdownlint](https://github.com/DavidAnson/markdownlint/blob/92992da11c2da77f8c4261378563098f3dc77f80/README.md#configuration)                                                                                           | None documented                             | No                                                                                                                                                                                                                                      |
+| [Snyk](https://docs.snyk.io/manage-risk/prioritize-issues-for-fixing/ignore-issues) (commercial)                                                                                                                           | A field in the web app, the CLI, or `.snyk` | Yes, with an organization setting                                                                                                                                                                                                       |
+| [GitHub code scanning](https://docs.github.com/en/code-security/code-scanning/managing-code-scanning-alerts/resolving-code-scanning-alerts) (commercial)                                                                   | A choice from a list, and a comment         | The choice is recorded with each dismissal; the comment is optional                                                                                                                                                                     |
+| [SonarQube Server](https://docs.sonarsource.com/sonarqube-server/latest/user-guide/issues/managing/) (commercial)                                                                                                          | A comment when accepting an issue           | The comment is optional                                                                                                                                                                                                                 |
+
+**The separator.** We follow Biome and Checkov. A rule ID can't contain a colon, so the
+first one is never ambiguous. We reject the two dashes of ESLint, Stylelint, and RuboCop.
+[XML](https://www.w3.org/TR/xml/#sec-comments) doesn't allow `--` in a comment, so an SVG
+file with one fails to parse. We also reject accepting both forms, because a
+project would then have two ways to write the same thing.
+
+**Required by default.** We follow Biome and Staticcheck, which require a reason without
+any setting. Our defaults nudge projects toward best practice, and it is always worth
+saying why a policy isn't followed. People and agents rarely change a default, so an
+opt-in rule would leave most projects without reasons. We
+reject the opt-in of ESLint, Stylelint, golangci-lint, and Clippy. We also reject having
+no way to turn it off, as in Biome, because whether to require reasons is the project's
+own policy.
+
+**A rule.** We follow ESLint's plugin, Clippy, and StyleCop. A rule already has a
+severity, path overrides, baselines, and `--explain`. We reject a separate option like
+Stylelint's, which would need its own version of each.
+
+**A directive without a reason.** It still works, as in ESLint. We reject
+Staticcheck's choice to ignore it, which reports two problems for one omission.
+
+**Excusing the requirement.** We follow Staticcheck, where no ignore comment hides the
+report of a missing reason. We reject StyleCop's documented way to suppress SA1404
+itself. Writing a reason takes no more effort than naming the rule.
+
+**What counts as a reason.** We follow ESLint's plugin, which accepts any text. We reject
+typescript-eslint's minimum length and pattern, because a long reason can still be
+empty of meaning and a short one such as an issue link can be enough. We insert no
+placeholder, so we need no check for one. Reviewers judge the text.
+
+**Categories.** We reject GitHub's fixed list of reasons. Its list serves alerts about
+code. Our rules also cover prose, images, and project policy, so one list wouldn't fit.
+
+**`enable` comments.** We follow Stylelint, which checks only the comments that disable.
+ESLint's plugin also reports `eslint-enable` unless a project exempts it, but an `enable`
+brings the policy back, so there is nothing to explain.
+
+**Exempt rules.** We reject golangci-lint's `allow-no-explanation`. An exception to any
+policy deserves a reason.
+
+**Reasons in reports.** Checkov prints the reason beside each skipped check, and
+[SARIF](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html) has a
+`justification` property for it. Our reports leave suppressed findings out, so they have
+nowhere to put a reason. It stays in the file, beside the text that it explains.
+
+Two studies show why the reason is worth writing down.
+
+- Hu et al. looked for the reasons
+  behind suppressions in commit histories. Many commits gave none, so the authors also
+  read code changes, wrote to developers, and used student reports. False positives were
+  the most common reason, at 34.4% of cases. Another 26.8% were warnings that the
+  developer agreed with and chose not to fix. In 4.8% the reason stayed unknown.
+- [Liargkovas et al.](https://arxiv.org/abs/2311.07482) studied suppressions in Java
+  projects and found that false positives were only a minor share.
+
+The reason for a suppression therefore can't be assumed. Neither study measures whether
+requiring one improves the code, and we found no study that does.
+
+Evidence: [the rule](../../src/rules/definitions/suppression_reason.rs),
+[directive parsing](../../src/finding_management/suppressions.rs), and
+[tests](../../tests/suppression_reason.rs).
+
 ### Mistakes in directives
 
 A mistake in a directive can hide findings. If the `enable` that ends a region is
@@ -48,7 +250,14 @@ misspelled, the region runs to the end of the file. The runner shall report:
 
 - An unknown directive, such as `omnicaliber-enabel` or `omnicaliber-disable-file`.
   It shall have no effect.
-- A malformed rule ID. The whole directive shall have no effect.
+- A malformed rule ID, or a [reason](#reasons) that starts with dashes. The whole
+  directive shall have no effect.
+- Rules after the colon, as in `omnicaliber-disable: omnicaliber/no-em-dash`. Ruff's
+  `noqa` and Semgrep's `nosemgrep` put rule IDs there. Here the directive would hide the
+  findings of every rule, with the IDs as its reason. When a directive names no rule and
+  every word of its reason is a rule that the host defines, with or without the
+  `omnicaliber/` scope, the runner shall report a mistake. A reason that mentions a rule
+  among other words, or starts with a path such as `docs/style.md`, is not a mistake.
 - A rule ID that no built-in rule or configured plugin defines. The directive shall
   still apply to the other rules that it names.
 
@@ -80,7 +289,8 @@ unknown directive only when at least one of these is true:
 The runner shall not report a misspelled `omnicaliber-` prefix. It shall report a
 mistake only in a comment that a running rule reads for directives. In source code,
 YAML, and TOML, a [source-text rule](#directives-and-source-text-rules) reads them
-only after it finds something. When no rule runs on a file, nothing is hidden, so the runner
+only after it finds something. Protected rules and `omnicaliber/suppression-reason`
+also read them in every file that contains `omnicaliber-disable`. When no rule runs on a file, nothing is hidden, so the runner
 shall report no mistakes there.
 
 We compared how other linters handle both mistakes:
@@ -149,12 +359,68 @@ the report; a blanket `disable` shall not hide the dead directive it would repor
 Derived or per-field prose (image OCR transcripts, structured-record fields) hold
 no document directives, so they shall not emit `omnicaliber/unused-suppression`.
 
+### Directives in code, YAML, and TOML
+
+Every rule that reports findings on source lines shall accept both forms below.
+The first starts a region and the second ends it. Either form works for all four
+[directives](#inline-suppressions).
+
+```python
+# omnicaliber-disable team/pk: legacy model
+if self.pk is None:
+    refresh()
+# <!-- omnicaliber-enable team/pk -->
+```
+
+The host shall read plain directives at the start of a comment line and HTML
+comments in its Markdown. It shall use the language's comment syntax, including
+comments from a configured adapter. If an adapter supplies comments for a
+built-in language, its comments determine which directives apply even when
+a linked-source rule uses the native parser to find TODOs or declarations.
+In YAML and TOML, only a standalone `#` line outside a value counts. A string that looks like a directive has no effect.
+
+Count physical lines in the original file. A blank line consumes
+`disable-next-line`. A region can cross code, separate comments and record
+boundaries. A finding uses its primary source location. A worker finding on a
+whole comment uses its first line with text, even if the opening delimiter
+sits alone. The [rules that check directives](#unused-suppressions) keep their
+own restrictions on what can hide their findings.
+
+In code, `omnicaliber/unused-suppression` shall judge directives once per file,
+after all comment bodies and other stages have accounted for their uses. A use
+in any stage counts. A failed or omitted rule leaves its named suppressions and
+bare directives unjudged. The checker shall offer no deletion in code. In YAML
+and TOML it shall leave directives unjudged because neither format runs the
+checker over the whole file.
+
+#### How other linters handle code comments
+
+- [ESLint](https://eslint.org/docs/latest/use/configure/rules#disable-rules)
+  applies the same line and region directives to built-in and plugin rules.
+  We follow it so moving a check into a worker doesn't break existing exceptions.
+  We also accept HTML comments because documentation comments can contain
+  Markdown with directives of their own.
+- [golangci-lint](https://golangci-lint.run/docs/linters/false-positives/#nolint-directive)
+  limits a trailing `//nolint` to its line, as we do with `disable-line`.
+  We reject its convention that moving the same comment above a block can
+  exempt the entire block. A reviewer should be able to tell how many lines
+  an exception covers without knowing how each language groups statements.
+- [Biome](https://biomejs.dev/guides/suppressions/) lets a comment excuse the
+  next line or a range. We use both scopes. We reject its separate
+  `biome-ignore-all` placement rule for files. A region that starts at the top
+  already covers the file, and a later `enable` can narrow it.
+- [Ruff's RUF100](https://docs.astral.sh/ruff/linter/#detecting-unused-suppressions)
+  checks whether a suppression actually hid a violation. We follow that
+  usage test across stages.
+  We reject automatic removal in code. An adapter can return just the words
+  inside a block comment, so deleting the reported span can leave a broken
+  comment or remove part of a reason.
+
 ### Directives and worker rules
 
 Inline directives shall apply to worker findings whose primary evidence is in the
-checked file, in Markdown, HTML, and code comments. In a code comment, a directive
-covers only that comment. A finding on the whole comment counts as one on its
-first line that has text. The host shall apply directives after the worker responds and
+checked file, in Markdown, HTML, MDX, and
+[code, YAML, and TOML](#directives-in-code-yaml-and-toml). The host shall apply directives after the worker responds and
 before it evaluates `omnicaliber/unused-suppression`. A suppressed worker finding
 shall count as a use of its directive. When a worker rule fails, directives that
 name it shall stay unjudged, and so shall bare directives in that file. The same
@@ -169,36 +435,14 @@ rule does.
 
 Workers shall not receive directives or suppression state.
 
-This follows [ESLint](https://eslint.org/docs/latest/use/configure/rules), whose
-disable comments "also work for plugin rules". We don't follow
-[Biome](https://biomejs.dev/linter/plugins/), which puts plugins under a separate
-`lint/plugin` prefix, because worker rules already have their own scoped IDs.
-
 ### Directives and source-text rules
 
 A [source-text rule](cli.md#format-views), such as
-[`omnicaliber/max-lines`](rules.md#line-limit), reads the whole file, so a directive
-shall cover it from the directive's line on. That includes directives in code
-comments, which cover only their own comment for other rules. The host shall read
-directives from Markdown, MDX, HTML, SVG, source code, custom formats whose adapter
-supplies comments, and YAML and TOML. In YAML and TOML, a directive shall be on its own
-`#` line, outside any value. JSON, JSONL, CSV, email, and plain
-text have no comments. [Path overrides](rules.md#path-scoped-overrides) exempt those
-files.
-
-In a code comment, the host shall accept two forms. Built-in prose rules and worker
-rules accept only the first. [Comment rules](cli.md#linked-source-files) accept only
-the second:
-
-```python
-# <!-- omnicaliber-disable omnicaliber/max-lines -->
-# omnicaliber-disable omnicaliber/max-lines
-```
-
-`omnicaliber/unused-suppression` shall judge directives that name a source-text rule
-in Markdown, MDX, HTML, and SVG. In other formats it shall leave them unjudged,
-because it reads one comment or field at a time. A bare directive there that hid a
-source-text finding shall not be reported as unused.
+[`omnicaliber/max-lines`](rules.md#line-limit), reads the whole file. The host shall
+read directives in Markdown, MDX, HTML, SVG, and
+[code, YAML, and TOML](#directives-in-code-yaml-and-toml). JSON, JSONL, CSV,
+email, and plain text have no source comments. Use
+[path overrides](rules.md#path-scoped-overrides) to exempt those files.
 
 If the host can't read a file's directives, it shall keep the findings. It shall also
 record a failure, except where the document's own parse error already reports the
@@ -209,7 +453,7 @@ problem.
 [Linked-source rules](cli.md#linked-source-files), such as
 [`omnicaliber/sync`](rules.md#synced-values) and `omnicaliber/todo-date`, shall run
 before the file's views, and shall tell them which directives hid a finding. In
-Markdown and MDX, `omnicaliber/unused-suppression` shall then judge both bare
+Markdown, MDX, and code, `omnicaliber/unused-suppression` shall then judge both bare
 directives and those that name a linked-source rule. In MDX this covers `{/* */}`
 comments. A `//` directive in an import or export block shall stay unjudged, because
 the view doesn't read it. When a rule fails, directives that
@@ -232,14 +476,8 @@ count as used:
 place. The check that follows the fixes runs every rule and shall report such a
 directive if it is unused.
 
-In code, YAML, and TOML, these rules read `// omnicaliber-disable-next-line` and
-`# omnicaliber-disable-next-line`. The view doesn't read that form, so directives that
-name a linked-source rule shall stay unjudged there, as they do for source-text rules.
-If any directive in the file hid a linked-source finding, bare
-`<!-- omnicaliber-disable -->` comments in that file shall stay unjudged too.
-
 Where a host supplies no linked files, each linked-source rule shall fail by name. In
-Markdown and MDX, the bare directives that it might have used shall stay unjudged.
+Markdown, MDX, and code, the bare directives that it might have used shall stay unjudged.
 `check_file` and `checkFile` supply none. They also run no worker or file-set rules. If
 the configuration selects one, bare directives shall stay unjudged in every format.
 
@@ -271,6 +509,12 @@ predecessor revision and the set of accepted snapshot-local occurrence IDs.
 The revision retains logical document identity, original and analysis digests,
 evaluation scopes, all occurrences, and failures. Unknown fields and unsupported
 versions shall fail. There is no migration from older formats.
+
+A baseline shall have an entry only for a file with at least one occurrence. A file
+whose occurrences are all unaccepted shall keep its entry, because they are
+predecessor evidence. A baseline thus can't show whether a file without an entry was
+clean or wasn't checked. A finding in such a file is new. See
+[the comparison with other tools](#clean-files-in-other-tools-baselines).
 
 Default source hosts shall identify documents by path and use qualified rule ID,
 finding code, normalized source-line context, relative UTF-8 ranges, and all
@@ -314,6 +558,34 @@ succeed. Errors shall preserve an existing baseline. The CLI shall reject a
 baseline output with the same normalized path as an input file that the user
 named. [Discovery](cli.md#inputs-and-output) leaves out the run's baseline files.
 
+### Clean files in other tools' baselines
+
+We read the source of each tool at the linked commit.
+
+| Tool                                                                                                                                                                                                                                                                                          | What its baseline records                                                                                      | What we follow                      | What we don't follow, and why                                                                                                                            |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ESLint](https://github.com/eslint/eslint/blob/990a02259ff67868d8fa311ad58eb2a0bfed1040/lib/services/suppressions-service.js)                                                                                                                                                                 | A violation count for each file and rule that has violations. Pruning deletes a file when no counts are left.  | No entry for a clean file           | Counts in place of evidence. One violation can replace another without changing the count.                                                               |
+| [basedpyright](https://github.com/DetachHead/basedpyright/blob/5684da2cb9ac28a52d37d6d34bd4c3f311475c98/packages/pyright-internal/src/baseline.ts)                                                                                                                                            | The rule, column range, and line count of each diagnostic, by file. Writing removes files without diagnostics. | No entry for a clean file           | Keeping the earlier entries of files that the run didn't check. `--write-baseline` records the current run, so an old acceptance can't remain unnoticed. |
+| [PHPStan](https://github.com/phpstan/phpstan-src/blob/0185e9fb64ede3ae3b0a57719d489d7affc6caed/src/Command/ErrorFormatter/BaselineNeonErrorFormatter.php)                                                                                                                                     | The message, identifier, count, and path of each ignored error.                                                | No record for a file without errors | Matching on message text. Rewording a message would make an accepted finding new.                                                                        |
+| detect-secrets [results](https://github.com/Yelp/detect-secrets/blob/5e141933554a0b74e7341841f318be21e895339c/detect_secrets/core/secrets_collection.py) and [settings](https://github.com/Yelp/detect-secrets/blob/5e141933554a0b74e7341841f318be21e895339c/detect_secrets/core/baseline.py) | Potential secrets by file, and the plugin and filter settings once for the whole baseline.                     | No entry for a clean file           | Settings stored once. Our rules and options can differ by file, and matching needs the settings that applied to each accepted finding.                   |
+
+All four leave out clean files. We follow them because a clean file has nothing to
+accept, and an entry for it adds only diff noise and merge conflicts.
+
+We considered two alternatives:
+
+- **Keep clean files.** `baseline-diff` could then report a changed rule configuration
+  for a file without findings. We rejected this because the report is about accepted
+  findings, and the configuration's own diff already shows the change.
+- **Store each evaluation scope once for the whole baseline**, as detect-secrets does
+  with its settings. This would keep that report with less repetition. We rejected it
+  because it needs a new format for information that doesn't affect acceptance.
+
+We depart from all four for a file that does have findings. Its entry keeps the
+evaluation scopes and the unaccepted occurrences. Matching needs the scopes to reject a
+finding from a changed rule, and the unaccepted occurrences to recognize ambiguous
+evidence.
+
 ## Reviewing stored baselines
 
 `baseline-diff OLD NEW [--output-format text|json]` shall compare two version-4
@@ -342,14 +614,16 @@ Exact matches recorded under a new path shall count under that new path.
 
 JSON review schema version 1 shall contain `version`, `uncertain`, `counts`,
 `groups`, and `scope_changes`. Counts shall contain `added`, `removed`, and
-`unchanged`. Groups shall contain `rule`, `file`, `counts`, `added`, and `removed`;
-each change contains `occurrence` and `correspondence`. The latter contains
-`state`, `candidates`, and `reason`. Correspondence is assessed
-from the other baseline toward the occurrence being displayed. Removal
-membership follows the forward OLD-to-NEW comparison. Evaluation scope changes
-shall retain both scope sets, including semantics and extraction settings, even
-when no findings are accepted. `uncertain` shall flag ambiguous or unassessed
-changed entries. It does not certify completeness of a new analysis.
+`unchanged`. Groups shall contain `rule`, `file`, `counts`, `added`, and
+`removed`; each change contains `occurrence` and `correspondence`. The latter
+contains `state`, `candidates`, and `reason`. Correspondence is assessed from the
+other baseline toward the occurrence being displayed. Removal membership follows
+the forward OLD-to-NEW comparison. Evaluation scope changes shall retain both
+scope sets, including semantics and extraction settings, even when no findings are
+accepted. They shall cover only documents with an entry in both baselines, so a
+changed rule configuration isn't reported for clean files. `uncertain` shall flag
+ambiguous or unassessed changed entries. It does not certify completeness of a new
+analysis.
 
 Text shall show totals, changed groups, available evidence, uncertainty reasons,
 and scope changes. Both formats shall order groups by rule then file. The command
@@ -395,8 +669,9 @@ regenerate a baseline, since the fixes it previews are never applied.
 [Suppressions](../../src/finding_management/suppressions.rs), [baseline format](../../omnicaliber-cli/src/baseline.rs),
 [suppression tests](../../tests/suppressions.rs), and
 [baseline CLI tests](../../omnicaliber-cli/tests/cli.rs). The `check`-surface autofix wiring and
-its baseline/suppression interaction live in [`src/main.rs`](../../omnicaliber-cli/src/main.rs)
-(`run_fix`, `FileContext::fix_file`, `validate_fix`), with
+its baseline/suppression interaction live in [core's run](../../src/execution/run/fixing.rs)
+(`Run::fix`), [`src/main.rs`](../../omnicaliber-cli/src/main.rs) (`validate_fix`), and
+[the writer](../../omnicaliber-cli/src/fix_writeback.rs), with
 [fix CLI tests](../../omnicaliber-cli/tests/cli.rs) (`fix_*`).
 
 ## Library matching
@@ -687,6 +962,11 @@ provide no file-writing or acceptance operation.
 `omnicaliber suggest` shall explicitly request generation. It shall never write
 source files or offer an automatic-application option. Ordinary linting and
 `--fix` shall not invoke model generation.
+
+The command shall report findings of rules that read a file's text as written, such as
+`omnicaliber/suppression-reason` and `omnicaliber/max-lines`, but request no suggestion
+for them. A model can't know why someone suppressed a finding, and no edit to one block
+fixes a file's length.
 
 [ESLint](https://eslint.org/docs/latest/extend/custom-rules#providing-suggestions)
 attaches suggestions to findings during linting. Its JSON formatter exposes the

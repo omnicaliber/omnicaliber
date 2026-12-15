@@ -37,6 +37,9 @@ use crate::server_context::ToolCall;
 use omnicaliber_core::Severity;
 use omnicaliber_core::accounting::Account;
 use omnicaliber_core::cancellation::Cancellation;
+use omnicaliber_core::execution::run::{self, PlanRequest, Reject, RunPlan};
+use omnicaliber_core::execution::run_input::RunInput;
+use omnicaliber_core::rule_services::{RuleService, RuleServices};
 
 /// Options for the `mcp` subcommand.
 #[derive(clap::Args)]
@@ -215,7 +218,7 @@ struct SkippedRules {
 
 impl SkippedRules {
     fn capture(
-        applicability: &crate::applicability::Applicability,
+        applicability: &omnicaliber_core::execution::run::skips::Applicability,
         report: &omnicaliber_core::execution::run_results::RunReport,
     ) -> Vec<Self> {
         let owned = |names: Vec<&str>| names.into_iter().map(str::to_owned).collect();
@@ -370,9 +373,10 @@ struct RuleInfo {
     /// match and its surrounding text), "document" (the checked file), or
     /// "project" (other files too).
     locality: String,
-    /// True when the rule calls a remote model, which can cost money and needs
-    /// a credential.
-    requires_remote_model: bool,
+    /// Every host service the rule uses with its default options. `describe` lists
+    /// the services for a configuration. `decision-model` and `web-search` can
+    /// cost money and need a credential.
+    services: Vec<RuleService>,
     /// What triggers a finding from this rule.
     summary: String,
     /// Why a finding from this rule matters.
@@ -433,6 +437,8 @@ struct EffectiveRule {
     /// Whether a reported finding fails the run. True exactly when the
     /// effective severity is "error"; a low-confidence finding never gates.
     blocks: bool,
+    /// Whether comments may suppress findings from this rule.
+    allow_inline_suppression: bool,
     /// Artifact analysis the rule needs, for example "prose", "html", or "pdf".
     #[serde(skip_serializing_if = "Option::is_none")]
     analysis: Option<String>,
@@ -440,9 +446,9 @@ struct EffectiveRule {
     /// match and its surrounding text), "document" (the checked file), or
     /// "project" (other files too, which is true of every plugin rule).
     locality: String,
-    /// True when the rule calls a remote model, which can cost money and needs
-    /// a credential.
-    requires_remote_model: bool,
+    /// Every host service the rule uses. `decision-model` and `web-search` can
+    /// cost money and need a credential.
+    services: Vec<RuleService>,
     /// Effective minimum confidence below which a finding is hidden and never
     /// gates; present only for the visual checks that carry one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -493,9 +499,10 @@ impl EffectiveRule {
             id: rule.id,
             severity: rule.severity,
             blocks: rule.blocks,
+            allow_inline_suppression: rule.allow_inline_suppression,
             analysis: rule.analysis,
             locality: rule.locality,
-            requires_remote_model: rule.requires_remote_model,
+            services: rule.services,
             confidence_threshold: rule.confidence_threshold,
             options,
             plugin: rule
@@ -575,10 +582,13 @@ impl LintServer {
             &self.workspace_root,
             &paths,
             &params.rules,
-            min_severity,
             self.call(&cancel),
         );
-        let (report, applicability) = cancellable(&request, &cancel, work).await?;
+        let omnicaliber_core::execution::run::RunOutcome {
+            report,
+            skips: applicability,
+            ..
+        } = cancellable(&request, &cancel, work).await?;
         let blocking = report
             .artifacts()
             .iter()
@@ -631,9 +641,9 @@ impl LintServer {
         let skipped_before = self.budget_skipped()?;
         let cancel = Cancellation::default();
         let work = fix::propose(
-            self.workspace_root.clone(),
-            paths,
-            params.rules,
+            &self.workspace_root,
+            &paths,
+            &params.rules,
             params.unsafe_fixes,
             self.call(&cancel),
         );
@@ -672,7 +682,7 @@ impl LintServer {
     }
 
     #[tool(description = "List the built-in rules, with each rule's identifier, \
-                       default severity, artifact type, whether it calls a remote model \
+                       default severity, artifact type, the host services it needs \
                        (which can cost money), and its documentation: what triggers a finding, \
                        why it matters, and how to fix it. Use the documentation to understand and \
                        resolve a finding without a second call.")]
@@ -692,7 +702,7 @@ impl LintServer {
                     default_severity: rule.default_severity().id().to_owned(),
                     analysis: rule.analysis().id().to_owned(),
                     locality: rule.locality().id().to_owned(),
-                    requires_remote_model: rule.needs_decision_model(),
+                    services: rule.services().iter().collect(),
                     summary: docs.summary.to_owned(),
                     rationale: docs.rationale.to_owned(),
                     fix: docs.fix.to_owned(),
@@ -738,14 +748,12 @@ impl LintServer {
             config,
             self.trusted.programs(&self.workspace_root, path.as_deref()),
         )?;
-        let file_sets = host.file_sets(&params.rules)?;
-        let mut applicability = crate::applicability::Applicability::default();
         let project = |rules: Vec<omnicaliber_core::describe::RuleDescription>| {
             rules
                 .into_iter()
                 .map(|mut rule| {
                     if rule.plugin.is_some()
-                        && rule.requires_remote_model
+                        && rule.services.contains(&RuleService::DecisionModel)
                         && self.models.account().is_none()
                     {
                         // A worker rule can need a trusted folder as well.
@@ -764,25 +772,31 @@ impl LintServer {
                 rules: project(host.describe(None, &params.rules)?),
             }]
         } else {
-            let mut files = Vec::with_capacity(params.paths.len());
-            for raw in &params.paths {
-                let relative = validate_path(raw)?;
-                let absolute = self.workspace_root.join(&relative);
-                let (rules, _) = applicability.describe(
-                    &host,
-                    &file_sets,
-                    (&relative, &absolute),
-                    None,
-                    &params.rules,
-                )?;
-                files.push(FileRules {
+            let inputs = params
+                .paths
+                .iter()
+                .map(|raw| Ok(RunInput::file(&self.workspace_root, &validate_path(raw)?)))
+                .collect::<Result<Vec<_>, String>>()?;
+            let arguments = run::named(&inputs);
+            let mut plan = RunPlan::new(
+                host,
+                PlanRequest {
+                    inputs,
+                    arguments: Some(&arguments),
+                    selected: &params.rules,
+                    offered: RuleServices::of(&RuleService::ALL),
+                    shows_skips: true,
+                    reject: Reject::Plan,
+                },
+            )?;
+            let described = plan.describe()?.into_iter().zip(&params.paths);
+            described
+                .map(|(file, raw)| FileRules {
                     path: Some(raw.clone()),
-                    rules: project(rules),
-                });
-            }
-            files
+                    rules: project(file.rules),
+                })
+                .collect()
         };
-        applicability.require(&params.rules)?;
         Ok(Json(DescribeResult {
             version: omnicaliber_core::describe::VERSION,
             files,

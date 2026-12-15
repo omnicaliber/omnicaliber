@@ -25,9 +25,9 @@ impl RuleDefinition for Definition {
                 limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
-            requires_provider: true,
-            needs_decision_model: true,
-            requires_web_grounding: false,
+            services: omnicaliber_core::rule_services::RuleServices::of(&[
+                omnicaliber_core::rule_services::RuleService::DecisionModel,
+            ]),
             fix_safety: None,
             severity: omnicaliber_core::severity::Severity::Info,
             locality: omnicaliber_core::rules::Locality::Document,
@@ -35,15 +35,19 @@ impl RuleDefinition for Definition {
             supports_confidence_threshold: false,
             available_in_browser: true,
             supports_comment_bodies: false,
+            on_by_default: false,
             semantics: "1".into(),
         }
     }
 
     fn metadata_for(options: &Self::Options) -> Metadata {
         let mut metadata = Self::metadata();
-        metadata.requires_web_grounding =
-            options.fact_check.verifier == crate::evaluation::fact_check::Verifier::Parallel;
-        metadata.available_in_browser = !metadata.requires_web_grounding;
+        if options.fact_check.verifier == crate::evaluation::fact_check::Verifier::Parallel {
+            metadata.services = metadata
+                .services
+                .with(omnicaliber_core::rule_services::RuleService::WebSearch);
+            metadata.available_in_browser = false;
+        }
         metadata
     }
 

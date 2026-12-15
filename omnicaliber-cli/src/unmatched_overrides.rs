@@ -9,7 +9,10 @@ use globset::GlobMatcher;
 use ignore::WalkBuilder;
 use omnicaliber_core::{
     config::{ScopedConfig, UnmatchedPattern, compile_pattern},
-    execution::run_results::{Condition, Notification, NotificationLevel},
+    execution::{
+        run_input::RunInput,
+        run_results::{Condition, Notification, NotificationLevel},
+    },
     plugins::FileSetRule,
 };
 
@@ -86,25 +89,18 @@ impl StaleOverride {
     }
 }
 
-/// Each override with a pattern that selects none of `files`, nor a member of a
-/// rule in `file_sets` that the override configures. The inputs that gave `files`
-/// must satisfy [`covers_project`].
+/// Each override with a pattern that selects none of `inputs`, nor a member of a
+/// rule in `file_sets` that the override configures. The arguments that gave
+/// `inputs` must satisfy [`covers_project`].
 pub(crate) fn find(
     config: &ScopedConfig,
-    files: &[PathBuf],
+    inputs: &[RunInput],
     file_sets: &[FileSetRule],
-    cwd: &Path,
 ) -> Vec<StaleOverride> {
-    // Stdin has no path, so overrides never apply to it.
-    let absolute: Vec<PathBuf> = files
-        .iter()
-        .filter(|path| path.as_os_str() != "-")
-        .map(|path| cwd.join(path))
-        .collect();
     let members = file_sets
         .iter()
         .flat_map(|rule| rule.members().map(|path| (rule.id().as_str(), path)));
-    let overrides = config.unmatched_overrides(absolute.iter().map(PathBuf::as_path), members);
+    let overrides = config.unmatched_overrides(inputs.iter().filter_map(RunInput::path), members);
     let mut searches: Vec<Search> = overrides
         .iter()
         .flat_map(|entry| &entry.patterns)

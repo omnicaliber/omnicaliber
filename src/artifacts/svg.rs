@@ -21,12 +21,18 @@ pub struct Document<'a> {
 }
 
 impl<'a> Document<'a> {
-    /// Parse standalone SVG XML without resolving DTDs or external resources.
+    /// Parse standalone SVG XML without loading external resources.
     ///
     /// # Errors
-    /// Rejects malformed XML, DTDs, a non-SVG root, and invalid text mappings.
+    /// Rejects malformed XML, a non-SVG root, and invalid text mappings.
     pub fn parse(source: &'a str) -> Result<Self, String> {
-        let tree = roxmltree::Document::parse(source).map_err(|error| error.to_string())?;
+        let options = roxmltree::ParsingOptions {
+            allow_dtd: true,
+            entity_resolver: None,
+            ..Default::default()
+        };
+        let tree = roxmltree::Document::parse_with_options(source, options)
+            .map_err(|error| error.to_string())?;
         if !tree.root_element().has_tag_name((NAMESPACE, "svg")) {
             return Err("expected an svg root in the SVG namespace".into());
         }
@@ -150,6 +156,9 @@ fn extract(
             }
             xmlparser::Token::Text { text } | xmlparser::Token::Cdata { text, .. } => {
                 let cdata = matches!(token, xmlparser::Token::Cdata { .. });
+                if !cdata {
+                    check_content_references(tree, text)?;
+                }
                 if context.text {
                     append(&mut prose, text, cdata).map_err(|error| error.to_string())?;
                 }
@@ -167,6 +176,23 @@ fn extract(
         }
     }
     Ok((prose.finish(), descriptions.finish(), comments))
+}
+
+// An entity can insert entire elements that the source tokenizer never sees.
+fn check_content_references(
+    tree: &roxmltree::Document<'_>,
+    text: xmlparser::StrSpan<'_>,
+) -> Result<(), String> {
+    for (offset, _) in text.match_indices('&') {
+        let mut stream = xmlparser::Stream::from(&text.as_str()[offset..]);
+        if let Some(xmlparser::Reference::Entity(name)) = stream.try_consume_reference() {
+            return Err(format!(
+                "cannot map SVG content from entity &{name}; at {}",
+                tree.text_pos_at(text.start() + offset)
+            ));
+        }
+    }
+    Ok(())
 }
 
 // XML validation has already rejected unknown entities and invalid code points.

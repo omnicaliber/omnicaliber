@@ -26,6 +26,9 @@
     }
   },
   "rules": {
+    "omnicaliber/no-em-dash": { "enabled": false },
+    "omnicaliber/suppression-reason": { "enabled": false },
+    "omnicaliber/unused-suppression": { "enabled": false },
     "dependency-boundary/standalone": {
       "options": {
         "roots": [

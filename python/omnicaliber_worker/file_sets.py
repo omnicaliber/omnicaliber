@@ -52,14 +52,17 @@ class Member(Document):
         """Collect a fact from a nonempty character range of `source`."""
         return Fact(value, self.source_finding(start, end, "").location)
 
-    def field_fact(self, pointer: str, value: object) -> Fact:
-        """Collect a fact from a front matter field, by its JSON Pointer.
+    def key_fact(self, pointer: str, value: object) -> Fact:
+        """Collect a fact at a mapping key."""
+        return Fact(value, self.key_finding(pointer, "").location)
 
-        `Document.field_finding` gives the text that it covers. The set must require
-        `source` and `front_matter`.
+    def field_fact(self, pointer: str, value: object) -> Fact:
+        """Collect a fact from a field, by its JSON Pointer.
+
+        `Document.field_finding` gives the text that it covers.
         """
-        self._require("source")
-        return Fact(value, self.field_finding(pointer, "").location)
+        location = self.field_finding(pointer, "").location
+        return Fact(value, None if location["kind"] == "file" else location)
 
     def file_fact(self, value: object) -> Fact:
         """Collect a fact about the whole file."""

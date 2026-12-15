@@ -17,6 +17,12 @@ support CRLF and an optional final newline. Empty input has no records. Blank
 lines, byte order marks, malformed values, and multiple values on a line shall
 be errors. A final newline shall not create an extra record.
 
+For each JSON document or JSONL record the parser shall limit the location
+index to a budget of 32 MiB. Each visited value costs 64 bytes plus the UTF-8
+length of its JSON Pointer, even if a duplicate key later replaces it. This
+bounds the cost of repeating a long parent key for every item in a list.
+Exceeding the budget is a parse error.
+
 JSONL parsing shall retain later valid lines after a malformed line. Any parse
 error shall make the run incomplete and the CLI exit 2, even when valid records
 produce findings. Spans shall use absolute offsets in the original file.

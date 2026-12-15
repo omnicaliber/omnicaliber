@@ -11,9 +11,10 @@ use omnicaliber_core::{
     decisions::{
         Dialect, OpenRouter, OpenRouterConfig, PARALLEL_DECISIONS_ENDPOINT, ProviderConfig,
     },
-    execution::{file_type::DeferredModel, model_calls::ModelService},
+    execution::{file_type::DeferredModel, model_calls::ModelService, run::RunServices},
     extractors::ConfiguredPrograms,
     plugins::Host,
+    rule_services::RuleService,
 };
 
 use crate::{Arguments, CacheArguments, env_api_key_at};
@@ -64,8 +65,8 @@ impl Needs {
         let mut needs = Self::default();
         for selected in rules {
             for rule in &selected.builtin {
-                needs.model |= rule.metadata().needs_decision_model();
-                needs.verifier |= rule.metadata().requires_web_grounding;
+                needs.model |= rule.metadata().needs(RuleService::DecisionModel);
+                needs.verifier |= rule.metadata().needs(RuleService::WebSearch);
             }
             for rule in selected.workers.iter().filter(|_| workers_run) {
                 if host.calls_models(rule)? {
@@ -99,6 +100,16 @@ pub(crate) struct ModelServices {
 }
 
 impl ModelServices {
+    /// What a run takes from its host.
+    pub(crate) fn into_services(self, network: crate::Network) -> RunServices {
+        RunServices {
+            provider: self.provider,
+            classifier: self.classifier,
+            workers: self.workers,
+            network: Some(network),
+        }
+    }
+
     fn deferred(classifier: DeferredModel) -> Self {
         Self {
             classifier: Some(classifier),

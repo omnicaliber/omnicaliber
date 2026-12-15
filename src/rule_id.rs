@@ -70,6 +70,23 @@ impl KnownRules {
         }
     }
 
+    /// Whether `name` is a first-party rule's name without its scope.
+    #[must_use]
+    pub fn first_party_name(&self, name: &str) -> bool {
+        self.builtin
+            .contains(format!("omnicaliber/{name}").as_str())
+    }
+
+    /// Whether a built-in rule or a configured plugin defines `id`.
+    #[must_use]
+    pub fn defines(&self, id: &str) -> bool {
+        self.builtin.contains(id)
+            || self
+                .plugins
+                .as_ref()
+                .is_some_and(|plugins| plugins.contains(id))
+    }
+
     /// Whether nothing defines `id`. Without plugin manifests, an ID outside the
     /// first-party scope might name a plugin's rule, so it isn't judged.
     #[must_use]

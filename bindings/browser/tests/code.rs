@@ -11,6 +11,19 @@ fn options(path: &str) -> RunOptions {
 const NO_EM_DASH: &str = r#"{"rules":{"omnicaliber/no-em-dash":{}}}"#;
 
 #[test]
+fn default_metadata_checks_are_skipped_outside_markdown() -> Result<(), String> {
+    for path in ["lib.rs", "readme.txt"] {
+        let result = lint_json("// text", r#"{"rules":{}}"#, &options(path))?;
+        assert_eq!(
+            result["report"]["artifacts"][0]["skipped"][0]["rule"],
+            "omnicaliber/front-matter-truncated-value",
+            "{result}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn comments_are_checked_and_strings_are_not() -> Result<(), String> {
     for (path, source) in [
         (
@@ -19,8 +32,9 @@ fn comments_are_checked_and_strings_are_not() -> Result<(), String> {
         ),
         (
             "limits.ts",
-            "// Upload cap—shared with the server.\nconst note = \"a—b\";\n",
+            "// Upload cap—shared with the server.\nconst note = f<typeof import('x')>('a—b',);\n",
         ),
+        ("limits.d.ts", "// Upload cap—shared.\nconst max: number;\n"),
         (
             "view.tsx",
             "const v = <div>{/* Upload cap—shared */}{\"a—b\"}</div>;\n",
@@ -81,7 +95,7 @@ fn local_code_rules_finish_without_services() -> Result<(), String> {
     let mut checked = 0;
     for entry in catalog.as_array().ok_or("catalog must be an array")? {
         if entry["supports_comment_bodies"] != true
-            || entry["requires_async_service"] != false
+            || entry["services"] != serde_json::json!([])
             || entry["availability"]["available"] != true
         {
             continue;

@@ -193,13 +193,36 @@ fn alias_findings_point_to_the_alias_and_duplicate_rules_run_once() {
     );
 }
 
-#[test]
-fn yaml_text_cannot_suppress_schema_findings_in_plain_snapshots() {
+#[tokio::test]
+async fn yaml_text_cannot_suppress_schema_findings_in_plain_snapshots() {
     let document = Document::parse(
         "---\nNote: '<!-- omnicaliber-disable omnicaliber/front-matter-schema -->'\nTitle: long\n---\n",
     );
     let schema = rule(&json!({"properties": {"Title": {"maxLength": 2}}}));
-    assert_eq!(lint(&document, &[schema]).unwrap().len(), 1);
+    let rules = [
+        schema,
+        common::rule("omnicaliber/unused-suppression", json!({})),
+    ];
+    let report = omnicaliber_core::semantic::lint_async(
+        &document,
+        &rules,
+        Services::new(None),
+        &Cancellation::default(),
+    )
+    .await;
+    for findings in [lint(&document, &rules), common::findings(report)] {
+        let findings = findings.unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].rule_id, "omnicaliber/front-matter-schema");
+    }
+}
+
+#[test]
+fn a_markdown_directive_can_suppress_a_missing_front_matter_finding() {
+    let document =
+        Document::parse("<!-- omnicaliber-disable-line omnicaliber/front-matter-schema -->\n");
+    let schema = rule(&json!({"required": ["Title"]}));
+    assert!(lint(&document, &[schema]).unwrap().is_empty());
 }
 
 fn evaluated_report(
@@ -207,4 +230,59 @@ fn evaluated_report(
 ) -> omnicaliber_core::execution::run_results::ArtifactReport {
     assert!(!outcome.planned(), "expected evaluated results");
     outcome.into_artifacts().remove(0)
+}
+
+#[test]
+fn comments_cut_off_plain_values_in_markdown_and_mdx() {
+    let source = concat!(
+        "---\r\n",
+        "description: Examples - \"fix conflicts on #42\". NOT for new PRs.\r\n",
+        "nested: &base\r\n",
+        "  items:\r\n",
+        "    - café  #482.\r\n",
+        "    - status: accepted\t# see notes\r\n",
+        "copy: *base\r\n",
+        "count: 2 # units\r\n",
+        "---\r\nBody #ignored\r\n",
+    );
+    let rules = [rules_standard::front_matter_truncated_value().unwrap()];
+    for document in [
+        Document::parse(source),
+        Document::parse_with_front_matter(source).unwrap(),
+        Document::parse_mdx(source).unwrap(),
+    ] {
+        let findings = lint(&document, &rules).unwrap();
+        let comments = ["#42\". NOT for new PRs.", "#482.", "# see notes", "# units"];
+        assert_eq!(findings.len(), comments.len(), "{findings:?}");
+        for (finding, comment) in findings.iter().zip(comments) {
+            let start = source.find(comment).unwrap();
+            assert_eq!(finding.span().clone(), start..start + 1);
+            assert!(finding.message.contains(&format!("{comment:?}")));
+            assert!(finding.message.contains("Quote"));
+            assert!(finding.message.contains("own line"));
+            assert!(finding.fix.is_none());
+        }
+    }
+}
+
+#[test]
+fn comments_after_other_yaml_forms_are_unambiguous() {
+    let source = r#"---
+single: 'Fix #42' # note
+double: "issue" # note
+empty: # note
+literal: | # note
+  Fix #42
+folded: >
+  Fix #42
+joined: issue#42
+# own line
+list: [one, two] # note
+anchor: &a 'quoted' # note
+alias: *a # note
+---
+"#;
+    let rules = [rules_standard::front_matter_truncated_value().unwrap()];
+    assert!(lint(&Document::parse(source), &rules).unwrap().is_empty());
+    assert!(lint(&Document::parse("---\nbroken: [\n---\n"), &rules).is_err());
 }

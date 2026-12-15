@@ -1,19 +1,15 @@
 //! Read-only fix proposals and validation on the proposed text.
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use omnicaliber_core::Severity;
-use omnicaliber_core::config::Selected;
 use omnicaliber_core::execution::fix::{Stop, Tier};
-use omnicaliber_core::execution::run_results::{Completion, Failure, RunReport};
-use omnicaliber_core::extractors::ConfiguredPrograms;
+use omnicaliber_core::execution::run::{FixHost, FixedFile, Reject, RunOutcome};
+use omnicaliber_core::execution::run_input::RunInput;
+use omnicaliber_core::execution::run_results::Completion;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{BudgetStatus, LintFinding, SkippedRules, UnreadText};
-use crate::FileContext;
-use crate::applicability::Applicability;
-use crate::model_services::Providers;
 use crate::server_context::ToolCall;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -54,7 +50,8 @@ pub(super) struct FixToolResult {
 struct FixFile {
     path: String,
     /// Null when this file could not produce a proposal; see errors. Also null, with no
-    /// error, for a file that only rules over sets of files read.
+    /// error, for a file that only rules over sets of files read, or that every rule
+    /// skipped.
     proposal: Option<Proposal>,
 }
 
@@ -90,261 +87,82 @@ impl From<Stop> for FixStop {
     }
 }
 
+/// Collects the proposals. Nothing is written, so the run never needs to know whether a
+/// file changed meanwhile.
+#[derive(Default)]
+struct Proposals(Vec<(RunInput, FixedFile)>);
+
+impl FixHost for Proposals {
+    fn before_read(&mut self, _: &RunInput) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn fixed(&mut self, input: &RunInput, file: FixedFile) -> Result<(), String> {
+        self.0.push((input.clone(), file));
+        Ok(())
+    }
+
+    fn writes(&self) -> bool {
+        false
+    }
+}
+
+impl Proposals {
+    /// Remove and return what `path` got, if it could be fixed.
+    fn take(&mut self, path: &str) -> Option<Proposal> {
+        let found = self
+            .0
+            .iter()
+            .position(|(input, _)| input.display() == path)?;
+        let (_, file) = self.0.remove(found);
+        Some(Proposal {
+            original_content: file.original,
+            proposed_content: file.fixed,
+            passes: file.passes,
+            stop: file.stop.into(),
+        })
+    }
+}
+
 pub(super) async fn propose(
-    root: PathBuf,
-    paths: Vec<PathBuf>,
-    selected: Vec<String>,
+    root: &Path,
+    paths: &[PathBuf],
+    selected: &[String],
     unsafe_fixes: bool,
     call: ToolCall<'_>,
 ) -> Result<FixToolResult, String> {
-    let crate::Loaded {
-        config,
-        root: config_root,
-        path: config_path,
-        ..
-    } = crate::read_config_from(None, &root)?;
-    let providers = Providers::of(&config);
-    let mut context = crate::server_context::structured_context(
-        config.compile(&crate::composition::registry()?, &config_root)?,
-        Some(call.network),
-        Severity::Info,
-        call.trusted.programs(&root, config_path.as_deref()),
-        &call.cancel,
-    )?;
-    context.checkout = crate::linked_files::Checkout::new(root.clone());
     let tier = if unsafe_fixes {
         Tier::Unsafe
     } else {
         Tier::Safe
     };
-    let named: Vec<_> = paths.iter().map(|path| root.join(path)).collect();
-    let due = context
-        .host()?
-        .due_file_sets(&crate::file_sets::named(&named), &selected)?;
-    // Only a file-set rule can read a member with an unknown extension.
-    let (paths, unread): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| {
-        let absolute = root.join(path);
-        context.file_format(&absolute).is_ok()
-            || !due.rules.iter().any(|rule| rule.holds(&absolute))
-    });
-    let checked: Vec<_> = paths.iter().map(|path| root.join(path)).collect();
-    let mut applicability = Applicability::for_run(&due);
-    let selections: Vec<_> = paths
-        .into_iter()
+    let run = call.prepare(root, paths, selected, Reject::Input).await?;
+    let mut proposals = Proposals::default();
+    let RunOutcome { report, skips, .. } =
+        Box::pin(run.fix(tier, &mut proposals, |_, _| Ok(()))).await?;
+    let unfinished = proposals
+        .0
+        .iter()
+        .any(|(_, file)| file.stop != Stop::Converged);
+    let files = paths
+        .iter()
         .map(|path| {
-            let rules = select(&context, &root, &path, &selected, &mut applicability);
-            (path, rules)
+            let path = path.display().to_string();
+            FixFile {
+                proposal: proposals.take(&path),
+                path,
+            }
         })
         .collect();
-    applicability.require(&selected)?;
-    let rules = selections
-        .iter()
-        .filter_map(|(_, rules)| rules.as_ref().ok());
-    let models = call
-        .models
-        .connect(&providers, context.host()?, rules)
-        .await?;
-    context.use_models(models);
-    context.file_sets = crate::file_sets::FileSets::new(due, root.clone());
-    let context = Arc::new(context);
-    let (proposals, texts) = fix_all(&context, &root, selections, tier).await;
-    context.run_file_sets(texts).await?;
-    let (mut files, mut report, incomplete) = report_all(&context, &root, proposals).await;
-    files.extend(unread.into_iter().map(|path| FixFile {
-        path: path.display().to_string(),
-        proposal: None,
-    }));
-    for result in context.unchecked_file_sets(&checked)? {
-        report = report.merge(result.report);
-    }
     let findings = LintFinding::shown(&report, Severity::Info);
-    let errors = crate::report_errors(&report);
     Ok(FixToolResult {
         blocking: findings.iter().any(|finding| finding.blocking),
-        incomplete: incomplete || report.completion() != Completion::Complete,
+        incomplete: unfinished || report.completion() != Completion::Complete,
         files,
         findings,
-        errors,
-        skipped: SkippedRules::capture(&applicability, &report),
+        errors: crate::report_errors(&report),
+        skipped: SkippedRules::capture(&skips, &report),
         unread: UnreadText::capture(&report),
         budget: None,
     })
-}
-
-/// A file's rules, and its fixed text or why it has none.
-type Fixed = Result<(Selected, Result<crate::FixedFile, String>), String>;
-
-/// Fix every file before any check, because a rule that compares files reads all of the
-/// fixed text. Returns each result, and the fixed text by absolute path.
-async fn fix_all(
-    context: &Arc<FileContext>,
-    root: &Path,
-    selections: Vec<(PathBuf, Result<Selected, String>)>,
-    tier: Tier,
-) -> (Vec<(PathBuf, Fixed)>, Vec<(PathBuf, Vec<u8>)>) {
-    let mut proposals = Vec::new();
-    let mut texts = Vec::new();
-    for (path, rules) in selections {
-        let (worker, key, own_root) = (Arc::clone(context), path.clone(), root.to_path_buf());
-        let fixed = on_worker(async move || {
-            let rules = rules?;
-            let fixed = fix(&worker, &own_root, &key, &rules, tier).await?;
-            Ok((rules, fixed))
-        })
-        .await;
-        if let Ok((_, Ok(fixed))) = &fixed {
-            texts.push((root.join(&path), fixed.fixed.clone().into_bytes()));
-        }
-        proposals.push((path, fixed));
-    }
-    (proposals, texts)
-}
-
-/// Check each file's fixed text. Returns the proposals, the findings, and whether a fix
-/// loop stopped early.
-async fn report_all(
-    context: &Arc<FileContext>,
-    root: &Path,
-    proposals: Vec<(PathBuf, Fixed)>,
-) -> (Vec<FixFile>, RunReport, bool) {
-    let mut files = Vec::new();
-    let mut report = RunReport::new(Vec::new(), false);
-    let mut incomplete = false;
-    for (path, fixed) in proposals {
-        let display = path.display().to_string();
-        let own_path = root.join(&path);
-        let (worker, root) = (Arc::clone(context), root.to_path_buf());
-        let result = match fixed {
-            Ok((rules, fixed)) => {
-                on_worker(async move || check(&worker, &root, &path, &rules, fixed).await).await
-            }
-            Err(error) => Err(error),
-        };
-        let proposal = match result {
-            Ok((fixed, checked)) => {
-                report = report.merge(checked);
-                fixed.map(|fixed| {
-                    incomplete |= fixed.stop != Stop::Converged;
-                    Proposal {
-                        original_content: fixed.original,
-                        proposed_content: fixed.fixed,
-                        passes: fixed.passes,
-                        stop: fixed.stop.into(),
-                    }
-                })
-            }
-            Err(error) => {
-                let failed = crate::FileResult::failed(&display, error);
-                let failed = context.with_file_sets(&own_path, &display, failed);
-                report = report.merge(failed.report);
-                None
-            }
-        };
-        files.push(FixFile {
-            path: display,
-            proposal,
-        });
-    }
-    (files, report, incomplete)
-}
-
-/// Select the rules that can check one text file.
-fn select(
-    context: &FileContext,
-    root: &Path,
-    path: &Path,
-    selected: &[String],
-    applicability: &mut Applicability,
-) -> Result<Selected, String> {
-    let absolute = root.join(path);
-    let host = context.host()?;
-    let config = host.configuration();
-    let rules = config.select(Some(&absolute), selected)?;
-    let format = context
-        .file_format(&absolute)
-        .inspect_err(|_| drop(applicability.unreadable()))?;
-    if !format.is_text() {
-        return Err("image, PDF, and DOCX inputs have no editable text source".into());
-    }
-    applicability.narrow(host, path, Some(&absolute), format, rules)
-}
-
-/// Run work that never yields off the thread that serves requests.
-async fn on_worker<T: Send + 'static>(
-    work: impl AsyncFnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tokio::task::spawn_blocking(move || tokio::runtime::Handle::current().block_on(work()))
-        .await
-        .unwrap_or_else(|error| Err(format!("file worker failed: {error}")))
-}
-
-/// Fix one file. The inner error says why it has no proposal, and its original text
-/// is checked instead.
-async fn fix(
-    context: &FileContext,
-    root: &Path,
-    path: &Path,
-    rules: &Selected,
-    tier: Tier,
-) -> Result<Result<crate::FixedFile, String>, String> {
-    if context.cancel.cancelled() {
-        return Err("cancelled".into());
-    }
-    let absolute = root.join(path);
-    let format = context.format(path)?;
-    let mut deterministic = context.deterministic(rules)?;
-    // Rules that can't run here don't keep the others from proposing fixes. The
-    // check of the proposed text reports them.
-    if matches!(
-        context.host()?.programs(),
-        ConfiguredPrograms::Blocked { .. }
-    ) {
-        let blocked = deterministic.workers.drain(..);
-        deterministic
-            .left_out
-            .extend(blocked.map(|rule| rule.id().clone()));
-    }
-    Ok(context
-        .fix_file(&absolute, &deterministic, tier, format, Some(&absolute))
-        .await)
-}
-
-/// Check the proposed text with every rule.
-async fn check(
-    context: &FileContext,
-    root: &Path,
-    path: &Path,
-    rules: &Selected,
-    fixed: Result<crate::FixedFile, String>,
-) -> Result<(Option<crate::FixedFile>, RunReport), String> {
-    let absolute = root.join(path);
-    let display = path.display().to_string();
-    let fixed = match fixed {
-        Ok(fixed) => fixed,
-        Err(error) => {
-            // Keep valid original findings when a failed rule prevents proposing edits.
-            let mut checked = context.check(&absolute, &display, rules).await;
-            checked.report.fail(Failure::stage(
-                omnicaliber_core::execution::run_results::FailureSubject::Fix,
-                error,
-            ));
-            return Ok((None, checked.report));
-        }
-    };
-    let format = context.format(path)?;
-    let checked = match context
-        .report_fixed(
-            &absolute,
-            &display,
-            format,
-            &fixed.fixed,
-            rules,
-            Some(&absolute),
-        )
-        .await
-    {
-        Ok(result) => result.report,
-        Err(error) => crate::FileResult::failed(&display, error).report,
-    };
-    Ok((Some(fixed), checked))
 }

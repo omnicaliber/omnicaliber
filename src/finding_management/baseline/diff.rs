@@ -76,7 +76,8 @@ pub struct Diff {
     pub counts: Counts,
     /// Deterministic rule/file groups, including unchanged counts only.
     pub groups: Vec<Group>,
-    /// Changed evaluation scopes, even when neither side accepts findings.
+    /// Changed evaluation scopes of documents with entries in both baselines, even
+    /// when neither side accepts findings. Clean documents have no entry.
     pub scope_changes: Vec<ScopeChange>,
 }
 
@@ -169,7 +170,7 @@ fn collect(
                 current: occurrence.id.clone(),
                 candidates: Vec::new(),
                 state: State::Unmatched,
-                reason: "logical document absent from other baseline".into(),
+                reason: "other baseline records no findings for this document".into(),
                 accepted: false,
             },
             |comparison| comparison.matches[index].clone(),

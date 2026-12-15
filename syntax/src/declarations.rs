@@ -71,6 +71,12 @@ pub struct Declarations {
 /// are skipped. Parse errors keep the declarations the parser recovered.
 #[must_use]
 pub fn extract_declarations(source: &str, language: Language) -> Declarations {
+    if matches!(
+        language,
+        Language::TypeScript | Language::TypeScriptDefinition | Language::Tsx
+    ) {
+        return crate::typescript::declarations(source, language);
+    }
     let tree = match language.parse(source.as_bytes()) {
         Ok(tree) => tree,
         Err(error) => {
@@ -82,14 +88,11 @@ pub fn extract_declarations(source: &str, language: Language) -> Declarations {
     };
     let root = tree.root_node();
     let mut result = Declarations::default();
+    let mut errors = Vec::new();
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
         if node.is_error() || node.is_missing() {
-            result.errors.push(format!(
-                "parse error at bytes {}..{}",
-                node.start_byte(),
-                node.end_byte()
-            ));
+            errors.push(crate::ExtractionError::tree_error(node));
         }
         let mut cursor = node.walk();
         stack.extend(
@@ -99,7 +102,7 @@ pub fn extract_declarations(source: &str, language: Language) -> Declarations {
                 .rev(),
         );
     }
-    if root.has_error() && result.errors.is_empty() {
+    if root.has_error() && errors.is_empty() {
         result
             .errors
             .push("parser reported incomplete syntax".into());
@@ -111,12 +114,16 @@ pub fn extract_declarations(source: &str, language: Language) -> Declarations {
     };
     match language {
         Language::Rust => reader.rust(root, &mut result.declarations),
-        Language::JavaScript | Language::TypeScript | Language::Tsx => {
+        Language::JavaScript => {
             reader.javascript(root, &mut result.declarations);
+        }
+        Language::TypeScript | Language::TypeScriptDefinition | Language::Tsx => {
+            unreachable!("Oxc handles TypeScript")
         }
         Language::Python => reader.python(root, &mut result.declarations),
     }
-    result.errors.extend(reader.comment_errors.into_inner());
+    errors.extend(reader.comment_errors.into_inner());
+    result.errors.extend(crate::error_messages(source, errors));
     result
         .declarations
         .sort_by_key(|declaration| declaration.span.start);
@@ -127,7 +134,7 @@ struct Reader<'a> {
     source: &'a str,
     language: Language,
     /// Failures reading leading comment text; they make the result incomplete.
-    comment_errors: std::cell::RefCell<Vec<String>>,
+    comment_errors: std::cell::RefCell<Vec<crate::ExtractionError>>,
 }
 
 impl Reader<'_> {
@@ -286,14 +293,11 @@ impl Reader<'_> {
                 None => Value::not_evaluable("expression"),
             },
             (Language::Rust, "identifier" | "scoped_identifier" | "field_expression")
-            | (
-                Language::JavaScript | Language::TypeScript | Language::Tsx,
-                "identifier" | "member_expression",
-            )
+            | (Language::JavaScript, "identifier" | "member_expression")
             | (Language::Python, "identifier" | "attribute") => reference(),
             (_, "unary_expression" | "unary_operator") => signed(),
             (_, "parenthesized_expression") => inner(),
-            (Language::JavaScript | Language::TypeScript | Language::Tsx, kind) => match kind {
+            (Language::JavaScript, kind) => match kind {
                 "number" => literals::javascript_number(text),
                 "string" => literals::javascript_string(text),
                 "template_string" => {

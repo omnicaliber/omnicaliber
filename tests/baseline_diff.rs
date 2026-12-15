@@ -208,12 +208,33 @@ fn asymmetric_scope_guards_do_not_drop_removed_acceptances() {
 
 #[test]
 fn scope_changes_without_acceptances_are_not_hidden() {
-    let old = baseline("a", revision("old", &[]), &[]);
-    let mut new = revision("new", &[]);
+    let old = baseline("a", revision("old", &["unaccepted"]), &[]);
+    let mut new = revision("new", &["unaccepted"]);
     new.evaluations[0].semantics = "changed".into();
+    new.occurrences[0].evaluation = new.evaluations[0].clone();
     let diff = old.diff(&baseline("a", new, &[])).unwrap();
     assert_eq!(diff.scope_changes.len(), 1);
     assert!(diff.groups.is_empty());
+}
+
+#[test]
+fn a_document_without_occurrences_leaves_no_entry() {
+    let clean = baseline("a", revision("new", &[]), &[]);
+    assert_eq!(
+        clean.to_json().unwrap(),
+        Baseline::empty().to_json().unwrap()
+    );
+
+    let mut replaced = baseline("a", revision("old", &["fixed"]), &[0]);
+    let old = replaced.clone();
+    replaced
+        .insert_revision("a", revision("new", &[]), [].into())
+        .unwrap();
+    assert_eq!(
+        replaced.to_json().unwrap(),
+        Baseline::empty().to_json().unwrap()
+    );
+    assert_eq!(old.diff(&replaced).unwrap().counts.removed, 1);
 }
 
 #[test]

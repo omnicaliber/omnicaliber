@@ -57,6 +57,7 @@ pub mod protocol;
 mod requests;
 use crate::config::{Config, ScopedConfig, plugins::Selection};
 use crate::extractors::ConfiguredPrograms;
+use crate::rule_services::{RuleService, RuleServices};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -73,8 +74,6 @@ const DEFAULT_JOBS: usize = 4;
 pub struct Host {
     pub(crate) registry: crate::rule_definition::Registry,
     digests: digests::Digests,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) urls: Option<Arc<crate::url_fetch::UrlRetrieval>>,
     pub(crate) models: Option<crate::execution::model_calls::ModelService>,
     config: ScopedConfig,
     plugins: Arc<Plugins>,
@@ -90,14 +89,6 @@ pub struct Host {
     pool: pool::Pool,
 }
 impl Host {
-    /// Supply URL retrieval for built-in Markdown and comment checks.
-    #[must_use]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn with_url_retrieval(mut self, urls: Arc<crate::url_fetch::UrlRetrieval>) -> Self {
-        self.urls = Some(urls);
-        self
-    }
-
     /// Every rule ID that the host or a pinned plugin defines.
     pub(crate) fn known_rules(&self) -> crate::rule_id::KnownRules {
         self.registry.known_rules(Some(&self.plugins))
@@ -130,8 +121,6 @@ impl Host {
             registry: config.registry().clone(),
             digests: digests::Digests::default(),
             models: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            urls: None,
             plugins: Arc::clone(config.plugins()),
             extractors: config.extractors(programs)?,
             programs,
@@ -199,15 +188,20 @@ impl Host {
         &self.extractors
     }
 
+    /// The host services that a worker rule's manifest declares.
+    ///
+    /// # Errors
+    /// Rejects a rule that no pinned plugin defines.
+    pub fn services(&self, rule: &crate::config::WorkerRule) -> Result<RuleServices, String> {
+        RuleServices::of_worker(&self.rule_definition(rule.id().as_str())?.services)
+    }
+
     /// Whether a worker rule asks this host to call models.
     ///
     /// # Errors
     /// Rejects a rule that no pinned plugin defines.
     pub fn calls_models(&self, rule: &crate::config::WorkerRule) -> Result<bool, String> {
-        Ok(!self
-            .rule_definition(rule.id().as_str())?
-            .services
-            .is_empty())
+        Ok(self.services(rule)?.contains(RuleService::DecisionModel))
     }
 
     /// Why a rule's program can't run here.
@@ -249,12 +243,22 @@ impl Host {
         match &self.named_format {
             Some(named) if !source() => named.clone(),
             // Like the built-in rules, read stdin as Markdown.
-            _ if path.as_os_str() == "-" => "md".into(),
-            _ => path
-                .extension()
-                .and_then(|s| s.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase(),
+            _ if path == no_path() => "md".into(),
+            _ => {
+                let extension = path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if !self.settings().formats.contains_key(&extension)
+                    && omnicaliber_syntax::Language::from_path(path)
+                        == Some(omnicaliber_syntax::Language::TypeScriptDefinition)
+                {
+                    format!("d.{extension}")
+                } else {
+                    extension
+                }
+            }
         }
     }
     pub(crate) fn format(&self, path: &Path) -> Result<String, String> {
@@ -310,6 +314,12 @@ fn local_name(id: &str) -> Result<&str, String> {
 
 fn blocked(plugin: &str, hint: &str) -> String {
     format!("plugin {plugin} names a program, which isn't run here; {hint}")
+}
+
+/// Stands in for the path of standard input inside this crate. Hosts pass no path,
+/// and a file's path is absolute, so a file named `-` never equals it.
+pub(crate) fn no_path() -> &'static Path {
+    Path::new("-")
 }
 
 pub(crate) fn resolved_path(path: &Path) -> Result<PathBuf, String> {

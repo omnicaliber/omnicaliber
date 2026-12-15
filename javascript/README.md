@@ -160,6 +160,8 @@ must await its work before returning, including independent blocks and decisions
 | -------------------------------------------- | -------------------------------------- | ------------------------------------------ |
 | Native Markdown rules and prose measurements | Protocols and generators               | Interfaces, objects, and generators        |
 | Document path, source, and prose             | `DocumentRule` and `Document`          | `documentRule` and `Document`              |
+| YAML and JSON keys and values                | `data`, `key_finding`, `field_finding` | `data`, `keyFinding`, `fieldFinding`       |
+| Compare files in a set                       | `FileSetRule`                          | `fileSetRule`                              |
 | Planned scalar inputs                        | `Rule` and `Scalars`                   | `scalarRule` and `Scalars`                 |
 | Fixed prose, graph, and comment inputs       | `InputRule` and `Invocation`           | `inputRule` and typed invocation accessors |
 | Exact decimal access                         | `decimal.Decimal`                      | Exact string for a decimal library         |

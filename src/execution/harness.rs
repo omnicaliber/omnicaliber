@@ -3,8 +3,15 @@
 //! Language-agnostic by construction: it drives the process `check` seam, so one
 //! harness tests a rule written in any worker language.
 use crate::execution::fix;
-use crate::execution::run_results::{ArtifactReport, Diagnostic};
+use crate::execution::run::{
+    self, FixHost, FixedFile, Network, PlanRequest, Reject, Run, RunPlan, RunServices, RunSettings,
+    read_log::ReadLog,
+};
+use crate::execution::run_input::RunInput;
+use crate::execution::run_results::{ArtifactReport, Diagnostic, RunReport};
 use crate::plugins::{Cancellation, Host};
+use crate::rule_services::{RuleService, RuleServices};
+use crate::texts::Texts;
 use serde::Deserialize;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -172,7 +179,8 @@ impl Suite {
         Ok(())
     }
 
-    /// Run every case against a freshly loaded host and report per-case outcomes.
+    /// Plan and run each case as the command line does (ADR 0065), and report its
+    /// outcome. Nothing connects a decision model.
     ///
     /// # Errors
     /// Returns an error if the suite's configuration cannot be loaded. Per-case
@@ -180,28 +188,21 @@ impl Suite {
     pub async fn run(
         &self,
         registry: &crate::rule_definition::Registry,
-        urls: Option<std::sync::Arc<crate::url_fetch::UrlRetrieval>>,
+        network: Option<Network>,
         cancellation: &Cancellation,
     ) -> Result<SuiteOutcome, String> {
-        let load = |format: Option<&str>| {
-            let host = Host::load(registry, &self.root.join(&self.config))?.with_format(format);
-            Ok::<_, String>(match &urls {
-                Some(urls) => host.with_url_retrieval(urls.clone()),
-                None => host,
-            })
-        };
-        let host = load(None)?;
-        let selected = [self.rule.clone()];
+        let config = self.root.join(&self.config);
+        let root = Host::load(registry, &config)?
+            .configuration()
+            .root()
+            .to_path_buf();
         let mut cases = Vec::with_capacity(self.cases.len());
         for case in &self.cases {
-            // A host reads every file in the format that it's given.
-            let named = case.path.as_ref().and(case.format.as_deref());
-            let reformatted = named.map(|format| load(Some(format))).transpose()?;
-            let host = reformatted.as_ref().unwrap_or(&host);
-            let failure = self
-                .run_case(host, case, &selected, cancellation)
-                .await
-                .err();
+            let prepare = |fixture: &Materialized| {
+                let host = Host::load(registry, &config)?;
+                self.prepare(host, case, fixture, network.clone(), cancellation)
+            };
+            let failure = self.run_case(&root, case, prepare).await.err();
             cases.push(CaseOutcome {
                 name: case.name.clone(),
                 failure,
@@ -213,100 +214,88 @@ impl Suite {
         })
     }
 
+    /// Plan a run on one case, with the case's content instead of any file there.
+    fn prepare(
+        &self,
+        host: Host,
+        case: &Case,
+        fixture: &Materialized,
+        network: Option<Network>,
+        cancel: &Cancellation,
+    ) -> Result<Run, String> {
+        // A host reads every file in the format that it's given.
+        let named = case.path.as_ref().and(case.format.as_deref());
+        let host = host.with_format(named);
+        let base = host.configuration().root().to_path_buf();
+        let project_inputs = host.configuration().project_inputs();
+        let inputs = vec![RunInput::file(&base, &fixture.path)];
+        let arguments = run::named(&inputs);
+        let plan = RunPlan::new(
+            host,
+            PlanRequest {
+                inputs,
+                arguments: Some(&arguments),
+                selected: std::slice::from_ref(&self.rule),
+                offered: RuleServices::of(&RuleService::ALL),
+                shows_skips: true,
+                reject: Reject::Plan,
+            },
+        )?;
+        let services = RunServices {
+            network,
+            ..RunServices::default()
+        };
+        let settings = RunSettings {
+            project_inputs,
+            linked_base: None,
+            linked_format: None,
+            texts: Texts::new([(base.join(&fixture.path), fixture.content.clone())]),
+            reads: ReadLog::default(),
+            planning: false,
+            reuse: None,
+            baseline: None,
+            cancel: cancel.clone(),
+            base,
+        };
+        Run::new(plan, services, settings)
+    }
+
     async fn run_case(
         &self,
-        host: &Host,
+        root: &Path,
         case: &Case,
-        selected: &[String],
-        cancellation: &Cancellation,
+        prepare: impl Fn(&Materialized) -> Result<Run, String>,
     ) -> Result<(), String> {
-        let fixture = self.materialize(host, case)?;
-        let report = host
-            .run_content(&fixture.path, &fixture.content, selected, cancellation)
-            .await?;
-        let artifact = report
-            .artifacts()
-            .first()
-            .ok_or("the run produced no artifact")?;
-        // A rule that compares files can fail, or find something, in another file.
-        let failures: Vec<_> = report
-            .artifacts()
-            .iter()
-            .flat_map(ArtifactReport::failures)
-            .map(|failure| format!("{}: {}", failure.subject, failure.message))
-            .chain(report.file_sets().iter().flat_map(|record| {
-                let failures = record.failures.iter();
-                failures.map(move |failure| format!("{}: {failure}", record.rule))
-            }))
-            .collect();
-        if !failures.is_empty() {
-            return Err(format!("fixture failed: {}", failures.join("; ")));
-        }
+        let fixture = self.materialize(root, case)?;
+        let outcome = prepare(&fixture)?.check(|_, _| Ok(())).await?;
+        require_complete(&outcome.report)?;
         // A rule that didn't run finds nothing, which a negative case would accept.
-        if let Some(skip) = artifact.skipped().first() {
-            return Err(format!("{} didn't run: {}", skip.rule, skip.reason));
+        if let Some(skip) = outcome.skips.groups(&outcome.report).first() {
+            let rules = skip.rules.join(", ");
+            return Err(format!("{rules} didn't run: {}", skip.reason));
         }
-        let artifacts = report.artifacts().iter();
-        compare(
-            &case.expect,
-            artifacts.flat_map(ArtifactReport::findings).collect(),
-        )?;
-        if let Some(expected) = &case.fixed {
-            self.assert_fixed(host, fixture, selected, expected, cancellation)
-                .await?;
+        // An override can turn the rule off for the case's path. One that compares files
+        // still runs, as it does when a command names that path.
+        let artifacts = outcome.report.artifacts();
+        let mut selected = artifacts.iter().flat_map(ArtifactReport::selected);
+        if outcome.report.file_sets().is_empty() && !selected.any(|rule| rule.as_str() == self.rule)
+        {
+            return Err(format!("{} didn't run: it's off for this path", self.rule));
         }
-        Ok(())
+        compare(&case.expect, findings(&outcome.report))?;
+        match &case.fixed {
+            Some(expected) => assert_fixed(prepare(&fixture)?, fixture, expected).await,
+            None => Ok(()),
+        }
     }
 
-    /// Apply the rule's fixes to a fixed point and assert the result matches the
-    /// case's `fixed` text, converged, and left no surviving finding (ADR 0012).
-    /// Fixes are applied at the unsafe tier so a rule's declared fixes are tested
-    /// regardless of their safety label; no file is written.
-    async fn assert_fixed(
-        &self,
-        host: &Host,
-        fixture: Materialized,
-        selected: &[String],
-        expected: &str,
-        cancellation: &Cancellation,
-    ) -> Result<(), String> {
-        let outcome = host
-            .fix_content(
-                &fixture.path,
-                fixture.content,
-                selected,
-                fix::Tier::Unsafe,
-                cancellation,
-            )
-            .await?;
-        if outcome.fixed != *expected {
-            return Err(format!(
-                "fixed output mismatch:\n--- expected\n{expected}\n--- actual\n{}",
-                outcome.fixed
-            ));
-        }
-        if !matches!(outcome.stop, fix::Stop::Converged) {
-            return Err(format!(
-                "fixes did not converge: stopped as {:?}",
-                outcome.stop
-            ));
-        }
-        let remaining: usize = outcome
-            .report
-            .artifacts()
-            .iter()
-            .map(|artifact| artifact.findings().len())
-            .sum();
-        if remaining > 0 {
-            return Err(format!("{remaining} finding(s) remain after fixing"));
-        }
-        Ok(())
-    }
-
-    fn materialize(&self, host: &Host, case: &Case) -> Result<Materialized, String> {
+    fn materialize(&self, root: &Path, case: &Case) -> Result<Materialized, String> {
         let (source, content) = match (&case.fixture, &case.text) {
             (Some(relative), _) => {
-                let source = self.root.join(relative);
+                // The case's configuration can be in another directory, so a path relative to
+                // the current one would name a different file there.
+                let source = std::path::absolute(self.root.join(relative))
+                    .map_err(|error| format!("cannot resolve a fixture's path: {error}"))?;
                 let content = fs::read(&source)
                     .map_err(|e| format!("cannot read fixture {}: {e}", source.display()))?;
                 (Some(source), content)
@@ -314,10 +303,7 @@ impl Suite {
             (None, Some(text)) => (None, text.clone().into_bytes()),
             (None, None) => return Err("case has no fixture or text".into()),
         };
-        let stated = case
-            .path
-            .as_ref()
-            .map(|path| host.configuration().root().join(path));
+        let stated = case.path.as_ref().map(|path| root.join(path));
         if let Some(path) = stated.or(source) {
             return Ok(Materialized {
                 path,
@@ -338,6 +324,80 @@ impl Suite {
             _temp: Some(temp),
         })
     }
+}
+
+/// Reject a report that holds a failure. A rule that compares files can fail in another
+/// file than the case's.
+fn require_complete(report: &RunReport) -> Result<(), String> {
+    let failures: Vec<_> = report
+        .artifacts()
+        .iter()
+        .flat_map(ArtifactReport::failures)
+        .map(|failure| format!("{}: {}", failure.subject, failure.message))
+        .chain(report.file_sets().iter().flat_map(|record| {
+            let failures = record.failures.iter();
+            failures.map(move |failure| format!("{}: {failure}", record.rule))
+        }))
+        .collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("fixture failed: {}", failures.join("; ")))
+    }
+}
+
+fn findings(report: &RunReport) -> Vec<&Diagnostic> {
+    let artifacts = report.artifacts().iter();
+    artifacts.flat_map(ArtifactReport::findings).collect()
+}
+
+/// Keeps what the fixes of a case made of its content, without writing it.
+struct CaseFix(Option<FixedFile>);
+
+impl FixHost for CaseFix {
+    fn before_read(&mut self, _: &RunInput) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn fixed(&mut self, _: &RunInput, file: FixedFile) -> Result<(), String> {
+        self.0 = Some(file);
+        Ok(())
+    }
+
+    fn writes(&self) -> bool {
+        false
+    }
+}
+
+/// Apply the rule's fixes to a fixed point and assert the result matches the
+/// case's `fixed` text, converged, and left no surviving finding (ADR 0012).
+/// Fixes are applied at the unsafe tier so a rule's declared fixes are tested
+/// regardless of their safety label; no file is written.
+async fn assert_fixed(run: Run, fixture: Materialized, expected: &str) -> Result<(), String> {
+    let mut host = CaseFix(None);
+    let outcome = run.fix(fix::Tier::Unsafe, &mut host, |_, _| Ok(())).await?;
+    require_complete(&outcome.report)?;
+    let (fixed, stop) = match host.0 {
+        Some(file) => (file.fixed, file.stop),
+        // Only a rule that compares files reads this one, and it offers no fix.
+        None => (
+            String::from_utf8(fixture.content).map_err(|error| error.to_string())?,
+            fix::Stop::Converged,
+        ),
+    };
+    if fixed != expected {
+        return Err(format!(
+            "fixed output mismatch:\n--- expected\n{expected}\n--- actual\n{fixed}"
+        ));
+    }
+    if !matches!(stop, fix::Stop::Converged) {
+        return Err(format!("fixes did not converge: stopped as {stop:?}"));
+    }
+    let remaining = findings(&outcome.report).len();
+    if remaining > 0 {
+        return Err(format!("{remaining} finding(s) remain after fixing"));
+    }
+    Ok(())
 }
 
 /// A case's content and the file that it's checked as, with an optional temp

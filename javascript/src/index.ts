@@ -18,6 +18,7 @@ export {
   checkFile,
   listRules,
   type RuleCatalogEntry,
+  type RuleService,
   type RunFragment,
   type RunResult,
   run,

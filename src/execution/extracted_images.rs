@@ -33,6 +33,7 @@ pub async fn lint_extracted_images(
 ) -> RunReport {
     let scoped = provider.map(OpenRouter::for_artifact);
     let provider = scoped.as_ref();
+    let granted = super::Granted::new(super::Services::new(provider));
     let planned = provider.is_some_and(OpenRouter::planning);
     let mut selected = crate::rules::rule_ids(rules);
     selected.sort_unstable();
@@ -132,7 +133,7 @@ pub async fn lint_extracted_images(
                 let Executor::ImagePixels(check) = rule.executor() else {
                     continue;
                 };
-                match check(&image, provider).await {
+                match check(&image, granted.to(rule).provider).await {
                     Ok(DecisionOutcome::Planned) => {}
                     Err(error) => {
                         let mut error: super::ExecutionError =
@@ -225,10 +226,12 @@ async fn recognize(
     let location = &candidate.location;
     // As in `lint_image`, a model-backed rule without a provider fails before
     // recognition rather than relying on the rule to report it.
-    let (text, unprovided): (Vec<Rule>, Vec<Rule>) = text
-        .iter()
-        .cloned()
-        .partition(|rule| provider.is_some() || !rule.metadata().needs_decision_model());
+    let (text, unprovided): (Vec<Rule>, Vec<Rule>) = text.iter().cloned().partition(|rule| {
+        provider.is_some()
+            || !rule
+                .metadata()
+                .needs(crate::rule_services::RuleService::DecisionModel)
+    });
     for rule in &unprovided {
         artifact.fail(Failure::rule(
             rule.rule_id().clone(),

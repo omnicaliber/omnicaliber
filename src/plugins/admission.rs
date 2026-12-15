@@ -8,9 +8,9 @@ use super::{
     Cancellation, Host, SourceCache,
     sources::{file_size, units},
 };
-use crate::config::WorkerRule;
+use crate::{config::WorkerRule, texts::Texts};
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex, PoisonError},
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -25,7 +25,7 @@ struct Shared {
 #[derive(Default)]
 pub(super) struct Inputs {
     shared: Mutex<Option<Arc<Shared>>>,
-    buffers: Vec<(PathBuf, String)>,
+    texts: Texts,
 }
 
 /// Memory that one file's worker rules hold until its checks finish.
@@ -59,18 +59,22 @@ impl Admission {
 }
 
 impl Host {
-    /// Read these named sources from memory instead of disk, such as an
-    /// editor's unsaved files.
+    /// Read these named sources from memory instead of disk.
     #[must_use]
-    pub fn with_buffers(mut self, buffers: impl IntoIterator<Item = (PathBuf, String)>) -> Self {
-        self.inputs.buffers = buffers.into_iter().collect();
+    pub(crate) fn with_texts(mut self, texts: Texts) -> Self {
+        self.inputs.texts = texts;
         self
+    }
+
+    /// The texts that this host reads instead of files.
+    pub(crate) fn texts(&self) -> Texts {
+        self.inputs.texts.clone()
     }
 
     /// Read the named sources again for the next file, and start new plugin
     /// processes for it, because a worker can keep what it read. A run that
-    /// rewrites files calls this after each write.
-    pub fn refresh_sources(&self) {
+    /// fixes files calls this after each change.
+    pub(crate) fn refresh_sources(&self) {
         *self
             .inputs
             .shared
@@ -86,7 +90,7 @@ impl Host {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         Arc::clone(shared.get_or_insert_with(|| {
-            let sources = self.capture_sources(&self.inputs.buffers);
+            let sources = self.capture_sources(&self.inputs.texts);
             Arc::new(Shared {
                 memory: Arc::new(Semaphore::new(sources.remaining_mib() as usize)),
                 sources,

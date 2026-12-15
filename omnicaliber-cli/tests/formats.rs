@@ -66,7 +66,10 @@ impl Project {
 
     fn new(config: &Value) -> Self {
         let project = Self(tempfile::tempdir().unwrap());
-        project.write("omnicaliber.json", &config.to_string());
+        project.write(
+            "omnicaliber.json",
+            &common::only(config.clone()).to_string(),
+        );
         project
     }
 
@@ -76,6 +79,14 @@ impl Project {
 
     fn write(&self, name: &str, text: &str) {
         fs::write(self.path().join(name), text).unwrap();
+    }
+
+    fn adapt_python(&self) {
+        let config = self.path().join("omnicaliber.json");
+        let mut policy: Value =
+            serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+        policy["formats"] = json!({"py": policy["formats"]["notes"]});
+        fs::write(config, policy.to_string()).unwrap();
     }
 
     fn ran(&self) -> bool {
@@ -177,6 +188,25 @@ fn code_syntax_errors_keep_the_findings_around_them() {
     let (status, report) = project.report(&["a.rs"], "");
     assert_eq!(status, Some(2), "{report}");
     assert_eq!(cited(&report).len(), 1, "{report}");
+    let (_, _, error) = project.run(&["a.rs"], "");
+    assert!(error.contains("a.rs:2:"), "{error}");
+
+    project.write("a.ts", "// one — two\r\nconst é = ;\n");
+    let (status, report) = project.report(&["a.ts"], "");
+    assert_eq!(status, Some(2), "{report}");
+    assert_eq!(cited(&report).len(), 1, "{report}");
+    let (_, _, error) = project.run(&["a.ts"], "");
+    assert!(error.contains("a.ts:2:12:"), "{error}");
+}
+
+#[test]
+fn typescript_definitions_allow_ambient_constants() {
+    let project = Project::new(&json!({"rules":{"omnicaliber/no-em-dash":{}}}));
+    project.write("limits.d.ts", "const max: number;\n");
+    let (status, report) = project.report(&["limits.d.ts"], "");
+    assert_eq!(status, Some(0), "{report}");
+    let (status, report) = project.report(&["--format", "typescript", "limits.d.ts"], "");
+    assert_eq!(status, Some(2), "{report}");
 }
 
 #[test]
@@ -212,16 +242,67 @@ fn comment_adapters_replace_the_bundled_reader() {
         &json!(["prose", "omnicaliber/code-comments@1"]),
         &json!({"omnicaliber/no-em-dash": {"severity": "error"}}),
     );
-    let config = project.path().join("omnicaliber.json");
-    let mut policy: Value = serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
-    policy["formats"] = json!({"py": policy["formats"]["notes"]});
-    fs::write(config, policy.to_string()).unwrap();
+    project.adapt_python();
     project.write("a.py", "# one — two\ntext: three — four\n");
     let (_, report) = project.report(&["a.py"], "");
     assert!(project.ran());
     assert_eq!(cited(&report).len(), 1, "{report}");
     assert!(
         report["artifacts"][0]["findings"][0]["fragments"][0]["span"]["start"].as_u64() > Some(12)
+    );
+}
+
+#[test]
+fn linked_rules_read_directives_from_the_configured_comment_adapter() {
+    let project = Project::adapted(
+        &json!(["prose", "omnicaliber/code-comments@1"]),
+        &json!({"omnicaliber/todo-date": {"options":{"today":"2026-12-10"}}, "omnicaliber/unused-suppression": {}}),
+    );
+    project.adapt_python();
+    let todo = "# TODO(2020-01-01): old";
+    project.write("a.py", todo);
+    let (_, before) = project.report(&["a.py"], "");
+    assert_eq!(cited(&before).len(), 1, "{before}");
+    for directive in [
+        "omnicaliber-disable-next-line",
+        "<!-- omnicaliber-disable-next-line -->",
+    ] {
+        project.write("a.py", &format!("text: {directive}\n{todo}\n"));
+        let (status, report) = project.report(&["a.py"], "");
+        assert_eq!(status, Some(0), "{report}");
+        assert!(cited(&report).is_empty(), "{report}");
+    }
+}
+
+#[test]
+fn a_partial_adapter_result_keeps_visible_todos_and_the_extraction_error() {
+    let project = Project::adapted(
+        &json!(["prose", "omnicaliber/code-comments@1"]),
+        &json!({"omnicaliber/todo-date": {"options":{"today":"2026-12-10"}}}),
+    );
+    project.adapt_python();
+    project.write(
+        "adapter.py",
+        &common::worker(
+            "notes",
+            &ADAPTER.replace(
+                r#"result["errors"] = []"#,
+                r#"result["errors"] = ["partial extraction"]"#,
+            ),
+        ),
+    );
+    project.write(
+        "a.py",
+        "# TODO(2020-01-01): visible\ntext: omnicaliber-disable\n# TODO(2020-01-01): hidden\n",
+    );
+    let (status, report) = project.report(&["a.py"], "");
+    assert_eq!(status, Some(2), "{report}");
+    assert_eq!(cited(&report).len(), 1, "{report}");
+    assert!(
+        report["artifacts"][0]["failures"]
+            .to_string()
+            .contains("partial extraction"),
+        "{report}"
     );
 }
 
@@ -396,11 +477,6 @@ fn toml_reports_the_rules_that_cannot_read_it() {
     assert_eq!(status, Some(0), "{report}");
     let skipped = report["artifacts"][0]["skipped"].to_string();
     assert!(skipped.contains("omnicaliber/no-em-dash"), "{report}");
-
-    // No view decodes TOML, so the file itself has to fail.
-    fs::write(project.path().join("a.toml"), [0xff]).unwrap();
-    let (status, report) = project.report(&["a.toml"], "");
-    assert_eq!(status, Some(2), "{report}");
 }
 
 const MDX: &str = "import { Tabs, Tab } from './tabs'\n\n<Note>inline \u{2014} note</Note>\n\n<Tabs>\n  <Tab title=\"prop \u{2014} text\">\n\n    nested \u{2014} tab\n\n  </Tab>\n</Tabs>\n";

@@ -7,10 +7,16 @@ visibility: public
 ## Markup and source evidence
 
 `artifacts::svg::Document::parse` shall accept standalone UTF-8 XML with an
-`svg` root in `http://www.w3.org/2000/svg`. It shall reject malformed XML,
-DTDs, and other roots. Parsing shall perform no I/O,
-script execution, or resource resolution. Inline SVG in HTML remains part of
-the HTML adapter.
+`svg` root in `http://www.w3.org/2000/svg`, with or without a `DOCTYPE`.
+It shall reject malformed XML and other roots. Parsing shall perform no I/O
+or script execution. The parser shall never load external DTDs or entities.
+Inline SVG in HTML remains part of the HTML adapter.
+
+Attributes may use internal entities, including for namespace URLs. The parser
+shall enforce the entity expansion limits of `roxmltree`. In element content,
+a declared entity can insert text or markup with no matching source span at
+the reference. The parser shall reject such references and report the entity
+name and location.
 
 `tree()` shall expose the namespace-aware XML tree for visiting elements,
 attributes, comments, and text. Element and attribute ranges shall refer to
@@ -22,8 +28,9 @@ index. No automatic edits are promised.
 
 The default `ProseArtifact` view shall include text under SVG `text` elements,
 joining adjacent `tspan`, `textPath`, and link contents. Separate `text` elements
-shall have synthetic separators. XML entities shall decode to characters with
-evidence covering their complete original spelling. CDATA shall contribute
+shall have synthetic separators. Predefined XML entities and numeric character
+references shall decode to characters. Evidence shall cover the full source
+spelling of each reference. CDATA shall contribute
 literal content without its delimiters. CR and CRLF shall normalize to LF while
 retaining their source ranges. Other whitespace shall remain as authored.
 
@@ -43,8 +50,8 @@ directives. CDATA containing comment-like text shall not supply directives.
 ## Rules and CLI
 
 The CLI shall detect `.svg` case-insensitively and accept `--format svg`,
-including for stdin. The existing default rule remains `omnicaliber/no-em-dash`. SVG shall
-support that rule, `omnicaliber/em-dash-frequency`, and `omnicaliber/unslop-jev` through the shared prose
+including for stdin. SVG shall support the
+[default rules](rules.md#rule-selection-and-defaults), `omnicaliber/em-dash-frequency`, and `omnicaliber/unslop-jev` through the shared prose
 runners. Front-matter and reference checks shall fail explicitly. Baselines and
 text/JSON diagnostics shall use original SVG source evidence. SDK document
 constructors and the incremental Markdown runner remain Markdown-only.

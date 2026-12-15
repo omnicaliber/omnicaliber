@@ -28,6 +28,13 @@ uv run --locked --only-group dev python scripts/adr_inventory.py | \
 echo "ADR inventory check: ${SECONDS}s" >&2
 SECONDS=0
 
+# The public mirror omits the two indexes and the publication inventory.
+if [[ -f scripts/publication/inventory.json ]]; then
+  uv run --locked --only-group dev cargo run --locked --quiet --package omnicaliber-cli --bin omnicaliber -- \
+    --no-env-file --config lint-conventions.json --rule conventions/specs --rule conventions/decisions \
+    docs/requirements docs/decisions
+fi
+
 # omnicaliber.json5 decides what to leave out.
 cargo run --locked --quiet --package omnicaliber-cli --bin omnicaliber -- \
   --no-env-file "$baseline_option" lint-baseline.json -- .

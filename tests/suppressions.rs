@@ -361,6 +361,7 @@ fn mistakes(
         project: None,
         workers: None,
         left_out: &[],
+        unread_is_reported: false,
         file_sets: None,
         linked: None,
     };
@@ -431,7 +432,6 @@ fn a_mistake_in_a_disable_is_reported_beside_the_finding() {
             "omnicaliber-ignore",
         ),
         ("OmniCaliber-disable", "OmniCaliber-disable"),
-        ("omnicaliber-disable: no-em-dash", "omnicaliber-disable:"),
         ("omnicaliber-disable omnicaliber/typo", "omnicaliber/typo"),
         ("omnicaliber-disable Bad!", "Bad!"),
     ] {
@@ -446,6 +446,42 @@ fn a_mistake_in_a_disable_is_reported_beside_the_finding() {
             assert_eq!(mistakes.len(), 1, "{format}: {mistakes:?}");
             assert_eq!((mistakes[0].0.as_str(), mistakes[0].1), (word, 1));
         }
+    }
+}
+
+#[test]
+fn a_rule_name_after_the_colon_fails_the_run() {
+    for (comment, word) in [
+        ("omnicaliber-disable: no-em-dash", "no-em-dash"),
+        ("omnicaliber-enable: no-em-dash", "no-em-dash"),
+        (
+            "omnicaliber-disable: omnicaliber/no-em-dash",
+            "omnicaliber/no-em-dash",
+        ),
+        (
+            "omnicaliber-disable: omnicaliber/no-em-dash, omnicaliber/sync",
+            "omnicaliber/no-em-dash",
+        ),
+    ] {
+        let source = format!("<!-- {comment} -->\n\nText.\n");
+        let (_, found) = mistakes("markdown", &source, &em_dash());
+        assert_eq!(found.len(), 1, "{comment}: {found:?}");
+        assert_eq!(found[0].0, word);
+        assert!(found[0].2.contains("before the colon"), "{found:?}");
+    }
+    // A reason can mention a rule, or start with a path or a word that is also
+    // a rule's name.
+    for comment in [
+        "omnicaliber-disable omnicaliber/no-em-dash: no-em-dash is for prose",
+        "omnicaliber-disable: generated text",
+        "omnicaliber-disable: docs/style.md quotes this",
+        "omnicaliber-disable: and/or is the agreed term",
+        "omnicaliber-disable: documentation quotes this verbatim",
+        "omnicaliber-disable: sync with upstream",
+    ] {
+        let source = format!("<!-- {comment} -->\n\nOne—two.\n");
+        let (findings, found) = mistakes("markdown", &source, &em_dash());
+        assert!(findings.is_empty() && found.is_empty(), "{found:?}");
     }
 }
 
@@ -523,4 +559,49 @@ fn nothing_is_reported_when_no_rule_runs() {
         };
         assert_eq!(mistakes(format, &source, &[]).1, vec![], "{format}");
     }
+}
+
+#[test]
+fn protected_source_rules_keep_the_original_and_report_the_directive() {
+    let rules = selected(&serde_json::json!({
+        "omnicaliber/max-lines": {"allow_inline_suppression": false, "options": {"max": 1}}
+    }));
+    for (format, open, close) in [("markdown", "<!-- ", " -->"), ("python", "# ", "")] {
+        for action in ["disable", "disable-line", "disable-next-line"] {
+            for names in ["", " omnicaliber/max-lines"] {
+                let words = format!("omnicaliber-{action}{names}");
+                let comment = format!("{open}{words}: fixture{close}");
+                let source = if action == "disable-line" {
+                    format!("x\n{comment}\n")
+                } else {
+                    format!("{comment}\nx\n")
+                };
+                let (found, errors) = mistakes(format, &source, &rules);
+                assert!(errors.is_empty(), "{errors:?}");
+                assert_eq!(found.len(), 2, "{source}: {found:?}");
+                let policy = found
+                    .iter()
+                    .find(|f| f.rule_id == "omnicaliber/forbidden-suppression")
+                    .unwrap();
+                assert_eq!(source[policy.primary().span.clone()], words);
+                assert_eq!(policy.severity(), Severity::Error);
+                assert!(found.iter().any(|f| f.rule_id == "omnicaliber/max-lines"));
+            }
+        }
+    }
+}
+
+#[test]
+fn protected_prose_ignores_bare_disables_while_other_rules_still_use_them() {
+    let rules = selected(&serde_json::json!({
+        "omnicaliber/no-em-dash": {"allow_inline_suppression": false},
+        "omnicaliber/repeated-sentence": {}
+    }));
+    let source = "<!-- omnicaliber-disable: example -->\nOne — two. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog.\n<!-- omnicaliber-enable -->";
+    let found = lint(&Document::parse(source), &rules).unwrap();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[0].rule_id, "omnicaliber/forbidden-suppression");
+    assert_eq!(found[1].rule_id, "omnicaliber/no-em-dash");
+    let clean = "<!-- omnicaliber-disable: example -->\nClean.\n";
+    assert_eq!(lint(&Document::parse(clean), &rules).unwrap().len(), 1);
 }

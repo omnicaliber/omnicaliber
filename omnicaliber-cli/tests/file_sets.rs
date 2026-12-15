@@ -2,14 +2,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test fixtures")]
 #[path = "../../tests/common/mod.rs"]
 mod common;
+mod hosts;
 
+use hosts::{Server, stream};
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{BufReader, Write},
     path::Path,
-    process::{Child, Command, Stdio},
-    sync::mpsc::{Receiver, channel},
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -114,7 +114,7 @@ impl Project {
     fn configure_all(&self, config: &Value) {
         let mut config = config.clone();
         config["plugins"] = json!([{"manifest": "project.json", "version": "1.0.0"}]);
-        self.write("omnicaliber.json", config.to_string());
+        self.write("omnicaliber.json", common::only(config).to_string());
     }
 
     fn flags(&self) {
@@ -258,7 +258,7 @@ fn a_finding_holds_when_the_sets_that_it_needs_are_complete() {
     assert_eq!(registry.code, Some(2), "{}", registry.stderr);
     assert_eq!(registry.findings(), [""; 0]);
     let failure = registry.failures().join("\n");
-    assert!(failure.contains("JSONDecodeError"), "{failure}");
+    assert!(failure.contains("EOF while parsing"), "{failure}");
     assert!(failure.contains("3 findings withheld"), "{failure}");
 }
 
@@ -273,7 +273,7 @@ fn a_file_that_cannot_supply_the_input_makes_the_set_incomplete() {
     assert_eq!(run.code, Some(2));
     let failure = run.failures().join("\n");
     assert!(
-        failure.contains("ci/guide.pdf: needs a text file"),
+        failure.contains("ci/guide.pdf: needs a YAML or JSON file"),
         "{failure}"
     );
 }
@@ -398,12 +398,17 @@ fn a_pattern_without_a_file_fails_every_run() {
 fn a_run_without_a_member_skips_the_rule() {
     let project = Project::example();
     project.write("readme.md", "Text.\n");
+    let quiet = project.run(&["readme.md"]);
+    assert_eq!(quiet.code, Some(0));
+    assert!(!quiet.stderr.contains(ACTIONS), "{}", quiet.stderr);
     let skipped = project.json(&["readme.md"]);
     assert_eq!(skipped.code, Some(0), "{}", skipped.stderr);
     let expected = format!(
         "readme.md: skipped {ACTIONS}: checks sets of files, and this run has none of them"
     );
     assert!(skipped.stderr.contains(&expected), "{}", skipped.stderr);
+    let verbose = project.run(&["--verbose", "readme.md"]);
+    assert!(verbose.stderr.contains(&expected), "{}", verbose.stderr);
     let report = skipped.report();
     assert_eq!(report["artifacts"][0]["skipped"][0]["rule"], ACTIONS);
     assert!(report["file_sets"].is_null(), "{report}");
@@ -422,6 +427,17 @@ fn a_run_without_a_member_skips_the_rule() {
     let mut command = project.command(&["--format", "yaml", "-"]);
     command.stdin(Stdio::null());
     assert_eq!(finish(command).code, Some(0));
+}
+
+#[test]
+fn a_malformed_file_fails_whether_or_not_the_run_has_a_member() {
+    let project = Project::example();
+    project.write("broken.json", "{");
+    for paths in [&["broken.json"][..], &["broken.json", "ci"]] {
+        let run = project.run(paths);
+        assert_eq!(run.code, Some(2), "{}", run.stderr);
+        assert!(run.stderr.contains("broken.json: input:"), "{}", run.stderr);
+    }
 }
 
 #[test]
@@ -460,6 +476,34 @@ else:
         for f in files if len(files) > 1]
     result = {'findings': found}
 ";
+
+#[test]
+fn both_code_comment_forms_hide_file_set_findings() {
+    let files = ["a.py", "a.ts"];
+    let project = Project::with_worker(&["source"], &files, WORDS);
+    project.configure(&json!({
+        "project/check": {"sets": {"all": {"files": files}}},
+        "omnicaliber/unused-suppression": {},
+    }));
+    for file in files {
+        project.write(file, "duplicate()\n");
+    }
+    let before = project.json(&files);
+    assert_eq!(
+        before.findings().len(),
+        2,
+        "{}{}",
+        before.stdout,
+        before.stderr
+    );
+    for (open, close) in [("", ""), ("<!-- ", " -->")] {
+        for (file, marker) in [("a.py", "#"), ("a.ts", "//")] {
+            project.write(file, format!("{marker} {open}omnicaliber-disable-next-line project/check: fixture{close}\nduplicate()\n"));
+        }
+        let run = project.json(&files);
+        assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+    }
+}
 
 #[test]
 fn unused_directives_are_judged_where_the_rule_was_complete() {
@@ -520,6 +564,7 @@ fn overrides_apply_to_the_files_that_own_findings() {
 #[test]
 fn filters_on_the_inputs_do_not_filter_the_sets() {
     let project = Project::example();
+    project.write("project.json", hosts::source_actions().to_string());
     project.write("ci/a.unknown", "uses: actions/checkout@v5\n");
     let rule = json!({"sets": {"workflows": {"files": ["ci/*"]}}});
     project.configure_all(&json!({"exclude": ["ci/a.yml"], "rules": {ACTIONS: rule}}));
@@ -617,6 +662,44 @@ fn planning_and_describe_show_the_sets_without_starting_the_worker() {
     assert_eq!(rule["locality"], "project");
     assert_eq!(rule["sets"]["all"]["files"], json!(["*.md"]));
     assert!(!project.0.path().join("ran").exists());
+}
+
+/// Each path lists the rule only if a run on that path alone would need it.
+#[test]
+fn describe_lists_a_file_set_rule_for_the_paths_that_need_it() {
+    let project = Project::example();
+    project.configure(&json!({
+        ACTIONS: {"sets": {"workflows": {"files": ["ci/*"]}}},
+        "omnicaliber/no-em-dash": {},
+    }));
+    project.write("ci/d.unknown", workflow("actions/checkout@v5"));
+    project.write("readme.md", "Text.\n");
+    let files = ["readme.md", "ci/d.unknown", "ci/a.yml"];
+    let args = [&["describe"], &files[..]].concat();
+    let command = project.run(&args);
+    let note = format!("readme.md: skipped {ACTIONS}: checks sets of files");
+    assert!(command.stderr.contains(&note), "{}", command.stderr);
+    let command = command.report();
+    let mut server = Server::start(project.0.path());
+    let tool = server.call("describe", &json!({"paths": files}));
+    for described in [command, tool] {
+        let listed: Vec<_> = described["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| {
+                let rules = file["rules"].as_array().unwrap().iter();
+                (&file["path"], rules.map(|rule| &rule["id"]).collect())
+            })
+            .collect::<Vec<(_, Vec<_>)>>();
+        assert_eq!(
+            listed[0],
+            (&json!("readme.md"), vec![&json!("omnicaliber/no-em-dash")])
+        );
+        assert_eq!(listed[1], (&json!("ci/d.unknown"), vec![&json!(ACTIONS)]));
+        assert_eq!(listed[2].0, "ci/a.yml");
+        assert!(listed[2].1.contains(&&json!(ACTIONS)), "{described}");
+    }
 }
 
 #[test]
@@ -802,33 +885,120 @@ fn a_rule_test_replaces_one_member() {
     );
 }
 
-struct Running(Child);
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+/// A fixture without a `path` is checked as the file that it is, wherever the command runs.
+#[test]
+fn a_fixture_keeps_its_place_from_another_directory() {
+    let project = Project::example();
+    let rules = json!({"omnicaliber/no-em-dash": {}});
+    project.configure_all(&json!({
+        "rules": rules,
+        "overrides": [{"files": ["off/*"], "rules": {"omnicaliber/no-em-dash": {"enabled": false}}}],
+    }));
+    project.write("on/a.md", "A — day.\n");
+    project.write("off/a.md", "A — day.\n");
+    let found = json!([{"finding": "omnicaliber/no-em-dash", "substring": "—"}]);
+    let cases = json!([
+        {"name": "on", "fixture": "on/a.md", "expect": found},
+        {"name": "off", "fixture": "off/a.md", "expect": []},
+    ]);
+    let suite = json!({
+        "config": "omnicaliber.json", "rule": "omnicaliber/no-em-dash", "cases": cases
+    });
+    project.write("cases.json", suite.to_string());
+    let root = project.0.path();
+    let name = Path::new(root.file_name().unwrap()).join("cases.json");
+    let mut command = project.command(&["plugins", "test", name.to_str().unwrap()]);
+    command.current_dir(root.parent().unwrap());
+    let run = finish(command);
+    for line in [
+        "ok omnicaliber/no-em-dash :: on",
+        "FAIL omnicaliber/no-em-dash :: off",
+        "disabled",
+    ] {
+        assert!(
+            run.stdout.contains(line),
+            "{line}: {}{}",
+            run.stdout,
+            run.stderr
+        );
     }
 }
 
-/// Start a command and collect the JSON documents that it prints.
-fn stream(mut command: Command) -> (Running, Receiver<Value>) {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .unwrap();
-    let output = BufReader::new(child.stdout.take().unwrap());
-    let (sender, receiver) = channel();
-    std::thread::spawn(move || {
-        for value in serde_json::Deserializer::from_reader(output).into_iter::<Value>() {
-            if sender.send(value.unwrap()).is_err() {
-                break;
-            }
-        }
-    });
-    (Running(child), receiver)
+/// No format reads the file, so only the file-set rule does, as on the command line.
+#[test]
+fn a_rule_test_reads_a_member_with_an_unknown_extension() {
+    let project = Project::example();
+    project.write("project.json", hosts::source_actions().to_string());
+    let sets = json!({"workflows": {"files": ["ci/*"]}});
+    let rules = json!({ACTIONS: {"sets": sets}});
+    project.configure(&rules);
+    project.write("ci/c.yml", workflow("actions/checkout@v5"));
+    project.write("ci/d.unknown", workflow("actions/checkout@v4"));
+    let new = workflow("actions/checkout@v5");
+    let found = json!([{"finding": ACTIONS, "substring": "actions/checkout@v4"}]);
+    let cases = json!([
+        {"name": "old", "path": "ci/d.unknown", "text": workflow("actions/checkout@v4"),
+            "expect": found},
+        {"name": "missed", "path": "ci/d.unknown", "text": workflow("actions/checkout@v4"),
+            "expect": []},
+        {"name": "new", "path": "ci/d.unknown", "text": new, "expect": [], "fixed": new},
+        {"name": "in another file", "path": "ci/a.yml", "text": new, "expect": found},
+        {"name": "not a member", "path": "other/d.unknown", "text": new, "expect": []},
+    ]);
+    project.write(
+        "cases.json",
+        json!({"config": "omnicaliber.json", "rule": ACTIONS, "cases": cases}).to_string(),
+    );
+    let run = project.run(&["plugins", "test", "cases.json"]);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    for (name, status) in [
+        ("old", "ok"),
+        ("missed", "FAIL"),
+        ("new", "ok"),
+        ("in another file", "ok"),
+        ("not a member", "FAIL"),
+    ] {
+        let expected = format!("{status} {ACTIONS} :: {name}");
+        assert!(run.stdout.contains(&expected), "{expected}: {}", run.stdout);
+    }
+
+    assert!(
+        run.stdout.contains("this run has none of them"),
+        "{}",
+        run.stdout
+    );
+
+    // An override that turns the rule off hides only the findings in the case's file,
+    // whether or not a format reads it. The rule still compares the others.
+    project.configure_all(&json!({
+        "rules": rules,
+        "overrides": [{
+            "files": ["ci/a.yml", "ci/d.unknown"], "rules": {ACTIONS: {"enabled": false}}
+        }],
+    }));
+    project.write("ci/b.yml", workflow("actions/checkout@v4"));
+    let off = |path: &str, text: &str, expect: &Value| {
+        json!({"name": format!("{path} {}", expect.as_array().unwrap().len()),
+            "path": path, "text": text, "expect": expect})
+    };
+    let cases = [
+        off("ci/a.yml", &new, &found),
+        off("ci/d.unknown", &new, &found),
+        off("ci/a.yml", &new, &json!([])),
+    ];
+    project.write(
+        "cases.json",
+        json!({"config": "omnicaliber.json", "rule": ACTIONS, "cases": cases}).to_string(),
+    );
+    let run = project.run(&["plugins", "test", "cases.json"]);
+    for (name, status) in [
+        ("ci/a.yml 1", "ok"),
+        ("ci/d.unknown 1", "ok"),
+        ("ci/a.yml 0", "FAIL"),
+    ] {
+        let expected = format!("{status} {ACTIONS} :: {name}");
+        assert!(run.stdout.contains(&expected), "{expected}: {}", run.stdout);
+    }
 }
 
 #[test]
@@ -861,61 +1031,11 @@ fn watching_notices_a_new_member_beside_the_others() {
     until(&[]);
 }
 
-struct Server {
-    running: Running,
-    output: Receiver<Value>,
-    id: u64,
-}
-
-impl Server {
-    fn start(project: &Project) -> Self {
-        let root = project.0.path().to_str().unwrap();
-        let mut command =
-            project.command(&["mcp", "--root", root, "--allow-config-commands", root]);
-        // The server must not depend on where it starts.
-        command.current_dir(std::env::temp_dir());
-        let (running, output) = stream(command);
-        let mut server = Self {
-            running,
-            output,
-            id: 0,
-        };
-        server.request(
-            "initialize",
-            &json!({"protocolVersion": "2025-11-25", "capabilities": {},
-                "clientInfo": {"name": "test", "version": "1"}}),
-        );
-        server.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
-        server
-    }
-
-    fn send(&mut self, value: &Value) {
-        writeln!(self.running.0.stdin.as_mut().unwrap(), "{value}").unwrap();
-    }
-
-    fn request(&mut self, method: &str, params: &Value) -> Value {
-        self.id += 1;
-        self.send(&json!({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params}));
-        loop {
-            let value = self.output.recv_timeout(Duration::from_secs(60)).unwrap();
-            if value["id"] == self.id {
-                return value["result"].clone();
-            }
-        }
-    }
-
-    fn call(&mut self, tool: &str, arguments: &Value) -> Value {
-        let result = self.request("tools/call", &json!({"name": tool, "arguments": arguments}));
-        assert_ne!(result["isError"], true, "{result}");
-        result["structuredContent"].clone()
-    }
-}
-
 #[test]
 fn the_server_gives_the_findings_of_the_command_line() {
     let project = Project::example();
     project.write("readme.md", "Text.\n");
-    let mut server = Server::start(&project);
+    let mut server = Server::start(project.0.path());
     let result = server.call("lint", &json!({"paths": ["ci/a.yml"]}));
     assert_eq!(result["findings"].as_array().unwrap().len(), 1, "{result}");
     assert_eq!(result["findings"][0]["path"], "ci/c.yml");
@@ -943,7 +1063,7 @@ fn the_server_gives_the_findings_of_the_command_line() {
 #[test]
 fn the_server_compares_proposed_text() {
     let project = fixing();
-    let mut server = Server::start(&project);
+    let mut server = Server::start(project.0.path());
     let one = server.call("fix", &json!({"paths": ["a.md"]}));
     assert_eq!(one["files"][0]["proposal"]["proposed_content"], "single\n");
     assert_eq!(one["findings"], json!([]), "{one}");
@@ -956,13 +1076,14 @@ fn the_server_compares_proposed_text() {
 #[test]
 fn the_server_reports_a_named_member_with_an_unknown_extension() {
     let project = Project::example();
+    project.write("project.json", hosts::source_actions().to_string());
     project.configure(&json!({ACTIONS: {"sets": {"workflows": {"files": ["ci/*"]}}}}));
     project.write("ci/c.yml", workflow("actions/checkout@v5"));
     project.write("ci/d.unknown", workflow("actions/checkout@v4"));
     let expected = [format!("ci/d.unknown: {MISMATCH}")];
     let command = project.json(&["ci/d.unknown"]);
     assert_eq!(command.findings(), expected, "{}", command.stderr);
-    let mut server = Server::start(&project);
+    let mut server = Server::start(project.0.path());
     for tool in ["lint", "fix"] {
         for paths in [json!(["ci/d.unknown"]), json!(["ci/a.yml", "ci/d.unknown"])] {
             let result = server.call(tool, &json!({"paths": paths}));
@@ -1033,4 +1154,88 @@ fn the_example_reports_its_mistakes() {
             format!("workflows/release.yml: {MISMATCH}"),
         ]
     );
+}
+
+/// The rule reads one text for each file, so it can't place findings or judge directives in
+/// the different text that another name got.
+#[cfg(unix)]
+#[test]
+fn a_dry_run_fails_the_rule_for_a_name_whose_text_it_did_not_read() {
+    let project = Project::example();
+    project.write("project.json", hosts::source_actions().to_string());
+    project.configure_all(&json!({
+        "rules": {
+            ACTIONS: {"sets": {"workflows": {"files": ["*.md"]}}},
+            "omnicaliber/preferred-terms": {"options": {"terms": {"utilize": "use"}}},
+        },
+        "overrides": [{
+            "files": ["link.md"],
+            "rules": {"omnicaliber/preferred-terms": {"enabled": false}},
+        }],
+    }));
+    project.write("a.md", "We utilize it.\n");
+    std::os::unix::fs::symlink("a.md", project.0.path().join("link.md")).unwrap();
+    for (files, other) in [
+        (["a.md", "link.md"], "a.md"),
+        (["link.md", "a.md"], "link.md"),
+    ] {
+        for name in files {
+            let alone = project.run(&["--fix-dry-run", "--unsafe-fixes", name]);
+            assert_eq!(alone.code, Some(0), "{}{}", alone.stdout, alone.stderr);
+        }
+        let both = project.run(&["--fix-dry-run", "--unsafe-fixes", files[0], files[1]]);
+        assert_eq!(both.code, Some(2), "{}{}", both.stdout, both.stderr);
+        let failures: Vec<_> = both
+            .stderr
+            .lines()
+            .filter(|line| line.contains("under another name"))
+            .collect();
+        assert_eq!(failures.len(), 1, "{}", both.stderr);
+        assert!(
+            failures[0].contains(&format!("{other}: {ACTIONS}")),
+            "{failures:?}"
+        );
+    }
+}
+
+#[test]
+fn workflow_actions_ignore_shell_text() {
+    let project = Project::example();
+    project.write(
+        "ci/c.yml",
+        "jobs:
+  build:
+    steps:
+      - run: |
+          uses: actions/checkout@v2
+      - uses: 'actions/checkout@v5'
+",
+    );
+    let run = project.json(&["ci"]);
+    assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+}
+
+#[test]
+fn protected_members_report_attempts_even_without_duplicates() {
+    let project = Project::with_worker(&["source"], &["*.md"], WORDS);
+    project.configure_all(&json!({
+        "rules":{"project/check":{"sets":{"all":{"files":["*.md"]}}}},
+        "overrides":[{"files":["a.md","c.md"],"rules":{"project/check":{"allow_inline_suppression":false}}}]
+    }));
+    for (path, word) in [
+        ("a.md", "duplicate"),
+        ("b.md", "duplicate"),
+        ("c.md", "single"),
+    ] {
+        project.write(
+            path,
+            format!("<!-- omnicaliber-disable: fixture -->\n{word}\n"),
+        );
+    }
+    let run = project.json(&["."]);
+    assert_eq!(run.code, Some(1), "{}{}", run.stdout, run.stderr);
+    let found = run.findings();
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert_eq!(found.iter().filter(|s| s.starts_with("a.md:")).count(), 2);
+    assert!(found.iter().any(|s| s.starts_with("c.md:")));
 }

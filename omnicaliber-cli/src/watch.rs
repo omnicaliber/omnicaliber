@@ -3,7 +3,7 @@
 //! Watch is a trigger, not an optimization: every cycle re-reads, re-parses, and
 //! re-checks the final files, so a cycle's findings equal a fresh one-shot run.
 //! The latency win comes from the persisted decision cache, which this loop keeps
-//! warm in-process across cycles (see [`super::prepare_rules`]); an edit that
+//! warm in-process across cycles (see [`super::prepare_run`]); an edit that
 //! leaves a sentence's submitted text unchanged reuses its judgment with no remote
 //! call. Config is re-read every cycle, and the loop watches each file that the
 //! configuration makes a check depend on, so a stale ruleset is never served. The
@@ -22,14 +22,12 @@ use std::{
     ffi::OsString,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
     time::Duration,
 };
 
 use futures_util::{
-    FutureExt, StreamExt,
+    FutureExt,
     future::{BoxFuture, Shared},
-    stream,
 };
 use notify::{
     Config, ErrorKind, EventKind, PathOp, PollWatcher, Watcher,
@@ -37,11 +35,17 @@ use notify::{
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use super::{Arguments, FileContext, FileResult, OutputFormat, SelectedInput};
-use crate::{applicability::Applicability, read_log::ReadLog};
+use super::{Arguments, OutputFormat, Presentation};
 use omnicaliber_core::accounting::Account;
 use omnicaliber_core::cancellation::Cancellation;
-use omnicaliber_core::{execution::rule_executor::Executor, plugins::FileSetRule};
+use omnicaliber_core::execution::run::{
+    Run, RunOutcome, RunSettings, SelectedInput, read_log::ReadLog,
+};
+use omnicaliber_core::{
+    execution::{rule_executor::Executor, run_input::RunInput},
+    plugins::FileSetRule,
+    texts::Texts,
+};
 
 type Events = UnboundedReceiver<notify::Result<notify::Event>>;
 
@@ -66,20 +70,29 @@ fn interrupt() -> Interrupt {
     .shared()
 }
 
-/// Run the watch session until the user interrupts it with Ctrl-C.
-pub(crate) async fn run(args: Arguments, network: super::Network) -> Result<u8, String> {
+/// Run the watch session on `inputs`, resolved from `cwd`, until the user
+/// interrupts it with Ctrl-C.
+pub(crate) async fn run(
+    args: Arguments,
+    inputs: Vec<RunInput>,
+    named: HashSet<String>,
+    cwd: PathBuf,
+    network: super::Network,
+) -> Result<u8, String> {
     let budget = Budget::open(&args)?;
-    let mut observed = Observed::new(&args)?;
+    let mut observed = Observed::new(&args, &inputs)?;
     while observed.extend(dependencies(&args)?)? {}
     eprintln!(
         "omnicaliber: watching {} path(s); press Ctrl-C to stop",
-        args.files.len()
+        inputs.len()
     );
-    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let mut session = Session {
         interrupt: interrupt(),
         active: super::config_file::find(args.config.as_deref(), &cwd)?.path,
         args,
+        inputs,
+        named,
+        cwd,
         network,
         budget,
         cache: super::model_services::SharedCache::default(),
@@ -149,6 +162,10 @@ struct Session {
     /// The configuration file that the last cycle used, or `None` for the defaults.
     active: Option<PathBuf>,
     args: Arguments,
+    inputs: Vec<RunInput>,
+    named: HashSet<String>,
+    /// The working directory that `inputs` were resolved from.
+    cwd: PathBuf,
     network: super::Network,
     budget: Option<Budget>,
     cache: super::model_services::SharedCache,
@@ -195,11 +212,10 @@ impl Session {
     }
 
     /// Say so when another configuration file, or none, has become active.
-    fn announce_configuration(&mut self) -> Result<(), String> {
-        let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    fn announce_configuration(&mut self) {
         // `prepare` reports a search that fails.
-        let Ok(found) = super::config_file::find(self.args.config.as_deref(), &cwd) else {
-            return Ok(());
+        let Ok(found) = super::config_file::find(self.args.config.as_deref(), &self.cwd) else {
+            return;
         };
         if found.path != self.active {
             match (&found.path, found.notice) {
@@ -210,7 +226,6 @@ impl Session {
             }
             self.active = found.path;
         }
-        Ok(())
     }
 
     /// Run a single cycle, cancelling it if a superseding change or Ctrl-C arrives.
@@ -222,7 +237,7 @@ impl Session {
         // Look again after watching new files, because they may have changed
         // before the watch began.
         while observed.extend(dependencies(&self.args)?)? {}
-        self.announce_configuration()?;
+        self.announce_configuration();
         // Shared with this cycle's extraction and decision work (baked into the
         // backend and provider by `prepare`) so raising it aborts cancellable work.
         let cancel = Cancellation::default();
@@ -234,15 +249,12 @@ impl Session {
             // Keep watching through a transient failure (missing credentials, a config
             // saved mid-edit); watching the config file re-triggers once it is fixed.
             Err(error) => {
-                if !refreshing || error != self.reported {
-                    eprintln!("omnicaliber: {error}");
-                }
-                self.reported = error;
+                self.report_error(error, refreshing);
                 return self.observe_reads(observed);
             }
         };
         let finished = {
-            let driver = drive(&prepared.context, &prepared.inputs, prepared.jobs);
+            let driver = drive(prepared);
             tokio::pin!(driver);
             tokio::select! {
                 biased;
@@ -259,9 +271,20 @@ impl Session {
         // A change that arrived while the last check ran makes this report stale.
         // It is still pending, so the session picks it up instead of idling.
         if !observed.has_changed() {
-            self.emit(&prepared, finished, refreshing).await?;
+            match finished {
+                Ok(finished) => self.emit(finished, refreshing).await?,
+                Err(error) => self.report_error(error, refreshing),
+            }
         }
         self.observe_reads(observed)
+    }
+
+    /// Print what kept a cycle from reporting. An idle refresh doesn't repeat it.
+    fn report_error(&mut self, error: String, refreshing: bool) {
+        if !refreshing || error != self.reported {
+            eprintln!("omnicaliber: {error}");
+        }
+        self.reported = error;
     }
 
     /// Watch the files that the finished cycle read, and say whether any was new.
@@ -273,96 +296,82 @@ impl Session {
         })
     }
 
-    /// Re-read config, re-select rules, and rebuild the file context for one cycle.
+    /// Re-read config, plan the rules, and prepare the run for one cycle.
     /// The warm decision cache is reused across cycles. `cancel` is baked into the
     /// backend and provider so this cycle's extraction and decisions abort when it
     /// is raised.
     async fn prepare(&mut self, cancel: &Cancellation) -> Result<Prepared, String> {
         let args = &self.args;
         let account = self.budget.as_ref().map(Budget::account).transpose()?;
-        let super::PreparedRules {
-            by_file: rules_by_file,
-            file_sets,
-            models,
-            host,
-            applicability,
-        } = super::prepare_rules(args, None, account, &self.cache).await?;
-        let adapted = |path: &PathBuf| {
+        let super::PreparedRun { plan, models } =
+            super::prepare_run(args, &self.inputs, None, account, &self.cache).await?;
+        let host = plan.host();
+        let adapted = |input: &RunInput| {
             host.configuration()
-                .uses_format_adapter(args.format.as_deref(), path)
+                .uses_format_adapter(args.format.as_deref(), input.path())
         };
         let reads_project = |rule: &omnicaliber_core::rules::Rule| {
             matches!(rule.executor(), Executor::ProjectRelationships(_))
         };
-        self.refreshes = rules_by_file.iter().any(|(_, rules)| {
+        self.refreshes = plan.inputs().iter().any(|SelectedInput { rules, .. }| {
             rules.plugin_rules().next().is_some() || rules.builtin.iter().any(reads_project)
-        }) || !file_sets.rules.is_empty()
-            || args.files.iter().any(adapted);
+        }) || !plan.file_sets().rules.is_empty()
+            || self.inputs.iter().any(adapted);
         if host.has_reporter() && args.output_format.is_none() && !self.reporter_noted {
             eprintln!("omnicaliber: the configured reporter doesn't run in watch mode");
             self.reporter_noted = true;
         }
+        let baseline = args
+            .baseline
+            .as_deref()
+            .map(super::baseline::read)
+            .transpose()?;
+        if args.baseline.is_some() {
+            super::file_sets::require_baseline_paths(plan.file_sets(), &self.cwd)?;
+        }
+        let mut presentation = Presentation::new(args);
+        presentation.format.get_or_insert(OutputFormat::Text);
+        let streams = presentation.streams(plan.host());
+        let settings = RunSettings {
+            project_inputs: super::project_inputs(args, plan.host().configuration()),
+            base: self.cwd.clone(),
+            linked_base: args.base.clone(),
+            linked_format: args.format.clone(),
+            texts: Texts::default(),
+            reads: self.reads.clone(),
+            planning: false,
+            reuse: None,
+            baseline,
+            cancel: cancel.clone(),
+        };
+        Ok(Prepared {
+            run: Run::new(plan, models.into_services(self.network.clone()), settings)?,
+            presentation,
+            streams,
+        })
+    }
+
+    /// Report one completed cycle: findings to stdout, errors and a summary to
+    /// stderr. An idle refresh that changes nothing prints nothing.
+    async fn emit(&mut self, mut finished: Finished, refreshing: bool) -> Result<(), String> {
+        let report = &mut finished.outcome.report;
         // Edits rarely change which rules apply, so repeat the summary only then.
-        let summary = applicability.summary();
+        let summary = super::skip_summary(&self.args, &self.named, &finished.outcome.skips, report);
         if summary != self.skips {
             for line in &summary {
                 eprintln!("{}", omnicaliber_core::reporting::escape_lines(line));
             }
             self.skips = summary;
         }
-        let references = super::read_project_inputs(args, host.configuration(), &self.reads)?;
-        let baseline = args
-            .baseline
-            .as_deref()
-            .map(super::baseline::read)
-            .transpose()?;
-        let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-        let file_sets = super::file_sets::FileSets::new(file_sets, cwd);
-        if args.baseline.is_some() {
-            file_sets.require_baseline_paths()?;
-        }
-        let inputs = super::select_inputs(rules_by_file, args.baseline.is_some())?;
-        let jobs = super::worker_count(args.jobs, inputs.len());
-        let mut context = FileContext::local().with_options(args, Some(cancel.clone()));
-        context.checkout = context.checkout.with_log(self.reads.clone());
-        context.output_format.get_or_insert(OutputFormat::Text);
-        context.network = Some(self.network.clone());
-        context.set_host(host);
-        context.use_models(models);
-        context.references = references;
-        context.baseline = Mutex::new(baseline);
-        context.file_sets = file_sets;
-        Ok(Prepared {
-            context: Arc::new(context),
-            inputs,
-            jobs,
-            applicability,
-        })
-    }
-
-    /// Report one completed cycle: findings to stdout, errors and a summary to
-    /// stderr. An idle refresh that changes nothing prints nothing.
-    async fn emit(
-        &mut self,
-        prepared: &Prepared,
-        mut finished: FileResult,
-        refreshing: bool,
-    ) -> Result<(), String> {
-        let using_baseline = self.args.baseline.is_some();
-        let report = &mut finished.report;
-        let notes = super::coverage_notes(report);
-        prepared
-            .applicability
-            .record(report, |path| super::input_key(path, using_baseline))?;
+        finished.outcome.skips.record(report);
         let reported = serde_json::to_string(report).map_err(|error| error.to_string())?;
         if refreshing && reported == self.reported {
             return Ok(());
         }
         self.reported = reported;
-        for line in finished.errors().into_iter().chain(
-            notes
-                .iter()
-                .map(|note| omnicaliber_core::reporting::escape_lines(note)),
+        for line in super::escaped_errors(report).into_iter().chain(
+            super::unread_notes(report)
+                .map(|note| omnicaliber_core::reporting::escape_lines(&note)),
         ) {
             eprintln!("{line}");
         }
@@ -370,10 +379,10 @@ impl Session {
             .lock()
             .write_all(&finished.output)
             .map_err(|error| error.to_string())?;
-        super::write_aggregate(&prepared.context, &finished.report).await?;
+        super::write_aggregate(&finished.presentation, None, report).await?;
         eprintln!(
             "omnicaliber: {}",
-            match finished.report.exit_code() {
+            match report.exit_code() {
                 0 => "no findings",
                 1 => "findings reported",
                 _ => "errors (see above)",
@@ -384,10 +393,18 @@ impl Session {
 }
 
 struct Prepared {
-    context: Arc<FileContext>,
-    inputs: Vec<SelectedInput>,
-    jobs: usize,
-    applicability: Applicability,
+    run: Run,
+    presentation: Presentation,
+    /// Whether findings print as text, and not as one document.
+    streams: bool,
+}
+
+/// A cycle that ran to its end.
+struct Finished {
+    outcome: RunOutcome,
+    presentation: Presentation,
+    /// The findings as text, when they print that way.
+    output: Vec<u8>,
 }
 
 /// Cancel the cycle and drain its driver before reporting `outcome`.
@@ -398,7 +415,7 @@ struct Prepared {
 /// Either way the findings are dropped: the harness reports the cycle cancelled.
 async fn discard(
     cancel: &Cancellation,
-    driver: std::pin::Pin<&mut impl Future<Output = FileResult>>,
+    driver: std::pin::Pin<&mut impl Future<Output = Result<Finished, String>>>,
     outcome: Outcome,
 ) -> Outcome {
     cancel.cancel();
@@ -406,44 +423,31 @@ async fn discard(
     outcome
 }
 
-/// Check every input, buffering results so a cancelled cycle emits nothing.
+/// Check every input, buffering the output so a cancelled cycle prints nothing.
 ///
-/// Like the one-shot runner, each file's check runs on a blocking worker so the
-/// synchronous extraction inside it cannot block the watcher's runtime thread;
-/// the watcher stays free to observe a superseding edit and raise the cycle's
-/// [`Cancellation`]. Cancellation then flows through the backend and provider
-/// baked into `context`, not through dropping this future.
-async fn drive(context: &Arc<FileContext>, inputs: &[SelectedInput], jobs: usize) -> FileResult {
-    let failed = |error| FileResult::failed("<worker>", error);
-    if let Err(error) = context.run_file_sets(Vec::new()).await {
-        return failed(error);
-    }
-    let mut pending = stream::iter(inputs.iter().map(|(path, key, rules)| {
-        let context = Arc::clone(context);
-        let (path, key, rules) = (path.clone(), key.clone(), rules.clone());
-        async move {
-            let runtime = tokio::runtime::Handle::current();
-            tokio::task::spawn_blocking(move || {
-                runtime.block_on(context.check(&path, &key, &rules))
-            })
-            .await
-            .unwrap_or_else(|error| failed(format!("file worker failed: {error}")))
-        }
-    }))
-    .buffered(jobs);
-    let mut report = FileResult::default();
-    while let Some(result) = pending.next().await {
-        report.report = report.report.merge(result.report);
-        report.output.extend_from_slice(&result.output);
-    }
-    let unchecked = super::absolute_paths(inputs)
-        .and_then(|checked| context.unchecked_file_sets(&checked))
-        .unwrap_or_else(|error| vec![failed(error)]);
-    for result in unchecked {
-        report.report = report.report.merge(result.report);
-        report.output.extend_from_slice(&result.output);
-    }
-    report
+/// The run checks files on blocking threads, so this one stays free to observe a
+/// superseding edit and raise the cycle's [`Cancellation`]. The run's services and
+/// workers hold that cancellation, so dropping this future isn't what stops them.
+async fn drive(prepared: Prepared) -> Result<Finished, String> {
+    let Prepared {
+        run,
+        presentation,
+        streams,
+    } = prepared;
+    let mut output = Vec::new();
+    let outcome = run
+        .check(|input, report| {
+            if let Some(input) = input.filter(|_| streams) {
+                output.extend(presentation.render(input, report));
+            }
+            Ok(())
+        })
+        .await?;
+    Ok(Finished {
+        outcome,
+        presentation,
+        output,
+    })
 }
 
 /// What a cycle reads besides its inputs.
@@ -479,7 +483,7 @@ fn dependencies(args: &Arguments) -> Result<Dependencies, String> {
             host.iter()
                 .flat_map(omnicaliber_core::plugins::Host::observed_files),
         );
-        let requested = super::file_sets::requested(&args.requested);
+        let requested = super::file_sets::requested(&args.files);
         // The cycle reports a host or a rule that can't be prepared.
         file_sets = host
             .and_then(|host| host.file_sets(&args.selected))
@@ -524,8 +528,7 @@ struct Observed {
 }
 
 impl Observed {
-    fn new(args: &Arguments) -> Result<Self, String> {
-        let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    fn new(args: &Arguments, inputs: &[RunInput]) -> Result<Self, String> {
         let (watcher, events) = start_watcher(args.watch.poll)?;
         let mut observed = Self {
             paths: BTreeMap::new(),
@@ -539,7 +542,11 @@ impl Observed {
             changed: false,
         };
         observed.extend(Dependencies {
-            paths: args.files.iter().map(|path| cwd.join(path)).collect(),
+            paths: inputs
+                .iter()
+                .filter_map(RunInput::path)
+                .map(Path::to_path_buf)
+                .collect(),
             file_sets: Vec::new(),
         })?;
         Ok(observed)

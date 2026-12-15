@@ -262,7 +262,7 @@ async fn cancellation_before_preparation_and_before_finish_is_incomplete() {
     assert_eq!(report.artifacts()[0].findings().len(), 1);
 }
 
-fn worker_host(dir: &Path) -> Host {
+fn worker_host(dir: &Path) -> common::Checker {
     fs::write(dir.join("worker.py"), r#"
 import json, sys
 from pathlib import Path
@@ -303,7 +303,7 @@ print(json.dumps({"protocol":2,"request":r["request"],"export":r["export"],"id":
         .to_string(),
     )
     .unwrap();
-    Host::load(common::registry(), &dir.join("policy.json")).unwrap()
+    common::Checker::load(common::registry(), &dir.join("policy.json")).unwrap()
 }
 
 #[tokio::test]
@@ -333,7 +333,7 @@ async fn equivalent_worker_requests_keep_values_evidence_completeness_and_gates(
         let observed: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(dir.path().join("observed.json")).unwrap())
                 .unwrap();
-        let mut native = prepare(&host, dir.path(), &requests()).await;
+        let mut native = prepare(&host.host().unwrap(), dir.path(), &requests()).await;
         for name in ["offers", "reference"] {
             let input = native.input(name).unwrap();
             assert_eq!(input.identity(), observed[name]["identity"]);

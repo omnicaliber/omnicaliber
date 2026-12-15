@@ -9,7 +9,8 @@
       "description": "URL or path of this schema, for completion and validation in an editor. The config loader ignores the value."
     },
     "rules": {
-      "$ref": "#/$defs/rules"
+      "$ref": "#/$defs/rules",
+      "description": "Rules to add to the default rules. Set `enabled` to false to turn off a default rule."
     },
     "exclude": {
       "$ref": "#/$defs/exclude",
@@ -637,6 +638,10 @@
           "type": "boolean",
           "default": true
         },
+        "allow_inline_suppression": {
+          "type": "boolean",
+          "default": true
+        },
         "severity": {
           "$ref": "#/$defs/severityPatch"
         },
@@ -677,6 +682,12 @@
       "additionalProperties": false,
       "properties": {
         "enabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "allow_inline_suppression": {
           "type": [
             "boolean",
             "null"

@@ -67,10 +67,12 @@ files. It also checks the comments in Rust, JavaScript, TypeScript, and Python
 files. It does not check PDF, DOCX, image, and audio files, because these files can
 require more programs.
 
-The hook also checks hidden files, such as the files in `.github`. JSON files must
-not contain comments. Some tool settings, such as `.vscode/settings.json`, can
-contain comments. Add these files to the `exclude` array. Each YAML file must contain only one
-document. The hook stops the commit if the CLI cannot read a file.
+The hook also checks hidden files, such as the files in `.github`.
+
+The hook stops the commit if a rule applies to a file but the CLI cannot read the
+file. For example, a rule that reads JSON data cannot read a file with comments,
+such as `.vscode/settings.json`. A rule that reads YAML data cannot read a file with
+more than one document. Add these files to the `exclude` array.
 
 To ignore more files, add patterns to the `exclude` array.
 [Configuration](/omnicaliber/docs/reference/configuration/) gives the pattern rules.
@@ -102,8 +104,8 @@ a link in a different file.
 Version 0.3.0 does not check hidden files with these settings.
 
 Do not replace `**/*.md` with `.` before you do a test. The `.` argument also
-checks HTML and data files. The check can take more time, and it fails if the CLI
-cannot read a file.
+checks HTML, data files, and source code. The check can take more time. It fails if a
+rule applies to a file that the CLI cannot read.
 
 ## Use your own CLI
 

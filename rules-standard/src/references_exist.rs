@@ -35,9 +35,9 @@ impl RuleDefinition for Definition {
                 ],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::MarkdownStructure,
-            requires_provider: true,
-            needs_decision_model: false,
-            requires_web_grounding: false,
+            services: omnicaliber_core::rule_services::RuleServices::of(&[
+                omnicaliber_core::rule_services::RuleService::ProjectFiles,
+            ]),
             fix_safety: None,
             severity: omnicaliber_core::severity::Severity::Error,
             locality: omnicaliber_core::rules::Locality::Project,
@@ -45,7 +45,8 @@ impl RuleDefinition for Definition {
             supports_confidence_threshold: false,
             available_in_browser: false,
             supports_comment_bodies: true,
-            semantics: "3".into(),
+            on_by_default: false,
+            semantics: "4".into(),
         }
     }
 

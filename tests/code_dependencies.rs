@@ -1,10 +1,7 @@
 //! Capture and failure contracts for code-analysis adapters; engine tests live with the adapters.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
 mod common;
-use omnicaliber_core::{
-    execution::run_results::Gate,
-    plugins::{Cancellation, Host},
-};
+use omnicaliber_core::{execution::run_results::Gate, plugins::Cancellation};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -56,8 +53,8 @@ print(json.dumps({'protocol':2,'request':r['request'],'export':r['export'],'id':
     fn json(&self, name: &str, value: &Value) {
         self.write(name, &value.to_string());
     }
-    fn host(&self) -> Host {
-        Host::load(common::registry(), &self.path("policy.json")).unwrap()
+    fn host(&self) -> common::Checker {
+        common::Checker::load(common::registry(), &self.path("policy.json")).unwrap()
     }
     async fn run(&self) -> omnicaliber_core::execution::run_results::RunReport {
         self.host()

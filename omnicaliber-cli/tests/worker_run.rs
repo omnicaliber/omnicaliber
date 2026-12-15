@@ -59,7 +59,7 @@ impl Project {
         for (key, value) in config.as_object().unwrap() {
             base[key] = value.clone();
         }
-        project.write("omnicaliber.json", &base.to_string());
+        project.write("omnicaliber.json", &common::only(base).to_string());
         let options = json!({"type": "object", "additionalProperties": false});
         project.write(
             "plugin.json",
@@ -67,6 +67,7 @@ impl Project {
                 "protocol": 2, "id": "team", "version": "1.0.0",
                 "command": ["python3", "./worker.py"],
                 "rules": {
+                    "code": {"requires": ["source"], "options_schema": options},
                     "check": {"requires": ["prose"], "options_schema": options},
                     "fields": {
                         "requires": ["omnicaliber/fact-inputs@1"],
@@ -294,8 +295,77 @@ fn directives_hide_worker_findings_and_count_as_used() {
     }
 }
 
+const FLAG_SOURCE: &str = r"
+text = r['source'].encode()
+result = {'findings': [{'message': 'bad', 'location': {'kind': 'source',
+    'span': {'start': i, 'end': i + 3}}}
+    for i in range(len(text)) if text.startswith(b'bad', i)]}
+";
+
 #[test]
-fn directives_in_code_comments_hide_findings_on_that_comment() {
+fn configuration_comments_hide_source_worker_findings() {
+    let project = Project::new(&json!({"rules": {"team/code": {}}}), FLAG_SOURCE);
+    for (file, value) in [("a.yaml", "key: 'bad'"), ("a.toml", "key = 'bad'")] {
+        project.write(file, value);
+        assert_eq!(project.json(&[file]).rules(), ["team/code"]);
+        for directive in [
+            "omnicaliber-disable-next-line",
+            "<!-- omnicaliber-disable-next-line -->",
+        ] {
+            project.write(file, &format!("# {directive}\n{value}\n"));
+            let run = project.json(&[file]);
+            assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
+        }
+    }
+}
+
+#[test]
+fn code_directives_apply_to_source_workers_prose_and_todos() {
+    let config = json!({"rules": {
+        "team/code": {}, "omnicaliber/no-em-dash": {},
+        "omnicaliber/todo-date": {"options": {"today": "2026-12-10"}},
+        "omnicaliber/unused-suppression": {},
+    }});
+    let project = Project::new(&config, FLAG_SOURCE);
+    for (file, marker) in [("a.py", "#"), ("a.ts", "//")] {
+        let target = format!("bad() {marker} TODO(2020-01-01): past—due");
+        for (open, close) in [("", ""), ("<!-- ", " -->")] {
+            let directive = |action: &str| {
+                format!(
+                    "{marker} {open}omnicaliber-{action} team/code omnicaliber/todo-date omnicaliber/no-em-dash: fixture{close}"
+                )
+            };
+            let next = directive("disable-next-line");
+            let start = directive("disable");
+            let end = format!("{marker} omnicaliber-enable");
+            let source = format!("{next}\n{target}\n{start}\npass_value = 1\n{target}\n{end}\n");
+            project.write(file, &source);
+            let run = project.run(&["--fix", file]);
+            assert_eq!(run.code, Some(0), "{file}: {}{}", run.stdout, run.stderr);
+            assert_eq!(project.read(file), source);
+            project.write(file, &format!("{source}{target}\n"));
+            let run = project.json(&[file]);
+            assert_eq!(
+                run.rules(),
+                [
+                    "team/code",
+                    "omnicaliber/todo-date",
+                    "omnicaliber/no-em-dash"
+                ],
+                "{}",
+                run.stdout
+            );
+            project.write(
+                file,
+                &format!("bad() {marker} {open}omnicaliber-disable-line team/code: test{close}\n"),
+            );
+            assert_eq!(project.json(&[file]).rules(), [""; 0]);
+        }
+    }
+}
+
+#[test]
+fn a_region_covers_later_comment_facts() {
     let config = json!({"rules": {"team/comments": {}, "omnicaliber/unused-suppression": {}}});
     let worker = format!(
         "{FIND_NOTHING}\
@@ -312,7 +382,7 @@ result['findings'] = [
         &format!("{directive}\n# A bad word.\nx = 1\n\n# Also bad.\ny = 2\n"),
     );
     let run = project.json(&["a.py"]);
-    assert_eq!(run.rules(), ["team/comments"], "{}", run.stderr);
+    assert_eq!(run.rules(), [""; 0], "{}", run.stderr);
     project.write("a.py", &format!("{directive}\n# A good word.\nx = 1\n"));
     assert_eq!(
         project.json(&["a.py"]).rules(),
@@ -638,7 +708,7 @@ fn describe_reports_worker_rules_and_run_settings_without_starting_them() {
     for absent in ["analysis", "summary", "rationale", "fix", "unavailable"] {
         assert!(check.get(absent).is_none(), "{check}");
     }
-    assert_eq!(rule("team/model")["requires_remote_model"], true);
+    assert_eq!(rule("team/model")["services"], json!(["decision-model"]));
     assert_eq!(check["locality"], "project");
     assert_eq!(rule("omnicaliber/no-em-dash")["locality"], "occurrence");
     assert!(rule("omnicaliber/no-em-dash")["summary"].is_string());
@@ -823,6 +893,11 @@ fn a_conceptual_type_gates_built_in_and_worker_rules_alike() {
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     assert_eq!(run.rules().len(), 4, "{}", run.stdout);
 
+    let discovered = project.run(&["guide*.md"]);
+    assert_eq!(
+        discovered.stderr,
+        "Some rules don't apply to 1 file. Use --verbose to list them.\n"
+    );
     let run = project.json(&["guide.md"]);
     assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
     for rule in ["team/check", "omnicaliber/no-em-dash"] {
@@ -873,7 +948,8 @@ fn a_rule_with_an_undecided_type_does_not_stop_other_fixes() {
     );
 }
 
-/// A file that can't be read might declare the type, so no rule is skipped.
+/// A file that can't be read might declare the type, so no rule is skipped. The
+/// cause is the same for every rule, so the run reports it once.
 #[test]
 fn front_matter_that_does_not_parse_leaves_the_type_undecided() {
     let mut config = typed_rules();
@@ -884,11 +960,22 @@ fn front_matter_that_does_not_parse_leaves_the_type_undecided() {
     project.write("a.md", text);
     let run = project.json(&["a.md"]);
     assert_eq!(run.code, Some(2), "{}", run.stderr);
-    for rule in ["team/check", "omnicaliber/no-em-dash"] {
-        let line = format!("a.md: {rule}: conceptual type 'genre' is unknown");
-        assert!(run.stderr.contains(&line), "{}", run.stderr);
-    }
-    assert!(!run.stderr.contains("skipped"), "{}", run.stderr);
+    let lines: Vec<_> = run.stderr.lines().collect();
+    assert_eq!(lines.len(), 1, "{}", run.stderr);
+    assert!(
+        lines[0].starts_with("a.md: input: invalid front matter at line 4, column 1: "),
+        "{}",
+        run.stderr
+    );
+    assert!(run.rules().is_empty(), "{}", run.stdout);
+    let report: Value = serde_json::from_str(&run.stdout).unwrap();
+    let artifact = &report["artifacts"][0];
+    assert_eq!(artifact["completed"], json!([]), "{report}");
+    assert_eq!(
+        artifact["selected"],
+        json!(["omnicaliber/no-em-dash", "team/check"]),
+        "{report}"
+    );
 
     // The path decides without the front matter.
     project.write("mail/a.md", text);
@@ -1029,4 +1116,24 @@ fn a_signal_stops_what_a_worker_started() {
         let descendant = project.read("pid");
         assert!(gone(&descendant), "{signal}: {descendant} is still alive");
     }
+}
+
+#[test]
+fn protected_worker_keeps_findings_and_honors_path_exceptions() {
+    let project = Project::new(
+        &json!({
+            "rules": {"team/check": {"allow_inline_suppression": false}},
+            "overrides": [{"files": ["b.md"], "rules": {"team/check": {"allow_inline_suppression": true}}}]
+        }),
+        FLAG_BAD,
+    );
+    for file in ["a.md", "b.md"] {
+        project.write(file, "<!-- omnicaliber-disable: fixture -->\nA bad word.\n");
+    }
+    let run = project.json(&["a.md", "b.md"]);
+    assert_eq!(run.code, Some(1), "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.rules(),
+        ["omnicaliber/forbidden-suppression", "team/check"]
+    );
 }

@@ -2,5 +2,8 @@
 use crate::rule_definition::Descriptor;
 
 pub(super) fn suite() -> Vec<Descriptor> {
-    vec![Descriptor::of::<super::unused_suppression::Definition>()]
+    vec![
+        Descriptor::of::<super::suppression_reason::Definition>(),
+        Descriptor::of::<super::unused_suppression::Definition>(),
+    ]
 }

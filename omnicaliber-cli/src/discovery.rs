@@ -24,6 +24,7 @@ use globset::{GlobSet, GlobSetBuilder};
 use ignore::WalkBuilder;
 use omnicaliber_core::{
     config::{Exclusions, VERSION_CONTROL, compile_pattern},
+    execution::run_input::RunInput,
     formats::Format,
 };
 
@@ -204,9 +205,9 @@ fn walk(
     (found, excluded || pruned.load(Ordering::Relaxed))
 }
 
-/// Expand input arguments into concrete file paths.
+/// Expand input arguments, given from `cwd`, into concrete inputs.
 ///
-/// Classification per argument: `-` is stdin and passes through; an existing
+/// Classification per argument: standard input passes through; an existing
 /// directory is walked; an argument with a glob metacharacter that is not itself
 /// an existing file is a glob; any other argument is a literal path kept
 /// verbatim. An existing path therefore wins over glob interpretation, so a real
@@ -221,8 +222,11 @@ fn walk(
 /// # Errors
 /// Returns an error for a non-UTF-8 argument, an invalid glob, a traversal
 /// failure, or a glob/directory that matches nothing.
-pub(crate) fn resolve(files: &[PathBuf], filters: &Filters<'_>) -> Result<Vec<PathBuf>, String> {
-    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+pub(crate) fn resolve(
+    files: &[PathBuf],
+    filters: &Filters<'_>,
+    cwd: &Path,
+) -> Result<Vec<RunInput>, String> {
     let mut resolved = Vec::new();
     let mut seen = HashSet::new();
     let mut skipped = HashSet::new();
@@ -230,14 +234,14 @@ pub(crate) fn resolve(files: &[PathBuf], filters: &Filters<'_>) -> Result<Vec<Pa
         let text = token
             .to_str()
             .ok_or_else(|| format!("input paths must be UTF-8: {}", token.display()))?;
-        if text == "-" {
+        if crate::inputs::is_stdin(token) {
             // Stdin passes through un-deduplicated so a repeated `-` still fails
             // the single-stdin check rather than silently collapsing to one.
-            resolved.push(PathBuf::from("-"));
+            resolved.push(RunInput::stdin());
             continue;
         }
         let expansion = if token.is_dir() {
-            let (found, excluded) = walk(token, None, filters, &cwd);
+            let (found, excluded) = walk(token, None, filters, cwd);
             if found.is_empty() && !(filters.reaches_set)(token)? {
                 return Err(format!(
                     "no lintable files found in directory: {text}{}",
@@ -249,7 +253,7 @@ pub(crate) fn resolve(files: &[PathBuf], filters: &Filters<'_>) -> Result<Vec<Pa
             let mut builder = GlobSetBuilder::new();
             builder.add(compile_pattern(text)?);
             let matcher = builder.build().map_err(|error| error.to_string())?;
-            let (found, excluded) = walk(&walk_root(text), Some(&matcher), filters, &cwd);
+            let (found, excluded) = walk(&walk_root(text), Some(&matcher), filters, cwd);
             if found.is_empty() && !(filters.reaches_set)(token)? {
                 return Err(format!(
                     "no lintable files matched pattern: {text}{}",
@@ -267,8 +271,9 @@ pub(crate) fn resolve(files: &[PathBuf], filters: &Filters<'_>) -> Result<Vec<Pa
             vec![token.clone()]
         };
         for path in expansion {
-            if seen.insert(path.clone()) {
-                resolved.push(path);
+            let input = RunInput::file(cwd, &path);
+            if seen.insert(path) {
+                resolved.push(input);
             }
         }
     }

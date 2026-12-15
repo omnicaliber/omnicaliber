@@ -833,6 +833,12 @@
       "title": "Options",
       "type": "object"
     },
+    "omnicaliber/front-matter-truncated-value": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
     "omnicaliber/heading-increment": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1175,6 +1181,12 @@
       "type": "object"
     },
     "omnicaliber/stale-adr-reference": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "omnicaliber/suppression-reason": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "Options",

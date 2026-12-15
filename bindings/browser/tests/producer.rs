@@ -28,7 +28,7 @@ fn extracted_text_uses_selected_options_and_finding_policy() -> Result<(), Strin
     let options = omnicaliber_browser::RunOptions::default();
     let report = omnicaliber_browser::lint_extracted_json(
         "Use the legacy name — literally.",
-        r#"{"rules":{"omnicaliber/preferred-terms":{"severity":"error","options":{"terms":{"legacy":"current"}}}}}"#,
+        r#"{"rules":{"omnicaliber/no-em-dash":{"enabled":false},"omnicaliber/preferred-terms":{"severity":"error","options":{"terms":{"legacy":"current"}}}}}"#,
         &options,
     )?;
     let findings = report["findings"].as_array().ok_or("missing findings")?;

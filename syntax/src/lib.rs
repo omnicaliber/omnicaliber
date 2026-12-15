@@ -1,6 +1,6 @@
 //! First-party source-code extraction shared by the CLI and the browser engine.
 //!
-//! Tree-sitter grammars link into this crate, so every host that embeds the
+//! Oxc and Tree-sitter grammars link into this crate, so every host that embeds the
 //! engine parses the same languages the same way (ADR 0051). Other languages
 //! reach the engine through worker adapters that provide the same capabilities.
 mod comments;
@@ -8,8 +8,12 @@ mod declarations;
 mod embedded;
 mod literals;
 mod rustdoc;
+mod typescript;
 
-pub use comments::{Comment, DEFAULT_CONTEXT_BYTES, Extraction, Fragment, extract_comments};
+pub use comments::{
+    Comment, DEFAULT_CONTEXT_BYTES, Extraction, ExtractionError, Fragment, error_messages,
+    extract_comments,
+};
 pub use declarations::{Declaration, Declarations, Kind, extract_declarations};
 pub use embedded::{
     BracketCounter, Brackets, Embedded, has_separate_statements, holds_jsx, holds_text,
@@ -29,6 +33,8 @@ pub enum Language {
     JavaScript,
     /// TypeScript without JSX.
     TypeScript,
+    /// Ambient declarations in TypeScript definition files.
+    TypeScriptDefinition,
     /// TypeScript with JSX.
     Tsx,
     /// Python.
@@ -37,10 +43,11 @@ pub enum Language {
 
 impl Language {
     /// Every first-party language.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Rust,
         Self::JavaScript,
         Self::TypeScript,
+        Self::TypeScriptDefinition,
         Self::Tsx,
         Self::Python,
     ];
@@ -52,6 +59,7 @@ impl Language {
             Self::Rust => "rust",
             Self::JavaScript => "javascript",
             Self::TypeScript => "typescript",
+            Self::TypeScriptDefinition => "typescript-definition",
             Self::Tsx => "tsx",
             Self::Python => "python",
         }
@@ -64,6 +72,7 @@ impl Language {
             Self::Rust => &["rs"],
             Self::JavaScript => &["js", "jsx", "mjs", "cjs"],
             Self::TypeScript => &["ts", "mts", "cts"],
+            Self::TypeScriptDefinition => &["d.ts", "d.mts", "d.cts"],
             Self::Tsx => &["tsx"],
             Self::Python => &["py", "pyi"],
         }
@@ -88,26 +97,37 @@ impl Language {
         })
     }
 
-    /// Recognize the final extension of a path, without reading the file.
+    /// Recognize the language of a path, including compound declaration suffixes.
     #[must_use]
     pub fn from_path(path: impl AsRef<Path>) -> Option<Self> {
-        Self::from_extension(path.as_ref().extension()?.to_str()?)
+        let path = path.as_ref();
+        let language = Self::from_extension(path.extension()?.to_str()?)?;
+        if language == Self::TypeScript
+            && path
+                .file_stem()
+                .and_then(|stem| Path::new(stem).extension())
+                .is_some_and(|part| part.eq_ignore_ascii_case("d"))
+        {
+            return Some(Self::TypeScriptDefinition);
+        }
+        Some(language)
     }
 
-    fn grammar(self) -> tree_sitter::Language {
-        match self {
+    fn grammar(self) -> Result<tree_sitter::Language, String> {
+        Ok(match self {
             Self::Rust => tree_sitter_rust::LANGUAGE.into(),
             Self::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
-            Self::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-            Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+            Self::TypeScript | Self::TypeScriptDefinition | Self::Tsx => {
+                return Err("TypeScript requires Oxc".into());
+            }
             Self::Python => tree_sitter_python::LANGUAGE.into(),
-        }
+        })
     }
 
     fn parse(self, source: &[u8]) -> Result<tree_sitter::Tree, String> {
         let mut parser = tree_sitter::Parser::new();
         parser
-            .set_language(&self.grammar())
+            .set_language(&self.grammar()?)
             .map_err(|error| format!("{} grammar is unusable: {error}", self.name()))?;
         parser
             .parse(source, None::<&tree_sitter::Tree>)
@@ -138,10 +158,14 @@ mod tests {
     }
 
     #[test]
-    fn every_grammar_loads() -> Result<(), String> {
+    fn every_grammar_loads() {
         for language in Language::ALL {
-            language.parse(b"")?;
+            let result = super::extract_comments("", language, 0);
+            assert!(
+                result.errors.is_empty(),
+                "{language:?}: {:?}",
+                result.errors
+            );
         }
-        Ok(())
     }
 }

@@ -640,16 +640,16 @@ impl Format {
     }
 
     /// The format `check` reads a file as when no `formats` entry applies: the
-    /// named one, or the one its extension selects. Stdin (`-`) has no name to
-    /// go by, so it reads as Markdown.
+    /// named one, or the one its extension selects. Standard input has no `path`
+    /// to go by, so it reads as Markdown.
     ///
     /// # Errors
     /// Reports a name that isn't a format the CLI can load, and a file whose
     /// extension is missing or unknown. Guessing a format could skip text that
     /// the guessed syntax excludes and still report a clean file.
-    pub fn select(named: Option<&str>, path: &Path) -> Result<Self, String> {
-        match named {
-            Some(name) => Self::from_name(name)
+    pub fn select(named: Option<&str>, path: Option<&Path>) -> Result<Self, String> {
+        match (named, path) {
+            (Some(name), _) => Self::from_name(name)
                 .filter(|format| format.cli_supported())
                 .ok_or_else(|| {
                     let known: Vec<_> = Self::all()
@@ -661,8 +661,8 @@ impl Format {
                         known.join(", ")
                     )
                 }),
-            None if path.as_os_str() == "-" => Ok(Self::Markdown),
-            None => Self::from_path(path)
+            (None, None) => Ok(Self::Markdown),
+            (None, Some(path)) => Self::from_path(path)
                 .filter(|format| format.cli_supported())
                 .ok_or_else(|| {
                     let choose = "choose `--format markdown` or `--format text` on the command \
@@ -694,10 +694,12 @@ impl Format {
             .or_else(|| Language::from_extension(extension).map(Self::Code))
     }
 
-    /// Recognize the final extension of a path, without reading the file.
+    /// Recognize a path, including TypeScript declaration suffixes.
     #[must_use]
     pub fn from_path(path: impl AsRef<Path>) -> Option<Self> {
-        Self::from_extension(path.as_ref().extension()?.to_str()?)
+        Language::from_path(&path)
+            .map(Self::Code)
+            .or_else(|| Self::from_extension(path.as_ref().extension()?.to_str()?))
     }
 
     /// Resolve a canonical format name or extension alias.

@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { applicableFiles, browserChecks, optionsFor } from './checks';
+import {
+  applicableFiles,
+  browserChecks,
+  optionsFor,
+  requiresModel,
+} from './checks';
 import { createConfig, examples, initialSettings } from './config';
 import { readFiles } from './files';
 import { runInput } from './run-input';
@@ -19,9 +24,7 @@ import { WorkerClient } from './worker-client';
 const cancelled = 'Cancelled before this file completed.';
 
 function decisionChecks(catalog: CatalogRule[]) {
-  return catalog
-    .filter((rule) => rule.requires_decision_model)
-    .map((rule) => rule.id);
+  return catalog.filter((rule) => requiresModel(rule)).map((rule) => rule.id);
 }
 
 async function catalogRules(request: ReturnType<WorkerClient['request']>) {
@@ -73,7 +76,7 @@ export function usePlayground() {
   const controller = useRef<AbortController | undefined>(undefined);
   const file = files[selected];
   const requiresProvider = (id: string) =>
-    catalog.some((rule) => rule.id === id && rule.requires_decision_model);
+    catalog.some((rule) => rule.id === id && requiresModel(rule));
   useEffect(() => {
     let isCurrent = true;
     const request = client.request({ type: 'catalog' });
@@ -115,7 +118,7 @@ export function usePlayground() {
             settings.enabled.includes(rule.id) &&
             applicableFiles(rule, files).length > 0 &&
             !rule.id.startsWith('browser/') &&
-            (!rule.requires_decision_model || hasDecisionProvider),
+            (!requiresModel(rule) || hasDecisionProvider),
         )
         .map((rule) => [rule.id, optionsFor(rule, settings)]),
     );
@@ -144,13 +147,16 @@ export function usePlayground() {
           !rule.id.startsWith('browser/') &&
           applicableFiles(rule, [file]).length > 0,
       );
-      return createConfig({
-        ...settings,
-        enabled: enabled.map((rule) => rule.id),
-        options: Object.fromEntries(
-          enabled.map((rule) => [rule.id, optionsFor(rule, settings)]),
-        ),
-      });
+      return createConfig(
+        {
+          ...settings,
+          enabled: enabled.map((rule) => rule.id),
+          options: Object.fromEntries(
+            enabled.map((rule) => [rule.id, optionsFor(rule, settings)]),
+          ),
+        },
+        catalog,
+      );
     } catch {
       return;
     }
@@ -244,9 +250,9 @@ export function usePlayground() {
     (rule) =>
       settings.enabled.includes(rule.id) &&
       applicableFiles(rule, files).length > 0 &&
-      (!rule.requires_decision_model || hasDecisionProvider),
+      (!requiresModel(rule) || hasDecisionProvider),
   );
-  const usesDecisions = runnable.some((rule) => rule.requires_decision_model);
+  const usesDecisions = runnable.some((rule) => requiresModel(rule));
   const usesRemote =
     usesDecisions && resolvedProvider === 'openrouter' && Boolean(key.trim());
   const usesChrome =
@@ -276,7 +282,7 @@ export function usePlayground() {
           .filter(
             (rule) =>
               settings.enabled.includes(rule.id) &&
-              rule.requires_decision_model &&
+              requiresModel(rule) &&
               !hasDecisionProvider &&
               applicableFiles(rule, [input]).length > 0,
           )

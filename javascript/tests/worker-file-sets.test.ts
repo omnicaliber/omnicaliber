@@ -143,3 +143,30 @@ test('steps that return nothing find nothing', async () => {
   assert.deepEqual(await result(collect, {}), { facts: [], errors: [] });
   assert.deepEqual(await result(compare, {}), { findings: [], errors: [] });
 });
+
+test('data alone locates a mapping key and its value', async () => {
+  const key = { start: 1, end: 4 };
+  const value = { start: 5, end: 6 };
+  const data = {
+    value: { a: 1 },
+    locations: [{ pointer: '' }, { pointer: '/a', key, value }],
+  };
+  const request = { ...collect, data };
+  delete request.source;
+  const collected = await result(request, {
+    *collect(member) {
+      assert.deepEqual(member.data, { a: 1 });
+      yield member.keyFact('/a', 'key');
+      yield member.fieldFact('/a', 'value');
+      yield member.fieldFact('', 'root');
+    },
+  });
+  assert.deepEqual(collected, {
+    facts: [
+      { value: 'key', location: { kind: 'source', span: key } },
+      { value: 'value', location: { kind: 'source', span: value } },
+      { value: 'root' },
+    ],
+    errors: [],
+  });
+});

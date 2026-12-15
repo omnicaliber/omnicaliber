@@ -43,32 +43,22 @@ struct Evidence {
 }
 
 impl Baseline {
-    /// Capture all findings after complete evaluation.
+    /// Capture all findings after complete evaluation. Files without findings get
+    /// no entry, because they have nothing to accept.
     ///
     /// # Errors
-    /// Rejects incomplete runs and invalid evidence.
+    /// Rejects incomplete runs, invalid evidence, or conflicting snapshots of the
+    /// same artifact.
     pub fn from_report(report: &crate::execution::run_results::RunReport) -> Result<Self, String> {
-        let mut baseline = Self::empty();
-        baseline.record_run(report)?;
-        Ok(baseline)
-    }
-
-    /// Add complete artifact results to a baseline being generated.
-    /// # Errors
-    /// Rejects incomplete runs or conflicting snapshots of the same artifact.
-    pub fn record_run(
-        &mut self,
-        report: &crate::execution::run_results::RunReport,
-    ) -> Result<(), String> {
         if report.completion() != crate::execution::run_results::Completion::Complete
             || report.planned()
         {
             return Err("cannot generate a baseline from incomplete or planned work".into());
         }
-        let mut next = self.clone();
+        let mut baseline = Self::empty();
         for artifact in report.artifacts() {
             let revision = report_revision(artifact, None)?;
-            let entry = next
+            let entry = baseline
                 .entries
                 .entry(artifact.path().clone())
                 .or_insert_with(|| Acceptance {
@@ -104,12 +94,17 @@ impl Baseline {
                 entry.revision.occurrences.push(occurrence);
             }
         }
-        next.validate()?;
-        *self = next;
-        Ok(())
+        // Validate clean files before dropping them, so that an incomplete or
+        // conflicting revision is an error even when it has no findings.
+        baseline.validate()?;
+        baseline
+            .entries
+            .retain(|_, entry| !entry.revision.occurrences.is_empty());
+        Ok(baseline)
     }
 
-    /// Store explicit logical identity, scopes, and selected acceptances.
+    /// Store explicit logical identity, scopes, and selected acceptances, replacing
+    /// any entry at `path`. A revision without occurrences leaves no entry.
     ///
     /// # Errors
     /// Rejects incomplete evaluations or unknown accepted IDs.
@@ -127,8 +122,12 @@ impl Baseline {
             return Err("duplicate logical document in baseline".into());
         }
         validate_rule_identities(&revision)?;
-        self.entries
-            .insert(path.into(), Acceptance::new(revision, accepted)?);
+        let entry = Acceptance::new(revision, accepted)?;
+        if entry.revision.occurrences.is_empty() {
+            self.entries.remove(path);
+        } else {
+            self.entries.insert(path.into(), entry);
+        }
         Ok(())
     }
 

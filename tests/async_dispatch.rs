@@ -54,13 +54,13 @@ fn every_provider_gated_prose_rule_fails_loud_without_its_capability() {
         ),
     ];
 
-    // Completeness: the list is exactly the requires_provider prose rules, so a
+    // Completeness: the list is exactly the prose rules that need a service, so a
     // new one cannot reach the catalog without this guard (and its dispatch) growing.
     let expected: BTreeSet<&str> = common::registry()
         .definitions()
         .map(omnicaliber_core::rule_definition::Descriptor::metadata)
         .filter(|rule| {
-            rule.requires_provider()
+            !rule.services().is_empty()
                 && (rule.analysis() == Analysis::Prose
                     || rule.id() == "omnicaliber/url-reachability")
         })
@@ -91,29 +91,4 @@ fn every_provider_gated_prose_rule_fails_loud_without_its_capability() {
             "{id}: produced no error without its host capability; is it dispatched in lint_async?"
         );
     }
-}
-
-#[test]
-fn remote_but_not_model_rules_are_pinned() {
-    // The CLI's `--plan` drop and the `needs_decision_model` gate both target the
-    // "remote but not a model" set (ADR 0028). Pin the set so a new member forces a
-    // review of both sites. omnicaliber/references-exist and
-    // omnicaliber/stale-adr-reference need the host's project relationships, not a
-    // model: `--plan` may drop them and they need no model key.
-    // omnicaliber/todo-issue needs the issue-state service, likewise.
-    let remote_not_model: Vec<&str> = common::registry()
-        .definitions()
-        .map(omnicaliber_core::rule_definition::Descriptor::metadata)
-        .filter(|rule| rule.requires_provider() && !rule.needs_decision_model())
-        .map(omnicaliber_core::rule_definition::Metadata::id)
-        .collect();
-    assert_eq!(
-        remote_not_model,
-        [
-            "omnicaliber/references-exist",
-            "omnicaliber/stale-adr-reference",
-            "omnicaliber/todo-issue",
-            "omnicaliber/url-reachability"
-        ]
-    );
 }

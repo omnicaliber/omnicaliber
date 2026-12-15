@@ -411,8 +411,8 @@ reference type for them.
    <!-- example: examples/docs/path-references/output.txt -->
 
    ```text
-   CONTRIBUTING.md:4:27: error: omnicaliber/references-exist: reference target does not exist: local:src/start.py
-     "`src/start.py`"
+   CONTRIBUTING.md:4:28: error: omnicaliber/references-exist: reference target does not exist: local:src/start.py
+     "src/start.py"
    ```
 
 5. Make the file `src/start.py`. Then run the command again.
@@ -476,7 +476,7 @@ name after the opening fence. The CLI examines code blocks of all languages. If 
 example names a file that does not exist, put these comments around the code block:
 
 ```markdown
-<!-- omnicaliber-disable omnicaliber/references-exist -->
+<!-- omnicaliber-disable omnicaliber/references-exist: the reader makes this script later -->
 
 <!-- omnicaliber-enable omnicaliber/references-exist -->
 ```

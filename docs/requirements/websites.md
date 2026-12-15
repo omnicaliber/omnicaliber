@@ -100,6 +100,10 @@ configuration before opening the browser, using `plugins browser-plan` against t
 future saved HTML path. Ordinary `--rule` selections use qualified identities,
 including `omnicaliber/no-em-dash`, `omnicaliber/image-alt-jev`, and `axe-core/image-alt`.
 Omitting selections runs the enabled rules after ordered path overrides.
+The plan lists [unrequested defaults](rules.md#default-rules-that-cant-check-a-file)
+that cannot check the capture in `skipped`, with each rule ID and reason. It
+disables those rules in the saved configuration. Requesting an unsupported
+rule in the configuration or with `--rule` fails before capture.
 
 The plan shall partition rules by their required inputs. Live-page modules run
 inside the capture session. Worker rules consume retained HTML through
@@ -322,7 +326,7 @@ conformance claim.
 
 See [capture](../../javascript/src/image-alt.mjs),
 [semantic comparison](../../rules-standard/src/image_alt_jev.rs),
-[input loader](../../omnicaliber-cli/src/website_inputs.rs),
+[input loader](../../src/execution/run/website_inputs.rs),
 [rule runner](../../src/execution/website.rs), and
 [worked examples](../../examples/live-website/README.md).
 

@@ -427,7 +427,8 @@ print(json.dumps({"protocol":2,"request":request["request"],"export":request["ex
             "plugins":[{"manifest":"worker.json","version":"1.0.0"}],
             "rules":{"example/compare":{}},"sources":{"reference":"reference.txt"},"source_memory_mib":8
         }).to_string()).unwrap();
-        let host = Host::load(common::registry(), &dir.path().join("policy.json")).unwrap();
+        let host =
+            common::Checker::load(common::registry(), &dir.path().join("policy.json")).unwrap();
         let worker = host
             .run(
                 &[dir.path().join("statement.txt")],
@@ -440,7 +441,7 @@ print(json.dumps({"protocol":2,"request":request["request"],"export":request["ex
         let observed: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(dir.path().join("observed.json")).unwrap())
                 .unwrap();
-        let mut native = prepare(&host, dir.path(), &Cancellation::default()).await;
+        let mut native = prepare(&host.host().unwrap(), dir.path(), &Cancellation::default()).await;
         for name in ["statement", "reference"] {
             let input = native.input(name).unwrap();
             assert_eq!(input.identity(), observed[name]["identity"]);

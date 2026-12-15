@@ -65,6 +65,7 @@ class CheckFileTests(unittest.TestCase):
             "rules": {
                 "omnicaliber/pdf-title-required": {},
                 "omnicaliber/no-em-dash": {},
+                "omnicaliber/unused-suppression": {"enabled": False},
             },
             "extractors": {"pdf-text": None},
         }
@@ -118,7 +119,10 @@ class CheckFileTests(unittest.TestCase):
             )
             script.chmod(stat.S_IRWXU)
             config = {
-                "rules": {"omnicaliber/no-em-dash": {}},
+                "rules": {
+                    "omnicaliber/no-em-dash": {},
+                    "omnicaliber/unused-suppression": {"enabled": False},
+                },
                 "extractors": {"docx-text": {"backend": "xberg", "command": "./xberg"}},
             }
             marker = Path(directory, "ran")
@@ -216,6 +220,19 @@ class CheckFileTests(unittest.TestCase):
                     source, config=config, config_dir=".", path=path, format=format
                 )["report"]
                 self.assertEqual(len(report["artifacts"][0]["findings"]), count)
+
+    def test_default_rules_that_cannot_check_a_file_are_skipped(self):
+        schema = {"options": {"schema": {"required": ["name"]}}}
+        config = {"rules": {"omnicaliber/json-schema": schema}}
+        report = check_file(b"{}", config=config, config_dir=".", path="a.json")[
+            "report"
+        ]
+        [artifact] = report["artifacts"]
+        self.assertIn(
+            "omnicaliber/no-em-dash", [skip["rule"] for skip in artifact["skipped"]]
+        )
+        self.assertEqual(len(artifact["findings"]), 1)
+        self.assertEqual(report["completion"], "complete")
 
     def test_linked_source_rules_fail_by_name(self):
         config = {"rules": {"omnicaliber/todo-issue": {}}}

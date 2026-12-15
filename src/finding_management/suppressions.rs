@@ -21,14 +21,20 @@ use std::sync::{
 use crate::artifacts::text::{ProseArtifact, SourceComment, TextSource};
 use crate::rule_id::{KnownRules, RuleId};
 
+pub(crate) const FORBIDDEN: &str = "omnicaliber/forbidden-suppression";
+
 #[derive(Debug)]
 struct Directive {
     line: usize,
-    /// Full source span of the comment carrying the directive, for the finding
-    /// and the delete fix.
+    /// The delimited comment, or just the instruction for plain directives.
     span: Range<usize>,
+    /// The directive word through the last rule ID, without the reason.
+    words: Range<usize>,
+    /// The last line of the comment, which a wrapped reason can move past `line`.
+    last_line: usize,
     action: Action,
     rules: Vec<String>,
+    has_reason: bool,
     /// Whether a blanket directive (empty `rules`) suppressed any finding.
     hit_any: AtomicBool,
     /// Per-named-rule suppression flags, parallel to `rules`.
@@ -46,7 +52,7 @@ enum Action {
 /// A directive that suppressed nothing on this run, reported by `omnicaliber/unused-suppression`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnusedSuppression {
-    /// Full source span of the comment carrying the directive.
+    /// The delimited comment or plain instruction that carries the directive.
     pub span: Range<usize>,
     /// Specific named rule ids that fired nothing; empty for a dead blanket directive.
     pub dead_rules: Vec<String>,
@@ -66,9 +72,15 @@ pub struct DirectiveError {
 /// Parsed suppression directives. Code spans and code blocks never contain directives.
 #[derive(Debug)]
 pub struct Suppressions {
-    directives: Vec<Directive>,
+    directives: std::sync::Arc<[Directive]>,
+    protected: BTreeSet<String>,
+    /// Original source line for each line of an extracted comment body.
+    lines: Vec<usize>,
     /// Every well-formed rule ID in a directive, and where it is in the source.
     named: Vec<(String, Range<usize>)>,
+    /// The words of each reason in a directive that names no rule, and where
+    /// they are in the source. They can be rule IDs written after the colon.
+    reasons: Vec<Vec<(String, Range<usize>)>>,
     errors: Vec<DirectiveError>,
     /// The rule and source offset of every occurrence that [`Self::suppressed`] hid.
     hidden: Mutex<BTreeSet<(String, usize)>>,
@@ -76,7 +88,8 @@ pub struct Suppressions {
 
 impl Suppressions {
     /// Read `omnicaliber-disable`, `enable`, `disable-line`, and
-    /// `disable-next-line` comments, with optional whitespace-separated rule IDs.
+    /// `disable-next-line` comments, with optional whitespace-separated rule IDs
+    /// and an optional reason after a colon.
     #[must_use]
     pub fn new(document: &(impl ProseArtifact + ?Sized)) -> Self {
         Self::from_comments(document, document.comments())
@@ -91,10 +104,16 @@ impl Suppressions {
         let source = document.source();
         let mut directives = Vec::new();
         let mut named = Vec::new();
+        let mut reasons = Vec::new();
         let mut errors = Vec::new();
         let comments: Vec<_> = comments.into_iter().collect();
         for (index, comment) in comments.iter().enumerate() {
-            let mut words = comment.text.split_whitespace();
+            // A rule ID can't contain a colon, so the first one starts the reason.
+            let (instruction, reason) = comment
+                .text
+                .split_once(':')
+                .unwrap_or((comment.text.as_str(), ""));
+            let mut words = instruction.split_whitespace();
             let first = words.next();
             let mut located = Words {
                 source,
@@ -105,10 +124,14 @@ impl Suppressions {
                 Some("omnicaliber-enable") => Some(Action::Enable),
                 Some("omnicaliber-disable-line") => Some(Action::Line),
                 Some("omnicaliber-disable-next-line") => Some(Action::NextLine),
-                Some(word)
-                    if unknown_directive(word, words.clone().next(), || {
+                _ => None,
+            };
+            if action.is_none() {
+                let mut words = comment.text.split_whitespace();
+                if let Some(word) = words.next()
+                    && unknown_directive(word, words.next(), || {
                         stands_alone(document, &comments, index)
-                    }) =>
+                    })
                 {
                     errors.push(DirectiveError {
                         span: located.next(word),
@@ -116,47 +139,107 @@ impl Suppressions {
                             "unknown suppression directive {word:?}, which has no effect; use omnicaliber-disable, omnicaliber-enable, omnicaliber-disable-line, or omnicaliber-disable-next-line"
                         ),
                     });
-                    None
                 }
-                _ => None,
-            };
+            }
             if let Some(action) = action
                 && let Some(position) = document.position(comment.start)
             {
-                first.map(|word| located.next(word));
+                let mut instruction =
+                    first.map_or(comment.start..comment.start, |word| located.next(word));
                 let rules: Vec<String> = words.map(str::to_owned).collect();
-                let mut valid = true;
-                for id in &rules {
-                    let span = located.next(id);
-                    if let Err(error) = RuleId::new(id) {
-                        errors.push(DirectiveError {
-                            span,
-                            message: format!("invalid suppression directive: {error}"),
-                        });
-                        valid = false;
-                    } else {
-                        named.push((id.clone(), span));
-                    }
+                let (ids, mistakes) = locate_rules(&rules, &mut located);
+                if let Some((_, last)) = ids.last() {
+                    instruction.end = last.end;
                 }
+                let valid = mistakes.is_empty();
+                named.extend(ids);
+                errors.extend(mistakes);
                 if !valid {
                     continue;
                 }
+                if rules.is_empty() {
+                    let words = reason
+                        .split([' ', '\t', '\r', '\n', ','])
+                        .filter(|word| !word.is_empty())
+                        .map(|word| (word.to_owned(), located.next(word)))
+                        .collect::<Vec<_>>();
+                    if !words.is_empty() {
+                        reasons.push(words);
+                    }
+                }
 
                 let hit_rules = rules.iter().map(|_| AtomicBool::new(false)).collect();
+                let span = if delimited(source, comment.start) {
+                    comment_span(source, comment.start)
+                } else {
+                    instruction.clone()
+                };
+                // Code, YAML, and TOML comments arrive one line at a time,
+                // without delimiters.
+                let last_line = delimited(source, comment.start)
+                    .then(|| document.position(span.end.saturating_sub(1)))
+                    .flatten()
+                    .map_or(position.line, |end| end.line);
                 directives.push(Directive {
                     line: position.line,
-                    span: comment_span(source, comment.start),
+                    span,
+                    words: instruction,
+                    last_line,
                     action,
                     rules,
+                    has_reason: !reason.trim().is_empty(),
                     hit_any: AtomicBool::new(false),
                     hit_rules,
                 });
             }
         }
         Self {
-            directives,
+            directives: directives.into(),
+            protected: BTreeSet::new(),
+            lines: Vec::new(),
             named,
+            reasons,
             errors,
+            hidden: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn for_rules(self, rules: &[crate::rules::Rule]) -> Self {
+        self.protect(
+            rules
+                .iter()
+                .filter(|rule| !rule.allow_inline_suppression)
+                .map(crate::rules::Rule::id),
+        )
+    }
+
+    pub(crate) fn protect<'a>(mut self, ids: impl Iterator<Item = &'a str>) -> Self {
+        self.protected.extend(ids.map(str::to_owned));
+        self
+    }
+
+    pub(crate) fn forbidden(&self) -> impl Iterator<Item = (&str, Range<usize>)> {
+        self.directives
+            .iter()
+            .filter(|directive| !matches!(directive.action, Action::Enable))
+            .flat_map(|directive| {
+                self.protected
+                    .iter()
+                    .filter(move |id| directive.rules.is_empty() || directive.rules.contains(id))
+                    .map(move |id| (id.as_str(), directive.words.clone()))
+            })
+    }
+
+    /// Share directive hits with an embedded view. Only the file reports mistakes
+    /// and unused directives. Fields already use file coordinates, so their line map is empty.
+    pub(crate) fn for_embedded(&self, lines: Vec<usize>) -> Self {
+        Self {
+            directives: self.directives.clone(),
+            protected: self.protected.clone(),
+            lines,
+            named: Vec::new(),
+            reasons: Vec::new(),
+            errors: Vec::new(),
             hidden: Mutex::default(),
         }
     }
@@ -166,7 +249,8 @@ impl Suppressions {
     ///
     /// A directive with a malformed ID has no effect. One that names a rule
     /// `known` doesn't define still applies to the other rules it names.
-    /// Without `known`, undefined rules aren't reported.
+    /// Without `known`, undefined rules and rules after the colon aren't
+    /// reported.
     #[must_use]
     pub fn errors(&self, known: Option<&KnownRules>) -> Vec<DirectiveError> {
         let mut errors = self.errors.clone();
@@ -180,8 +264,38 @@ impl Suppressions {
                 });
             }
         }
+        // Other linters put rule IDs after a colon. Here such a directive would
+        // hide every rule's findings, with the IDs as its reason. A reason that
+        // only mentions a rule, or starts with a path, is fine.
+        if let Some(known) = known {
+            for words in &self.reasons {
+                if words
+                    .iter()
+                    .all(|(word, _)| known.defines(word) || known.first_party_name(word))
+                {
+                    let (word, span) = &words[0];
+                    errors.push(DirectiveError {
+                        span: span.clone(),
+                        message: rule_after_colon(word),
+                    });
+                }
+            }
+        }
         errors.sort_by_key(|error| error.span.start);
         errors
+    }
+
+    /// The directives that hide findings and give no reason, in source order.
+    /// Each span covers the directive and its rule IDs. An `enable` hides
+    /// nothing, so it needs no reason.
+    #[must_use]
+    pub fn without_reason(&self) -> Vec<Range<usize>> {
+        self.directives
+            .iter()
+            .filter(|directive| !directive.has_reason)
+            .filter(|directive| !matches!(directive.action, Action::Enable))
+            .map(|directive| directive.words.clone())
+            .collect()
     }
 
     /// Whether a rule occurrence starting at this source offset is suppressed.
@@ -249,20 +363,28 @@ impl Suppressions {
         offset: usize,
         blanket: bool,
     ) -> bool {
+        if self.protected.contains(rule) {
+            return false;
+        }
         let Some(position) = document.position(offset) else {
             return false;
         };
+        let line = self
+            .lines
+            .get(position.line - 1)
+            .copied()
+            .unwrap_or(position.line);
         let mut active_disable: Option<usize> = None;
         let mut line_hits: Vec<usize> = Vec::new();
         for (index, directive) in self.directives.iter().enumerate() {
-            if directive.line > position.line {
+            if directive.line > line {
                 break;
             }
             let applies = (blanket && directive.rules.is_empty())
                 || directive.rules.iter().any(|id| id == rule);
             match directive.action {
-                Action::Line if applies && directive.line == position.line => line_hits.push(index),
-                Action::NextLine if applies && directive.line + 1 == position.line => {
+                Action::Line if applies && directive.line == line => line_hits.push(index),
+                Action::NextLine if applies && directive.last_line + 1 == line => {
                     line_hits.push(index);
                 }
                 Action::Disable if applies => active_disable = Some(index),
@@ -304,7 +426,7 @@ impl Suppressions {
         if active.is_empty() {
             return result;
         }
-        for directive in &self.directives {
+        for directive in self.directives.iter() {
             match directive.action {
                 // Enable directives re-enable; a redundant one is a separate
                 // concern (RuboCop's RedundantCopEnableDirective), out of scope here.
@@ -348,6 +470,45 @@ impl Suppressions {
         }
         result
     }
+}
+
+/// Find a directive's rule IDs in the source, and the mistakes in them.
+fn locate_rules(
+    rules: &[String],
+    located: &mut Words<'_>,
+) -> (Vec<(String, Range<usize>)>, Vec<DirectiveError>) {
+    let mut ids = Vec::new();
+    let mut errors = Vec::new();
+    for id in rules {
+        let span = located.next(id);
+        // Other linters start the reason with dashes. Report that once, and not
+        // each word of the reason as a rule ID.
+        if id.starts_with(['-', '–', '—']) {
+            errors.push(DirectiveError {
+                span,
+                message: format!(
+                    "invalid suppression directive: {id:?} doesn't start a reason; use a colon, as in \"omnicaliber-disable-line: the reason\""
+                ),
+            });
+            break;
+        }
+        match RuleId::new(id) {
+            Ok(_) => ids.push((id.clone(), span)),
+            Err(error) => errors.push(DirectiveError {
+                span,
+                message: format!(
+                    "invalid suppression directive: {error}; write a reason after a colon"
+                ),
+            }),
+        }
+    }
+    (ids, errors)
+}
+
+fn rule_after_colon(name: &str) -> String {
+    format!(
+        "{name:?} is after the colon, so it's read as the reason and this directive hides every rule's findings; write rule IDs before the colon"
+    )
 }
 
 /// Finds a comment's words in the source, in order.
@@ -460,6 +621,15 @@ fn one_typo_apart(left: &str, right: &str) -> bool {
             left_rest == right_rest || left_rest == right || left == right_rest
         }
     }
+}
+
+/// Whether the comment at `start` has an opening delimiter in the source. Code
+/// comments reach this type without theirs (see `comment_span`), so a `/*`
+/// here starts an MDX comment.
+fn delimited(source: &str, start: usize) -> bool {
+    source
+        .get(start..)
+        .is_some_and(|rest| rest.starts_with("<!--") || rest.starts_with("/*"))
 }
 
 /// Full source span of the comment opening at `start`, through its closing

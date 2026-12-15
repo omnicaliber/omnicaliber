@@ -28,7 +28,9 @@ pub(crate) fn email_addresses(
 /// Prepare a Markdown metadata schema evaluator.
 #[must_use]
 pub fn front_matter(schema: super::front_matter::JsonSchema) -> PreparedMarkdown {
-    PreparedMarkdown(Arc::new(move |document, _| mapped(schema.check(document))))
+    PreparedMarkdown(Arc::new(move |document, suppressions| {
+        mapped(schema.check(document, suppressions))
+    }))
 }
 
 /// Prepare a structured schema evaluator.

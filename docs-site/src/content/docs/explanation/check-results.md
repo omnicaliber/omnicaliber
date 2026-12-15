@@ -35,8 +35,12 @@ Refer to the documentation of the rule.
 
 ## Rules that cannot check a file
 
-Some rules cannot check some types of file. OmniCaliber skips such a rule and reports
-the skip. A skip is not a failure, and the run can still be complete.
+Some rules cannot check some types of file. For rules you configure, the CLI
+shows details for files you name and a count for files it finds in directories
+or through globs. Use `--verbose` to see all skips, including default rules you
+did not request and file sets with no matching inputs.
+
+A skip is not a failure, and the run can still be complete.
 A run with no findings can therefore contain files that a rule did not check.
 
 ## Model checks have uncertainty

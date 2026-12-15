@@ -15,9 +15,11 @@
 use super::{
     ProjectRelationships, Services, WorkerInputs,
     file_type::{DeferredModel, FileTypes, TypeGate, asks_model, type_gate},
-    input::{InputDocument, failed_input, parse_text, unreadable},
+    input::{InputDocument, failed_input, one_front_matter_failure, parse_text, unreadable},
     linked_source::{self, LinkedInputs},
-    run_results::{ArtifactAccumulator, Failure, OutcomeStatus, RunReport, TargetOutcome},
+    run_results::{
+        ArtifactAccumulator, Failure, OutcomeStatus, RunReport, SkippedRule, TargetOutcome,
+    },
     source_text::{self, StageResult, share_directives},
     worker_stage::ViewDirectives,
 };
@@ -160,6 +162,10 @@ pub struct FileRequest<'a> {
     /// Rules that apply to the file but that the host won't run, so a bare
     /// directive that might hide their findings isn't reported as unused.
     pub left_out: &'a [RuleId],
+    /// Whether the host reports a skipped rule, which tells the user that nothing
+    /// read the file's views. Malformed input is then a failure only if another
+    /// rule reads them.
+    pub unread_is_reported: bool,
 }
 
 /// Reject rules that no route from `format` can evaluate, before any input
@@ -201,6 +207,17 @@ pub struct Inapplicable {
     pub rule: crate::rule_id::RuleId,
     /// Why it can't check the format.
     pub reason: String,
+    /// Whether the rule was only [on by default](Rule::unrequested).
+    pub unrequested: bool,
+}
+
+impl From<Inapplicable> for SkippedRule {
+    fn from(skip: Inapplicable) -> Self {
+        Self {
+            rule: skip.rule.to_string(),
+            reason: skip.reason,
+        }
+    }
 }
 
 /// Find the rules that can't check a `format` file, so a host that covers many
@@ -236,6 +253,7 @@ pub fn inapplicable(
             Some(reason) if !names_route_from(format, rule) => skipped.push(Inapplicable {
                 rule: rule.rule_id().clone(),
                 reason,
+                unrequested: rule.unrequested(),
             }),
             _ => kept.push(rule.clone()),
         }
@@ -260,10 +278,10 @@ fn rejection(format: Format, rule: &Rule, fields_selected: bool) -> Option<Strin
                 .map(|error| error.reason)
                 .or_else(|| {
                     (route.view == View::Comments && !rule.metadata().supports_comment_bodies)
-                        .then_some("does not check code comments")
+                        .then_some("does not check code comments".into())
                 })
         })
-        .map(str::to_owned)
+        .map(std::borrow::Cow::into_owned)
 }
 
 /// Whether the rule's `derivations` setting names one that starts from `format`.
@@ -417,8 +435,8 @@ fn images_from(derivation: &Derivation) -> bool {
 /// # Errors
 /// Returns an error only when the format has no routes at all, or a text
 /// format's input cannot be decoded or parsed, and no worker, source-text, or
-/// linked-source rule was selected. Every other failure is recorded against the
-/// affected rules.
+/// linked-source rule was selected. Malformed front matter is one failure of the
+/// input. Every other failure is recorded against the affected rules.
 pub async fn lint_file(
     mut request: FileRequest<'_>,
     services: HostServices<'_>,
@@ -507,25 +525,45 @@ pub async fn lint_file(
         others = others.map(|report| with_directive_mistakes(report, &request, services));
     }
 
-    let rules = share_directives(&viewed, directives);
     let input = request.input;
-    let views = lint_views(
-        FileRequest {
+    let unread_is_reported =
+        request.unread_is_reported || (!gate.unshown && !gate.skipped.is_empty());
+    let rules = share_directives(&viewed, directives);
+    let views = if unread_is_reported && !views_read {
+        // The other stages reported what they couldn't read.
+        Ok(nothing_to_extract(&input, &[]))
+    } else {
+        let request = FileRequest {
             rules: &rules,
             ..request
-        },
-        &gate,
-        services,
-        cancel,
-    )
-    .await;
+        };
+        lint_views(request, &gate, services, cancel).await
+    };
     let report = match others {
         Some(others) => views
             .unwrap_or_else(|message| unreadable(input.bytes(), &gate.admitted(&rules), &message))
             .combine(others),
         None => views?,
     };
-    Ok(gate.record(report))
+    Ok(record_types(report, &gate, format, input))
+}
+
+/// Add what the type gate decided, and report malformed front matter or MDX once.
+fn record_types(
+    report: RunReport,
+    gate: &TypeGate,
+    format: Format,
+    input: FileInput<'_>,
+) -> RunReport {
+    let report = gate.record(report);
+    let source = input
+        .bytes()
+        .and_then(|bytes| std::str::from_utf8(bytes).ok());
+    let Some(source) = source else {
+        return report;
+    };
+    let untyped = gate.failed.iter().map(|(_, reason)| reason.as_str());
+    one_front_matter_failure(report, format, source, untyped)
 }
 
 async fn linked_stage(
@@ -540,11 +578,26 @@ async fn linked_stage(
         issues: services.issues,
         project: None,
     };
+    let adapted = match (
+        request.format,
+        request
+            .input
+            .bytes()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok()),
+    ) {
+        (Format::Configured(id), Some(source))
+            if id.comments && source.contains("omnicaliber-") =>
+        {
+            Some(source_text::comments(request.format, source, services, cancel).await)
+        }
+        _ => None,
+    };
     linked_source::run(
         request.format,
         request.input.bytes(),
         rules,
         request.linked,
+        adapted,
         Some(offered),
         cancel,
     )
@@ -629,6 +682,7 @@ async fn resolve_gate(
             .unwrap_or_default(),
         file_sets: Vec::new(),
         left_out: Vec::new(),
+        unread_is_reported: request.unread_is_reported,
     };
     type_gate(types, request.format, request.input, &rules, services).await
 }
@@ -1007,8 +1061,45 @@ async fn read_source(
     cancel: &Cancellation,
 ) -> Result<RunReport, String> {
     let source = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+    // Resolving references also checks documentation links, so leave the
+    // inventory out when no rule asked for it.
+    let references = request
+        .project
+        .filter(|_| {
+            rules.iter().any(|rule| {
+                matches!(
+                    rule.executor(),
+                    super::rule_executor::Executor::ProjectRelationships(_)
+                )
+            })
+        })
+        .and_then(|project| {
+            let project = project.ok()?;
+            let from = project.target?;
+            Some(super::comments::CommentReferences {
+                from,
+                language: match request.format {
+                    Format::Code(language) => Some(language),
+                    // An adapter can replace the grammar for a known extension.
+                    _ => super::comments::Language::from_path(&from.path),
+                },
+                index: project.index,
+                documentation: None,
+            })
+        });
+    let services_for_run = run_services(services, request.project.and_then(Result::err).map(Err));
     let view = match request.format {
-        Format::Code(language) => AdaptedView::Comments(super::comments::extract(source, language)),
+        Format::Code(language) => {
+            return super::comments::lint_native(
+                source,
+                language,
+                rules.to_vec(),
+                services_for_run,
+                references,
+                cancel,
+            )
+            .await;
+        }
         Format::Text => {
             AdaptedView::Prose(ProseView::plain_text(source).map_err(|error| error.to_string())?)
         }
@@ -1031,31 +1122,11 @@ async fn read_source(
         }
         AdaptedView::Comments(extraction) => extraction,
     };
-    // Resolving references also checks documentation links, so leave the
-    // inventory out when no rule asked for it.
-    let references = request
-        .project
-        .filter(|_| {
-            rules.iter().any(|rule| {
-                matches!(
-                    rule.executor(),
-                    super::rule_executor::Executor::ProjectRelationships(_)
-                )
-            })
-        })
-        .and_then(|project| {
-            let project = project.ok()?;
-            Some(super::comments::CommentReferences {
-                from: project.target?,
-                index: project.index,
-                documentation: None,
-            })
-        });
     super::comments::lint_rules(
         source,
         &extraction,
         rules.to_vec(),
-        run_services(services, request.project.and_then(Result::err).map(Err)),
+        services_for_run,
         references,
         cancel,
     )

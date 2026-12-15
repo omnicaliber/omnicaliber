@@ -34,6 +34,8 @@ const JAVASCRIPT: &str = "omnicaliber-javascript";
 /// Malformed MDX or front matter, located in the original document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MdxError {
+    /// Whether the front matter is malformed, instead of the MDX after it.
+    pub in_front_matter: bool,
     /// What the parser expected or rejected.
     pub message: String,
     /// Original UTF-8 byte offset.
@@ -45,9 +47,14 @@ pub struct MdxError {
 impl fmt::Display for MdxError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Position { line, column } = self.position;
+        let part = if self.in_front_matter {
+            "front matter"
+        } else {
+            "MDX"
+        };
         write!(
             formatter,
-            "invalid MDX at line {line}, column {column}: {}",
+            "invalid {part} at line {line}, column {column}: {}",
             self.message
         )
     }
@@ -56,8 +63,12 @@ impl fmt::Display for MdxError {
 impl std::error::Error for MdxError {}
 
 pub(super) fn parse(source: &str) -> Result<Document<'_>, MdxError> {
-    let front_matter = front_matter::parse(source)
-        .map_err(|error| located(source, error.span.start, error.message))?;
+    let front_matter = front_matter::parse(source).map_err(|error| MdxError {
+        in_front_matter: true,
+        message: error.message,
+        offset: error.span.start,
+        position: error.position,
+    })?;
     // Blank out the metadata, so that every position is one in the source.
     let body = front_matter
         .as_ref()
@@ -270,11 +281,10 @@ fn located(source: &str, offset: usize, message: String) -> MdxError {
         offset -= 1;
     }
     MdxError {
+        in_front_matter: false,
         message,
         offset,
-        position: SourceIndex::default()
-            .position(source, offset)
-            .unwrap_or(Position { line: 1, column: 1 }),
+        position: front_matter::position(source, offset),
     }
 }
 

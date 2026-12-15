@@ -221,6 +221,11 @@ OmniCaliber's `baseline-diff` reads two baselines without accepting findings or
 writing either input. A removed acceptance does not mean that the defect was
 fixed. Errors and uncertain correspondence remain visible.
 
+A file without findings has no entry in a new baseline. Thus, a baseline
+does not give you a list of all the files that the CLI checked.
+`baseline-diff` shows changes to the scope of a rule only for files that
+have entries in both baselines.
+
 Baseline comparison also needs tests for files present on only one side.
 [detect-secrets 1.0.3](https://github.com/Yelp/detect-secrets/blob/v1.5.0/CHANGELOG.md#v103)
 fixed subtraction for non-overlapping file sets.

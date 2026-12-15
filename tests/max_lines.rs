@@ -36,6 +36,7 @@ fn check(format: Format, source: &[u8], rules: &[Rule]) -> Result<RunReport, Str
         project: None,
         workers: None,
         left_out: &[],
+        unread_is_reported: false,
         file_sets: None,
         linked: None,
     };
@@ -267,8 +268,11 @@ fn malformed_input_keeps_its_line_count_beside_the_parse_error() {
 
 #[test]
 fn a_file_that_is_not_utf8_fails() {
-    let error = check(format("text"), b"One.\n\xff\n", &[max_lines(1)]);
-    assert!(error.unwrap_err().contains("utf-8"));
+    // No view decodes TOML, so the file itself has to fail.
+    for name in ["text", "toml"] {
+        let error = check(format(name), b"One.\n\xff\n", &[max_lines(1)]);
+        assert!(error.unwrap_err().contains("utf-8"), "{name}");
+    }
 }
 
 #[test]
@@ -282,6 +286,8 @@ fn a_directive_exempts_every_format_with_comments() {
             "<svg xmlns=\"http://www.w3.org/2000/svg\">\n</svg>\n",
         ),
         ("yaml", "# @", "a: 1\nb: 2\n"),
+        ("yaml", "# <!-- @ -->", "a: 1\nb: 2\n"),
+        ("toml", "# <!-- @ -->", "a = 1\nb = 2\n"),
         ("toml", "# @", "a = 1\nb = 2\n"),
         ("python", "# @", "a = 1\nb = 2\n"),
         ("python", "# <!-- @ -->", "a = 1\nb = 2\n"),
@@ -426,5 +432,36 @@ fn text_keeps_an_excerpt_at_the_length_limit() {
         let output = String::from_utf8(output).unwrap();
         assert_eq!(output.contains("[characters left out: 1]"), shortened);
         assert_eq!(output.matches('\u{e9}').count(), 640);
+    }
+}
+
+#[test]
+fn protected_rules_have_distinct_baseline_entries_for_a_bare_directive() {
+    let run = |allow_dash| {
+        let config: Config = serde_json::from_value(json!({"rules": {
+            "omnicaliber/max-lines": {"options":{"max":10},"allow_inline_suppression":false},
+            "omnicaliber/no-em-dash": {"allow_inline_suppression":allow_dash}
+        }}))
+        .unwrap();
+        let rules = config.select(common::registry(), &[]).unwrap();
+        let mut report = check(
+            format("markdown"),
+            b"<!-- omnicaliber-disable: fixture -->\n",
+            &rules,
+        )
+        .unwrap();
+        report.identify("doc.md");
+        report
+    };
+    let baseline = Baseline::from_report(&run(true)).unwrap();
+    let mut report = run(false);
+    baseline.apply(&mut report).unwrap();
+    let findings = report.artifacts()[0].findings();
+    assert_eq!(findings.len(), 2);
+    for finding in findings {
+        assert_eq!(
+            finding.accepted(),
+            finding.finding_code.as_deref() == Some("omnicaliber/max-lines")
+        );
     }
 }

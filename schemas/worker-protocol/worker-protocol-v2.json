@@ -62,16 +62,16 @@
       "description": "Decoded prose handed to a rule, with its precomputed word count.",
       "additionalProperties": false
     },
-    "FrontMatterLocation": {
+    "DataLocation": {
       "type": "object",
       "properties": {
         "pointer": {
           "type": "string",
-          "description": "A JSON Pointer into `fields`, such as `/tags/0`."
+          "description": "A JSON Pointer into the decoded input, such as `/tags/0`."
         },
         "key": {
           "$ref": "#/$defs/Span",
-          "description": "The field's name. Absent for a list item."
+          "description": "The field's name. Absent for the root and list items."
         },
         "value": {
           "$ref": "#/$defs/Span",
@@ -81,7 +81,7 @@
       "required": [
         "pointer"
       ],
-      "description": "Where a front matter field is in the source. Both spans are nonempty, so a\nfinding can report either one.",
+      "description": "Where a field is in the source. Both spans are nonempty, so a\nfinding can report either one.",
       "additionalProperties": false
     },
     "FrontMatter": {
@@ -101,7 +101,7 @@
         "locations": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/FrontMatterLocation"
+            "$ref": "#/$defs/DataLocation"
           },
           "description": "Every field and list item in source order, each before the ones inside it."
         }
@@ -111,6 +111,25 @@
         "locations"
       ],
       "description": "A document's decoded YAML front matter.",
+      "additionalProperties": false
+    },
+    "ParsedData": {
+      "type": "object",
+      "properties": {
+        "value": {},
+        "locations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DataLocation"
+          },
+          "description": "Root first, then fields and list items in source order."
+        }
+      },
+      "required": [
+        "value",
+        "locations"
+      ],
+      "description": "One decoded YAML or JSON file.",
       "additionalProperties": false
     },
     "Request": {
@@ -236,6 +255,9 @@
           "$ref": "#/$defs/FrontMatter",
           "description": "Present when the rules require `front_matter`."
         },
+        "data": {
+          "$ref": "#/$defs/ParsedData"
+        },
         "checks": {
           "type": "array",
           "items": {
@@ -291,6 +313,9 @@
         "front_matter": {
           "$ref": "#/$defs/FrontMatter",
           "description": "Present when the set requires `front_matter`."
+        },
+        "data": {
+          "$ref": "#/$defs/ParsedData"
         }
       },
       "required": [
@@ -495,7 +520,7 @@
         "kind",
         "span"
       ],
-      "description": "A nonempty range of the file's source. The rule must require `source` or\n`front_matter`.",
+      "description": "A nonempty range of the file's source. The rule must require `source`,\n`front_matter` or `data`.",
       "additionalProperties": false
     },
     "FileLocation": {

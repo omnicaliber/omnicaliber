@@ -133,7 +133,9 @@ verifier dialect shall be ungrounded Jev (a reaction from training data, no
 citations) or web-grounded Parallel Decisions (a verdict grounded in retrieved
 web evidence, with citations), selected by the rule's `verifier` option. The
 local gate shall always use the local provider; only the verdict shall use the
-configured verifier.
+configured verifier. With `jev`, the rule declares no
+[web search](rules.md#services-that-rules-need), so it never receives a grounded
+verifier that another rule in the run needs.
 
 Verification shall ask a `supported` and a `contradicted` `noul` question and map
 the pair, each against the inclusive `verdict_threshold`, to one verdict:

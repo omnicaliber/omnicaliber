@@ -151,7 +151,7 @@ jobs:
           suffix=""
           if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
           mkdir -p "dist/$ARCHIVE"
-          cp "target/release/omnicaliber$suffix" LICENSE \
+          cp "target/release/omnicaliber$suffix" LICENSE NOTICE \
             notices/THIRD-PARTY-LICENSES.txt notices/RUST-LIBRARY-LICENSES.html \
             "dist/$ARCHIVE/"
           printf '{"name":"%s","commit":"%s","target":"%s"}\n' \
@@ -159,8 +159,10 @@ jobs:
           cd dist
           if [ "$RUNNER_OS" = Windows ]; then
             7z a "$ARCHIVE.zip" "$ARCHIVE"
+            7z x -so "$ARCHIVE.zip" "$ARCHIVE/NOTICE" | cmp - ../NOTICE
           else
             tar -czf "$ARCHIVE.tar.gz" "$ARCHIVE"
+            tar -xOf "$ARCHIVE.tar.gz" "$ARCHIVE/NOTICE" | cmp - ../NOTICE
           fi
           rm -r "$ARCHIVE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

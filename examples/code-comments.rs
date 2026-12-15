@@ -95,6 +95,7 @@ async fn run() -> Result<u8, String> {
                 Some(
                     omnicaliber_core::execution::comments::CommentReferences {
                         from: target,
+                        language: omnicaliber_core::execution::comments::Language::from_path(path),
                         index: &index,
                         documentation: documentation.as_ref().map(|inventory| inventory as &dyn omnicaliber_core::execution::comments::DocumentationReferences),
                     },

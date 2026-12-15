@@ -88,7 +88,16 @@ pub struct TypeGate {
     pub skipped: Vec<SkippedRule>,
     /// Rules whose type couldn't be decided, and why.
     pub failed: Vec<(RuleId, String)>,
+    /// The rules in `failed` whose type only a model could decide, when the host
+    /// connected none.
+    unclassified: Vec<RuleId>,
+    /// The host doesn't show `skipped`, so it can't explain why nothing read the file.
+    pub(super) unshown: bool,
 }
+
+/// Why a run without a model leaves out a rule whose type only a model could decide.
+pub const NEEDS_CLASSIFIER: &str =
+    "only a decision model can tell whether the file has the type that the rule needs";
 
 impl TypeGate {
     /// Whether the rule can run on the file.
@@ -119,7 +128,20 @@ impl TypeGate {
             // These rules ran already, and `requires` doesn't apply to them.
             file_sets: selected.file_sets.clone(),
             left_out: selected.left_out.iter().chain(failed).cloned().collect(),
+            unread_is_reported: selected.unread_is_reported || !self.skipped.is_empty(),
         }
+    }
+
+    /// Skip the rules that failed only for want of a model, and return them, so that
+    /// the host doesn't judge directives that name them.
+    pub(super) fn skip_unclassified(&mut self) -> Vec<RuleId> {
+        let rules = std::mem::take(&mut self.unclassified);
+        self.failed.retain(|(rule, _)| !rules.contains(rule));
+        self.skipped.extend(rules.iter().map(|rule| SkippedRule {
+            rule: rule.to_string(),
+            reason: NEEDS_CLASSIFIER.into(),
+        }));
+        rules
     }
 
     /// The built-in rules that the type lets run.
@@ -187,6 +209,11 @@ pub async fn type_gate(
             Some(Undecided::Failed(reason)) => {
                 gate.failed.push((RuleId::new(id)?, reason.clone()));
             }
+            Some(Undecided::NoModel(reason)) => {
+                let rule = RuleId::new(id)?;
+                gate.unclassified.push(rule.clone());
+                gate.failed.push((rule, reason.clone()));
+            }
             None => gate.skipped.push(SkippedRule {
                 rule: id.clone(),
                 reason: format!("applies only to files of type {required}"),
@@ -201,11 +228,36 @@ enum Undecided {
     /// Planning asks the model nothing.
     Planned,
     Failed(String),
+    /// Only a model could decide, and the host connected none.
+    NoModel(String),
 }
 
 /// Whether classifying into this namespace can ask the model.
 pub(super) fn asks_model(plan: &NamespacePlan) -> bool {
     !plan.question.trim().is_empty()
+}
+
+/// What the model reads to decide a file's type, or why it can't.
+fn classified_content(
+    source: Option<&str>,
+    bytes: Option<&[u8]>,
+    format: Format,
+    front_matter: Option<&markdown::FrontMatter>,
+) -> Result<Modality, &'static str> {
+    match (source, bytes) {
+        (Some(source), _) => {
+            let (header, body) = front_matter
+                .and_then(|fields| source.split_at_checked(fields.span.end))
+                .map_or((None, source), |(header, body)| (Some(header), body));
+            Ok(Modality::Prose(classify::prose_slice(header, None, body)))
+        }
+        (None, Some(bytes)) if format == Format::Image => {
+            crate::visual::Image::from_png(bytes.to_vec())
+                .map(|image| Modality::image(image.png()))
+                .map_err(|_| "needs a PNG image to classify; add a signal for this file")
+        }
+        _ => Err("needs text to classify; add a signal for this file"),
+    }
 }
 
 async fn decide(
@@ -266,20 +318,7 @@ async fn decide(
     if open.is_empty() {
         return (facets, undecided);
     }
-    let content = match (source, bytes) {
-        (Some(source), _) => {
-            let (header, body) = front_matter
-                .and_then(|fields| source.split_at_checked(fields.span.end))
-                .map_or((None, source), |(header, body)| (Some(header), body));
-            Ok(Modality::Prose(classify::prose_slice(header, None, body)))
-        }
-        (None, Some(bytes)) if format == Format::Image => {
-            crate::visual::Image::from_png(bytes.to_vec())
-                .map(|image| Modality::image(image.png()))
-                .map_err(|_| "needs a PNG image to classify; add a signal for this file")
-        }
-        _ => Err("needs text to classify; add a signal for this file"),
-    };
+    let content = classified_content(source, bytes, format, front_matter);
     let client = match &content {
         Ok(_) => services.classifier_client(bytes).await,
         Err(_) => None,
@@ -297,21 +336,25 @@ async fn decide(
                     .map_err(|error| error.to_string())
             }
         };
-        match outcome {
-            Ok(Some(facet)) => facets.insert(facet),
-            Ok(None) => {
-                let planning = matches!(&client, Some(Ok(client)) if client.planning());
-                let reason = if planning {
-                    Undecided::Planned
-                } else {
-                    Undecided::Failed(format!(
-                        "conceptual type '{namespace}' got no answer from the model"
-                    ))
-                };
-                undecided.insert(namespace.clone(), reason);
+        let planning = matches!(&client, Some(Ok(client)) if client.planning());
+        let reason = match outcome {
+            Ok(Some(facet)) => {
+                facets.insert(facet);
+                continue;
             }
-            Err(reason) => drop(undecided.insert(namespace.clone(), Undecided::Failed(reason))),
-        }
+            Ok(None) if planning => {
+                undecided.insert(namespace.clone(), Undecided::Planned);
+                continue;
+            }
+            Ok(None) => format!("conceptual type '{namespace}' got no answer from the model"),
+            Err(reason) => reason,
+        };
+        let reason = if content.is_ok() && client.is_none() {
+            Undecided::NoModel(reason)
+        } else {
+            Undecided::Failed(reason)
+        };
+        undecided.insert(namespace.clone(), reason);
     }
     (facets, undecided)
 }

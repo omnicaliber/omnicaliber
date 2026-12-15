@@ -11,6 +11,9 @@ OmniCaliber is alpha software. Some features are not hardened yet, and
 commands, configuration, APIs, and plugin protocols can change in breaking ways
 between revisions.
 
+These instructions are for the `main` branch. See the
+[changelog on GitHub Releases](https://github.com/omnicaliber/omnicaliber/releases).
+
 ## Tutorials
 
 [Check your first document](/omnicaliber/docs/tutorials/first-check/) in the

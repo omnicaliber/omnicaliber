@@ -19,7 +19,7 @@ const projectSpecific = ['omnicaliber/front-matter-schema', 'omnicaliber/email-a
 
 test('defaults select supported local checks with frequency instead of the em-dash ban', () => {
   const expected = catalog.filter(rule => rule.availability.available &&
-    !rule.requires_async_service && !rule.requires_decision_model &&
+    rule.services.length === 0 &&
     rule.id !== 'omnicaliber/no-em-dash' && !projectSpecific.includes(rule.id)).map(rule => rule.id);
   assert.deepEqual([...initialSettings.enabled].sort(), expected.sort());
 });

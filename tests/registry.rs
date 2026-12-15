@@ -44,9 +44,7 @@ fn metadata(id: &'static str) -> Metadata {
             limitations: &[],
         },
         analysis: Analysis::Prose,
-        requires_provider: false,
-        needs_decision_model: false,
-        requires_web_grounding: false,
+        services: omnicaliber_core::rule_services::RuleServices::NONE,
         fix_safety: None,
         severity: Severity::Warning,
         locality: Locality::Document,
@@ -54,6 +52,7 @@ fn metadata(id: &'static str) -> Metadata {
         supports_confidence_threshold: false,
         available_in_browser: true,
         supports_comment_bodies: true,
+        on_by_default: false,
         semantics: "fixture-v1".into(),
     }
 }
@@ -307,7 +306,7 @@ fn shipped_suites_have_unique_complete_metadata_and_direct_terminology_options()
             .chain(rules_unslop::suite()),
     )
     .unwrap();
-    assert_eq!(registry.definitions().count(), 57);
+    assert_eq!(registry.definitions().count(), 59);
     for descriptor in registry.definitions() {
         assert!(descriptor.metadata().id().starts_with("omnicaliber/"));
         assert_ne!(descriptor.metadata().docs().summary, "");
@@ -639,4 +638,38 @@ fn configuring_checks_the_prepared_executor_against_the_declared_locality() {
     let registry = Registry::new([Descriptor::of::<MislabeledStage>()]).unwrap();
     let error = registry.configure("example/narrow", json!({})).unwrap_err();
     assert!(error.contains("`project`"), "{error}");
+}
+
+/// [`Probe`] as a default rule, with `CASE` choosing what makes it unfit to be one.
+struct DefaultProbe<const CASE: u8>;
+impl<const CASE: u8> RuleDefinition for DefaultProbe<CASE> {
+    type Options = Options;
+    type Prepared = PreparedProse;
+    fn metadata() -> Metadata {
+        let mut metadata = metadata("example/default");
+        metadata.on_by_default = true;
+        metadata.available_in_browser = CASE != 1;
+        metadata
+    }
+    fn validate(_: &mut Options) -> Result<(), String> {
+        if CASE == 2 {
+            return Err("minimum is required".into());
+        }
+        Ok(())
+    }
+    fn prepare(options: Options) -> Result<Self::Prepared, String> {
+        Probe::prepare(options)
+    }
+}
+
+#[test]
+fn a_default_rule_must_run_in_every_host_without_settings() {
+    assert!(Registry::new([Descriptor::of::<DefaultProbe<0>>()]).is_ok());
+    for (descriptor, expected) in [
+        (Descriptor::of::<DefaultProbe<1>>(), "run in every host"),
+        (Descriptor::of::<DefaultProbe<2>>(), "minimum is required"),
+    ] {
+        let error = Registry::new([descriptor]).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
 }

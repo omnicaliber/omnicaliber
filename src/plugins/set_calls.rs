@@ -23,6 +23,7 @@ pub(crate) struct CollectInput<'a> {
     pub(crate) snapshot: &'a Snapshot,
     pub(crate) source: Option<&'a str>,
     pub(crate) prose: Option<&'a ProseView>,
+    pub(crate) data: Option<&'a protocol::ParsedData>,
     pub(crate) front_matter: Option<&'a protocol::FrontMatter>,
 }
 
@@ -60,6 +61,9 @@ impl Host {
         if inputs.front_matter && !matches!(format, Some(Format::Markdown | Format::Mdx)) {
             return Some("needs a Markdown or MDX file");
         }
+        if inputs.data && self.data_format(path).is_none() {
+            return Some("needs a YAML or JSON file");
+        }
         let prose = self.format(path).is_ok()
             && (self.code_format(&extension)
                 || format.is_some_and(|format| format.capabilities().contains(&"prose")));
@@ -92,6 +96,7 @@ impl Host {
             }),
             source: input.source.map(str::to_owned),
             front_matter: input.front_matter.cloned(),
+            data: input.data.cloned(),
         };
         let mut result = self.call(worker, request, cancellation, None).await?;
         let facts = take(&mut result, "facts")

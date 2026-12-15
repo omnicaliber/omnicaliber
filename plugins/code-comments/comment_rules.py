@@ -1,8 +1,11 @@
 """Example semantic comment policies; model calls belong to the host."""
 
 import json
+import sys
 from collections.abc import Iterable
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 from omnicaliber_worker import Finding, InputRule, Invocation, Outcome, Worker
 
 

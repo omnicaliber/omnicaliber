@@ -18,6 +18,48 @@ pub(super) type RuleFindings = Result<Vec<Result<Diagnostic, String>>, String>;
 /// A file's prose for worker rules, with the extraction errors beside it.
 pub(super) type WorkerProse = Result<(ProseView, Vec<String>), String>;
 
+#[derive(Default)]
+pub(super) struct ParsedInputs {
+    front_matter: Option<Result<protocol::FrontMatter, String>>,
+    data: Option<Result<protocol::ParsedData, String>>,
+}
+
+impl ParsedInputs {
+    pub(super) fn get(
+        &mut self,
+        host: &Host,
+        inputs: DocumentInputs,
+        path: &Path,
+        source: &str,
+    ) -> Result<
+        (
+            Option<&protocol::FrontMatter>,
+            Option<&protocol::ParsedData>,
+        ),
+        String,
+    > {
+        let fields = inputs
+            .front_matter
+            .then(|| {
+                self.front_matter
+                    .get_or_insert_with(|| crate::plugins::front_matter(source))
+                    .as_ref()
+            })
+            .transpose()
+            .map_err(Clone::clone)?;
+        let data = inputs
+            .data
+            .then(|| {
+                self.data
+                    .get_or_insert_with(|| host.data(path, source))
+                    .as_ref()
+            })
+            .transpose()
+            .map_err(Clone::clone)?;
+        Ok((fields, data))
+    }
+}
+
 impl Host {
     pub(super) fn artifact_accumulator(
         &self,
@@ -60,6 +102,8 @@ impl Host {
                     "source"
                 } else if inputs.prose {
                     "prose"
+                } else if inputs.data {
+                    "data"
                 } else {
                     "front_matter"
                 };
@@ -77,7 +121,7 @@ impl Host {
         }
         let Some(source) = source else { return results };
         let captured = super::capture::Fragments::new(source);
-        let mut front_matter = None;
+        let mut parsed = ParsedInputs::default();
         for ((_, inputs), rules) in groups {
             if inputs.prose && prose.is_none() {
                 *prose = Some(self.worker_prose(path, source, facts, cancellation).await);
@@ -94,22 +138,18 @@ impl Host {
                     continue;
                 }
             };
-            let fields = if inputs.front_matter {
-                match front_matter.get_or_insert_with(|| crate::plugins::front_matter(source)) {
-                    Ok(fields) => Some(&*fields),
-                    Err(error) => {
-                        results.extend(
-                            rules
-                                .iter()
-                                .map(|(id, _)| ((*id).into(), Err(error.clone()))),
-                        );
-                        continue;
-                    }
+            let (fields, data) = match parsed.get(self, inputs, path, source) {
+                Ok(values) => values,
+                Err(error) => {
+                    results.extend(
+                        rules
+                            .iter()
+                            .map(|(id, _)| ((*id).into(), Err(error.clone()))),
+                    );
+                    continue;
                 }
-            } else {
-                None
             };
-            let sent = (view, fields);
+            let sent = (view, fields, data);
             let checked = self
                 .check_document(&rules, (path, source), sent, cancellation, |id, finding| {
                     self.ground(id, finding, source, &captured, view, inputs)
@@ -221,8 +261,8 @@ pub(super) fn source_span(
     source: &str,
     inputs: DocumentInputs,
 ) -> Result<Range<usize>, String> {
-    if !inputs.source && !inputs.front_matter {
-        return Err("a source location requires the source or front_matter input".into());
+    if !inputs.source && !inputs.front_matter && !inputs.data {
+        return Err("a source location requires the source, front_matter or data input".into());
     }
     let span = offsets(&location.span)?;
     if span.is_empty() || source.get(span.clone()).is_none() {
@@ -447,9 +487,9 @@ mod tests {
                     limitations: &[],
                 },
                 analysis: crate::rules::catalog::Analysis::SvgPixels,
-                requires_provider: true,
-                needs_decision_model: false,
-                requires_web_grounding: false,
+                services: crate::rule_services::RuleServices::of(&[
+                    crate::rule_services::RuleService::DecisionModel,
+                ]),
                 severity: crate::severity::Severity::Warning,
                 locality: crate::rules::Locality::Document,
                 fix_safety: None,
@@ -457,6 +497,7 @@ mod tests {
                 supports_confidence_threshold: true,
                 available_in_browser: false,
                 supports_comment_bodies: false,
+                on_by_default: false,
                 semantics: "fixture-v1".into(),
             }
         }

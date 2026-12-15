@@ -1,6 +1,6 @@
 //! Run-local immutable inputs; workers never choose filesystem paths.
 use super::Host;
-use crate::artifacts::evidence::Snapshot;
+use crate::{artifacts::evidence::Snapshot, texts::Texts};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -67,15 +67,16 @@ impl SourceCache {
     pub(crate) fn remember(
         &mut self,
         path: &Path,
-        text: &str,
+        text: impl AsRef<[u8]>,
     ) -> Result<Arc<CapturedSource>, String> {
+        let text = text.as_ref();
         let key = self.key(path)?;
         if !self.captures.contains_key(&key) {
             let required = units(text.len() as u64)?;
             if required > self.remaining_mib() {
                 return Err(self.exhausted(required));
             }
-            let captured = self.store(key.clone(), text.as_bytes().to_vec());
+            let captured = self.store(key.clone(), text.to_vec());
             self.captures.insert(key.clone(), captured);
         }
         self.captures.get(&key).ok_or("missing capture")?.clone()
@@ -217,19 +218,15 @@ impl Host {
             .ok_or_else(|| format!("unknown source role {role:?}"))
     }
     pub(crate) fn capture_references(&self) -> SourceCache {
-        self.capture_sources(&[])
+        self.capture_sources(&Texts::default())
     }
-    /// Capture the named sources, reading those in `buffers` from memory.
-    pub(super) fn capture_sources(&self, buffers: &[(PathBuf, String)]) -> SourceCache {
+    /// Capture the named sources, reading those in `texts` from memory.
+    pub(super) fn capture_sources(&self, texts: &Texts) -> SourceCache {
         let mut cache = SourceCache::new(self.settings().source_memory_mib);
         // Shared reference files stay fixed while primary files are scheduled lazily.
         for path in self.settings().sources.values().map(|p| self.root.join(p)) {
-            let resolved = super::resolved_path(&path);
-            let buffer = buffers
-                .iter()
-                .find(|(open, _)| resolved.is_ok() && super::resolved_path(open) == resolved);
-            let _ = match buffer {
-                Some((_, text)) => cache.remember(&path, text),
+            let _ = match texts.get(&path) {
+                Some(text) => cache.remember(&path, text),
                 None => cache.capture(&path),
             };
         }

@@ -20,9 +20,7 @@ impl RuleDefinition for Definition {
                 limitations: &[],
             },
             analysis: crate::rules::catalog::Analysis::Prose,
-            requires_provider: false,
-            needs_decision_model: false,
-            requires_web_grounding: false,
+            services: crate::rule_services::RuleServices::NONE,
             fix_safety: Some(crate::execution::fix::FixSafety::Safe),
             severity: crate::severity::Severity::Error,
             locality: crate::rules::Locality::Project,
@@ -30,6 +28,7 @@ impl RuleDefinition for Definition {
             supports_confidence_threshold: false,
             available_in_browser: true,
             supports_comment_bodies: true,
+            on_by_default: true,
             semantics: "1".into(),
         }
     }

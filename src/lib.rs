@@ -64,9 +64,11 @@ pub mod reporting;
 pub mod retrieval;
 pub mod rule_definition;
 pub mod rule_id;
+pub mod rule_services;
 pub mod rules;
 pub mod semantic;
 pub mod severity;
+pub mod texts;
 
 pub use severity::Severity;
 

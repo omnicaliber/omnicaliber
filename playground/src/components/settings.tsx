@@ -26,7 +26,9 @@ export function ExportSettings({ model }: { model: Playground }) {
       <button
         type="button"
         id="download-config"
-        disabled={!model.config || Object.keys(model.config.rules).length === 0}
+        disabled={Object.values(model.config?.rules ?? {}).every(
+          (rule) => rule?.enabled === false,
+        )}
         onClick={() => download('omnicaliber.json', model.config)}
       >
         Download configuration

@@ -245,13 +245,25 @@ export interface RunResult {
   baseline_error: string | null;
 }
 
+/**
+A service that the host supplies to a rule.
+*/
+export type RuleService =
+  | 'decision-model'
+  | 'web-search'
+  | 'url-retrieval'
+  | 'issue-states'
+  | 'project-files';
+
 export interface RuleCatalogEntry {
   id: string;
   analysis: string;
   severity: string;
   asynchronous: boolean;
-  requires_async_service: boolean;
-  requires_decision_model: boolean;
+  /**
+  Every host service the rule uses.
+  */
+  services: RuleService[];
   supports_confidence_threshold: boolean;
   /**
   Which file contents can change the result; `project` includes other files.

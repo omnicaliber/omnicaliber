@@ -91,6 +91,11 @@
   },
   {
     "definition": "Definition",
+    "module": "front_matter_truncated_value",
+    "source": "rules-standard/src/front_matter_truncated_value.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "heading_increment",
     "source": "rules-standard/src/heading_increment.rs"
   },

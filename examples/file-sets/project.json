@@ -5,13 +5,13 @@
   "command": ["python3", "./rules.py"],
   "rules": {
     "one-action-version": {
-      "sets": { "workflows": { "requires": ["source"] } },
+      "sets": { "workflows": { "requires": ["data"] } },
       "options_schema": { "type": "object", "additionalProperties": false }
     },
     "flag-has-entry": {
       "sets": {
         "usages": { "requires": ["source"] },
-        "registry": { "requires": ["source"] }
+        "registry": { "requires": ["data"] }
       },
       "options_schema": { "type": "object", "additionalProperties": false }
     }

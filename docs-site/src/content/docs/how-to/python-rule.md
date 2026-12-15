@@ -200,6 +200,25 @@ not correct YAML, the CLI does not run the rule and the exit code is 2.
 A rule must give the same findings for a document each time. Do not keep results from
 one document for the next document.
 
+## Check a YAML or JSON file
+
+Set `"requires": ["data"]` in the manifest. The CLI decodes the file and keeps
+the location of each key and value. For example, in `{"owner": ""}`, this rule
+reports the key and the empty string separately.
+
+```python
+def check(document, _options):
+    data = document.data
+    if isinstance(data, dict) and "owner" in data:
+        yield document.key_finding("/owner", "Rename owner to team.")
+        if data["owner"] == "":
+            yield document.field_finding("/owner", "Give the team name.")
+```
+
+The path is a JSON Pointer. Use `/teams/0` for the first item in `teams` and
+`""` for the root. The CLI reports a skip for other formats. Invalid YAML or
+JSON fails the rule.
+
 ## Compare files
 
 A rule can also compare files with each other. For example, all workflows must use the
@@ -213,7 +232,7 @@ facts from each file. The second function runs one time and compares all the fac
    {
      "rules": {
        "one-action-version": {
-         "sets": { "workflows": { "requires": ["source"] } },
+         "sets": { "workflows": { "requires": ["data"] } },
          "options_schema": { "type": "object", "additionalProperties": false }
        }
      }
@@ -233,23 +252,24 @@ facts from each file. The second function runs one time and compares all the fac
    }
    ```
 
-3. Write the two functions:
+3. Read the steps of each job. The rule ignores `uses:` inside a
+   `run` string because it is part of a shell command.
 
    ```python
-   import re
-
    from omnicaliber_worker import FileSetRule, Incomplete, Worker
-
-   USES = re.compile(r"uses: *([^\s@]+)(?:@(\S+))?")
 
 
    def collect(workflow, _options):
-       for match in USES.finditer(workflow.source):
-           action, version = match.groups()
-           if version is None:
-               yield Incomplete(f"{action} has no version")
-           else:
-               yield workflow.source_fact(*match.span(), [action, version])
+       for name, job in workflow.data["jobs"].items():
+           for index, step in enumerate(job.get("steps", [])):
+               if "uses" not in step:
+                   continue
+               action, _, version = step["uses"].partition("@")
+               if not version:
+                   yield Incomplete(f"{action} has no version")
+               else:
+                   path = f"/jobs/{name}/steps/{index}/uses"
+                   yield workflow.field_fact(path, [action, version])
 
 
    def compare(sets, _options):

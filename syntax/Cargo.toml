@@ -5,14 +5,18 @@ edition = "2024"
 rust-version = "1.94"
 publish = false
 license = "Apache-2.0"
-description = "OmniCaliber source-code comment and declaration extraction with linked tree-sitter grammars"
+description = "OmniCaliber source-code comment and declaration extraction with Oxc and tree-sitter"
 
 [dependencies]
 tree-sitter = "=0.27.2"
 tree-sitter-javascript = "=0.25.0"
 tree-sitter-python = "=0.25.0"
 tree-sitter-rust = "=0.24.2"
-tree-sitter-typescript = "=0.23.2"
+oxc_allocator = "=0.139.0"
+oxc_ast = "=0.139.0"
+oxc_ast_visit = "=0.139.0"
+oxc_parser = "=0.139.0"
+oxc_span = "=0.139.0"
 
 [lints]
 workspace = true

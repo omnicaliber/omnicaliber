@@ -212,9 +212,7 @@ impl RuleDefinition for NoEmDash {
                 limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
-            requires_provider: false,
-            needs_decision_model: false,
-            requires_web_grounding: false,
+            services: omnicaliber_core::rule_services::RuleServices::NONE,
             fix_safety: None,
             severity: omnicaliber_core::severity::Severity::Warning,
             locality: omnicaliber_core::rules::Locality::Occurrence,
@@ -222,6 +220,7 @@ impl RuleDefinition for NoEmDash {
             supports_confidence_threshold: false,
             available_in_browser: true,
             supports_comment_bodies: true,
+            on_by_default: true,
             semantics: "1".into(),
         }
     }
@@ -250,9 +249,7 @@ impl RuleDefinition for EmDashFrequency {
                 limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
-            requires_provider: false,
-            needs_decision_model: false,
-            requires_web_grounding: false,
+            services: omnicaliber_core::rule_services::RuleServices::NONE,
             fix_safety: None,
             severity: omnicaliber_core::severity::Severity::Info,
             locality: omnicaliber_core::rules::Locality::Document,
@@ -260,6 +257,7 @@ impl RuleDefinition for EmDashFrequency {
             supports_confidence_threshold: false,
             available_in_browser: true,
             supports_comment_bodies: true,
+            on_by_default: false,
             semantics: "1".into(),
         }
     }

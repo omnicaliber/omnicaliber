@@ -8,7 +8,7 @@ use super::{
     capture::{self, CheckSink, Fragments},
     identity::Identities,
     linked_source::Text,
-    plugins::{WorkerProse, prose_spans, source_span, whole_file_fragment},
+    plugins::{ParsedInputs, WorkerProse, prose_spans, source_span, whole_file_fragment},
     run_results::{
         ArtifactAccumulator, Diagnostic, Failure, FailureSubject, FileSetMember, FileSetMembers,
         FileSetRecord, Fragment, RunReport,
@@ -22,18 +22,19 @@ use crate::{
     extractors::ConfiguredPrograms,
     finding_management::{suppressions::Suppressions, unused_suppression::OtherStage},
     plugins::{
-        CollectInput, Comparison, FactCache, FileSetRule, Host, Requested, front_matter, own_path,
+        CollectInput, Comparison, FactCache, FileSetRule, Host, Requested, own_path,
         protocol::{self, FactLocation, SetFindingPrimary, SetFindingRelatedItem},
         read_stable,
     },
     rule_id::RuleId,
+    texts::Texts,
 };
 use futures_util::{StreamExt, stream};
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// The evidence to capture from each file, by the rule, the finding's position, and a slot.
@@ -57,10 +58,9 @@ fn evidence_by_file(
 }
 
 /// How a host runs its file-set rules.
-pub struct FileSetOptions<'a> {
-    /// Text to read instead of a file on disk, by path, such as fixed content that the
-    /// run hasn't written.
-    pub texts: &'a [(PathBuf, Vec<u8>)],
+pub(super) struct FileSetOptions<'a> {
+    /// Read instead of the files on disk.
+    pub texts: &'a Texts,
     /// How the run's report names a file.
     pub display: &'a (dyn Fn(&Path) -> String + Sync),
     /// List the files and start no worker.
@@ -80,7 +80,7 @@ pub struct DueFileSets {
 pub const NO_MEMBERS: &str = "checks sets of files, and this run has none of them";
 
 /// What the file-set rules of one run found.
-pub struct FileSetRun {
+pub(super) struct FileSetRun {
     records: Vec<FileSetRecord>,
     rules: Vec<RanRule>,
     /// The members by [`own_path`].
@@ -103,13 +103,17 @@ struct MemberFile {
     snapshot: Option<Snapshot>,
     /// Positions in [`FileSetRun::rules`].
     rules: BTreeSet<usize>,
+    protected: BTreeSet<usize>,
     findings: Vec<(usize, Diagnostic)>,
     hidden: Vec<(usize, usize)>,
     /// What went wrong with the file's comments and directives.
     comments: Option<RunReport>,
 }
 
-/// One file's share of a [`FileSetRun`].
+const OTHER_TEXT: &str = "the rule read the text that the fixes gave this file under another \
+     name; fix one name at a time to check it";
+
+/// One file's share of a run of the file-set rules.
 pub struct FileSetResult {
     pub(super) report: RunReport,
     pub(super) directives: OtherStage,
@@ -234,7 +238,7 @@ impl Host {
     ///
     /// # Errors
     /// Rejects a rule that the configuration doesn't define.
-    pub async fn run_file_sets(
+    pub(super) async fn run_file_sets(
         &self,
         rules: &[FileSetRule],
         options: &FileSetOptions<'_>,
@@ -243,8 +247,9 @@ impl Host {
         // A set doesn't depend on the command's arguments, so each member keeps the
         // reader of its own extension.
         if self.named_format.is_some() {
-            let host =
-                Self::new(self.configuration().clone(), self.programs())?.with_jobs(self.jobs);
+            let host = Self::new(self.configuration().clone(), self.programs())?
+                .with_jobs(self.jobs)
+                .with_texts(self.texts());
             return Box::pin(host.run_file_sets(rules, options, cancel)).await;
         }
         let mut evaluations: Vec<_> = rules
@@ -406,13 +411,18 @@ impl Host {
         if cancel.cancelled() {
             return failed(None, "cancelled".into());
         }
-        let text = options.text(path);
+        let text = options.texts.get(path);
         let admission = self
-            .admit(path, text.map(|text| text.len() as u64), &[], cancel)
+            .admit(
+                path,
+                text.as_ref().map(|text| text.len() as u64),
+                &[],
+                cancel,
+            )
             .await;
         let captured = match text {
-            Some(text) => Ok(Cow::Borrowed(text)),
-            None => self.read_text(path).map(Cow::Owned),
+            Some(text) => Ok(text),
+            None => self.read_text(path),
         }
         .and_then(|bytes| {
             let (sources, permit) = admission.capture(path, &bytes)?;
@@ -425,7 +435,7 @@ impl Host {
         let snapshot = Snapshot::new(&bytes);
         let mut facts = FactCache::with_sources(sources);
         let mut prose: Option<WorkerProse> = None;
-        let mut fields = None;
+        let mut parsed = ParsedInputs::default();
         let mut results = Vec::with_capacity(jobs.len());
         for job in jobs {
             results.push(
@@ -433,7 +443,7 @@ impl Host {
                     ids[job.rule],
                     job,
                     (path, &bytes, &snapshot),
-                    (&mut facts, &mut prose, &mut fields),
+                    (&mut facts, &mut prose, &mut parsed),
                     cancel,
                 )
                 .await,
@@ -445,9 +455,9 @@ impl Host {
         }
     }
 
-    fn read_text(&self, path: &Path) -> Result<Vec<u8>, String> {
+    fn read_text(&self, path: &Path) -> Result<Arc<[u8]>, String> {
         let limit = u64::from(self.settings().source_memory_mib) * 1_048_576;
-        read_stable(path, limit)
+        read_stable(path, limit).map(Arc::from)
     }
 
     async fn collect_job(
@@ -455,11 +465,7 @@ impl Host {
         id: &RuleId,
         job: &Job<'_>,
         (path, bytes, snapshot): (&Path, &[u8], &Snapshot),
-        (facts, prose, fields): (
-            &mut FactCache,
-            &mut Option<WorkerProse>,
-            &mut Option<Result<protocol::FrontMatter, String>>,
-        ),
+        (facts, prose, parsed): (&mut FactCache, &mut Option<WorkerProse>, &mut ParsedInputs),
         cancel: &Cancellation,
     ) -> Result<Collected, String> {
         let inputs = self.set_inputs(id, job.set)?;
@@ -476,12 +482,7 @@ impl Host {
             Some(Ok((view, errors))) => (Some(view), errors.as_slice()),
             Some(Err(error)) => return Err(error.clone()),
         };
-        let fields = if inputs.front_matter {
-            let fields = fields.get_or_insert_with(|| front_matter(source));
-            Some(fields.as_ref().map_err(Clone::clone)?)
-        } else {
-            None
-        };
+        let (fields, data) = parsed.get(self, inputs, path, source)?;
         let input = CollectInput {
             set: job.set,
             path: job.path,
@@ -489,6 +490,7 @@ impl Host {
             source: inputs.source.then_some(source),
             prose: view,
             front_matter: fields,
+            data,
         };
         let (returned, own) = self
             .collect(id, input, cancel, |fact| {
@@ -642,7 +644,7 @@ impl Host {
                 }
             }
         }
-        self.drop_disabled(&mut evaluations)?;
+        self.apply_member_settings(&mut evaluations, &mut files)?;
         let mut quoted = self
             .quote(&mut evaluations, &mut files, options, cancel)
             .await?;
@@ -698,21 +700,43 @@ impl Host {
         })
     }
 
-    /// Leave out findings in files for which an override disables the rule.
-    fn drop_disabled(&self, evaluations: &mut [Evaluation<'_>]) -> Result<(), String> {
-        let mut settings = HashMap::new();
-        for evaluation in evaluations {
-            let mut kept = Vec::new();
-            for finding in std::mem::take(&mut evaluation.findings) {
-                let file = &finding.primary.file;
-                if !settings.contains_key(file) {
-                    settings.insert(file.clone(), self.file_settings(Some(file))?);
-                }
-                if settings[file].enables(evaluation.rule.id.as_str()) {
-                    kept.push(finding);
+    fn apply_member_settings(
+        &self,
+        evaluations: &mut [Evaluation<'_>],
+        files: &mut HashMap<PathBuf, MemberFile>,
+    ) -> Result<(), String> {
+        let base = self.settings();
+        if base.overrides.is_empty()
+            && evaluations
+                .iter()
+                .all(|item| base.rules[item.rule.id.as_str()].allow_inline_suppression)
+        {
+            return Ok(());
+        }
+        // A protected rule also checks directives in members without findings.
+        let mut disabled = HashSet::new();
+        for (path, file) in files.iter_mut().filter(|(_, file)| file.snapshot.is_some()) {
+            let settings = self.file_settings(Some(&file.absolute))?;
+            for &index in &file.rules {
+                let id = evaluations[index].rule.id.as_str();
+                if !settings.enables(id) {
+                    disabled.insert((index, path.clone()));
+                } else if settings
+                    .rules
+                    .get(id)
+                    .is_some_and(|s| !s.allow_inline_suppression)
+                {
+                    file.protected.insert(index);
                 }
             }
-            evaluation.findings = kept;
+        }
+        if disabled.is_empty() {
+            return Ok(());
+        }
+        for (index, evaluation) in evaluations.iter_mut().enumerate() {
+            evaluation
+                .findings
+                .retain(|finding| !disabled.contains(&(index, own_path(&finding.primary.file))));
         }
         Ok(())
     }
@@ -729,14 +753,19 @@ impl Host {
         let mut slots: HashMap<(usize, usize, usize), Result<Vec<Fragment>, String>> =
             HashMap::new();
         let mut hidden = HashSet::new();
-        for (path, uses) in evidence_by_file(evaluations) {
+        let mut needed = evidence_by_file(evaluations);
+        for file in files.values().filter(|file| !file.protected.is_empty()) {
+            needed.entry(file.absolute.clone()).or_default();
+        }
+        for (path, uses) in needed {
             let own = own_path(&path);
             let known = files.get(&own).and_then(|file| file.snapshot.clone());
             let text = match self.quoted_text(&path, known.as_ref(), options) {
                 Ok(text) => text,
                 Err(error) => {
                     let error = format!("{}: {error}", (options.display)(&path));
-                    for (rule, ..) in &uses {
+                    let protected = files.get(&own).into_iter().flat_map(|file| &file.protected);
+                    for rule in uses.iter().map(|(rule, ..)| rule).chain(protected) {
                         let evaluation = &mut evaluations[*rule];
                         evaluation.findings.clear();
                         if !evaluation.failures.contains(&error) {
@@ -779,8 +808,9 @@ impl Host {
                     owned.push((rule, number, place.start()));
                 }
             }
-            if !owned.is_empty()
-                && let Some(file) = files.get_mut(&own)
+            if let Some(file) = files.get_mut(&own)
+                && (!owned.is_empty()
+                    || (!file.protected.is_empty() && source.contains("omnicaliber-disable")))
             {
                 let ids: Vec<_> = evaluations.iter().map(|item| &item.rule.id).collect();
                 for (rule, number, start) in
@@ -812,15 +842,15 @@ impl Host {
     }
 
     /// Read a file again, and check that it's the one whose facts were compared.
-    fn quoted_text<'a>(
+    fn quoted_text(
         &self,
         path: &Path,
         known: Option<&Snapshot>,
-        options: &'a FileSetOptions<'_>,
-    ) -> Result<Cow<'a, [u8]>, String> {
-        let text = match options.text(path) {
-            Some(text) => Cow::Borrowed(text),
-            None => Cow::Owned(self.read_text(path)?),
+        options: &FileSetOptions<'_>,
+    ) -> Result<Arc<[u8]>, String> {
+        let text = match options.texts.get(path) {
+            Some(text) => text,
+            None => self.read_text(path)?,
         };
         match known {
             Some(known) if *known == Snapshot::new(&text) => Ok(text),
@@ -841,7 +871,7 @@ impl Host {
         cancel: &Cancellation,
     ) -> Vec<(usize, usize, usize)> {
         // A file that no built-in reader knows has no comment syntax to read.
-        let Ok(format) = self.configuration().format(None, path) else {
+        let Ok(format) = self.configuration().format(None, Some(path)) else {
             return Vec::new();
         };
         let services = HostServices {
@@ -858,10 +888,12 @@ impl Host {
                 return Vec::new();
             }
         };
-        let suppressions = Suppressions::from_comments(&text, comments);
+        let protected = file.protected.iter().map(|index| ids[*index].as_str());
+        let suppressions = Suppressions::from_comments(&text, comments).protect(protected);
+        let forbidden = CheckSink::new(&text, &mut artifact).forbidden(&suppressions);
         let known = self.known_rules();
         let mistakes = capture::directive_errors(&text, suppressions.errors(Some(&known)));
-        if !mistakes.is_empty() {
+        if forbidden || !mistakes.is_empty() {
             let mut sink = CheckSink::new(&text, &mut artifact);
             for mistake in mistakes {
                 sink.error(mistake);
@@ -933,22 +965,6 @@ impl Host {
                 .collect(),
             failures,
         }
-    }
-}
-
-impl FileSetOptions<'_> {
-    fn text(&self, path: &Path) -> Option<&[u8]> {
-        if self.texts.is_empty() {
-            return None;
-        }
-        let own = own_path(path);
-        let target = path.canonicalize().ok();
-        self.texts
-            .iter()
-            .find(|(known, _)| {
-                own_path(known) == own || target.is_some() && known.canonicalize().ok() == target
-            })
-            .map(|(_, text)| text.as_slice())
     }
 }
 
@@ -1078,14 +1094,8 @@ fn wire_sets(
 impl FileSetRun {
     /// The rules' records, to merge with the reports of the run's files.
     #[must_use]
-    pub fn report(&self) -> RunReport {
+    pub(super) fn report(&self) -> RunReport {
         RunReport::of_file_sets(self.records.clone(), self.planning)
-    }
-
-    /// Each rule that ran or failed.
-    #[must_use]
-    pub fn records(&self) -> &[FileSetRecord] {
-        &self.records
     }
 
     fn key(&self, path: &Path) -> Option<PathBuf> {
@@ -1098,7 +1108,7 @@ impl FileSetRun {
 
     /// Files with something to report that `checked` doesn't include, in path order.
     #[must_use]
-    pub fn unchecked(&self, checked: &[PathBuf]) -> Vec<PathBuf> {
+    pub(super) fn unchecked(&self, checked: &[PathBuf]) -> Vec<PathBuf> {
         let checked: HashSet<_> = checked.iter().filter_map(|path| self.key(path)).collect();
         let mut files: Vec<_> = self
             .files
@@ -1113,11 +1123,18 @@ impl FileSetRun {
     }
 
     /// One file's findings and what its directives did. Pass the result to the file's
-    /// own checks.
+    /// own checks. `text` is what those checks read, if that can differ from what the
+    /// rules read. The rules that read another text then fail here, because their
+    /// positions don't fit this one.
     ///
     /// # Errors
     /// Reports a path that the configuration can't resolve.
-    pub fn file(&self, host: &Host, path: &Path) -> Result<FileSetResult, String> {
+    pub(super) fn file(
+        &self,
+        host: &Host,
+        path: &Path,
+        text: Option<&[u8]>,
+    ) -> Result<FileSetResult, String> {
         let config = host.file_settings(Some(path))?;
         let enabled = |index: usize| config.enables(self.rules[index].id.as_str());
         let name = |index: usize| self.rules[index].id.to_string();
@@ -1152,6 +1169,20 @@ impl FileSetRun {
         )
         .with_identities(identities)
         .with_finding_policy(config.finding_policy(&host.registry));
+        if let (Some(text), Some(snapshot)) = (text, &file.snapshot)
+            && Snapshot::new(text) != *snapshot
+        {
+            let mut directives = OtherStage::default();
+            for index in &selected {
+                let id = &self.rules[*index].id;
+                artifact.fail(Failure::rule(id.clone(), OTHER_TEXT.to_owned()));
+                directives.failed.push(id.to_string());
+            }
+            return Ok(FileSetResult {
+                report: RunReport::new(vec![artifact.finish()], self.planning),
+                directives,
+            });
+        }
         if let Some(snapshot) = &file.snapshot {
             artifact.capture_snapshot(snapshot.clone());
         }
@@ -1187,7 +1218,7 @@ impl FileSetRun {
     ) -> OtherStage {
         let judged = host
             .configuration()
-            .format(None, path)
+            .format(None, Some(path))
             .is_ok_and(source_text::view_reads_directives);
         let mut stage = OtherStage::default();
         for index in selected {

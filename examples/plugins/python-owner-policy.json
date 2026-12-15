@@ -1,0 +1,11 @@
+{
+  "plugins": [
+    {
+      "manifest": "python-owner.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "python-owner/check": {}
+  }
+}

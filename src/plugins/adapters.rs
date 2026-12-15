@@ -4,7 +4,7 @@ use crate::artifacts::{
     evidence::Snapshot,
     markdown::{FrontMatterNode, FrontMatterValue, front_matter as yaml},
     prose::{ProseBuilder, ProseView},
-    structured::yaml_to_json,
+    structured::{JsonLocation, LocationBudget, parse_json_parts, yaml_to_json},
     text::ProseArtifact,
 };
 use crate::config::plugins::Selection;
@@ -15,6 +15,64 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 impl Host {
+    pub(super) fn data_format(&self, path: &Path) -> Option<Format> {
+        Format::from_extension(&self.extension(path))
+            .filter(|format| matches!(format, Format::Yaml | Format::Json))
+    }
+
+    pub(crate) fn data(&self, path: &Path, source: &str) -> Result<protocol::ParsedData, String> {
+        let mut locations = Vec::new();
+        let value = match self.data_format(path) {
+            Some(Format::Json) => {
+                let (value, entries) = parse_json_parts::<JsonLocation>(source)?;
+                let mut ordered: Vec<_> = entries.into_iter().collect();
+                ordered.sort_unstable_by_key(|(_, at)| at.value.start);
+                for (pointer, at) in ordered {
+                    let token = &source[at.value.clone()];
+                    if is_integer(token)
+                        && token.parse::<i64>().is_err()
+                        && token.parse::<u64>().is_err()
+                    {
+                        return Err(format!(
+                            "data field {pointer}: the integer doesn't fit in 64 bits"
+                        ));
+                    }
+                    let scalar = !matches!(source.as_bytes()[at.value.start], b'[' | b'{');
+                    locations.push(protocol::DataLocation {
+                        pointer,
+                        key: at.key.map(span),
+                        value: scalar.then(|| span(at.value)),
+                    });
+                }
+                value
+            }
+            Some(Format::Yaml) => {
+                let mut root = yaml::load_file(source)
+                    .map_err(|error| error.in_file(source))?
+                    .unwrap_or(FrontMatterNode {
+                        span: 0..0,
+                        value: FrontMatterValue::Null,
+                    });
+                yaml::trim(&mut root, source);
+                locations.push(protocol::DataLocation {
+                    pointer: String::new(),
+                    key: None,
+                    value: node_span(&root),
+                });
+                decode(
+                    source,
+                    &root,
+                    "",
+                    &mut locations,
+                    "data",
+                    &mut LocationBudget::default(),
+                )?
+            }
+            _ => return Err("needs a YAML or JSON file".into()),
+        };
+        Ok(protocol::ParsedData { locations, value })
+    }
+
     pub(crate) async fn prose(
         &self,
         path: &Path,
@@ -101,7 +159,7 @@ impl Host {
 
     /// The checked file's path as requests name it, or nothing for standard input.
     pub(super) fn wire_path(&self, path: &Path) -> Result<Option<String>, String> {
-        if path.as_os_str() == "-" {
+        if path == super::no_path() {
             return Ok(None);
         }
         let absolute = std::path::absolute(path).map_err(|error| error.to_string())?;
@@ -116,11 +174,15 @@ impl Host {
         &self,
         rules: &[(&str, &Value)],
         (path, source): (&Path, &str),
-        (prose, front_matter): (Option<&ProseView>, Option<&protocol::FrontMatter>),
+        (prose, front_matter, data): (
+            Option<&ProseView>,
+            Option<&protocol::FrontMatter>,
+            Option<&protocol::ParsedData>,
+        ),
         cancellation: &Cancellation,
         ground: impl Fn(&str, Finding) -> Result<T, String>,
     ) -> Vec<Result<Vec<Result<T, String>>, String>> {
-        let results = match self.document_request(rules, path, source, prose, front_matter) {
+        let results = match self.document_request(rules, path, source, prose, front_matter, data) {
             Ok((worker, request)) => self.call_checks(worker, request, cancellation).await,
             Err(error) => vec![Err(error); rules.len()],
         };
@@ -154,6 +216,7 @@ impl Host {
         source: &str,
         prose: Option<&ProseView>,
         front_matter: Option<&protocol::FrontMatter>,
+        data: Option<&protocol::ParsedData>,
     ) -> Result<(&Worker, protocol::CheckRequest), String> {
         let (first, _) = rules.first().ok_or("no rules to check")?;
         let worker = self.plugins.rule_worker(first)?;
@@ -176,6 +239,7 @@ impl Host {
                 }),
                 source: reads_source.then(|| source.into()),
                 front_matter: front_matter.cloned(),
+                data: data.cloned(),
                 checks: rules
                     .iter()
                     .map(|(id, options)| {
@@ -196,13 +260,20 @@ impl Host {
 /// Rejects malformed YAML, and numbers that a message can't hold: infinity, NaN, and
 /// integers over 64 bits, which the parser would round.
 pub(crate) fn front_matter(source: &str) -> Result<protocol::FrontMatter, String> {
-    let parsed = yaml::parse(source).map_err(|error| format!("invalid front matter: {error}"))?;
+    let parsed = yaml::parse(source).map_err(|error| error.to_string())?;
     let mut locations = Vec::new();
     let fields = parsed
         .map(|parsed| match &parsed.root.value {
             // An empty block, or one that has only comments.
             FrontMatterValue::Null => Ok(Value::Object(serde_json::Map::new())),
-            _ => decode(source, &parsed.root, "", &mut locations),
+            _ => decode(
+                source,
+                &parsed.root,
+                "",
+                &mut locations,
+                "front matter",
+                &mut LocationBudget::default(),
+            ),
         })
         .transpose()?
         .map(|fields| requests::object(&fields))
@@ -210,26 +281,34 @@ pub(crate) fn front_matter(source: &str) -> Result<protocol::FrontMatter, String
     Ok(protocol::FrontMatter { fields, locations })
 }
 
+fn span(range: std::ops::Range<usize>) -> protocol::Span {
+    protocol::Span {
+        start: range.start as u64,
+        end: range.end as u64,
+    }
+}
+
+fn node_span(node: &FrontMatterNode) -> Option<protocol::Span> {
+    (!node.span.is_empty()).then(|| span(node.span.clone()))
+}
+
 /// Convert one value to JSON, and list the locations of everything inside it.
 fn decode(
     source: &str,
     node: &FrontMatterNode,
     pointer: &str,
-    locations: &mut Vec<protocol::FrontMatterLocation>,
+    locations: &mut Vec<protocol::DataLocation>,
+    input: &str,
+    budget: &mut LocationBudget,
 ) -> Result<Value, String> {
+    budget.charge(pointer)?;
     let mut locate = |pointer: &str, key: Option<&FrontMatterNode>, value: &FrontMatterNode| {
-        let span = |node: &FrontMatterNode| {
-            (!node.span.is_empty()).then_some(protocol::Span {
-                start: node.span.start as u64,
-                end: node.span.end as u64,
-            })
-        };
-        locations.push(protocol::FrontMatterLocation {
+        locations.push(protocol::DataLocation {
             pointer: pointer.into(),
-            key: key.and_then(span),
-            value: span(value),
+            key: key.and_then(node_span),
+            value: node_span(value),
         });
-        decode(source, value, pointer, locations)
+        decode(source, value, pointer, locations, input, budget)
     };
     Ok(match &node.value {
         FrontMatterValue::Sequence(items) => items
@@ -240,7 +319,9 @@ fn decode(
         FrontMatterValue::Mapping(entries) => entries
             .iter()
             .map(|(key, value)| {
-                let name = key.as_str().ok_or("front matter keys must be strings")?;
+                let name = key
+                    .as_str()
+                    .ok_or_else(|| format!("{input} keys must be strings"))?;
                 let token = name.replace('~', "~0").replace('/', "~1");
                 let value = locate(&format!("{pointer}/{token}"), Some(key), value)?;
                 Ok::<_, String>((name.to_owned(), value))
@@ -248,12 +329,10 @@ fn decode(
             .collect::<Result<_, _>>()?,
         FrontMatterValue::Float(_) if is_integer(&source[node.span.clone()]) => {
             return Err(format!(
-                "front matter field {pointer}: the integer doesn't fit in 64 bits"
+                "{input} field {pointer}: the integer doesn't fit in 64 bits"
             ));
         }
-        _ => {
-            yaml_to_json(node).map_err(|error| format!("front matter field {pointer}: {error}"))?
-        }
+        _ => yaml_to_json(node).map_err(|error| format!("{input} field {pointer}: {error}"))?,
     })
 }
 

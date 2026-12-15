@@ -29,9 +29,8 @@ pub(crate) fn write(baseline: &Baseline, path: &Path) -> Result<(), String> {
     }
     result.map_err(|error| format!("{}: {error}", path.display()))
 }
-/// Use paths relative to the invocation directory so baselines work across checkouts.
-pub(crate) fn file_key(path: &Path) -> Result<String, String> {
-    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+/// Name `path` relative to `cwd`, the invocation directory, so baselines work across checkouts.
+pub(crate) fn file_key(cwd: &Path, path: &Path) -> Result<String, String> {
     let mut normalized = PathBuf::new();
     for component in cwd.join(path).components() {
         match component {
@@ -43,7 +42,7 @@ pub(crate) fn file_key(path: &Path) -> Result<String, String> {
         }
     }
     let relative = normalized
-        .strip_prefix(&cwd)
+        .strip_prefix(cwd)
         .map_err(|_| "baseline inputs must be inside the current directory")?;
     relative
         .to_str()

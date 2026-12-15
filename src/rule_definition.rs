@@ -8,6 +8,7 @@ use crate::{
     finding_management::suppressions::Suppressions,
     registry::OccurrencePolicy,
     rule_id::{KnownRules, RuleId},
+    rule_services::{RuleService, RuleServices},
     rules::{
         CheckResult, Locality,
         catalog::{Analysis, RuleDoc},
@@ -29,9 +30,9 @@ macro_rules! rule_definition {
 
 /// Authoritative policy metadata, independent of package and suite membership.
 #[derive(Clone, Debug)]
-#[allow(
+#[expect(
     clippy::struct_excessive_bools,
-    reason = "analysis availability and independent host-service requirements compose freely"
+    reason = "each flag is an independent property that a rule declares"
 )]
 pub struct Metadata {
     /// Canonical public identity.
@@ -40,12 +41,9 @@ pub struct Metadata {
     pub docs: RuleDoc,
     /// Required input analysis.
     pub analysis: Analysis,
-    /// Whether an asynchronous host service is required.
-    pub requires_provider: bool,
-    /// Whether the required service is a decision model.
-    pub needs_decision_model: bool,
-    /// Whether effective options require an external web-grounded verifier.
-    pub requires_web_grounding: bool,
+    /// Every host service the rule uses. The rule receives no other service, so
+    /// one that it forgets to declare is absent when it runs.
+    pub services: RuleServices,
     /// Declared automatic-fix safety, absent when the rule emits no fixes.
     pub fix_safety: Option<crate::execution::fix::FixSafety>,
     /// Default reporting severity.
@@ -61,6 +59,9 @@ pub struct Metadata {
     pub available_in_browser: bool,
     /// Whether execution supports extracted code-comment bodies.
     pub supports_comment_bodies: bool,
+    /// Whether the rule runs unless a configuration turns it off. Such a rule must
+    /// accept empty options and run in every host, so it can't need a service.
+    pub on_by_default: bool,
     /// Rule-owned evaluation compatibility contribution.
     pub semantics: String,
 }
@@ -92,15 +93,15 @@ impl Metadata {
     pub const fn analysis(&self) -> Analysis {
         self.analysis
     }
-    /// Whether execution requires an asynchronous host service.
+    /// Every host service the rule uses.
     #[must_use]
-    pub const fn requires_provider(&self) -> bool {
-        self.requires_provider
+    pub const fn services(&self) -> RuleServices {
+        self.services
     }
-    /// Whether execution requires a decision model.
+    /// Whether the rule uses `service`.
     #[must_use]
-    pub const fn needs_decision_model(&self) -> bool {
-        self.needs_decision_model
+    pub const fn needs(&self, service: RuleService) -> bool {
+        self.services.contains(service)
     }
     /// Which file contents can change a judgment.
     #[must_use]
@@ -162,6 +163,11 @@ pub trait ProseCheck: Send + Sync {
 /// Engine-owned suppression finalization rather than a no-op prose callback.
 #[derive(Clone)]
 pub struct PreparedSuppressionFinalizer;
+
+/// An engine-owned check over the suppression directives in a file. No directive
+/// hides its findings, because one could then excuse itself.
+#[derive(Clone, Copy)]
+pub struct PreparedSuppressionCheck(pub fn(&Suppressions) -> CheckResult);
 
 /// Typed authoring contract; serialized options stop at this boundary.
 /// A factory's associated prepared type fixes its input stage at compile time.
@@ -328,13 +334,15 @@ impl Descriptor {
         Ok(validated)
     }
     fn check_effective_stage(&self, metadata: &Metadata) -> Result<(), String> {
-        if !(self.supports)(metadata.analysis) || (metadata.requires_provider && !self.asynchronous)
+        if !(self.supports)(metadata.analysis)
+            || (!metadata.services.is_empty() && !self.asynchronous)
         {
             return Err(format!(
                 "{}: effective requirements conflict with the typed execution stage",
                 self.metadata.id
             ));
         }
+        check_web_search(metadata)?;
         check_locality(metadata, self.reads_other_files)
     }
     fn validator(&self) -> Result<&jsonschema::Validator, String> {
@@ -348,6 +356,35 @@ impl Descriptor {
             .map(AsRef::as_ref)
             .map_err(Clone::clone)
     }
+}
+/// Reject web search without a decision model. The verifier that searches is
+/// attached to the model's client, and the model decides what may leave (ADR 0023).
+fn check_web_search(metadata: &Metadata) -> Result<(), String> {
+    if metadata.needs(RuleService::WebSearch) && !metadata.needs(RuleService::DecisionModel) {
+        return Err(format!(
+            "{}: web search also requires a decision model",
+            metadata.id
+        ));
+    }
+    Ok(())
+}
+/// Reject a default rule that some host couldn't run, or that needs settings. Nobody
+/// asked for the rule by name, so its failure would look like the user's mistake.
+fn check_default(descriptor: &Descriptor) -> Result<(), String> {
+    let metadata = &descriptor.metadata;
+    if !metadata.on_by_default {
+        return Ok(());
+    }
+    if !metadata.services.is_empty() || !metadata.available_in_browser {
+        return Err(format!(
+            "{}: a default rule must run in every host, without a service",
+            metadata.id
+        ));
+    }
+    descriptor
+        .validate(serde_json::json!({}))
+        .map(drop)
+        .map_err(|error| format!("a default rule must accept empty options: {error}"))
 }
 /// Reject a rule that can read other files but says only the checked one matters.
 /// A rule may always declare a wider locality than its stage needs.
@@ -391,6 +428,8 @@ pub struct ConfiguredRule {
     executor: Executor,
     derivations: Option<Arc<[&'static str]>>,
     known: Option<Arc<KnownRules>>,
+    pub(crate) allow_inline_suppression: bool,
+    unrequested: bool,
 }
 impl std::fmt::Debug for ConfiguredRule {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -459,6 +498,22 @@ impl ConfiguredRule {
         self.known = Some(Arc::clone(known));
         self
     }
+    pub(crate) const fn with_inline_suppression(mut self, allow: bool) -> Self {
+        self.allow_inline_suppression = allow;
+        self
+    }
+    /// Whether the rule runs only because it's on by default: neither the
+    /// configuration nor the caller names it. A host skips such a rule, and reports
+    /// the skip, where it would reject a requested one.
+    #[must_use]
+    pub const fn unrequested(&self) -> bool {
+        self.unrequested
+    }
+    #[must_use]
+    pub(crate) const fn with_unrequested(mut self, unrequested: bool) -> Self {
+        self.unrequested = unrequested;
+        self
+    }
     /// Let the suppression finalizer count directives that another stage used.
     /// Other rules are unchanged.
     #[must_use]
@@ -520,7 +575,7 @@ impl Registry {
                 }
             }
             if !(descriptor.supports)(metadata.analysis)
-                || (metadata.requires_provider && !descriptor.asynchronous)
+                || (!metadata.services.is_empty() && !descriptor.asynchronous)
             {
                 return Err(format!(
                     "{}: typed evaluator does not implement its declared analysis and execution stage",
@@ -537,12 +592,7 @@ impl Registry {
                     metadata.id
                 ));
             }
-            if metadata.needs_decision_model && !metadata.requires_provider {
-                return Err(format!(
-                    "{}: a decision model requires an asynchronous host service",
-                    metadata.id
-                ));
-            }
+            check_web_search(metadata)?;
             if [
                 metadata.docs.summary,
                 metadata.docs.rationale,
@@ -558,6 +608,7 @@ impl Registry {
             descriptor
                 .validator()
                 .map_err(|error| format!("{}: invalid options schema: {error}", metadata.id))?;
+            check_default(&descriptor)?;
             let id = metadata.id.clone();
             if registry
                 .definitions
@@ -616,9 +667,9 @@ impl Registry {
                         "locality": metadata.locality.id(),
                         "supports_confidence_threshold": metadata.supports_confidence_threshold,
                         "supports_comment_bodies": metadata.supports_comment_bodies,
+                        "on_by_default": metadata.on_by_default,
                         "asynchronous": descriptor.asynchronous,
-                        "requires_async_service": metadata.requires_provider,
-                        "requires_decision_model": metadata.needs_decision_model,
+                        "services": metadata.services.iter().collect::<Vec<_>>(),
                         "availability": availability,
                         "summary": metadata.docs.summary,
                         "rationale": metadata.docs.rationale,
@@ -635,7 +686,12 @@ impl Registry {
     /// Every rule ID that this assembly or a configured plugin defines.
     pub(crate) fn known_rules(&self, plugins: Option<&crate::plugins::Plugins>) -> KnownRules {
         KnownRules::new(
-            self.definitions.keys().cloned(),
+            self.definitions
+                .keys()
+                .cloned()
+                .chain(std::iter::once(RuleId::from_static(
+                    crate::finding_management::suppressions::FORBIDDEN,
+                ))),
             plugins.map(crate::plugins::Plugins::rule_ids),
         )
     }
@@ -706,9 +762,11 @@ impl Registry {
             executor: (validated.prepare)()?,
             derivations: None,
             known: None,
+            allow_inline_suppression: true,
+            unrequested: false,
         };
         if !rule.executor.supports(rule.metadata.analysis)
-            || (rule.metadata.requires_provider && !rule.executor.asynchronous())
+            || (!rule.metadata.services.is_empty() && !rule.executor.asynchronous())
         {
             return Err(format!(
                 "{id}: evaluator does not implement its declared analysis"
@@ -753,7 +811,7 @@ pub fn configure_typed<D: RuleDefinition>(
     let normalized = serde_json::to_value(&options).map_err(|error| error.to_string())?;
     let executor = D::prepare(options)?.into_executor();
     if !executor.supports(metadata.analysis)
-        || (metadata.requires_provider && !executor.asynchronous())
+        || (!metadata.services.is_empty() && !executor.asynchronous())
     {
         return Err(format!(
             "{}: evaluator does not implement its declared analysis",
@@ -768,6 +826,8 @@ pub fn configure_typed<D: RuleDefinition>(
         executor,
         derivations: None,
         known: None,
+        allow_inline_suppression: true,
+        unrequested: false,
     };
     validate_occurrence_policy(&rule)?;
     Ok(rule)

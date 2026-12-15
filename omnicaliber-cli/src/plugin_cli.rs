@@ -1,5 +1,5 @@
 //! Commands for plugin authors. `omnicaliber FILE...` runs the plugins themselves.
-use omnicaliber_core::execution::harness::Suite;
+use omnicaliber_core::execution::{harness::Suite, run::Network};
 use omnicaliber_core::plugins::{Cancellation, Host};
 use std::{io::Write, path::PathBuf};
 
@@ -43,12 +43,9 @@ pub(crate) enum PluginCommand {
     },
 }
 
-pub(crate) async fn run(
-    command: PluginCommand,
-    urls: std::sync::Arc<omnicaliber_core::url_fetch::UrlRetrieval>,
-) -> Result<u8, String> {
+pub(crate) async fn run(command: PluginCommand, network: Network) -> Result<u8, String> {
     match command {
-        PluginCommand::Test { suites } => run_tests(&suites, urls).await,
+        PluginCommand::Test { suites } => run_tests(&suites, network).await,
         PluginCommand::BrowserPlan {
             config,
             selected,
@@ -66,10 +63,7 @@ pub(crate) async fn run(
 }
 
 /// Run each case suite and print per-case results; exits 1 when any case fails.
-async fn run_tests(
-    files: &[PathBuf],
-    urls: std::sync::Arc<omnicaliber_core::url_fetch::UrlRetrieval>,
-) -> Result<u8, String> {
+async fn run_tests(files: &[PathBuf], network: Network) -> Result<u8, String> {
     let cancellation = Cancellation::default();
     let mut output = std::io::stdout().lock();
     let mut failed = false;
@@ -78,7 +72,7 @@ async fn run_tests(
         let outcome = suite
             .run(
                 &crate::composition::registry()?,
-                Some(urls.clone()),
+                Some(network.clone()),
                 &cancellation,
             )
             .await?;

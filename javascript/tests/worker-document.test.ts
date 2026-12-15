@@ -254,3 +254,37 @@ test('one process answers until its input ends, whatever a rule prints', () => {
   assert.equal(new Set(messages.map(([pid]) => pid)).size, 1);
   assert.match(result.stderr, /printed/u);
 });
+
+test('data preserves null and source order without sharing mutations', () => {
+  const key = { start: 1, end: 4 };
+  const value = { start: 5, end: 6 };
+  const data = {
+    value: { a: null, z: 1 },
+    locations: [
+      { pointer: '' },
+      { pointer: '/z', key, value },
+      { pointer: '/a' },
+    ],
+  };
+  const document = new Document(requestFor(['rule'], { data }));
+  const copy = document.data as Record<string, unknown>;
+  assert.deepEqual(Object.keys(copy), ['z', 'a']);
+  copy.z = false;
+  assert.deepEqual(document.data, data.value);
+  assert.deepEqual(document.keyFinding('/z', 'key').wire.location, {
+    kind: 'source',
+    span: key,
+  });
+  assert.deepEqual(document.fieldFinding('/z', 'value').wire.location, {
+    kind: 'source',
+    span: value,
+  });
+  assert.equal(
+    new Document(
+      requestFor(['rule'], {
+        data: { value: null, locations: [{ pointer: '' }] },
+      }),
+    ).data,
+    null,
+  );
+});

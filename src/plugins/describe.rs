@@ -24,7 +24,7 @@ impl Host {
         let mut rules = self.config.describe(path, selected)?;
         if let Some(path) = path
             && let Ok(Format::Configured(format)) =
-                self.config.format(self.named_format.as_deref(), path)
+                self.config.format(self.named_format.as_deref(), Some(path))
             && let Some(reason) = self.adapter_unavailable(format)
         {
             for rule in &mut rules {
@@ -45,10 +45,11 @@ impl Host {
                 id: id.to_owned(),
                 severity: severity.id().to_owned(),
                 blocks: severity == Severity::Error,
+                allow_inline_suppression: settings.allow_inline_suppression,
                 analysis: None,
                 // A worker can open any file, and this host can't see which.
                 locality: crate::rules::Locality::Project.id().to_owned(),
-                requires_remote_model: self.calls_models(worker)?,
+                services: self.services(worker)?.iter().collect(),
                 confidence_threshold: None,
                 requires: settings.requires.as_ref().map(ToString::to_string),
                 derivations: None,

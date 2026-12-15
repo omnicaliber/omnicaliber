@@ -86,10 +86,15 @@ pub(crate) struct FileSet {
 pub(crate) struct FileSets(#[serde(deserialize_with = "unique_map")] pub BTreeMap<String, FileSet>);
 /// What the host sends a rule that checks one document.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one flag per independently requested input"
+)]
 pub(crate) struct DocumentInputs {
     pub prose: bool,
     pub source: bool,
     pub front_matter: bool,
+    pub data: bool,
 }
 impl DocumentInputs {
     /// Read a `requires` array, which names each input at most once.
@@ -99,6 +104,7 @@ impl DocumentInputs {
             let input = match name.as_str() {
                 "prose" => &mut inputs.prose,
                 "source" => &mut inputs.source,
+                "data" => &mut inputs.data,
                 "front_matter" => &mut inputs.front_matter,
                 _ => return None,
             };

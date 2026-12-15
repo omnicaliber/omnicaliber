@@ -119,8 +119,8 @@ independently of input discovery and lint configuration.
   specified in [configuration](rules.md). `--list-rules` shall list the
   built-in IDs and exit successfully without requiring input files.
   `--explain <RULE>` shall print that rule's documentation (its identifier, the
-  facts line of default severity, required analysis, and remote-model
-  requirement, then the trigger, rationale, fix, and any limitations from the
+  facts line of default severity, required analysis, and needed
+  [services](rules.md#services-that-rules-need), then the trigger, rationale, fix, and any limitations from the
   [rule-documentation contract](rules.md#rule-documentation)) and exit
   successfully without requiring input files. An unknown rule ID shall fail with
   exit status 2. `--explain` and `--list-rules` conflict.
@@ -165,6 +165,37 @@ reportable when another check fails. A display filter (`--min-severity`,
 `--quiet`, or `--show-low-confidence`) shall change only standard-output
 diagnostics, never the exit code or baseline contents. Baseline generation has
 the success semantics in [finding management](finding-management.md).
+
+### One type for a checked input
+
+The command line, watch mode, the MCP server, and the language server shall turn
+their arguments into [run inputs](../../src/execution/run_input.rs) once. The base
+directory is the working directory for the command line and watch mode, and the
+workspace root for the servers. Code that handles a run input shall neither read the
+working directory nor look for `-`.
+
+- **A file** has an absolute path, a name for messages, and a key for reports and
+  baselines. Overrides and project rules use the absolute path. The name is the
+  path as given. The key is the same, except that a run with a baseline uses the
+  path relative to the working directory. A file that only a file-set rule reports
+  wasn't given, so its name and key are relative to the base directory.
+- **Standard input** has a name, `-`, and no path. It gets the base rules only,
+  even when an override matches a file called `-`. `./-` names that file.
+
+A failure to read the working directory shall fail the command.
+
+Other tools compare as follows. The links are to the revisions that were read.
+
+| Tool                                                                                                                                  | What we follow                                                                                          | Where we differ, and why                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| [Biome](https://github.com/biomejs/biome/blob/480011558bf1b87f3a16b6df2d4728026ca05d88/crates/biome_cli/src/runner/execution.rs#L191) | A named type, `Stdin`, which the runner creates before it processes any file.                           | Biome reads standard input only with `--stdin-file-path`. Ours needs no path, and reads as Markdown unless `--format` says otherwise. |
+| [ESLint](https://github.com/eslint/eslint/blob/990a02259ff67868d8fa311ad58eb2a0bfed1040/lib/eslint/eslint.js#L1158)                   | `lintText` takes the text and an optional path as separate arguments, so no path has a special meaning. | ESLint has `lintFiles` for files. With one input type, files and standard input take the same route through a run.                    |
+| [RuboCop](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/options.rb#L41-L50)            | It resolves standard input once, while it parses options.                                               | RuboCop keeps the text in its options, and later code checks for it there. Our input says what it is.                                 |
+| [Ruff](https://github.com/astral-sh/ruff/blob/56fa04b14a2e392f63f1e1fc52f45020d5b13ac9/crates/ruff/src/lib.rs#L98)                    | One function decides whether the command reads standard input.                                          | Ruff then runs a separate command, `check_stdin`. A second route can drift from the first.                                            |
+
+All four tools let the caller name a path for standard input, so that path-based
+configuration applies to it. We don't offer that option. Without one, guessing a
+path could apply the wrong overrides.
 
 ## Machine-readable output
 
@@ -448,9 +479,8 @@ another tool.
 
 `omnicaliber describe [FILE...]` shall report the effective ruleset for the
 given files or globs: for each resolved path, the rules that would run against
-it with configuration resolved to effective values. It shall resolve through the
-same path a check uses (`select` for the rules and the severity and
-confidence policy for enforcement), reading no artifacts, requesting no
+it with configuration resolved to effective values. It shall make the [plan](#the-plan) that
+a check makes, with the same severity and confidence policy, reading no artifacts, requesting no
 credentials, calling no model, and spending no budget
 ([ADR 0024](../decisions/0024-describe-effective-ruleset.md)). This surface is
 for agents: reading it before writing content keeps agent guidance from drifting
@@ -467,8 +497,9 @@ from what is enforced.
   shall be left out of its entry and summarized on standard error. It shall report
   [overrides that match no file](rules.md#overrides-that-match-no-file) there too.
 - Each rule entry shall report the effective severity after overrides, a
-  `blocks` flag (true exactly when that severity is `error`), the required
-  analysis, its [locality](rules.md#rule-locality-and-incremental-execution), whether the rule needs a remote model, any effective confidence
+  `blocks` flag (true exactly when that severity is `error`),
+  `allow_inline_suppression`, the required
+  analysis, its [locality](rules.md#rule-locality-and-incremental-execution), the [services](rules.md#services-that-rules-need) it needs, any effective confidence
   threshold (including a rule's declared default), the resolved parameters a rule
   carries (frequency maximum, HTML character limit, JSON Schema, glossary and its
   threshold), its configured [`derivations`](#rule-derivations), and the rule's trigger, rationale, and fix from the
@@ -501,19 +532,24 @@ extensions without regard to case. `--format csv`, `--format json`, `--format js
 `--format yaml` shall override detection, including for stdin. Structured inputs
 accept schema and selected-field prose rules as defined by
 [structured records](structured.md). Other rules are
-[skipped](rules.md#rules-that-cant-check-a-file). Malformed inputs shall also exit with code 2.
+[skipped](rules.md#rules-that-cant-check-a-file). A malformed input shall exit with code 2 if
+a rule reads its records, or if no rule was skipped for it.
 Violations shall produce source-located findings and exit with code 1.
 Prose rules require explicit field selectors for structured inputs, and are
 skipped without them.
 
 ## Front-matter validation
 
-Selecting `omnicaliber/front-matter-schema` in an input's effective configuration enables
-YAML front-matter parsing for that input.
+The CLI parses YAML front matter in Markdown when it selects
+`omnicaliber/front-matter-truncated-value` (on by default) or
+`omnicaliber/front-matter-schema`. MDX always parses front matter.
 Metadata is excluded from the Markdown body and other prose rules in that run.
-Malformed metadata is an input error with exit code 2; other files still run.
-Schema violations are findings with exit code 1. Without this selected rule,
-parsing doesn't look for metadata.
+Malformed metadata is an input error with exit code 2; other files still run. The
+file shall have one failure, with a line and column, however many built-in and
+worker rules need the metadata or a [conceptual type](rules.md#conceptual-types)
+that it might declare. None of those rules shall count as complete. `--fix` shall
+not repeat the failure as the reason that it fixed nothing.
+Schema violations are findings with exit code 1. The truncation rule warns by default.
 
 ## Reference checks
 
@@ -566,7 +602,8 @@ support, and the baseline itself. The checks shall cover:
 
 Discovery also selects other JSON, JSONL, CSV, and YAML files. An override shall
 disable the prose rules for them, because those rules need field selectors. The
-run parses these files and reports invalid syntax, but checks no prose in them.
+run skips those rules and doesn't parse the files. The `check-json` and
+`check-yaml` hooks report invalid syntax.
 
 The repository configuration shall enable local `omnicaliber/no-em-dash` checks on those
 fields and comments, and `omnicaliber/repeated-sentence` on Rust comments. The
@@ -964,12 +1001,15 @@ These defaults have costs:
   money. Use `overrides` or `exclude` to limit them, and
   [`--plan`](accounting.md) to see the cost first.
 - Some hidden tool settings, such as `.vscode/settings.json`, are JSON with
-  comments. Our strict parser reports them as invalid, as it does for
-  `tsconfig.json`. Add them to `exclude`.
-- Other files that we can't read also make the run incomplete, with exit code 2.
-  Examples are a YAML file with several documents, a file that isn't UTF-8, and,
-  when a prose rule runs, source code that doesn't parse, such as a template. Add
-  them to `exclude`. Skipping them would hide that nothing checked them.
+  comments. Our strict parser can't read them, or a `tsconfig.json` that has
+  comments. The run passes when it skips
+  [every rule that would read the records](rules.md#rules-that-cant-check-a-file).
+  If such a rule applies, the run is incomplete, with exit code 2. Add the files to
+  `exclude`, or turn the rule off for them.
+- The same is true of other files that we can't read. Examples are a YAML file with
+  several documents, a file that isn't UTF-8, and, when a prose rule runs, source
+  code that doesn't parse, such as a template. Passing them would hide that a rule
+  didn't check them.
 
 We considered adding code files only for the rules that read directives and TODOs.
 The same file would then get different findings depending on how it was passed, and
@@ -1295,7 +1335,8 @@ route's derivation chain. A missing `image-ocr` extractor fails only the OCR
 routes of a shared extraction. Findings from the other routes shall remain.
 A single-derivation text route whose rules read no prose, such as one holding only
 `omnicaliber/unused-suppression`, shall complete without running its
-extractor. A text format's decoding or parse failure shall fail the file. Each finding from
+extractor. A text format's decoding or parse failure shall fail the file, unless the
+host [skipped the rules that read its view](rules.md#rules-that-cant-check-a-file). Each finding from
 a derived route shall record its derivations, in order, in `derivations`; JSON
 and SARIF output carry the field, and `--verbose` text names it after the
 producer.
@@ -1809,6 +1850,124 @@ command help and machine-output fixtures shall change with implementation;
 existing serialized output versions shall be bumped where their documented
 contracts require it, without retaining an old output path.
 
+## One owner for a run
+
+Architecture: [ADR 0065](../decisions/0065-one-run-in-core.md), which compares this design
+with other tools.
+
+The command line, watch mode, MCP `lint` and `fix`, and `plugins test` shall use one plan and
+one run, both in [core](../../src/execution/run.rs). `describe` shall use the plan. The
+language server shall use both, for one buffer.
+
+### The plan
+
+- The plan shall take the plugin host, the [inputs](#one-type-for-a-checked-input) to check,
+  the arguments before any filtering, the rules that the caller named, and the
+  [services](rules.md#services-that-rules-need) that the host offers.
+- The host shall resolve the arguments against its base directory, as it does for inputs, to
+  files, directories, and globs. Standard input isn't one of them.
+- The plan shall use the arguments, and not the inputs, to find the
+  [file-set rules](rules.md#when-the-rule-runs) that the run needs. A plan may have no inputs,
+  for example when `--force-exclude` leaves none.
+- It shall hold each input's rules, the file-set rules, each skipped rule with its reason, and
+  the services that the remaining rules need.
+- It shall keep the decision model that built-in rules need apart from the one that worker
+  rules need. A worker rule that can't start, because its folder isn't trusted or the run only
+  estimates cost, shall add no need.
+- A rule that the caller named, but that can check none of the inputs, shall be an error. For a
+  file-set rule, the arguments decide this. An input that no format reads hides this error,
+  because it already fails the run. A rule left out because the host doesn't offer a service
+  isn't this error.
+- It shall leave out a rule that needs a service that the host doesn't offer, and record which
+  one. The language server offers none and leaves out file-set rules. `--plan` offers the
+  [services that it can price](accounting.md#planning).
+- Making a plan may read manifests and list directories. It shall read no checked content,
+  start no program, and open no connection.
+- `describe` shall make one plan for all its paths, and offer every service. It shall list a
+  file-set rule only for a path that would make the rule run, as if it were the only
+  argument, or for every path when a set has no files, because the rule then fails every run.
+  Without paths it reports the default
+  rules, which depend on no input, so it shall not use the plan.
+- `--plan` is a run that estimates cost. It needs the files' text, so it shall use the run as
+  well as the plan.
+
+When the selection is invalid for one input, the plan shall hold the error for that input.
+The hosts shall treat it as they do now: MCP `fix` reports it and
+[keeps the other proposals](mcp.md#fix), and the others fail before they check anything.
+
+### The run
+
+- The run shall take the plan, the connected services, and its settings together. It shall
+  fail if the plan needs a service that it wasn't given. For a worker rule that calls models
+  without `--budget`, the error shall name the rule and the option.
+- The host may also give it a model for
+  [classifying files](rules.md#when-classification-needs-a-model), which shall connect when the
+  first file needs it. The plan can't list this need, because it depends on content. The run
+  shall report each rule that it leaves out once a file's type is known. Without a
+  classifier, it shall leave out and report a rule whose type only a model could decide. If the
+  classifier can't connect, that rule shall fail.
+- It shall only check or fix, once. Nothing outside core's execution module can start a
+  file-set rule.
+- It shall give the host each file's result in input order, as soon as that file and those
+  before it finish. The files that only a file-set rule reports shall come last.
+- A failure in one file or rule shall leave the other results in the report.
+- Results shall have their severity, confidence, and baseline matches. The host shall render
+  them, and shall write any baseline.
+- The host may supply text for any path, including one that isn't an input. Core shall read
+  that text instead of the file, which needn't exist, for inputs, linked files, project
+  references, file-set members, and configured `sources`. The language server shall supply
+  every open buffer.
+
+### Fixing several files
+
+- `--fix`, `--fix-dry-run`, and MCP `fix` shall fix every file before they check any.
+- When core reads another file of the run for a rule, it shall use the fixed text, even if the
+  host didn't write it to disk. For example, when a fix renames a heading, `omnicaliber/references-exist`
+  shall report a link to the old heading, whatever the order of the arguments.
+- A worker that opens a file itself reads the disk, so in `--fix-dry-run` and MCP `fix` it
+  finds the original text.
+- If the host can't write a file, the run shall report the failure, read the file from disk
+  again, and check that text. Another program may have changed it since the first read. Other
+  rules shall read the disk too.
+- If two arguments name one file, such as a file and a symlink to it, `--fix-dry-run` and MCP
+  `fix` shall check each against its own fixed text, because different rules can apply to each
+  name. If a name can't be fixed, its check shall use the original text. Rules that read
+  several files shall use the text of the last name. Such a rule shall fail for a name whose
+  text differs, because its positions don't fit that text.
+- An invalid [project inputs](references.md#cli-project-inputs) file shall fail the run before
+  any file is written. If it can't be read again after the
+  fixes, for example because another program changed it, the run shall report that failure and still check every file.
+- `--fix-dry-run` shall print every diff before the first finding.
+- An interrupted run shall report `cancelled` for each file that it didn't check, including
+  one that it already fixed.
+
+### How other tools do it
+
+ADR 0065 compares who owns a run. This table compares the behavior above. The links are to
+the revisions that we read.
+
+| Behavior                    | What we follow                                                                                                                                                                                                                                                                                                                          | What we reject, and why                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| When fixes are applied      | [Ruff](https://github.com/astral-sh/ruff/blob/56fa04b14a2e392f63f1e1fc52f45020d5b13ac9/crates/ruff_linter/src/linter.rs#L525) and [RuboCop](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/runner.rb#L451) fix one file until nothing changes, and report what is left in the fixed text. | Reporting each file without waiting for the fixes of the others. With `UseProjectIndex`, RuboCop also [builds its index of the project](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/runner.rb#L88) before it corrects any file. A rule that reads other files can then report on text that a later fix replaces. Our cross-file rules are built in, so we fix every file first. |
+| Rules that read other files | RuboCop says that cross-file offenses ["must not depend on which files a particular run happens to include"](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/runner.rb#L134). Ours must not depend on the order of the arguments either.                                                   | Fixing every file first only when such a rule is enabled. The order of the output would depend on the configuration, and two sequences could drift.                                                                                                                                                                                                                                                                              |
+| Checking after fixes        | The same two tools check the fixed text again.                                                                                                                                                                                                                                                                                          | [golangci-lint](https://github.com/golangci/golangci-lint/blob/d66f575fde87886a95500317dfffbc44fec76394/pkg/result/processors/fixer.go#L60) applies fixes after all linters finish, and passes on the issues that had no fix without linting again. It can't report a problem that a fix caused.                                                                                                                                 |
+| Who writes the fixes        | ESLint returns the fixed text, and the [command](https://github.com/eslint/eslint/blob/990a02259ff67868d8fa311ad58eb2a0bfed1040/lib/cli.js#L444) writes it in a separate call. MCP `fix` needs the text without a write.                                                                                                                | Writing only after everything is checked, with no check that the file is unchanged. We [compare the file with what we read](#fix-writeback) first.                                                                                                                                                                                                                                                                               |
+| Content without a file      | ESLint's [`lintText`](https://github.com/eslint/eslint/blob/990a02259ff67868d8fa311ad58eb2a0bfed1040/lib/eslint/eslint.js#L1158) takes text and an optional path, which selects the configuration.                                                                                                                                      | A separate method for text. One input type sends files and text through the same run.                                                                                                                                                                                                                                                                                                                                            |
+| Order of results            | RuboCop checks files in parallel and [reports them in input order](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/runner.rb#L212) as they finish.                                                                                                                                         | ESLint's [`lintFiles`](https://github.com/eslint/eslint/blob/990a02259ff67868d8fa311ad58eb2a0bfed1040/lib/eslint/eslint.js#L1008) returns only when every file is done. A run that calls models can be slow, so we show results sooner.                                                                                                                                                                                          |
+| One check fails             | RuboCop [keeps the other cops' offenses](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/runner.rb#L586) and lists the error.                                                                                                                                                              | golangci-lint's command [drops every issue](https://github.com/golangci/golangci-lint/blob/d66f575fde87886a95500317dfffbc44fec76394/pkg/commands/run.go#L343-L346) when the run returns an error. Valid findings would be lost.                                                                                                                                                                                                  |
+
+### Acceptance
+
+- [One test](../../omnicaliber-cli/tests/parity.rs) shall run the same configuration through
+  the command line, watch mode, MCP, and `plugins test`, and compare the findings, failures,
+  and skipped rules. It shall list the language server's
+  [documented differences](lsp.md#rules-that-need-a-service).
+- Its cases shall include a file-set member with an unknown extension, a directory whose only
+  files are such members, a file-set rule that an override turns off for the only named file,
+  and the renamed heading above.
+- Other tests shall cover `--force-exclude` that leaves no inputs, a file whose type only a
+  model can decide, and a linked file that is open in the editor.
+
 ## Fix writeback
 
 `--fix` shall capture file identity, UTF-8 contents,
@@ -1855,6 +2014,6 @@ replacing the link and modifying its target. Permission and metadata behavior is
 explicit because replacing a directory entry differs from overwriting an inode.
 
 Evidence: [shared writeback and interleaving tests](../../omnicaliber-cli/src/fix_writeback.rs),
-[native fix path](../../omnicaliber-cli/src/main.rs),
+[fix order and passes](../../src/execution/run/fixing.rs),
 [plugin fix path](../../omnicaliber-cli/src/plugin_cli.rs), and
 [fix ordering contract](rules.md#applying-fixes-adr-0019).

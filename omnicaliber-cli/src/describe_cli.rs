@@ -1,8 +1,7 @@
 //! `describe` subcommand: report the effective ruleset for files or globs.
 //!
 //! The read-only inverse of a check (ADR 0024, internal/179). It resolves the
-//! same rules `check` would run, through the shared `ScopedConfig::describe`
-//! resolver, and reports them with resolved parameters, documentation, and the
+//! same rules `check` would run, through core's plan (ADR 0065), and reports them with resolved parameters, documentation, and the
 //! blocks-vs-warns flag, without reading artifacts, calling a model, or
 //! spending budget. The default JSON is a versioned agent contract; the
 //! Markdown fragment is meant to be pasted into an agent-guidance file so the
@@ -10,8 +9,9 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use crate::applicability::Applicability;
 use omnicaliber_core::describe::{Description, FileDescription, RuleDescription};
+use omnicaliber_core::execution::run::{PlanRequest, Reject, RunPlan};
+use omnicaliber_core::rule_services::{RuleService, RuleServices};
 
 /// Serialization of the effective ruleset.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -59,9 +59,8 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
         files: requested,
     } = options;
     // `describe` inspects paths, not content, so there is no stdin to read; the
-    // MCP surface rejects "-" for the same reason. Guard before discovery, which
-    // would otherwise pass "-" through as a literal file named "-".
-    if requested.iter().any(|path| path.as_os_str() == "-") {
+    // MCP surface rejects "-" for the same reason.
+    if requested.iter().any(|path| crate::inputs::is_stdin(path)) {
         return Err("describe inspects paths, not content; stdin ('-') is not supported".into());
     }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
@@ -80,21 +79,20 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
         omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
     )?
     .with_format(format.as_deref());
-    let file_sets = host.file_sets(&selected)?;
-    let mut applicability = Applicability::default();
     // No paths means the repository default set: base rules, no path overrides.
-    // Given paths are expanded like `check`'s inputs so overrides resolve per
-    // concrete file; a literal path passes through even if it does not exist
-    // yet, which serves the "read the rules before writing the file" case.
-    let mut unmatched = Vec::new();
-    let files = if requested.is_empty() {
-        vec![FileDescription {
+    // It depends on no input, so it needs no plan.
+    let document = if requested.is_empty() {
+        let files = vec![FileDescription {
             path: None,
             rules: host.describe(None, &selected)?,
             facets: config.describe_facets(None, &selected)?,
-        }]
+        }];
+        Description::new(host.run_settings()?, files)
     } else {
-        let paths = crate::discovery::resolve(
+        // Given paths are expanded like `check`'s inputs so overrides resolve per
+        // concrete file; a literal path passes through even if it does not exist
+        // yet, which serves the "read the rules before writing the file" case.
+        let inputs = crate::discovery::resolve(
             &requested,
             &crate::discovery::Filters {
                 respect_ignore: !no_ignore,
@@ -104,37 +102,33 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
                 baselines: &[],
                 reaches_set: &|_| Ok(false),
             },
+            &cwd,
         )?;
-        if crate::unmatched_overrides::covers_project(&requested, &root) {
-            unmatched = crate::unmatched_overrides::find(&config, &paths, &file_sets, &cwd);
+        let unmatched = if crate::unmatched_overrides::covers_project(&requested, &root) {
+            crate::unmatched_overrides::find(&config, &inputs, &host.file_sets(&selected)?)
+        } else {
+            Vec::new()
+        };
+        let mut plan = RunPlan::new(
+            host,
+            PlanRequest {
+                inputs,
+                arguments: Some(&crate::file_sets::requested(&requested)),
+                selected: &selected,
+                offered: RuleServices::of(&RuleService::ALL),
+                shows_skips: true,
+                reject: Reject::Plan,
+            },
+        )?;
+        let files = plan.describe()?;
+        for line in plan.skips().summary() {
+            eprintln!("{line}");
         }
-        paths
-            .iter()
-            .map(|path| {
-                let absolute = cwd.join(path);
-                let (rules, facets) = applicability.describe(
-                    &host,
-                    &file_sets,
-                    (path, &absolute),
-                    format.as_deref(),
-                    &selected,
-                )?;
-                Ok::<_, String>(FileDescription {
-                    path: Some(path.display().to_string()),
-                    rules,
-                    facets,
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?
+        for entry in &unmatched {
+            eprintln!("{}", entry.line());
+        }
+        Description::new(plan.host().run_settings()?, files)
     };
-    applicability.require(&selected)?;
-    for line in applicability.summary() {
-        eprintln!("{line}");
-    }
-    for entry in &unmatched {
-        eprintln!("{}", entry.line());
-    }
-    let document = Description::new(host.run_settings()?, files);
     let rendered = match output_format {
         DescribeFormat::Json => {
             serde_json::to_string_pretty(&document).map_err(|error| error.to_string())?
@@ -156,11 +150,15 @@ fn path_label(file: &FileDescription) -> &str {
 fn enforcement(rule: &RuleDescription) -> String {
     let gate = if rule.blocks { "blocks" } else { "advisory" };
     let mut facts = format!("{} ({gate})", rule.severity);
+    if !rule.allow_inline_suppression {
+        facts.push_str(", forbids inline suppression");
+    }
     if rule.locality == omnicaliber_core::rules::Locality::Project.id() {
         facts.push_str(", can depend on other files");
     }
-    if rule.requires_remote_model {
-        facts.push_str(", requires a remote model");
+    let services = RuleServices::of(&rule.services);
+    if !services.is_empty() {
+        facts = format!("{facts}, needs {services}");
     }
     facts
 }
@@ -272,6 +270,9 @@ fn render_markdown(document: &Description) -> String {
                 "- **`{}`** ({}, {gate}). {guidance}",
                 rule.id, rule.severity
             ));
+            if !rule.allow_inline_suppression {
+                lines.push("  - Comments cannot suppress this rule.".into());
+            }
             if rule
                 .options
                 .as_object()

@@ -1,15 +1,27 @@
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use omnicaliber_core::{
     Severity,
-    execution::{fix, run_results::RunReport},
+    cancellation::Cancellation,
+    execution::{
+        file_type::NEEDS_CLASSIFIER,
+        fix,
+        run::{
+            self, PlanRequest, Reject, Run, RunOutcome, RunPlan, RunServices, RunSettings,
+            read_log::ReadLog, skips::Applicability,
+        },
+        run_input::RunInput,
+        run_results::{ArtifactReport, RunReport},
+    },
     extractors::ConfiguredPrograms,
+    plugins::Host,
+    reporting::FindingFilter,
+    rule_services::{RuleService, RuleServices},
+    texts::Texts,
 };
 
-use super::applicability::Applicability;
-use super::file_sets::{self, FileSets};
 use super::model_services::{Providers, SessionModels};
-use super::{FileContext, FileResult, Loaded, OutputFormat, composition, read_config_from};
+use super::{Loaded, composition, read_config_from};
 
 /// Folders whose configurations may name programs to run, and whether the
 /// workspace was in one at launch (ADR 0058). Both are fixed for the session, so
@@ -105,132 +117,89 @@ pub(crate) struct ToolCall<'a> {
     pub(crate) network: crate::Network,
     pub(crate) trusted: &'a TrustedFolders,
     /// Raised when the client cancels the request.
-    pub(crate) cancel: omnicaliber_core::cancellation::Cancellation,
+    pub(crate) cancel: Cancellation,
 }
 
-/// Lint workspace-relative paths for MCP (ADR 0017). It runs the rules that the
-/// CLI would run (ADR 0060). With a budget, one ledger caps what models cost
-/// across every call in the session (ADR 0020).
+impl ToolCall<'_> {
+    /// Plan a run on workspace-relative paths and connect its models. It runs the rules
+    /// that the CLI would run (ADR 0060), through core's plan and run (ADR 0065). With a
+    /// budget, one ledger caps what models cost across every call in the session (ADR
+    /// 0020).
+    pub(crate) async fn prepare(
+        self,
+        workspace_root: &std::path::Path,
+        paths: &[PathBuf],
+        selected: &[String],
+        reject: Reject,
+    ) -> Result<Run, String> {
+        let Self {
+            models,
+            network,
+            trusted,
+            cancel,
+        } = self;
+        let Loaded {
+            config,
+            root,
+            path: config_path,
+            ..
+        } = read_config_from(None, workspace_root)?;
+        let providers = Providers::of(&config);
+        let config = config.compile(&composition::registry()?, &root)?;
+        let project_inputs = config.project_inputs();
+        let host = Host::new(
+            config,
+            trusted.programs(workspace_root, config_path.as_deref()),
+        )?;
+        let inputs: Vec<_> = paths
+            .iter()
+            .map(|path| RunInput::file(workspace_root, path))
+            .collect();
+        let arguments = run::named(&inputs);
+        let plan = RunPlan::new(
+            host,
+            PlanRequest {
+                inputs,
+                arguments: Some(&arguments),
+                selected,
+                offered: RuleServices::of(&RuleService::ALL),
+                shows_skips: true,
+                reject,
+            },
+        )?;
+        let models = models
+            .connect(&providers, plan.host(), plan.selections())
+            .await?;
+        Run::new(
+            plan,
+            models.into_services(network),
+            RunSettings {
+                base: workspace_root.to_path_buf(),
+                project_inputs,
+                linked_base: None,
+                linked_format: None,
+                texts: Texts::default(),
+                reads: ReadLog::default(),
+                planning: false,
+                reuse: None,
+                baseline: None,
+                cancel,
+            },
+        )
+    }
+}
+
+/// Lint workspace-relative paths for MCP (ADR 0017).
 pub(crate) async fn run_structured_lint(
     workspace_root: &std::path::Path,
     paths: &[PathBuf],
     selected: &[String],
-    min_severity: Severity,
     call: ToolCall<'_>,
-) -> Result<(RunReport, Applicability), String> {
-    let ToolCall {
-        models,
-        network,
-        trusted,
-        cancel,
-    } = call;
-    let Loaded {
-        config,
-        root,
-        path: config_path,
-        ..
-    } = read_config_from(None, workspace_root)?;
-    let providers = Providers::of(&config);
-    let config = config.compile(&composition::registry()?, &root)?;
-    let mut context = structured_context(
-        config,
-        Some(network),
-        min_severity,
-        trusted.programs(workspace_root, config_path.as_deref()),
-        &cancel,
-    )?;
-    // `omnicaliber-sync` paths resolve against the workspace, never the
-    // server's working directory.
-    context.checkout = crate::linked_files::Checkout::new(workspace_root.to_path_buf());
-    let host = context.host()?;
-    let config = host.configuration();
-    let named: Vec<_> = paths.iter().map(|path| workspace_root.join(path)).collect();
-    let due = host.due_file_sets(&file_sets::named(&named), selected)?;
-    let mut applicability = Applicability::for_run(&due);
-    let mut inputs = Vec::new();
-    for (path, absolute) in paths.iter().zip(&named) {
-        let known = config.format(None, path);
-        // Only a file-set rule can read a member with an unknown extension.
-        if known.is_err() && due.rules.iter().any(|rule| rule.holds(absolute)) {
-            continue;
-        }
-        let input = Some(absolute.as_path());
-        let selection = config
-            .select(input, selected)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
-        let rules = match known {
-            Ok(format) => applicability
-                .narrow(host, path, input, format, selection)
-                .map_err(|error| format!("{}: {error}", path.display()))?,
-            // Checking the file reports the error; the other files still run.
-            Err(_) => applicability.unreadable(),
-        };
-        let key = path.to_string_lossy().into_owned();
-        inputs.push((absolute.clone(), key, rules));
-    }
-    applicability.require(selected)?;
-    let models = models
-        .connect(&providers, host, inputs.iter().map(|(_, _, rules)| rules))
+) -> Result<RunOutcome, String> {
+    let run = call
+        .prepare(workspace_root, paths, selected, Reject::Plan)
         .await?;
-    context.use_models(models);
-    context.file_sets = FileSets::new(due, workspace_root.to_path_buf());
-    let context = Arc::new(context);
-    context.run_file_sets(Vec::new()).await?;
-    let checked: Vec<_> = inputs.iter().map(|(path, ..)| path.clone()).collect();
-    let mut report = RunReport::new(Vec::new(), false);
-    for (path, key, rules) in inputs {
-        if cancel.cancelled() {
-            report = report.merge(FileResult::failed(&key, "cancelled".into()).report);
-            continue;
-        }
-        let worker = Arc::clone(&context);
-        let report_key = key.clone();
-        // Lint is CPU-bound; run it off the reactor so the stdio JSON-RPC loop
-        // stays responsive while a pass runs.
-        let result = tokio::task::spawn_blocking(move || {
-            let runtime = tokio::runtime::Handle::current();
-            runtime.block_on(worker.check(&path, &key, &rules))
-        })
-        .await
-        .unwrap_or_else(|error| {
-            FileResult::failed(&report_key, format!("file worker failed: {error}"))
-        });
-        report = report.merge(result.report);
-    }
-    for result in context.unchecked_file_sets(&checked)? {
-        report = report.merge(result.report);
-    }
-    Ok((report, applicability))
-}
-
-/// Shared policy and collector for MCP lint and fix validation.
-pub(crate) fn structured_context(
-    config: omnicaliber_core::config::ScopedConfig,
-    network: Option<crate::Network>,
-    min_severity: Severity,
-    programs: ConfiguredPrograms,
-    cancel: &omnicaliber_core::cancellation::Cancellation,
-) -> Result<FileContext, String> {
-    let mut context = FileContext::local();
-    context.cancel = cancel.clone();
-    // The language server has no network and leaves out the rules that read
-    // project relationships, so it doesn't load their inputs.
-    context.references = config
-        .project_inputs()
-        .filter(|_| network.is_some())
-        .map(|path| {
-            crate::reference_inputs::ReferenceInputs::read(
-                &path,
-                &config,
-                &crate::read_log::ReadLog::default(),
-            )
-        })
-        .transpose()?;
-    context.network = network;
-    context.set_host(omnicaliber_core::plugins::Host::new(config, programs)?);
-    context.display.minimum = min_severity;
-    context.output_format = Some(OutputFormat::Json);
-    Ok(context)
+    run.check(|_, _| Ok(())).await
 }
 
 /// A finding reduced to what the LSP server needs: the resolved display
@@ -329,7 +298,7 @@ pub(crate) struct BufferRequest<'a> {
     pub(crate) buffers: Vec<(PathBuf, String)>,
     /// Decides whether the configuration that applies may name programs to run.
     pub(crate) trusted: &'a TrustedFolders,
-    pub(crate) cancel: omnicaliber_core::cancellation::Cancellation,
+    pub(crate) cancel: Cancellation,
 }
 
 /// One failure, and where in the file it happened when that is known.
@@ -348,14 +317,28 @@ pub(crate) struct BufferReport {
     pub(crate) errors: Vec<LocatedError>,
     /// Rules that need a program which the server may not start.
     pub(crate) blocked: std::collections::BTreeSet<String>,
-    /// Rules that need a service which the language server doesn't offer.
+    /// Rules that the language server can't run on one buffer, each with the reason.
     pub(crate) unserved: std::collections::BTreeSet<String>,
 }
 
+/// Name each rule that the language server left out, with the reason. `skips` holds those
+/// left out before the buffer's type was known.
+fn name_unserved(skips: &Applicability, report: &RunReport) -> std::collections::BTreeSet<String> {
+    let model = format!("needs {}", RuleServices::of(&[RuleService::DecisionModel]));
+    let skipped = report.artifacts().iter().flat_map(ArtifactReport::skipped);
+    let untyped = skipped.filter(|skip| skip.reason == NEEDS_CLASSIFIER);
+    skips
+        .unserved()
+        .into_iter()
+        .chain(untyped.map(|skip| (skip.rule.as_str(), model.clone())))
+        .map(|(rule, reason)| format!("{rule} ({reason})"))
+        .collect()
+}
+
 /// Lint one in-memory editor buffer. A rule that needs a model, the network, or
-/// other project files is left out, so editing never spends (ADR 0027). Shares
-/// `evaluate` and the severity/confidence policy with the `check` surface so a
-/// buffer's diagnostics equal a one-shot run of its text.
+/// other project files is left out, so editing never spends (ADR 0027). The rest go
+/// through the plan and run that the command line uses (ADR 0065), so a buffer's
+/// diagnostics equal a one-shot run of its text.
 pub(crate) async fn run_buffer_lint(request: BufferRequest<'_>) -> Result<BufferReport, String> {
     let BufferRequest {
         workspace_root,
@@ -375,81 +358,75 @@ pub(crate) async fn run_buffer_lint(request: BufferRequest<'_>) -> Result<Buffer
     let programs = trusted.programs(workspace_root, config_path.as_deref());
     let registry = composition::registry()?;
     let config = config.compile(&registry, &root)?;
-    let mut context = structured_context(config, None, Severity::Info, programs, &cancel)?;
-    context.plugins = context.plugins.map(|host| {
-        host.with_buffers(buffers.iter().cloned())
-            .with_format(named)
-    });
-    // Linked files resolve against the workspace, preferring unsaved buffers.
-    context.checkout =
-        crate::linked_files::Checkout::new(workspace_root.to_path_buf()).with_buffers(buffers);
-    let host = context.host()?;
-    let config = host.configuration();
-    let absolute = workspace_root.join(path);
-    let input = Some(absolute.as_path());
-    let name = |error| format!("{}: {error}", path.display());
-    let rules = config.select(input, &[]).map_err(name)?;
-    let format = config.format(named, path)?;
+    let host = Host::new(config, programs)?.with_format(named);
+    let input = RunInput::file(workspace_root, path);
     // An editor buffer is text; binary formats need their file bytes.
+    let format = host.configuration().format(named, input.path())?;
     if !format.is_text() {
         return Err(format!(
             "{}: {} input is not served over a text buffer; run `omnicaliber` on the file",
-            path.display(),
+            input.display(),
             format.name()
         ));
     }
-    // An editor lints one buffer at a time, so a note for each skipped rule
+    let checked = input
+        .path()
+        .map(|path| (path.to_path_buf(), text.to_owned()));
+    let mut plan = RunPlan::new(
+        host,
+        PlanRequest {
+            inputs: vec![input],
+            arguments: None,
+            selected: &[],
+            offered: RuleServices::NONE,
+            shows_skips: false,
+            reject: Reject::Plan,
+        },
+    )?;
+    let described = plan.describe()?;
+    let run = Run::new(
+        plan,
+        RunServices::default(),
+        RunSettings {
+            base: workspace_root.to_path_buf(),
+            project_inputs: None,
+            linked_base: None,
+            linked_format: None,
+            // Linked files and named sources prefer unsaved buffers too.
+            texts: Texts::new(buffers.into_iter().chain(checked)),
+            reads: ReadLog::default(),
+            planning: false,
+            reuse: None,
+            baseline: None,
+            cancel,
+        },
+    )?;
+    // An editor lints one buffer at a time, so a note for each rule that can't check it
     // would repeat on every keystroke. `describe` lists what runs.
-    let rules = Applicability::default()
-        .narrow(host, path, input, format, rules)
-        .map_err(name)?;
-    let (rules, others) = context.split_services(&rules)?;
-    let bytes = omnicaliber_core::execution::views::FileInput::Bytes(text.as_bytes());
-    let models = crate::FileModels::default();
-    // Text fails classification only for want of a model.
-    let gate = context
-        .type_gate((format, bytes, input), &rules, &models)
-        .await?;
-    let unserved = others
-        .iter()
-        .chain(gate.failed.iter().map(|(rule, _)| rule))
-        .map(ToString::to_string)
-        .collect();
-    let rules = gate.narrow(&rules);
+    let RunOutcome { report, skips, .. } = Box::pin(run.check(|_, _| Ok(()))).await?;
+    let unserved = name_unserved(&skips, &report);
+    let artifacts = report.artifacts().iter();
+    let ran: Vec<_> = artifacts.flat_map(ArtifactReport::selected).collect();
     // Blocked rules stay in the run and fail there, so that directives naming
     // them aren't reported as unused.
-    let ids = rules.ids();
-    let blocked = if ids.is_empty() {
-        std::collections::BTreeSet::new()
-    } else {
-        host.describe(input, &ids)
-            .map_err(name)?
-            .into_iter()
-            .filter(|rule| rule.unavailable.is_some())
-            .map(|rule| rule.id)
-            .collect()
-    };
-    let report = Box::pin(context.report_file(
-        &path.display().to_string(),
-        &rules,
-        &models,
-        crate::CheckedFile {
-            path: &absolute,
-            format,
-            content: bytes,
-            input,
-            admission: None,
-        },
-    ))
-    .await?
-    .report;
+    let blocked = described
+        .into_iter()
+        .flat_map(|file| file.rules)
+        .filter(|rule| rule.unavailable.is_some())
+        .filter(|rule| ran.iter().any(|id| id.as_str() == rule.id))
+        .map(|rule| rule.id)
+        .collect();
     // Failures name their rule or input stage, so the editor can say what failed.
     let errors = super::report_errors_except(&report, &blocked);
-    let filter = context.filter();
+    let filter = FindingFilter {
+        show_accepted: false,
+        show_low_confidence: false,
+        ..FindingFilter::default()
+    };
     let findings = report
         .artifacts()
         .iter()
-        .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::findings)
+        .flat_map(ArtifactReport::findings)
         .filter(|finding| filter.includes(finding))
         .map(|finding| LspFinding::capture(finding, &registry))
         .collect();
@@ -631,7 +608,7 @@ mod tests {
                 "formats": {"notes": {"id": "notes/text", "options": {}}},
                 "rules": {
                     "omnicaliber/no-em-dash": {},
-                    "omnicaliber/unused-suppression": {},
+                    "omnicaliber/suppression-reason": {"enabled": false},
                     "phrases/avoid": {"options": {"phrase": "a"}}
                 }
             })

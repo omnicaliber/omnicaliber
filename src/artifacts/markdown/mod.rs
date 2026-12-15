@@ -14,7 +14,9 @@ use std::ops::Range;
 pub use crate::artifacts::prose::{
     FrequencyPolicy, FrequencyResult, Occurrence, ProseError, ProseView, TextIndex,
 };
-pub use front_matter::{FrontMatter, FrontMatterError, FrontMatterNode, FrontMatterValue};
+pub use front_matter::{
+    FrontMatter, FrontMatterError, FrontMatterNode, FrontMatterValue, parse as parse_front_matter,
+};
 pub use mdx::MdxError;
 pub use source::Position;
 

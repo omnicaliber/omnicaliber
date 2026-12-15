@@ -1,0 +1,376 @@
+//! TypeScript and TSX extraction. Oxc spans index the original UTF-8 source.
+use crate::{
+    Comment, Declaration, Declarations, Extraction, ExtractionError, Fragment, Kind, Language,
+    Value, comments, literals,
+};
+use oxc_allocator::Allocator;
+use oxc_ast::{
+    AstKind,
+    ast::{self, BindingPattern, Expression, Program, Statement, VariableDeclarationKind},
+};
+use oxc_ast_visit::Visit;
+use oxc_parser::Parser;
+use oxc_span::{GetSpan, SourceType, Span};
+use std::ops::Range;
+
+fn range(span: Span) -> Range<usize> {
+    span.start as usize..span.end as usize
+}
+
+fn parse<'a>(
+    allocator: &'a Allocator,
+    source: &'a str,
+    language: Language,
+) -> (Program<'a>, Vec<ExtractionError>) {
+    let dialect = match language {
+        Language::Tsx => SourceType::tsx(),
+        Language::TypeScriptDefinition => SourceType::d_ts(),
+        _ => SourceType::ts(),
+    };
+    let parsed = Parser::new(allocator, source, dialect).parse();
+    let mut errors: Vec<_> = parsed
+        .diagnostics
+        .iter()
+        .map(|error| {
+            let label = error
+                .labels
+                .iter()
+                .find(|label| label.primary())
+                .or_else(|| error.labels.first());
+            ExtractionError {
+                message: format!("parse error: {error}"),
+                span: label.map(|label| {
+                    let start = label.offset() as usize;
+                    start..start + label.len() as usize
+                }),
+            }
+        })
+        .collect();
+    if parsed.panicked && errors.is_empty() {
+        errors.push(
+            "TypeScript parser stopped before completing the file"
+                .to_owned()
+                .into(),
+        );
+    }
+    (parsed.program, errors)
+}
+
+#[derive(Default)]
+struct Contexts {
+    following: std::collections::BTreeMap<u32, Span>,
+    method_bodies: Vec<Span>,
+    functions: Vec<Span>,
+    statements: Vec<Span>,
+}
+
+impl<'a> Visit<'a> for Contexts {
+    fn enter_node(&mut self, kind: AstKind<'a>) {
+        // Oxc nests a function starting at the parameter list inside the
+        // method. Only the outer span includes its name and modifiers.
+        let method = match kind {
+            AstKind::MethodDefinition(method) => Some(method.value.span),
+            AstKind::ObjectProperty(property) if property.method => Some(property.value.span()),
+            AstKind::Function(function) if self.method_bodies.last() == Some(&function.span) => {
+                return;
+            }
+            _ => None,
+        };
+        if let Some(body) = method {
+            self.method_bodies.push(body);
+        }
+        let function =
+            method.is_some() || kind.is_function_like() || matches!(kind, AstKind::Class(_));
+        if function || kind.is_statement() || kind.is_declaration() {
+            let span = kind.span();
+            if function || kind.is_declaration() {
+                self.following.entry(span.start).or_insert(span);
+            }
+            if function {
+                self.functions.push(span);
+            }
+            self.statements.push(span);
+        }
+    }
+
+    fn leave_node(&mut self, kind: AstKind<'a>) {
+        if matches!(kind, AstKind::MethodDefinition(_))
+            || matches!(kind, AstKind::ObjectProperty(property) if property.method)
+        {
+            self.method_bodies.pop();
+        }
+    }
+}
+
+pub(crate) fn comments(source: &str, language: Language, maximum: usize) -> Extraction {
+    let allocator = Allocator::default();
+    let (program, mut errors) = parse(&allocator, source, language);
+    let mut contexts = Contexts::default();
+    if maximum > 0 && !program.comments.is_empty() {
+        contexts.visit_program(&program);
+    }
+    let data = source.as_bytes();
+    // Oxc visits parents before children. Sweep the ordered comments once,
+    // keeping the innermost function and the last statement that ended.
+    let mut functions = contexts.functions.into_iter().peekable();
+    let mut parents: Vec<Span> = Vec::new();
+    let mut previous = None;
+    contexts.statements.sort_unstable_by_key(|span| span.end);
+    let mut statements = contexts.statements.into_iter().peekable();
+    let mut result = Vec::new();
+    for comment in &program.comments {
+        let span = range(comment.span);
+        while let Some(function) = functions.next_if(|f| f.start <= comment.span.start) {
+            parents.push(function);
+        }
+        while parents.last().is_some_and(|f| f.end <= comment.span.start) {
+            parents.pop();
+        }
+        while let Some(statement) = statements.next_if(|s| s.end <= comment.span.start) {
+            previous = Some(statement);
+        }
+        let parent = parents.last().copied();
+        let standalone =
+            comments::is_blank(&data[comments::line_start(data, span.start)..span.start]);
+        let candidate = if standalone {
+            contexts
+                .following
+                .get(&comment.attached_to)
+                .copied()
+                .or(parent)
+        } else {
+            parent.or_else(|| {
+                previous.filter(|s| comments::is_blank(&data[s.end as usize..span.start]))
+            })
+        };
+        let (context, context_complete) = candidate.map_or((None, false), |candidate| {
+            comments::bounded(data, range(candidate), maximum, errors.is_empty())
+        });
+        result.push(Comment {
+            documentation: comments::is_documentation(&data[span.clone()]),
+            fragments: comments::body_fragments(source, span.clone(), &mut errors),
+            span,
+            context,
+            context_complete,
+        });
+    }
+    comments::group(data, result, errors)
+}
+
+pub(crate) fn declarations(source: &str, language: Language) -> Declarations {
+    let allocator = Allocator::default();
+    let (program, mut errors) = parse(&allocator, source, language);
+    let mut declarations = Vec::new();
+    for statement in &program.body {
+        let variables = match statement {
+            Statement::VariableDeclaration(variables) => variables,
+            Statement::ExportNamedDeclaration(export) => {
+                let Some(ast::Declaration::VariableDeclaration(variables)) = &export.declaration
+                else {
+                    continue;
+                };
+                variables
+            }
+            _ => continue,
+        };
+        let kind = match variables.kind {
+            VariableDeclarationKind::Const => Kind::Constant,
+            VariableDeclarationKind::Let | VariableDeclarationKind::Var => Kind::Variable,
+            _ => continue,
+        };
+        let span = range(statement.span());
+        let leading = leading_comments(source, &program.comments, span.start, &mut errors);
+        for variable in &variables.declarations {
+            let BindingPattern::BindingIdentifier(name) = &variable.id else {
+                continue;
+            };
+            let name_span = range(name.span);
+            declarations.push(Declaration {
+                name: source[name_span.clone()].to_owned(),
+                name_span,
+                kind,
+                span: span.clone(),
+                value_span: variable.init.as_ref().map(|value| range(value.span())),
+                value: variable.init.as_ref().map_or_else(
+                    || Value::not_evaluable("no value"),
+                    |value| evaluate(source, value),
+                ),
+                leading_comments: leading.clone(),
+            });
+        }
+    }
+    Declarations {
+        declarations,
+        errors: crate::error_messages(source, errors),
+    }
+}
+
+fn leading_comments(
+    source: &str,
+    comments: &[ast::Comment],
+    mut boundary: usize,
+    errors: &mut Vec<ExtractionError>,
+) -> Vec<Fragment> {
+    let end = comments.partition_point(|comment| comment.span.end as usize <= boundary);
+    let mut start = end;
+    for comment in comments[..end].iter().rev() {
+        let span = range(comment.span);
+        let gap = &source.as_bytes()[span.end..boundary];
+        let prefix =
+            &source.as_bytes()[comments::line_start(source.as_bytes(), span.start)..span.start];
+        if !comments::is_blank(gap)
+            || gap.split(|&b| b == b'\n').count() > 2
+            || !comments::is_blank(prefix)
+        {
+            break;
+        }
+        boundary = span.start;
+        start -= 1;
+    }
+    comments[start..end]
+        .iter()
+        .flat_map(|comment| comments::body_fragments(source, range(comment.span), errors))
+        .collect()
+}
+
+fn evaluate(source: &str, value: &Expression<'_>) -> Value {
+    let value = value.get_inner_expression();
+    let text = &source[range(value.span())];
+    match value {
+        Expression::NumericLiteral(_) | Expression::BigIntLiteral(_) => {
+            literals::javascript_number(text)
+        }
+        Expression::StringLiteral(_) => literals::javascript_string(text),
+        Expression::TemplateLiteral(template) if template.expressions.is_empty() => {
+            literals::javascript_template(text)
+        }
+        Expression::TemplateLiteral(_) => {
+            Value::not_evaluable("template literal with substitutions")
+        }
+        Expression::BooleanLiteral(boolean) => Value::Boolean(boolean.value),
+        Expression::NullLiteral(_) => Value::Null,
+        Expression::UnaryExpression(unary) if text.starts_with('-') => {
+            evaluate(source, &unary.argument).negate()
+        }
+        Expression::UnaryExpression(unary) if text.starts_with('+') => {
+            match evaluate(source, &unary.argument) {
+                number @ Value::Number(_) => number,
+                Value::NotEvaluable(reason) => Value::NotEvaluable(reason),
+                _ => Value::not_evaluable("expression"),
+            }
+        }
+        Expression::Identifier(_) if text == "undefined" => Value::not_evaluable("undefined"),
+        Expression::Identifier(_) | Expression::StaticMemberExpression(_) => {
+            Value::not_evaluable(format!("reference to `{text}`"))
+        }
+        _ => Value::not_evaluable("expression"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{DEFAULT_CONTEXT_BYTES, Language, extract_comments, extract_declarations};
+
+    #[test]
+    fn valid_typescript_keeps_comments_on_both_sides() {
+        for code in [
+            r#"const a = f<typeof import("x")>("x",);"#,
+            r#"const b = f<typeof import("x")>();"#,
+            "class R<out T> {}",
+            r"const s = String.raw`\uXXXX`;",
+        ] {
+            let source = format!("// café\r\n{code}\r\n// end");
+            for language in [Language::TypeScript, Language::Tsx] {
+                let result = extract_comments(&source, language, DEFAULT_CONTEXT_BYTES);
+                assert!(result.errors.is_empty(), "{code}: {:?}", result.errors);
+                let [before, after] = result.comments.as_slice() else {
+                    panic!("{result:?}")
+                };
+                assert_eq!(&source[before.span.clone()], "// café");
+                assert_eq!(&source[after.span.clone()], "// end");
+                assert_eq!(&source[before.context.clone().unwrap_or_default()], code);
+                assert!(before.context_complete);
+                let declarations = extract_declarations(&source, language);
+                assert_eq!(declarations.errors, Vec::<String>::new(), "{code}");
+                if code.starts_with("const") {
+                    let declaration = &declarations.declarations[0];
+                    assert_eq!(&source[declaration.span.clone()], code);
+                    assert_eq!(declaration.leading_comments[0].text, "café");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn declaration_mode_requires_a_definition_suffix() {
+        for path in ["abc.d.ts", "abc.D.MTS", "abc.d.cts"] {
+            let language = Language::from_path(path);
+            assert_eq!(language, Some(Language::TypeScriptDefinition));
+        }
+        let source = "const n: number;";
+        let result = extract_declarations(source, Language::TypeScriptDefinition);
+        assert_eq!(result.errors, Vec::<String>::new());
+        assert_ne!(
+            extract_declarations(source, Language::TypeScript)
+                .errors
+                .len(),
+            0
+        );
+    }
+
+    #[test]
+    fn malformed_templates_and_expressions_remain_incomplete() {
+        for code in [r"const s = `\uXXXX`;", "const x = ;"] {
+            let source = format!("// reason\n{code}");
+            let result = extract_comments(&source, Language::TypeScript, 200);
+            assert_ne!(result.errors.len(), 0);
+            assert_eq!(result.comments[0].fragments[0].text, "reason");
+            assert!(!result.comments[0].context_complete);
+            let declarations = extract_declarations(&source, Language::TypeScript);
+            assert!(declarations.errors[0].contains("at 2:"), "{declarations:?}");
+        }
+    }
+
+    #[test]
+    fn contexts_preserve_utf8_and_ignore_strings() {
+        let source =
+            "function f() { const s = '// fake'; // inline\n}\n// one\n// two\nconst é = 1;";
+        let result = extract_comments(source, Language::TypeScript, 200);
+        let [inline, leading] = result.comments.as_slice() else {
+            panic!("{result:?}")
+        };
+        assert_eq!(
+            &source[inline.context.clone().unwrap_or_default()],
+            "function f() { const s = '// fake'; // inline\n}"
+        );
+        assert_eq!(leading.fragments.len(), 2);
+        let short = extract_comments(source, Language::TypeScript, 7);
+        assert_eq!(
+            &source[short.comments[1].context.clone().unwrap_or_default()],
+            "const "
+        );
+        assert!(!short.comments[1].context_complete);
+    }
+
+    #[test]
+    fn statements_inside_functions_keep_the_function_as_context() {
+        let source = "function f(x: number) {\n// reason\nreturn x;\n}";
+        let result = extract_comments(source, Language::TypeScript, DEFAULT_CONTEXT_BYTES);
+        assert_eq!(result.comments[0].context, Some(0..source.len()));
+        assert!(result.comments[0].context_complete);
+    }
+
+    #[test]
+    fn method_context_includes_modifiers_and_preserves_nested_functions() {
+        let nested = "function inner() { return 1; // nested\n}";
+        let method = format!("async load() {{ {nested}\nreturn inner(); // method\n}}");
+        let source = format!("class C {{ {method} }}");
+        let result = extract_comments(&source, Language::TypeScript, DEFAULT_CONTEXT_BYTES);
+        let contexts = result
+            .comments
+            .iter()
+            .map(|comment| &source[comment.context.clone().unwrap_or_default()])
+            .collect::<Vec<_>>();
+        assert_eq!(contexts, [nested, method.as_str()]);
+    }
+}

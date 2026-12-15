@@ -1,4 +1,4 @@
-import type { Assumptions, Config, Settings } from './types';
+import type { Assumptions, CatalogRule, Config, Settings } from './types';
 // Acronyms most readers know, so the default check reports only unfamiliar ones.
 export const commonAcronyms = [
   'AI',
@@ -38,9 +38,11 @@ export const initialSettings: Settings = {
     'omnicaliber/json-schema',
     'omnicaliber/unique-values',
     'omnicaliber/repeated-sentence',
+    'omnicaliber/suppression-reason',
     'omnicaliber/unused-suppression',
     'omnicaliber/sync',
     'omnicaliber/todo-date',
+    'omnicaliber/front-matter-truncated-value',
     'omnicaliber/heading-increment',
     'omnicaliber/max-lines',
   ],
@@ -50,20 +52,34 @@ export const initialSettings: Settings = {
   budget: 0.01,
   price: 0.042,
 };
-export function createConfig(settings: Settings): Config {
+// The engine runs its default rules unless a configuration turns them off.
+export function defaultsOff(catalog: CatalogRule[]): Config['rules'] {
+  return Object.fromEntries(
+    catalog
+      .filter((rule) => rule.on_by_default)
+      .map((rule) => [rule.id, { enabled: false }]),
+  );
+}
+export function createConfig(
+  settings: Settings,
+  catalog: CatalogRule[],
+): Config {
   return {
-    rules: Object.fromEntries(
-      settings.enabled.map((id) => [
-        id,
-        {
-          ...settings.policies[id],
-          options: JSON.parse(settings.options[id] ?? '{}') as Record<
-            string,
-            unknown
-          >,
-        },
-      ]),
-    ),
+    rules: {
+      ...defaultsOff(catalog),
+      ...Object.fromEntries(
+        settings.enabled.map((id) => [
+          id,
+          {
+            ...settings.policies[id],
+            options: JSON.parse(settings.options[id] ?? '{}') as Record<
+              string,
+              unknown
+            >,
+          },
+        ]),
+      ),
+    },
     decisions: {
       model: settings.model,
       concurrency: 4,
@@ -131,7 +147,7 @@ export const examples = {
   suppression: {
     label: 'Markdown · Scoped suppressions',
     source:
-      '# A deliberate exception\n\n<!-- omnicaliber-disable omnicaliber/no-em-dash -->\nThis wording — is intentional.\n<!-- omnicaliber-enable omnicaliber/no-em-dash -->\n\nThis wording — still needs review.\n',
+      '# A deliberate exception\n\n<!-- omnicaliber-disable omnicaliber/no-em-dash: shows a suppression -->\nThis wording — is intentional.\n<!-- omnicaliber-enable omnicaliber/no-em-dash -->\n\nThis wording — still needs review.\n',
   },
   acronyms: {
     label: 'Markdown · Acronyms used before they are expanded',

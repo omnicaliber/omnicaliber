@@ -10,6 +10,7 @@ use omnicaliber_core::{
     artifacts::{html, structured},
     config::Config,
     execution::{self, applicability::Runner, lint_image},
+    rule_services::{RuleService, RuleServices},
     rules::Rule,
 };
 use serde_json::json;
@@ -157,12 +158,16 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
         ) {
             // The host source stage runs it beside every format runner (ADR 0052).
             &[]
-        } else if id == "omnicaliber/max-lines" {
+        } else if matches!(
+            id,
+            "omnicaliber/max-lines" | "omnicaliber/suppression-reason"
+        ) {
             // The source-text stage runs it beside the views of every text file.
             &[]
         } else if matches!(
             id,
             "omnicaliber/front-matter-schema"
+                | "omnicaliber/front-matter-truncated-value"
                 | "omnicaliber/documentation"
                 | "omnicaliber/documentation-jev"
                 | "omnicaliber/url-reachability"
@@ -183,23 +188,24 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
         } else {
             &[Markdown, Prose, Structured, Html, Email, Svg, Image]
         };
-        let remote = matches!(
-            id,
+        let services: &[RuleService] = match id {
             "omnicaliber/documentation-jev"
-                | "omnicaliber/unslop-jev"
-                | "omnicaliber/ubiquitous-language-jev"
-                | "omnicaliber/image-visual-jev"
-                | "omnicaliber/image-alt-jev"
-                | "omnicaliber/svg-visual-jev"
-                | "omnicaliber/fact-check"
-                | "omnicaliber/sync-consistency"
-                | "omnicaliber/todo-issue"
-                | "omnicaliber/todo-world-claim"
-                | "omnicaliber/url-reachability"
-                | "omnicaliber/stale-adr-reference"
-                | "omnicaliber/references-exist"
-        );
-        assert_eq!(identity.requires_provider(), remote);
+            | "omnicaliber/unslop-jev"
+            | "omnicaliber/ubiquitous-language-jev"
+            | "omnicaliber/image-visual-jev"
+            | "omnicaliber/image-alt-jev"
+            | "omnicaliber/svg-visual-jev"
+            | "omnicaliber/fact-check"
+            | "omnicaliber/sync-consistency" => &[RuleService::DecisionModel],
+            "omnicaliber/todo-world-claim" => &[RuleService::DecisionModel, RuleService::WebSearch],
+            "omnicaliber/todo-issue" => &[RuleService::IssueStates],
+            "omnicaliber/url-reachability" => &[RuleService::UrlRetrieval],
+            "omnicaliber/stale-adr-reference" | "omnicaliber/references-exist" => {
+                &[RuleService::ProjectFiles]
+            }
+            _ => &[],
+        };
+        assert_eq!(identity.services(), RuleServices::of(services), "{id}");
         let rule = configured(id);
         for input in [
             Markdown, Prose, Structured, Html, Email, Pdf, Svg, Image, Website,
@@ -215,7 +221,7 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
                 Runner::synchronous(input)
                     .validate(std::slice::from_ref(&rule), true)
                     .is_ok(),
-                expected.contains(&input) && !remote,
+                expected.contains(&input) && services.is_empty(),
                 "{id} {input:?} sync"
             );
         }

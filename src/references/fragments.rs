@@ -350,8 +350,7 @@ impl Anchors {
 /// Anchors of a Markdown file as GitHub renders it: one per heading, including
 /// raw HTML headings, and the explicit `id` and `name` values that it keeps.
 fn anchors(source: &str) -> Result<Anchors, String> {
-    let body = markdown::front_matter::body_start(source)
-        .map_err(|error| format!("invalid front matter: {error}"))?;
+    let body = markdown::front_matter::body_start(source).map_err(|error| error.to_string())?;
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS

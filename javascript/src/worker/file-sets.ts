@@ -63,13 +63,17 @@ export class Member extends Document {
   }
 
   /**
-  Collect a fact from a front matter field, by its JSON Pointer.
-  `Document.fieldFinding` gives the text that it covers. The set must require
-  `source` and `front_matter`.
+  Collect a fact at a mapping key.
+  */
+  keyFact(pointer: string, value: unknown): Fact {
+    return locatedFact(value, this.keyFinding(pointer, ''));
+  }
+
+  /**
+  Collect a fact from a field, by its JSON Pointer.
+  `Document.fieldFinding` gives the text that it covers.
   */
   fieldFact(pointer: string, value: unknown): Fact {
-    // Reading the source checks that the set requires it.
-    void this.source;
     return locatedFact(value, this.fieldFinding(pointer, ''));
   }
 

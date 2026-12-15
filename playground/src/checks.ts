@@ -1,4 +1,4 @@
-import type { CatalogRule, Settings, SourceFile } from './types';
+import type { CatalogRule, RuleService, Settings, SourceFile } from './types';
 
 // Node's unit tests load this module directly, so it keeps no runtime imports.
 // Extensions the engine parses as source code, checking only comment bodies.
@@ -35,13 +35,29 @@ export const browserChecks: CatalogRule[] = [
   analysis,
   summary,
   severity: 'info',
-  requires_decision_model: false,
-  requires_async_service: false,
+  services: [],
   supports_confidence_threshold: false,
   supports_comment_bodies: false,
+  on_by_default: false,
   availability: { available: true },
   options_schema: { type: 'object', properties: {} },
 }));
+
+const serviceNames: Record<RuleService, string> = {
+  'decision-model': 'decision model',
+  'web-search': 'web search',
+  'url-retrieval': 'URL retrieval',
+  'issue-states': 'GitHub issue states',
+  'project-files': 'project files',
+};
+
+export function requiresModel(rule: CatalogRule): boolean {
+  return rule.services.includes('decision-model');
+}
+
+export function neededServices(rule: CatalogRule): string {
+  return rule.services.map((service) => serviceNames[service]).join(', ');
+}
 
 export function applicability(
   rule: CatalogRule,

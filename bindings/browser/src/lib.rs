@@ -4,7 +4,10 @@ use core::{
     config::Config,
     execution::comments::Language,
     execution::input::{InputDocument, parse_text},
-    execution::run_results::RunReport,
+    execution::{
+        applicability::Runner,
+        run_results::{RunReport, SkippedRule},
+    },
     formats::{Format, InputKind},
     rules::{Rule, catalog::Analysis},
 };
@@ -69,6 +72,9 @@ impl RunOptions {
     }
 }
 
+/// The path of every artifact in a report until it's serialized.
+const UNNAMED: &str = "<input>";
+
 /// Maximum UTF-8 document size, enforced before parsing.
 pub const MAX_BYTES: usize = 256 * 1024;
 
@@ -81,6 +87,7 @@ fn prepare(
     }
     validate_config(&config)?;
     let registry = rule_registry()?;
+    let config = config.with_defaults(&registry);
     let rules = config.select(&registry, &[])?;
     for rule in &rules {
         if !rule.metadata().available_in_browser() || !checks_text(rule.metadata().analysis()) {
@@ -89,6 +96,31 @@ fn prepare(
     }
     let policy = config.finding_policy(&registry);
     Ok((config, rules, policy))
+}
+
+/// Leave out the rules that are only on by default and can't check the input, as
+/// `check_file` does. `runner` reads the input's own view, and `whole_file` says
+/// whether the source-text stage runs beside it.
+fn skip_unrequested(
+    rules: Vec<Rule>,
+    runner: Runner,
+    fields_selected: bool,
+    whole_file: bool,
+) -> (Vec<Rule>, Vec<SkippedRule>) {
+    let mut skipped = Vec::new();
+    let kept = rules.into_iter().filter(|rule| {
+        let in_stage = whole_file && rule.metadata().analysis() == Analysis::SourceText;
+        if !rule.unrequested() || in_stage {
+            return true;
+        }
+        let result = runner.validate(std::slice::from_ref(rule), fields_selected);
+        skipped.extend(result.as_ref().err().map(|error| SkippedRule {
+            rule: rule.id().to_owned(),
+            reason: error.reason.to_string(),
+        }));
+        result.is_ok()
+    });
+    (kept.collect(), skipped)
 }
 
 /// Whether the text entry points run an analysis: in the Markdown view, or in a
@@ -206,15 +238,10 @@ async fn lint_code(
     services: core::execution::Services<'_>,
     cancel: Option<&core::cancellation::Cancellation>,
 ) -> Result<RunReport, String> {
-    let mut extraction = core::execution::comments::extract(source, language);
-    if rules.is_empty() {
-        // As in the CLI, a syntax error matters only to a rule that reads comments.
-        extraction.errors.clear();
-    }
     let uncancelled = core::cancellation::Cancellation::default();
-    core::execution::comments::lint_rules(
+    core::execution::comments::lint_native(
         source,
-        &extraction,
+        language,
         rules.to_vec(),
         services,
         None,
@@ -327,8 +354,11 @@ async fn lint_remote_config(
         // Extracted media text has no source facts and isn't a file, so the
         // linked-source and source-text stages don't apply to it.
         let (_, rules) = linked::split(&rules);
+        let runner = Runner::asynchronous(InputKind::Prose);
+        let (rules, skipped) = skip_unrequested(rules, runner, false, false);
         let document = content::Transcript::new(source)?;
-        let outcome = core::semantic::lint_prose_async(&document, &rules, Some(provider)).await;
+        let mut outcome = core::semantic::lint_prose_async(&document, &rules, Some(provider)).await;
+        outcome.record_skipped(UNNAMED, skipped);
         return content::serialize_extracted(&document, outcome, &rules, &policy, options);
     }
     let format = stages::format(options);

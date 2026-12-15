@@ -1,0 +1,11 @@
+{
+  "plugins": [
+    {
+      "manifest": "typescript-owner.json",
+      "version": "1.0.0"
+    }
+  ],
+  "rules": {
+    "typescript-owner/check": {}
+  }
+}

@@ -15,6 +15,7 @@ const config = {
   rules: {
     'omnicaliber/pdf-title-required': {},
     'omnicaliber/no-em-dash': { severity: 'error' },
+    'omnicaliber/unused-suppression': { enabled: false },
   },
   extractors: { 'pdf-text': null },
 };
@@ -33,6 +34,20 @@ test('checkFile applies the configuration to text bytes', () => {
     [['omnicaliber/no-em-dash', 'error']],
   );
   assert.equal(result.report.gate, 'findings');
+});
+
+test('checkFile skips default rules that cannot check the file', () => {
+  const schema = { options: { schema: { required: ['name'] } } };
+  const { report } = checkFile(new TextEncoder().encode('{}'), {
+    config: { rules: { 'omnicaliber/json-schema': schema } },
+    configDir: '.',
+    path: 'a.json',
+  });
+  const [artifact] = report.artifacts;
+  const skipped = artifact.skipped?.map((skip) => skip.rule);
+  assert.ok(skipped?.includes('omnicaliber/no-em-dash'));
+  assert.equal(artifact.findings.length, 1);
+  assert.equal(report.completion, 'complete');
 });
 
 test('checkFile keeps the PDF structure route when text extraction is off', () => {

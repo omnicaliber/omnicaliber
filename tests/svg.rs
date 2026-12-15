@@ -80,11 +80,54 @@ fn invalid_xml_and_non_svg_roots_fail_without_recovery() {
         "<svg/>",
         "<html/>",
         "<svg xmlns='http://www.w3.org/2000/svg'><text></svg>",
-        "<!DOCTYPE svg [<!ENTITY x 'x'>]><svg xmlns='http://www.w3.org/2000/svg'><text>&x;</text></svg>",
     ] {
         assert!(Document::parse(source).is_err(), "{source}");
     }
     assert!(Document::parse(&svg("<text>&mdash;</text>")).is_err());
+}
+
+#[test]
+fn content_entities_report_the_reference_even_when_they_introduce_markup() {
+    for body in ["<text>&label;</text>", "<title>&label;</title>", "&label;"] {
+        let source = format!(
+            r#"<!DOCTYPE svg [<!ENTITY label "<tspan>caption</tspan>">]>
+<svg xmlns="http://www.w3.org/2000/svg">
+{body}</svg>"#
+        );
+        let error = Document::parse(&source).unwrap_err();
+        assert!(error.contains("&label;") && error.contains("3:"), "{error}");
+    }
+}
+
+#[test]
+fn external_entities_remain_unresolved() {
+    for uri in ["file:///missing.svg", "https://example.invalid/label"] {
+        let source = format!(
+            r#"<!DOCTYPE svg [<!ENTITY label SYSTEM "{uri}">]>
+<svg xmlns="http://www.w3.org/2000/svg"><text>&label;</text></svg>"#
+        );
+        let error = Document::parse(&source).unwrap_err();
+        assert!(
+            error.contains("unknown entity reference 'label'"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn nested_attribute_entities_obey_expansion_limits() {
+    use std::fmt::Write;
+
+    let mut declarations = String::from("<!ENTITY e0 'x'>");
+    for i in 1..=12 {
+        let previous = i - 1;
+        write!(declarations, "<!ENTITY e{i} '&e{previous};&e{previous};'>").unwrap();
+    }
+    let source = format!(
+        r#"<!DOCTYPE svg [{declarations}]><svg xmlns="http://www.w3.org/2000/svg" id="&e12;"/>"#
+    );
+    let error = Document::parse(&source).unwrap_err();
+    assert!(error.contains("entity reference loop"), "{error}");
 }
 
 #[test]
@@ -230,9 +273,14 @@ async fn visual_failure_preserves_local_findings_and_suppression_avoids_provider
 
 #[test]
 fn rendering_is_bounded_and_rejects_unsupported_resources() {
-    let source = svg("<rect width='100' height='100' fill='red'/>");
+    let source = r#"<!DOCTYPE svg SYSTEM "https://example.invalid/svg.dtd" [
+        <!ENTITY ns "http://www.w3.org/2000/svg">
+    ]>
+    <svg xmlns="&ns;" viewBox="0 0 100 100">
+        <rect width="100" height="100" fill="red"/>
+    </svg>"#;
     let png = render_svg(
-        &Document::parse(&source).unwrap(),
+        &Document::parse(source).unwrap(),
         resvg::usvg::fontdb::Database::new(),
     )
     .unwrap();

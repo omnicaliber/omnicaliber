@@ -322,7 +322,7 @@ pub(crate) fn mistakes_for(
 
 /// Record errors whose spans, when present, are positions in the source of
 /// `fragments`.
-fn errors_in(
+pub(super) fn errors_in(
     artifact: &mut super::run_results::ArtifactAccumulator,
     fragments: &Fragments<'_>,
     errors: impl IntoIterator<Item = super::ExecutionError>,
@@ -524,6 +524,38 @@ impl<'a> CheckSink<'a> {
         });
         self
     }
+    pub(crate) fn forbidden(
+        &mut self,
+        suppressions: &crate::finding_management::suppressions::Suppressions,
+    ) -> bool {
+        let mut violations = suppressions.forbidden().peekable();
+        if violations.peek().is_none() {
+            return false;
+        }
+        let id = self.artifact.select_suppression_policy();
+        for (rule, span) in violations {
+            let result = self.document.resolve_evidence(span.clone())
+                .and_then(|evidence| self.fragments.with_evidence(span, evidence))
+                .and_then(|fragment| Diagnostic::new(
+                    super::run_results::Producer::Builtin,
+                    id.clone(),
+                    format!("This comment cannot disable {rule}. Remove the directive or name only rules that allow inline suppression."),
+                    vec![fragment],
+                ));
+            match result {
+                Ok(mut finding) => {
+                    // A baseline for one rule must not excuse another at the same comment.
+                    finding.finding_code = Some(rule.to_owned());
+                    self.artifact.push_finding(&id, finding);
+                }
+                Err(message) => self
+                    .artifact
+                    .fail(super::run_results::Failure::rule(id.clone(), message)),
+            }
+        }
+        true
+    }
+
     pub(crate) fn findings(&mut self, findings: impl IntoIterator<Item = Finding>) {
         let findings = findings.into_iter().map(|mut finding| {
             if let Some(address) = self.address {

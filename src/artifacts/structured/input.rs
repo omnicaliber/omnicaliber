@@ -25,6 +25,12 @@ pub struct Input<'a> {
     pub(super) lines: SourceIndex,
 }
 impl<'a> Input<'a> {
+    pub(crate) fn is_yaml(&self) -> bool {
+        self.parts
+            .first()
+            .is_some_and(|part| matches!(part.document.locations, super::Locations::Yaml(_)))
+    }
+
     pub(crate) fn errors(&self) -> &[String] {
         &self.errors
     }

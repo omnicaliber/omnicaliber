@@ -1,6 +1,5 @@
 """Local rules that compare files. Each one collects facts, then compares them."""
 
-import json
 import re
 import sys
 from collections import Counter, defaultdict
@@ -21,21 +20,32 @@ from omnicaliber_worker import (
     Worker,
 )
 
-USES = re.compile(r"""^[ \t-]*uses:[ \t]*["']?([^\s"'#]+)""", re.MULTILINE)
 FLAG = re.compile(r"""\bisEnabled\(\s*["']([^"']+)["']""")
 
 
+def action_refs(data: object) -> Iterator[tuple[str, str]]:
+    """Only jobs and their steps can call an action or reusable workflow."""
+    if not isinstance(data, dict):
+        raise ValueError("expected a workflow mapping")
+    for name, job in data.get("jobs", {}).items():
+        pointer = "/jobs/" + name.replace("~", "~0").replace("/", "~1")
+        if "uses" in job:
+            yield pointer + "/uses", job["uses"]
+        for index, step in enumerate(job.get("steps", [])):
+            if "uses" in step:
+                yield f"{pointer}/steps/{index}/uses", step["uses"]
+
+
 def collect_actions(workflow: Member, _options: dict) -> Iterator[Fact | Incomplete]:
-    """Collect the action and version of each `uses:` line."""
-    for match in USES.finditer(workflow.source):
-        action, separator, version = match[1].partition("@")
+    """Collect each action and version at the value of its uses field."""
+    for pointer, ref in action_refs(workflow.data):
+        action, separator, version = ref.partition("@")
         if action.startswith(("./", "$/", "docker:")):
             continue
         if not separator:
-            # Without this, the host would take the file for one that uses no action.
-            yield Incomplete(f"{match[1]!r} has no version")
+            yield Incomplete(f"{ref!r} has no version")
             continue
-        yield workflow.source_fact(*match.span(1), [action, version])
+        yield workflow.field_fact(pointer, [action, version])
 
 
 def compare_actions(sets: CollectedSets, _options: dict) -> Iterator[SetFinding]:
@@ -59,8 +69,10 @@ def compare_actions(sets: CollectedSets, _options: dict) -> Iterator[SetFinding]
 def collect_flags(member: Member, _options: dict) -> Iterator[Fact]:
     """Collect each flag that the code checks, or each flag in the registry."""
     if member.set == "registry":
-        # The host reports an exception as an error in this file.
-        for name in json.loads(member.source):
+        registry = member.data
+        if not isinstance(registry, dict):
+            raise ValueError("expected a flag registry mapping")
+        for name in registry:
             yield member.file_fact(name)
         return
     for match in FLAG.finditer(member.source):

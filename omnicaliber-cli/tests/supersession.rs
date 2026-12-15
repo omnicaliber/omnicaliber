@@ -164,7 +164,7 @@ fn suppressed_findings_count_as_used_directives() {
         "omnicaliber.json",
         &CONFIG.replace(
             r#""rules": {"#,
-            r#""rules": {"omnicaliber/unused-suppression": {"enabled": true}, "#,
+            r#""rules": {"omnicaliber/suppression-reason": {"enabled": false}, "#,
         ),
     );
     let output = fixture.check(&["README.md"]);

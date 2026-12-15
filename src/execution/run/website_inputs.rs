@@ -1,5 +1,5 @@
 //! Load captured website facts and verify image bytes before rule execution.
-use omnicaliber_core::artifacts::{evidence::Snapshot, website::Document};
+use crate::artifacts::{evidence::Snapshot, website::Document};
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::Path};
 
@@ -49,7 +49,11 @@ fn verified(root: &Path, manifest: &Manifest, file: &str) -> Result<Vec<u8>, Str
     Ok(bytes)
 }
 
-pub(crate) fn load(path: &Path) -> Result<Document, String> {
+/// Read the website capture in the directory at `path`.
+///
+/// # Errors
+/// Reports a capture that is missing, unreadable, or invalid.
+pub fn load(path: &Path) -> Result<Document, String> {
     let path = path.canonicalize().map_err(|error| error.to_string())?;
     let root = path
         .parent()

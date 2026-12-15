@@ -21,9 +21,9 @@ impl RuleDefinition for Definition {
                 limitations: &[omnicaliber_core::rules::catalog::MARKDOWN_PROSE_LIMITATION],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::Prose,
-            requires_provider: true,
-            needs_decision_model: true,
-            requires_web_grounding: false,
+            services: omnicaliber_core::rule_services::RuleServices::of(&[
+                omnicaliber_core::rule_services::RuleService::DecisionModel,
+            ]),
             fix_safety: None,
             severity: omnicaliber_core::severity::Severity::Info,
             locality: omnicaliber_core::rules::Locality::Document,
@@ -31,6 +31,7 @@ impl RuleDefinition for Definition {
             supports_confidence_threshold: false,
             available_in_browser: true,
             supports_comment_bodies: true,
+            on_by_default: false,
             semantics: "1".into(),
         }
     }

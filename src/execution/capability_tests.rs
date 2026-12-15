@@ -1,15 +1,19 @@
 //! Runtime contracts exercised by declarations unknown to the shipped catalog.
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
-use super::rule_executor::{PreparedImagePixels, PreparedProse as ProseStage};
+use super::rule_executor::{
+    PreparedAsyncMarkdown, PreparedImagePixels, PreparedProse as ProseStage,
+};
 use crate::{
     artifacts::markdown::Document,
     artifacts::{
         prose::{Occurrence, ProseView},
         text::ProseArtifact,
     },
+    decisions::OpenRouter,
     finding_management::suppressions::Suppressions,
     rule_definition::{Descriptor, Metadata, ProseCheck, Registry, RuleDefinition},
     rule_id::RuleId,
+    rule_services::{RuleService, RuleServices},
     rules::{
         CheckResult, Locality,
         catalog::{Analysis, RuleDoc},
@@ -28,13 +32,11 @@ struct Options {
     fail: bool,
 }
 
-fn metadata(id: &'static str, analysis: Analysis, asynchronous: bool) -> Metadata {
+fn metadata(id: &'static str, analysis: Analysis) -> Metadata {
     Metadata {
         id: RuleId::from_static(id),
         analysis,
-        requires_provider: asynchronous,
-        needs_decision_model: false,
-        requires_web_grounding: false,
+        services: RuleServices::NONE,
         severity: Severity::Warning,
         locality: Locality::Document,
         fix_safety: None,
@@ -42,6 +44,7 @@ fn metadata(id: &'static str, analysis: Analysis, asynchronous: bool) -> Metadat
         supports_confidence_threshold: false,
         available_in_browser: true,
         supports_comment_bodies: true,
+        on_by_default: false,
         semantics: "test-v1".into(),
         docs: RuleDoc {
             summary: "Report the input.",
@@ -58,7 +61,7 @@ impl RuleDefinition for CustomProse {
     type Options = Options;
     type Prepared = ProseStage;
     fn metadata() -> Metadata {
-        metadata("test/custom-prose", Analysis::Prose, false)
+        metadata("test/custom-prose", Analysis::Prose)
     }
     fn validate(_: &mut Options) -> Result<(), String> {
         Ok(())
@@ -148,7 +151,7 @@ impl RuleDefinition for CustomPixels {
     type Options = Options;
     type Prepared = PreparedImagePixels;
     fn metadata() -> Metadata {
-        metadata("test/custom-pixels", Analysis::ImagePixels, true)
+        metadata("test/custom-pixels", Analysis::ImagePixels)
     }
     fn validate(_: &mut Options) -> Result<(), String> {
         Ok(())
@@ -223,7 +226,7 @@ impl RuleDefinition for IndependentProse {
     type Options = Options;
     type Prepared = ProseStage;
     fn metadata() -> Metadata {
-        metadata("test/independent", Analysis::Prose, false)
+        metadata("test/independent", Analysis::Prose)
     }
     fn validate(_: &mut Options) -> Result<(), String> {
         Ok(())
@@ -268,7 +271,7 @@ impl RuleDefinition for MismatchedProse {
     type Options = Options;
     type Prepared = ProseStage;
     fn metadata() -> Metadata {
-        metadata("test/mismatched", Analysis::Prose, false)
+        metadata("test/mismatched", Analysis::Prose)
     }
     fn validate(_: &mut Options) -> Result<(), String> {
         Ok(())
@@ -326,8 +329,8 @@ impl RuleDefinition for ModelPixels {
     type Options = Options;
     type Prepared = PreparedImagePixels;
     fn metadata() -> Metadata {
-        let mut value = metadata("test/model-pixels", Analysis::ImagePixels, true);
-        value.needs_decision_model = true;
+        let mut value = metadata("test/model-pixels", Analysis::ImagePixels);
+        value.services = RuleServices::of(&[RuleService::DecisionModel]);
         value
     }
     fn validate(_: &mut Options) -> Result<(), String> {
@@ -414,7 +417,7 @@ impl RuleDefinition for RejectedEvidence {
     type Options = Options;
     type Prepared = ProseStage;
     fn metadata() -> Metadata {
-        metadata("test/rejected", Analysis::Prose, false)
+        metadata("test/rejected", Analysis::Prose)
     }
     fn validate(_: &mut Options) -> Result<(), String> {
         Ok(())
@@ -518,7 +521,7 @@ impl RuleDefinition for FussyPixels {
     type Options = Options;
     type Prepared = PreparedImagePixels;
     fn metadata() -> Metadata {
-        metadata("test/fussy-pixels", Analysis::ImagePixels, true)
+        metadata("test/fussy-pixels", Analysis::ImagePixels)
     }
     fn validate(_: &mut Options) -> Result<(), String> {
         Ok(())
@@ -675,5 +678,200 @@ async fn shared_extraction_attributes_each_failure_to_its_own_rule() {
             .any(|id| id.as_str() == "test/fussy-pixels"),
         "{:?}",
         artifact.completed()
+    );
+}
+
+/// Reports the services it receives, and declares those its options name.
+struct Curious;
+
+#[derive(Clone, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Declares {
+    declares: Vec<RuleService>,
+}
+
+fn received(services: super::Services<'_>) -> Vec<RuleService> {
+    let web = services.provider.and_then(OpenRouter::verifier);
+    [
+        (RuleService::DecisionModel, services.provider.is_some()),
+        (RuleService::WebSearch, web.is_some()),
+        (RuleService::UrlRetrieval, services.urls.is_some()),
+        (RuleService::IssueStates, services.issues.is_some()),
+        (RuleService::ProjectFiles, services.project.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(service, present)| present.then_some(service))
+    .collect()
+}
+
+impl RuleDefinition for Curious {
+    type Options = Declares;
+    type Prepared = PreparedAsyncMarkdown;
+    fn metadata() -> Metadata {
+        metadata("test/curious", Analysis::MarkdownStructure)
+    }
+    fn metadata_for(options: &Declares) -> Metadata {
+        Metadata {
+            services: RuleServices::of(&options.declares),
+            ..Self::metadata()
+        }
+    }
+    fn validate(_: &mut Declares) -> Result<(), String> {
+        Ok(())
+    }
+    fn prepare(_: Declares) -> Result<PreparedAsyncMarkdown, String> {
+        Ok(PreparedAsyncMarkdown(Arc::new(|_, services, _, _| {
+            Box::pin(async move {
+                CheckResult {
+                    errors: vec![format!("received {:?}", received(services)).into()],
+                    ..CheckResult::default()
+                }
+            })
+        })))
+    }
+}
+
+struct Unused;
+impl crate::url_fetch::UrlFetcher for Unused {
+    fn fetch<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a crate::cancellation::Cancellation,
+    ) -> std::pin::Pin<Box<dyn Future<Output = crate::url_fetch::FetchOutcome> + Send + 'a>> {
+        unreachable!("the rule only looks at its services")
+    }
+}
+impl crate::issue_state::IssueTransport for Unused {
+    fn get<'a>(
+        &'a self,
+        _: &'a str,
+        _: Option<&'a str>,
+    ) -> crate::issue_state::IssueTransportFuture<'a> {
+        unreachable!("the rule only looks at its services")
+    }
+}
+
+#[tokio::test]
+async fn a_rule_receives_only_the_services_it_declares() {
+    use RuleService::{DecisionModel, IssueStates, ProjectFiles, UrlRetrieval, WebSearch};
+    let client = || OpenRouter::new("key", crate::decisions::OpenRouterConfig::default()).unwrap();
+    let provider = client().with_verifier(client());
+    let urls = crate::url_fetch::UrlRetrieval::new(
+        Arc::new(Unused),
+        crate::url_fetch::CacheStorage::Disabled,
+    );
+    let issues = crate::issue_state::IssueStates::new(
+        Arc::new(Unused),
+        crate::issue_state::IssueCacheStorage::Disabled,
+    );
+    let offered = super::Services {
+        provider: Some(&provider),
+        urls: Some(&urls),
+        issues: Some(&issues),
+        project: Some(Err("no inventory")),
+    };
+    let registry = Registry::new([Descriptor::of::<Curious>()]).unwrap();
+    for declares in [
+        vec![],
+        vec![DecisionModel],
+        vec![DecisionModel, WebSearch],
+        vec![UrlRetrieval],
+        vec![IssueStates],
+        vec![ProjectFiles],
+    ] {
+        let rule = registry
+            .configure("test/curious", serde_json::json!({"declares": declares}))
+            .unwrap();
+        assert_eq!(received(super::Granted::new(offered).to(&rule)), declares);
+
+        let report = super::lint_document(
+            &Document::parse("Evidence"),
+            &[rule],
+            offered,
+            &crate::cancellation::Cancellation::default(),
+        )
+        .await;
+        // This stage reads only the checked file, whatever the rule declares.
+        let visible: Vec<_> = declares
+            .into_iter()
+            .filter(|s| *s != ProjectFiles)
+            .collect();
+        let errors = report.artifacts()[0].execution_errors();
+        assert_eq!(errors[0].to_string(), format!("received {visible:?}"));
+    }
+
+    let Err(error) = registry.configure(
+        "test/curious",
+        serde_json::json!({"declares": ["web-search"]}),
+    ) else {
+        panic!("web search without a model must be rejected");
+    };
+    assert!(
+        error.contains("web search also requires a decision model"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_planning_run_withholds_the_network() {
+    use RuleService::{DecisionModel, IssueStates, ProjectFiles, UrlRetrieval};
+    let assumptions = crate::accounting::Assumptions::parse(
+        r#"{"source":"offline fixture","budget_usd":1,"models":{"typesafe/jev-1.14":{"per_request":0.01,"input_per_million":0,"output_per_million":0,"bytes_per_token":4,"output_tokens":0}}}"#,
+    )
+    .unwrap();
+    let planner = OpenRouter::new("key", crate::decisions::OpenRouterConfig::default())
+        .unwrap()
+        .with_account(crate::accounting::Account::new(assumptions, true).unwrap())
+        .unwrap();
+    let urls = crate::url_fetch::UrlRetrieval::new(
+        Arc::new(Unused),
+        crate::url_fetch::CacheStorage::Disabled,
+    );
+    let issues = crate::issue_state::IssueStates::new(
+        Arc::new(Unused),
+        crate::issue_state::IssueCacheStorage::Disabled,
+    );
+    let granted = super::Granted::new(super::Services {
+        provider: Some(&planner),
+        urls: Some(&urls),
+        issues: Some(&issues),
+        project: Some(Err("no inventory")),
+    });
+    let registry = Registry::new([Descriptor::of::<Curious>()]).unwrap();
+    for (declares, receives, unplanned) in [
+        (vec![UrlRetrieval], vec![], true),
+        (vec![IssueStates], vec![], true),
+        (
+            vec![DecisionModel, UrlRetrieval],
+            vec![DecisionModel],
+            false,
+        ),
+        (vec![ProjectFiles], vec![ProjectFiles], false),
+    ] {
+        let rule = registry
+            .configure("test/curious", serde_json::json!({"declares": declares}))
+            .unwrap();
+        assert_eq!(received(granted.to(&rule)), receives);
+        assert_eq!(granted.unplanned(&rule), unplanned, "{declares:?}");
+    }
+}
+
+#[test]
+fn a_synchronous_runner_names_the_service_that_a_rule_needs() {
+    let rule = Registry::new([Descriptor::of::<Curious>()])
+        .unwrap()
+        .configure(
+            "test/curious",
+            serde_json::json!({"declares": ["url-retrieval"]}),
+        )
+        .unwrap();
+    let needs = rule.metadata().services().to_string();
+    let error = super::applicability::Runner::synchronous(crate::formats::InputKind::Markdown)
+        .validate(&[rule], false)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.starts_with(&format!("test/curious needs {needs},")),
+        "{error}"
     );
 }

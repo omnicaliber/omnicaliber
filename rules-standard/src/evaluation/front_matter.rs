@@ -79,7 +79,11 @@ impl JsonSchema {
         &self.source
     }
 
-    pub(crate) fn check(&self, document: &Document<'_>) -> Result<Vec<Finding>, ProseError> {
+    pub(crate) fn check(
+        &self,
+        document: &Document<'_>,
+        suppressions: &omnicaliber_core::finding_management::suppressions::Suppressions,
+    ) -> Result<Vec<Finding>, ProseError> {
         // Rust callers may supply a plain CommonMark snapshot. Reparse only when
         // metadata is absent, so that a plain snapshot cannot silently skip YAML.
         let parsed;
@@ -98,8 +102,6 @@ impl JsonSchema {
             Some(root) if !matches!(root.value, FrontMatterValue::Null) => to_json(root)?,
             _ => Value::Object(Map::new()),
         };
-        let suppressions =
-            omnicaliber_core::finding_management::suppressions::Suppressions::new(document);
         Ok(self
             .validator
             .iter_errors(&instance)

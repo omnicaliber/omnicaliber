@@ -1,5 +1,5 @@
 //! Decoded PNG inputs, visual results, and offline SVG rendering.
-use crate::artifacts::{svg::Document, text::TextSource};
+use crate::artifacts::svg::Document;
 
 /// Render a static SVG on a white 1024-square canvas, preserving its aspect ratio.
 /// Supply a font database explicitly to make rendering reproducible across hosts.
@@ -45,7 +45,7 @@ pub fn render_svg(
     options.image_href_resolver.resolve_string = Box::new(|_, _| None);
     options.image_href_resolver.resolve_data = Box::new(|_, _, _| None);
     options.fontdb = std::sync::Arc::new(fonts);
-    let tree = resvg::usvg::Tree::from_str(document.source(), &options)
+    let tree = resvg::usvg::Tree::from_xmltree(document.tree(), &options)
         .map_err(|error| format!("cannot render SVG: {error}"))?;
     let size = tree.size();
     let scale = (1024.0 / size.width()).min(1024.0 / size.height());

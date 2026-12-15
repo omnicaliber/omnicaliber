@@ -185,6 +185,8 @@ pub enum Executor {
     AsyncSourceFile(Arc<AsyncSourceFileCheck>),
     /// The text of a file as written.
     SourceText(Arc<SourceTextCheck>),
+    /// The suppression directives in a file, wherever its rules read them.
+    Suppressions(crate::rule_definition::PreparedSuppressionCheck),
 }
 
 /// A prepared type fixes its input stage before the factory is executed.
@@ -452,6 +454,21 @@ impl PreparedExecutor for crate::rule_definition::PreparedSuppressionFinalizer {
     }
 }
 
+impl PreparedExecutor for crate::rule_definition::PreparedSuppressionCheck {
+    fn supports(analysis: Analysis) -> bool {
+        analysis == Analysis::SourceText
+    }
+    fn asynchronous() -> bool {
+        false
+    }
+    fn reads_other_files() -> bool {
+        false
+    }
+    fn into_executor(self) -> Executor {
+        Executor::Suppressions(self)
+    }
+}
+
 impl Executor {
     /// Whether an executor implements the descriptor's declared analysis.
     #[must_use]
@@ -483,7 +500,10 @@ impl Executor {
                         | Self::AsyncSourceFile(_),
                     Analysis::LinkedSource
                 )
-                | (Self::SourceText(_), Analysis::SourceText)
+                | (
+                    Self::SourceText(_) | Self::Suppressions(_),
+                    Analysis::SourceText
+                )
         )
     }
 

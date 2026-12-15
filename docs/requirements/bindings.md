@@ -146,8 +146,9 @@ path overrides, structured selection, severity and confidence policy, and
 override globs and extractor commands, as the directory of a configuration file
 does; a relative directory resolves against the working directory. `path` is
 relative to `config_dir` or absolute. It selects overrides and names the report's
-artifacts. A rule the format can't reach fails the call, as it fails the file
-in `check`.
+artifacts. A requested rule that the format can't reach fails the call. A
+[default rule that the configuration doesn't name](rules.md#default-rules-that-cant-check-a-file)
+is skipped instead, and the artifact's `skipped` array gives the rule and the reason.
 
 The return value has the shape `run` returns, and baselines work the same way.
 A baseline that can't apply to the run becomes a baseline-stage failure in the
@@ -234,7 +235,9 @@ remains unavailable.
 Browser fact-checking shall support the ungrounded decision verifier through
 OpenRouter or Chrome Decisions API. Selecting the Parallel
 verifier shall return an explicit unsupported error.
-Unsupported rules, path overrides, and conceptual-type classification shall
+The browser shall skip and report unrequested defaults that cannot check
+the input, including front matter checks on code and plain text.
+Explicitly requested unsupported rules, path overrides, and conceptual-type classification shall
 produce an explicit error. Native configuration validation and severity settings
 shall apply to the supported subset.
 
@@ -246,10 +249,10 @@ shall select the same reader as in the CLI. `.md` and `.markdown` files are
 Markdown. `.mdx` files are [MDX](markdown.md#mdx) for every rule, and a malformed one
 fails. `.txt` files are [plain text](cli.md#plain-text). Prose rules shall show as
 inapplicable to TOML. Rules that read headings, email addresses, or front matter shall
-show as inapplicable to every file except Markdown and MDX. `omnicaliber/max-lines`
-shall apply to every text and record file, and show as inapplicable to text extracted
-from images, audio, PDF, and DOCX files. The CLI command that the page exports shall leave out `--format`,
-so the extension selects the reader there too. Rust, JavaScript, TypeScript, TSX, and Python files shall
+show as inapplicable to every file except Markdown and MDX. `omnicaliber/max-lines` and
+`omnicaliber/suppression-reason` shall apply to every text and record file, and show as
+inapplicable to text extracted from images, audio, PDF, and DOCX files. The CLI command
+that the page exports shall leave out `--format`, so the extension selects the reader there too. Rust, JavaScript, TypeScript, TSX, and Python files shall
 use the same linked grammars as the CLI's worker host: checks run on comment bodies with
 findings mapped to the source file, and checks that do not support comment bodies
 shall show as inapplicable. An example loads a Rust file whose comments and string
@@ -270,6 +273,11 @@ that need the parsed file as failed. This shall hold with and without an AI prov
 `BrowserRun.execute` shall read a record file as records, chosen by its path, so that
 its record rules run beside rules that use the provider. [Parity tests](../../bindings/browser/tests/cli_parity.rs)
 compare the engine with `lint_file`.
+
+The page lists every rule with a switch. Its configuration shall therefore set
+`enabled: false` for each [default rule](rules.md#rule-selection-and-defaults) that is
+switched off or that can't check the file. It shall find the default rules from
+`on_by_default` in the catalog.
 
 Local checks shall start enabled with example settings, with three exceptions.
 `omnicaliber/no-em-dash` overlaps `omnicaliber/em-dash-frequency`.
@@ -697,7 +705,9 @@ browser limit for synchronous Wasm compilation.
 The [Obsidian plugin](../../obsidian/README.md) shall expose a Check current note
 command for Markdown editors. It shall check the current unsaved text with the
 browser/Wasm binding and enable `omnicaliber/no-em-dash`, `omnicaliber/repeated-sentence`, and
-`omnicaliber/prose-placeholder`. The engine shall be bundled for local execution without
+`omnicaliber/prose-placeholder`. It shall turn off the other
+[default rules](rules.md#rule-selection-and-defaults), because the plugin has no settings
+that could turn them off later. The engine shall be bundled for local execution without
 network access or native addons. The browser binding's 256 KiB input limit and
 CommonMark parsing shall apply.
 

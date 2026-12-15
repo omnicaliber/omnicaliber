@@ -283,7 +283,7 @@ fn validate_sets(rule: &crate::config::plugins::Rule, name: &str) -> Result<(), 
             .map_err(|error| format!("{name}: sets.{set}: {error}"))?;
         if crate::config::plugins::DocumentInputs::parse(&input.requires).is_none() {
             return Err(format!(
-                "{name}: sets.{set}: requires must list any of prose, source, and front_matter"
+                "{name}: sets.{set}: requires must list any of prose, source, front_matter, and data"
             ));
         }
     }
@@ -298,8 +298,10 @@ impl Host {
         if rule.compares_files() {
             return validate_sets(rule, name);
         }
-        if !rule.services.is_empty()
-            && (rule.services != ["omnicaliber/decisions@1"] || rule.document().is_some())
+        let services = crate::rule_services::RuleServices::of_worker(&rule.services)
+            .map_err(|error| format!("{name}: {error}"))?;
+        if services.contains(crate::rule_services::RuleService::DecisionModel)
+            && rule.document().is_some()
         {
             return Err(format!("{name}: decisions@1 requires named fact inputs"));
         }
@@ -328,7 +330,7 @@ impl Host {
             }
             _ => {
                 return Err(format!(
-                    "{name}: unsupported capability requirements; expected any of prose, source, and front_matter, or [omnicaliber/fact-inputs@1], or [omnicaliber/plan-inputs@1]; provider access is unsupported"
+                    "{name}: unsupported capability requirements; expected any of prose, source, front_matter, and data, or [omnicaliber/fact-inputs@1], or [omnicaliber/plan-inputs@1]; provider access is unsupported"
                 ));
             }
         }

@@ -238,14 +238,22 @@ fn new_rules_validate_even_when_disabled_and_are_not_defaults() {
         .unwrap();
         assert!(config.select(common::registry(), &[]).is_err());
     }
-    // The recommended default is omnicaliber/no-em-dash plus the omnicaliber/unused-suppression contract
-    // rule (ADR 0025); the rules above remain opt-in.
+    // The rules above remain opt-in.
+    let defaults = Config::default()
+        .with_defaults(common::registry())
+        .select(common::registry(), &[])
+        .unwrap();
     assert_eq!(
-        Config::default()
-            .select(common::registry(), &[])
-            .unwrap()
-            .len(),
-        2
+        defaults
+            .iter()
+            .map(omnicaliber_core::rules::Rule::id)
+            .collect::<Vec<_>>(),
+        [
+            "omnicaliber/front-matter-truncated-value",
+            "omnicaliber/no-em-dash",
+            "omnicaliber/suppression-reason",
+            "omnicaliber/unused-suppression"
+        ]
     );
     assert!(
         common::lint(

@@ -2,6 +2,7 @@
 use omnicaliber_core::{
     execution::{
         RelatedLocation,
+        input::one_front_matter_failure,
         run_results::{ArtifactReport, Diagnostic, Producer, RunReport},
     },
     finding_management::FindingPolicy,
@@ -20,6 +21,8 @@ pub(super) fn serialize(
     if path.is_empty() {
         return Err("an artifact path is required".into());
     }
+    let format = super::stages::format(options);
+    report = one_front_matter_failure(report, format, source, []);
     report.identify(path);
     report.apply_policy(policy);
     report.set_producer(&Producer::Browser);

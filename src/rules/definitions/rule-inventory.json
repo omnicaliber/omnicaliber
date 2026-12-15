@@ -1,6 +1,11 @@
 [
   {
     "definition": "Definition",
+    "module": "suppression_reason",
+    "source": "src/rules/definitions/suppression_reason.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "unused_suppression",
     "source": "src/rules/definitions/unused_suppression.rs"
   }

@@ -151,7 +151,12 @@ fn schema_configuration_validates_disabled_rules_and_replaces_scoped_schemas() {
     let config = config.compile(common::registry(), &root).unwrap();
     for (file, source) in [("data.json", "{}"), ("data.yaml", "[]")] {
         let selected = config.select(Some(&root.join(file)), &[]).unwrap();
-        let schema = JsonSchema::new(&selected.builtin[0].options()["schema"]).unwrap();
+        let rule = selected
+            .builtin
+            .iter()
+            .find(|rule| rule.id() == "omnicaliber/json-schema")
+            .unwrap();
+        let schema = JsonSchema::new(&rule.options()["schema"]).unwrap();
         assert!(
             schema
                 .validate(&Document::parse_json(source).unwrap())

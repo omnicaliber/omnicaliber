@@ -3,6 +3,8 @@ use crate::rules::{Rule, catalog::Analysis};
 
 use crate::formats::InputKind;
 
+use std::borrow::Cow;
+
 /// Execution capabilities offered by a particular entry point.
 #[derive(Clone, Copy, Debug)]
 pub struct Runner {
@@ -15,15 +17,15 @@ pub struct Runner {
 pub struct ApplicabilityError {
     /// Selected rule.
     pub rule: crate::rule_id::RuleId,
-    /// Static explanation, also usable by synchronous prose APIs.
-    pub reason: &'static str,
+    /// Why the runner can't run it.
+    pub reason: Cow<'static, str>,
 }
 impl std::fmt::Display for ApplicabilityError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.reason.starts_with("does not") {
+        if self.reason.starts_with("does not") || self.reason.starts_with("needs ") {
             write!(f, "{} {}", self.rule.as_str(), self.reason)
         } else {
-            f.write_str(self.reason)
+            f.write_str(&self.reason)
         }
     }
 }
@@ -52,7 +54,7 @@ impl Runner {
     #[must_use]
     pub fn supports(self, rule: &crate::rule_definition::Metadata) -> bool {
         self.input.analyses().contains(&rule.analysis())
-            && (!rule.requires_provider()
+            && (rule.services().is_empty()
                 || (self.asynchronous
                     && !matches!(
                         self.input,
@@ -144,8 +146,16 @@ impl Runner {
         for rule in rules {
             let executor_supported = self.supports_executor(rule.executor());
             let rule = rule.metadata();
-            let reason = if !self.supports(rule) || !executor_supported {
-                Some(match self.input {
+            let supported = self.supports(rule) && executor_supported;
+            let text = matches!(self.input, InputKind::Markdown | InputKind::Prose);
+            let reason = if !supported && text && !self.asynchronous && !rule.services().is_empty()
+            {
+                Some(Cow::Owned(format!(
+                    "needs {}, which only the asynchronous runners can use",
+                    rule.services()
+                )))
+            } else if !supported {
+                Some(Cow::Borrowed(match self.input {
                     InputKind::Html => "does not support HTML",
                     InputKind::Email => "does not support email",
                     InputKind::Pdf => {
@@ -159,48 +169,36 @@ impl Runner {
                     },
                     InputKind::Image => "does not support images",
                     InputKind::Website => "does not support website capture inputs",
-                    InputKind::Markdown | InputKind::Prose => {
-                        if rule.requires_provider() && !self.asynchronous {
-                            "remote prose rules require lint_async and an OpenRouter client"
-                        } else {
-                            match rule.analysis() {
-                                Analysis::Headings => {
-                                    "heading checks require complete heading facts"
-                                }
-                                Analysis::EmailAddresses => {
-                                    "email address checks require Markdown or HTML"
-                                }
-                                Analysis::Prose => "remote prose rules require an async runner",
-                                Analysis::MarkdownStructure => {
-                                    "structure checks require Markdown structure and the appropriate runner"
-                                }
-                                Analysis::MarkdownMetadata => {
-                                    "metadata checks require Markdown metadata"
-                                }
-                                Analysis::Structured => "structured rules require structured input",
-                                Analysis::Html => "HTML rules require HTML input",
-                                Analysis::Email => "email rules require email input",
-                                Analysis::Pdf => "PDF rules require the PDF runner",
-                                Analysis::Svg | Analysis::SvgPixels => {
-                                    "SVG rules require the SVG runner"
-                                }
-                                Analysis::ImageAlt => {
-                                    "image-alternative checks require captured image occurrences and page context"
-                                }
-                                Analysis::ImagePixels => "pixel checks require the image runner",
-                                Analysis::LinkedSource => {
-                                    "linked-source rules require the host source stage"
-                                }
-                                Analysis::SourceText => "source-text rules require a whole file",
-                            }
+                    InputKind::Markdown | InputKind::Prose => match rule.analysis() {
+                        Analysis::Headings => "heading checks require complete heading facts",
+                        Analysis::EmailAddresses => "email address checks require Markdown or HTML",
+                        Analysis::Prose => "remote prose rules require an async runner",
+                        Analysis::MarkdownStructure => {
+                            "structure checks require Markdown structure and the appropriate runner"
                         }
-                    }
-                })
+                        Analysis::MarkdownMetadata => "metadata checks require Markdown metadata",
+                        Analysis::Structured => "structured rules require structured input",
+                        Analysis::Html => "HTML rules require HTML input",
+                        Analysis::Email => "email rules require email input",
+                        Analysis::Pdf => "PDF rules require the PDF runner",
+                        Analysis::Svg | Analysis::SvgPixels => "SVG rules require the SVG runner",
+                        Analysis::ImageAlt => {
+                            "image-alternative checks require captured image occurrences and page context"
+                        }
+                        Analysis::ImagePixels => "pixel checks require the image runner",
+                        Analysis::LinkedSource => {
+                            "linked-source rules require the host source stage"
+                        }
+                        Analysis::SourceText => "source-text rules require a whole file",
+                    },
+                }))
             } else if self.input == InputKind::Structured
                 && rule.analysis() == Analysis::Prose
                 && !fields_selected
             {
-                Some("structured prose rules require explicit fields selectors")
+                Some(Cow::Borrowed(
+                    "structured prose rules require explicit fields selectors",
+                ))
             } else {
                 None
             };

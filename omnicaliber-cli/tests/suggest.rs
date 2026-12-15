@@ -350,3 +350,23 @@ fn directories_supply_only_files_that_suggestions_support() {
         .collect();
     assert_eq!(paths, ["input.md", "notes.mdx"]);
 }
+
+#[test]
+fn a_directive_without_a_reason_gets_no_request_and_blocks_none() {
+    let fixture = Fixture::new("http://127.0.0.1:1");
+    fixture.write(
+        "input.md",
+        "<!-- omnicaliber-disable-next-line omnicaliber/no-em-dash -->\nOne\u{2014}two.\n\nThree\u{2014}four.\n",
+    );
+    let value = result(&fixture.run(&["--plan"]), 0);
+    let file = &value["files"][0];
+    assert_eq!(file["planned"], 1, "{value}");
+    assert_eq!(file["errors"], json!([]), "{value}");
+    let findings = file["findings"].as_array().unwrap();
+    let rules: Vec<_> = findings.iter().map(|finding| &finding["rule_id"]).collect();
+    assert_eq!(rules.len(), 2, "{value}");
+    assert!(
+        rules.contains(&&json!("omnicaliber/suppression-reason")),
+        "{value}"
+    );
+}

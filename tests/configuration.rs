@@ -7,7 +7,7 @@ use omnicaliber_core::{artifacts::markdown::Document, config::Config};
 use std::path::Path;
 
 fn findings(config: &str, path: Option<&str>) -> Vec<String> {
-    let config: Config = json5::from_str(config).unwrap();
+    let config: Config = serde_json::from_str(&common::only_text(config)).unwrap();
     let scoped = config
         .compile(common::registry(), Path::new("/project"))
         .unwrap();
@@ -54,7 +54,7 @@ fn override_exclusions_match_directories_like_discovery() {
     for exclude in ["docs/old", "docs/old/", "docs/old/**"] {
         let source = format!(
             "{{rules: {{}}, overrides: [{{files: ['docs/**/*.md'], exclude: ['{exclude}'],
-              rules: {{'omnicaliber/no-em-dash': {{}}}}}}]}}"
+              rules: {{'omnicaliber/no-em-dash': {{enabled: true}}}}}}]}}"
         );
         assert_eq!(findings(&source, Some("/project/docs/a.md")).len(), 1);
         assert!(
@@ -67,7 +67,7 @@ fn override_exclusions_match_directories_like_discovery() {
 #[test]
 fn omitted_fields_inherit_and_new_rules_can_be_added() {
     let source = r"{rules: {'omnicaliber/em-dash-frequency': { enabled: false, options: { max_per_1000_words: 0 } }},
-      overrides: [{files: ['*.md'], rules: {'omnicaliber/em-dash-frequency': {enabled: true}, 'omnicaliber/no-em-dash': {}}}] }";
+      overrides: [{files: ['*.md'], rules: {'omnicaliber/em-dash-frequency': {enabled: true}, 'omnicaliber/no-em-dash': {enabled: true}}}] }";
     assert_eq!(findings(source, Some("/project/a.md")).len(), 2);
     assert_eq!(findings(source, Some("/project/nested/a.md")), [""; 0]);
 }
@@ -148,7 +148,7 @@ fn schema_overrides_replace_the_schema_without_affecting_other_inputs() {
     )
     .unwrap();
     let scoped = config
-        .compile(common::registry(), Path::new("/project"))
+        .compile(common::opt_in_registry(), Path::new("/project"))
         .unwrap();
     let document = Document::parse_with_front_matter("---\nSummary: text\n---\nbody").unwrap();
     for path in [
@@ -193,7 +193,7 @@ fn language_policy_validation_and_override_replacement() {
         "overrides":[{"files":["docs/**"],"rules":{"omnicaliber/ubiquitous-language-jev":{ "options": { "language":{"glossary":"Check means execution.","threshold":0.8} } }}}]
     })).unwrap();
     let root = std::env::current_dir().unwrap();
-    let compiled = config.compile(common::registry(), &root).unwrap();
+    let compiled = config.compile(common::opt_in_registry(), &root).unwrap();
     let selected = compiled
         .select(Some(&root.join("docs/test.md")), &[])
         .unwrap();
@@ -314,6 +314,48 @@ fn unmatched_overrides_name_each_pattern_without_a_selected_file() {
                 applies: false,
                 patterns: vec![pattern("nope/**", false)],
             },
+        ]
+    );
+}
+
+#[test]
+fn a_configuration_adds_to_the_default_rules() {
+    use omnicaliber_core::rule_definition::Registry;
+    let selected = |registry: &Registry, rules: &str, path: &str| -> Vec<(String, bool)> {
+        let config: Config = json5::from_str(rules).unwrap();
+        let scoped = config.compile(registry, Path::new("/project")).unwrap();
+        let rules = scoped.select(Some(Path::new(path)), &[]).unwrap().builtin;
+        rules
+            .iter()
+            .map(|rule| (rule.id().to_owned(), rule.unrequested()))
+            .collect()
+    };
+    let rule = |id: &str, unrequested| (format!("omnicaliber/{id}"), unrequested);
+    let source = r"{
+        rules: {'omnicaliber/heading-increment': {}, 'omnicaliber/suppression-reason': {enabled: false}},
+        overrides: [{files: ['docs/*.md'], rules: {'omnicaliber/no-em-dash': {severity: 'error'}}}],
+    }";
+    assert_eq!(
+        selected(common::registry(), source, "/project/a.md"),
+        [
+            rule("front-matter-truncated-value", true),
+            rule("heading-increment", false),
+            rule("no-em-dash", true),
+            rule("unused-suppression", true)
+        ]
+    );
+    // An override that names a default rule asks for it.
+    assert_eq!(
+        selected(common::registry(), source, "/project/docs/a.md")[2],
+        rule("no-em-dash", false)
+    );
+    // Each default comes with the suite that declares it.
+    let core = Registry::new(omnicaliber_core::rules::suite()).unwrap();
+    assert_eq!(
+        selected(&core, "{rules: {}}", "/project/a.md"),
+        [
+            rule("suppression-reason", true),
+            rule("unused-suppression", true)
         ]
     );
 }

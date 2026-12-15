@@ -44,7 +44,7 @@ for GitHub Actions, because the action does not install it.
              persist-credentials: false
          - name: Install the CLI
            env:
-             VERSION: "0.3.0"
+             VERSION: "0.4.0"
            run: |
              cd "$RUNNER_TEMP"
              name="omnicaliber-$VERSION-x86_64-unknown-linux-gnu"
@@ -84,9 +84,9 @@ for GitHub Actions, because the action does not install it.
    omnicaliber .
    ```
 
-   Examples are a JSON file with comments and a YAML file with more than one
-   document. Add these files to the `exclude` array in your configuration file. If
-   you do not, the job fails.
+   If the CLI cannot read a file that a rule checks, it exits with code 2 and the
+   job fails. Fix the file or add its path to the `exclude` array in your
+   configuration file.
 
 6. Commit the workflow file.
 

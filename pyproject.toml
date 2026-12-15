@@ -10,6 +10,7 @@ dynamic = ["version"]
 # bindings/python/Cargo.toml, and the `--python` test commands in CI and the justfiles.
 requires-python = ">=3.14"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 description = "Python rules over the OmniCaliber Rust Markdown parser"
 
 [project.optional-dependencies]
@@ -30,6 +31,8 @@ locked = true
 exclude-newer = "7 days"
 cache-keys = [
     { file = "pyproject.toml" },
+    { file = "LICENSE" },
+    { file = "NOTICE" },
     { file = "Cargo.toml" },
     { file = "Cargo.lock" },
     { file = "src/**/*.rs" },
@@ -44,6 +47,7 @@ build-args = "--profile dev"
 [dependency-groups]
 dev = [
     "grimp==3.20",
+    "markdown-it-py>=4.3.0",
     "msgpack>=1.2",
     "ruff>=0.17.6",
     "ty>=0.0.108",

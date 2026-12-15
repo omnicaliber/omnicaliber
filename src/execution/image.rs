@@ -23,6 +23,7 @@ pub async fn lint_image(
 ) -> RunReport {
     let scoped = provider.map(OpenRouter::for_artifact);
     let provider = scoped.as_ref();
+    let granted = super::Granted::new(super::Services::new(provider));
     let planned = provider.is_some_and(OpenRouter::planning);
     let snapshot = crate::artifacts::evidence::Snapshot::new(&bytes);
     let mut selected = crate::rules::rule_ids(rules);
@@ -39,7 +40,11 @@ pub async fn lint_image(
     }
     let mut runnable = Vec::new();
     for rule in super::rule_executor::distinct(rules) {
-        if rule.metadata().needs_decision_model() && provider.is_none() {
+        if rule
+            .metadata()
+            .needs(crate::rule_services::RuleService::DecisionModel)
+            && provider.is_none()
+        {
             let mut error: super::ExecutionError =
                 format!("{} requires a decision-model provider", rule.id()).into();
             error.local = Some(super::LocalFailureContext {
@@ -78,7 +83,7 @@ pub async fn lint_image(
                     let Executor::ImagePixels(check) = rule.executor() else {
                         continue;
                     };
-                    match check(&image, provider).await {
+                    match check(&image, granted.to(rule).provider).await {
                         Ok(DecisionOutcome::Planned) => {}
                         Ok(DecisionOutcome::Evaluated(findings)) => artifact.record(
                             rule.rule_id(),

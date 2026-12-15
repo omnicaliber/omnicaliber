@@ -1,5 +1,5 @@
 //! Execute already-loaded inputs through the shared result model.
-use super::run_results::{ArtifactAccumulator, Failure, FailureSubject, RunReport};
+use super::run_results::{ArtifactAccumulator, Completion, Failure, FailureSubject, RunReport};
 use crate::{
     artifacts::markdown::{self, Document, Position},
     artifacts::{email, evidence::Snapshot, html, image, pdf, structured, svg, text::TextSource},
@@ -96,6 +96,44 @@ pub fn unreadable(bytes: Option<&[u8]>, rules: &[Rule], message: &str) -> RunRep
         artifact.fail(Failure::stage(FailureSubject::Input, message.to_owned()));
     }
     RunReport::new(vec![artifact.finish()], false)
+}
+
+/// Report malformed front matter, or malformed MDX that hides it, once, instead of for
+/// each rule that needs the file or needs a type that it might declare. `untyped` has the reasons that the file's
+/// type is unknown, each of which ends with its cause.
+#[must_use]
+pub fn one_front_matter_failure<'a>(
+    mut report: RunReport,
+    format: Format,
+    source: &str,
+    untyped: impl IntoIterator<Item = &'a str>,
+) -> RunReport {
+    if !matches!(format, Format::Markdown | Format::Mdx) {
+        return report;
+    }
+    let mut untyped = untyped.into_iter().peekable();
+    let front_matter = markdown::front_matter::parse(source).err();
+    let error = match front_matter {
+        Some(error) => Some(error.to_string()),
+        // Parse the whole file again only if something failed.
+        None if format == Format::Mdx
+            && (untyped.peek().is_some() || report.completion() == Completion::Partial) =>
+        {
+            let document = markdown::Document::parse_mdx(source);
+            document.err().map(|error| error.to_string())
+        }
+        None => None,
+    };
+    if let Some(error) = error {
+        let mut causes = vec![error.as_str()];
+        for reason in untyped {
+            if reason.ends_with(&error) {
+                causes.push(reason);
+            }
+        }
+        report.fail_input_once(&error, &causes);
+    }
+    report
 }
 
 /// Fail each rule for the same reason, against the snapshot of `bytes`.

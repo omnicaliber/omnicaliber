@@ -15,11 +15,11 @@ pub use selection::{CompiledSelection, RecordLocation, Selection};
 use std::{collections::BTreeMap, ops::Range};
 
 use crate::artifacts::markdown::{FrontMatterValue, ProseError};
-use saphyr::{LoadableYamlNode, MarkedYaml};
 use serde_json::Value;
 
 use crate::{
     artifacts::markdown::FrontMatterNode,
+    artifacts::markdown::front_matter::load_file,
     artifacts::text::{Position, SourceIndex, TextSource},
 };
 
@@ -55,11 +55,9 @@ impl<'a> Document<'a> {
     /// Parse strict JSON, preserving source envelopes for every value.
     ///
     /// # Errors
-    /// Rejects malformed JSON and values beyond the parser's nesting limit.
+    /// Rejects malformed JSON and values beyond the nesting or location budget.
     pub fn parse_json(source: &'a str) -> Result<Self, String> {
-        let value = serde_json::from_str(source).map_err(|error| error.to_string())?;
-        let mut locations = BTreeMap::new();
-        json_locations(source, &mut 0, String::new(), &mut locations)?;
+        let (value, locations) = parse_json_parts(source)?;
         Ok(Self {
             source,
             value,
@@ -75,25 +73,12 @@ impl<'a> Document<'a> {
     /// Rejects malformed or multiple documents, non-string keys, non-finite
     /// numbers, and nesting deeper than 128 levels.
     pub fn parse_yaml(source: &'a str) -> Result<Self, String> {
-        let documents = MarkedYaml::load_from_str(source).map_err(|error| error.to_string())?;
-        if documents.len() > 1 {
-            return Err("expected a single YAML document".into());
-        }
-        let offsets: Vec<_> = source
-            .char_indices()
-            .map(|(offset, _)| offset)
-            .chain(std::iter::once(source.len()))
-            .collect();
-        let root = match documents.first() {
-            Some(node) => {
-                crate::artifacts::markdown::front_matter::convert(node, &offsets, 0, Some(source))
-                    .map_err(|error| error.to_string().replace("front matter", "YAML"))?
-            }
-            None => FrontMatterNode {
+        let root = load_file(source)
+            .map_err(|error| error.in_file(source))?
+            .unwrap_or(FrontMatterNode {
                 span: 0..0,
-                value: crate::artifacts::markdown::FrontMatterValue::Null,
-            },
-        };
+                value: FrontMatterValue::Null,
+            });
         let value = yaml_to_json(&root).map_err(|error| error.to_string())?;
         Ok(Self {
             source,
@@ -164,12 +149,58 @@ fn scalar(source: &str, cursor: &mut usize) -> Result<Value, String> {
     Ok(value)
 }
 
-fn json_locations(
+#[derive(Debug)]
+pub(crate) struct JsonLocation {
+    pub(crate) key: Option<Range<usize>>,
+    pub(crate) value: Range<usize>,
+}
+
+// Ordinary structured checks need only value spans. Keep key spans for workers.
+impl From<JsonLocation> for Range<usize> {
+    fn from(location: JsonLocation) -> Self {
+        location.value
+    }
+}
+
+/// Bound repeated prefixes even when a short array sits under a long key.
+#[derive(Default)]
+pub(crate) struct LocationBudget(usize);
+
+impl LocationBudget {
+    pub(crate) fn charge(&mut self, pointer: &str) -> Result<(), String> {
+        self.0 = self.0.saturating_add(64).saturating_add(pointer.len());
+        if self.0 > 32 * 1024 * 1024 {
+            return Err("structured locations exceed the 32 MiB budget".into());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn parse_json_parts<T: From<JsonLocation>>(
+    source: &str,
+) -> Result<(Value, BTreeMap<String, T>), String> {
+    let value = serde_json::from_str(source).map_err(|error| error.to_string())?;
+    let mut locations = BTreeMap::new();
+    json_locations(
+        source,
+        &mut 0,
+        String::new(),
+        None,
+        &mut locations,
+        &mut LocationBudget::default(),
+    )?;
+    Ok((value, locations))
+}
+
+fn json_locations<T: From<JsonLocation>>(
     source: &str,
     cursor: &mut usize,
     pointer: String,
-    locations: &mut BTreeMap<String, Range<usize>>,
+    key: Option<Range<usize>>,
+    locations: &mut BTreeMap<String, T>,
+    budget: &mut LocationBudget,
 ) -> Result<(), String> {
+    budget.charge(&pointer)?;
     whitespace(source, cursor);
     // JSON objects use the last occurrence of a duplicate key. Discard the old
     // subtree's evidence too, including children absent from the replacement.
@@ -185,8 +216,11 @@ fn json_locations(
         let closing = if opening == b'{' { b'}' } else { b']' };
         let mut index = 0;
         while source.as_bytes()[*cursor] != closing {
+            let mut key_span = None;
             let token = if opening == b'{' {
+                let start = *cursor;
                 let key = scalar(source, cursor)?;
+                key_span = Some(start..*cursor);
                 whitespace(source, cursor);
                 *cursor += 1; // colon
                 key.as_str()
@@ -196,7 +230,14 @@ fn json_locations(
             } else {
                 index.to_string()
             };
-            json_locations(source, cursor, format!("{pointer}/{token}"), locations)?;
+            json_locations(
+                source,
+                cursor,
+                format!("{pointer}/{token}"),
+                key_span,
+                locations,
+                budget,
+            )?;
             index += 1;
             whitespace(source, cursor);
             if source.as_bytes()[*cursor] == b',' {
@@ -208,7 +249,14 @@ fn json_locations(
     } else {
         scalar(source, cursor)?;
     }
-    locations.insert(pointer, start..*cursor);
+    locations.insert(
+        pointer,
+        JsonLocation {
+            key,
+            value: start..*cursor,
+        }
+        .into(),
+    );
     Ok(())
 }
 

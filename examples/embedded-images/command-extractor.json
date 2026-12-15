@@ -1,5 +1,6 @@
 {
   "rules": {
+    "omnicaliber/no-em-dash": { "enabled": false },
     "omnicaliber/image-visual-jev": {
       "requires": "chart/chart@1"
     }

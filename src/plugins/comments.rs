@@ -183,6 +183,13 @@ pub fn extract(source: &str, language: Language) -> protocol::ExtractedComments 
         language,
         omnicaliber_syntax::DEFAULT_CONTEXT_BYTES,
     );
+    wire(source, extraction)
+}
+
+pub(crate) fn wire(
+    source: &str,
+    extraction: omnicaliber_syntax::Extraction,
+) -> protocol::ExtractedComments {
     let span = |range: &Range<usize>| protocol::Span {
         start: range.start as u64,
         end: range.end as u64,
@@ -206,7 +213,7 @@ pub fn extract(source: &str, language: Language) -> protocol::ExtractedComments 
                 span: span(&comment.span),
             })
             .collect(),
-        errors: extraction.errors,
+        errors: omnicaliber_syntax::error_messages(source, extraction.errors),
         snapshot: (&Snapshot::new(source.as_bytes())).into(),
     }
 }

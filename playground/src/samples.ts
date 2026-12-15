@@ -175,7 +175,7 @@ Subscribe to these events:
 // paragraph would look clean.
 const suppressionTypo = `# Release notes
 
-<!-- omnicaliber-disable omnicaliber/no-em-dash -->
+<!-- omnicaliber-disable omnicaliber/no-em-dash: shows a suppression -->
 This wording — is intentional.
 <!-- omnicaliber-enabel omnicaliber/no-em-dash -->
 
@@ -214,7 +214,7 @@ export const label = 'Code — stays untouched';
   </Tab>
   <Tab title="Linux">
 
-    {/* omnicaliber-disable-next-line omnicaliber/no-em-dash */}
+    {/* omnicaliber-disable-next-line omnicaliber/no-em-dash: shows a suppression */}
     This wording — is intentional.
 
     {/* TODO(2026-03-01): remove the note about the old package name. */}

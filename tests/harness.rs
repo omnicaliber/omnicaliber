@@ -28,6 +28,8 @@ async fn python_suite_passes_every_case() {
     let outcome = run_suite("phrases.cases.json").await;
     assert!(outcome.passed(), "{:?}", outcome.cases);
     assert_eq!(outcome.cases.len(), 5);
+    let owners = run_suite("python-owner.cases.json").await;
+    assert!(owners.passed(), "{:?}", owners.cases);
 }
 
 #[tokio::test]
@@ -54,14 +56,16 @@ async fn rust_suite_passes_every_case() {
 }
 
 #[tokio::test]
-async fn javascript_suite_passes_every_case() {
+async fn javascript_and_typescript_suites_pass_every_case() {
     // The JS worker runs under `node`; skip loudly when node is not installed.
     if Command::new("node").arg("--version").output().is_err() {
-        eprintln!("skipping javascript conformance: node is not on PATH");
+        eprintln!("skipping JavaScript and TypeScript conformance: node is not on PATH");
         return;
     }
-    let outcome = run_suite("js-phrases.cases.json").await;
-    assert!(outcome.passed(), "{:?}", outcome.cases);
+    for suite in ["js-phrases.cases.json", "typescript-owner.cases.json"] {
+        let outcome = run_suite(suite).await;
+        assert!(outcome.passed(), "{suite}: {:?}", outcome.cases);
+    }
 }
 
 #[tokio::test]
@@ -353,4 +357,37 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+/// A case can test a rule that reads other files, as the command line runs it.
+#[tokio::test]
+async fn a_case_reads_the_projects_that_the_configuration_names() {
+    let directory = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: String| {
+        fs::write(directory.path().join(path), text).unwrap();
+    };
+    fs::create_dir(directory.path().join("docs")).unwrap();
+    write("docs/guide.md", "# Setup\n".into());
+    let projects =
+        json!({"projects": [{"name": "docs", "root": "docs", "revision": "test"}]}).to_string();
+    write("references.json", projects);
+    let rule = "omnicaliber/references-exist";
+    write(
+        "omnicaliber.json",
+        json!({"project": "references.json", "rules": {rule: {}}}).to_string(),
+    );
+    let missing = "See [the guide](missing.md).\n";
+    let suite = json!({"config": "omnicaliber.json", "rule": rule, "cases": [
+        {"name": "present", "path": "docs/new.md", "text": "See [the guide](guide.md).\n",
+         "expect": []},
+        {"name": "missing", "path": "docs/new.md", "text": missing,
+         "expect": [{"finding": rule, "substring": "missing.md"}]},
+    ]});
+    write("suite.json", suite.to_string());
+    let outcome = Suite::load(&directory.path().join("suite.json"))
+        .unwrap()
+        .run(common::registry(), None, &Cancellation::default())
+        .await
+        .unwrap();
+    assert!(outcome.passed(), "{:?}", outcome.cases);
 }

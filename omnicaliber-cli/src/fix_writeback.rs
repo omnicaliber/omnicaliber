@@ -3,7 +3,86 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
+use omnicaliber_core::{
+    execution::{
+        fix::Stop,
+        run::{FixHost, FixedFile},
+        run_input::RunInput,
+    },
+    reporting::escape_line,
+};
 use same_file::Handle;
+
+/// Writes the files that a run fixes, or prints their diffs.
+pub(crate) struct Writer {
+    dry_run: bool,
+    /// The file that the run is fixing, as it was before the run read it.
+    snapshot: Option<Snapshot>,
+}
+
+impl Writer {
+    pub(crate) const fn new(dry_run: bool) -> Self {
+        Self {
+            dry_run,
+            snapshot: None,
+        }
+    }
+}
+
+impl FixHost for Writer {
+    fn before_read(&mut self, input: &RunInput) -> Result<(), String> {
+        self.snapshot = None;
+        if !self.dry_run {
+            self.snapshot = Some(Snapshot::capture(path(input)?, input.display())?);
+        }
+        Ok(())
+    }
+
+    fn fixed(&mut self, input: &RunInput, file: FixedFile) -> Result<(), String> {
+        let display = input.display();
+        let shown = escape_line(display);
+        if file.changed() {
+            if let Some(snapshot) = self.snapshot.take() {
+                snapshot.write(path(input)?, display, &file.original, &file.fixed)?;
+                let plural = if file.passes == 1 { "" } else { "es" };
+                eprintln!("fixed {shown} ({} pass{plural})", file.passes);
+            } else {
+                let diff = unified_diff(display, &file.original, &file.fixed);
+                io::stdout()
+                    .lock()
+                    .write_all(diff.as_bytes())
+                    .map_err(|error| format!("{display}: cannot print the diff: {error}"))?;
+            }
+        }
+        warn_if_unfinished(&shown, &file);
+        Ok(())
+    }
+
+    fn writes(&self) -> bool {
+        !self.dry_run
+    }
+}
+
+fn path(input: &RunInput) -> Result<&Path, String> {
+    let path = input.path();
+    path.ok_or_else(|| format!("{}: only a named file can be fixed", input.display()))
+}
+
+/// Convergence is the clean stop. After a cap or a cycle, fixes were still pending, so
+/// warn instead of letting the findings that remain look like ones without a fix.
+fn warn_if_unfinished(shown: &str, file: &FixedFile) {
+    match file.stop {
+        Stop::Converged => {}
+        Stop::Incomplete => eprintln!("{shown}: stopped fixing because evaluation failed"),
+        Stop::Capped => eprintln!(
+            "{shown}: stopped fixing after {} passes (pass cap); some fixes may remain",
+            file.passes
+        ),
+        Stop::Cycle => eprintln!(
+            "{shown}: stopped fixing on a repeated state (conflicting fixes); some fixes may remain"
+        ),
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Snapshot {
@@ -14,8 +93,9 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    pub(crate) fn capture(path: &Path) -> Result<Self, String> {
-        Self::read(path).map_err(|error| failure(path, &error))
+    /// Read the file at `path`, which errors call `display`.
+    pub(crate) fn capture(path: &Path, display: &str) -> Result<Self, String> {
+        Self::read(path).map_err(|error| failure(display, &error))
     }
 
     fn read(path: &Path) -> io::Result<Self> {
@@ -39,14 +119,20 @@ impl Snapshot {
         })
     }
 
-    pub(crate) fn write(self, path: &Path, original: &str, fixed: &str) -> Result<(), String> {
+    pub(crate) fn write(
+        self,
+        path: &Path,
+        display: &str,
+        original: &str,
+        fixed: &str,
+    ) -> Result<(), String> {
         self.replace(path, original, fixed, |staged, destination| {
             staged
                 .persist(destination)
                 .map(|_| ())
                 .map_err(|error| error.error)
         })
-        .map_err(|error| failure(path, &error))
+        .map_err(|error| failure(display, &error))
     }
 
     fn replace(
@@ -86,10 +172,9 @@ impl Snapshot {
     }
 }
 
-fn failure(path: &Path, error: &io::Error) -> String {
+fn failure(display: &str, error: &io::Error) -> String {
     format!(
-        "{}: cannot write fixed file: {error}; rerun fixes after saving and stopping other writers",
-        path.display()
+        "{display}: cannot write fixed file: {error}; rerun fixes after saving and stopping other writers"
     )
 }
 
@@ -152,7 +237,7 @@ mod tests {
             let dir = tempfile::tempdir()?;
             let path = dir.path().join("input.md");
             fs::write(&path, "original")?;
-            let snapshot = Snapshot::capture(&path)?;
+            let snapshot = Snapshot::capture(&path, "input.md")?;
             // Capture and write are separate steps so the interleaving needs no sleeps.
             match action {
                 "edit" => fs::write(&path, "edited")?,
@@ -162,7 +247,9 @@ mod tests {
                 }
                 _ => fs::remove_file(&path)?,
             }
-            let error = snapshot.write(&path, "original", "fixed").unwrap_err();
+            let error = snapshot
+                .write(&path, "input.md", "original", "fixed")
+                .unwrap_err();
             assert!(error.contains("rerun fixes"), "{error}");
             match action {
                 "edit" => assert_eq!(fs::read_to_string(&path)?, "edited"),
@@ -178,8 +265,12 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("input.md");
         fs::write(&path, "original")?;
-        let snapshot = Snapshot::capture(&path)?;
-        assert!(snapshot.write(&path, "another revision", "fixed").is_err());
+        let snapshot = Snapshot::capture(&path, "input.md")?;
+        assert!(
+            snapshot
+                .write(&path, "input.md", "another revision", "fixed")
+                .is_err()
+        );
         assert_eq!(fs::read_to_string(&path)?, "original");
         Ok(())
     }
@@ -207,10 +298,10 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("input.md");
         fs::write(&path, "original")?;
-        let snapshot = Snapshot::capture(&path)?;
+        let snapshot = Snapshot::capture(&path, "input.md")?;
         let identity = Handle::from_path(&path)?;
         let permissions = fs::metadata(&path)?.permissions();
-        snapshot.write(&path, "original", "fixed")?;
+        snapshot.write(&path, "input.md", "original", "fixed")?;
         assert_eq!(fs::read_to_string(&path)?, "fixed");
         assert_ne!(identity, Handle::from_path(&path)?);
         assert_eq!(permissions, fs::metadata(&path)?.permissions());
@@ -225,19 +316,27 @@ mod tests {
         let path = dir.path().join("input.md");
         let link = dir.path().join("link.md");
         fs::write(&path, "original")?;
-        let snapshot = Snapshot::capture(&path)?;
+        let snapshot = Snapshot::capture(&path, "input.md")?;
         fs::rename(&path, &link)?;
         symlink(&link, &path)?;
-        assert!(snapshot.write(&path, "original", "fixed").is_err());
+        assert!(
+            snapshot
+                .write(&path, "input.md", "original", "fixed")
+                .is_err()
+        );
         assert_eq!(fs::read_to_string(&link)?, "original");
         fs::remove_file(&path)?;
         fs::rename(&link, &path)?;
         symlink(&path, &link)?;
-        assert!(Snapshot::capture(&link).unwrap_err().contains("symlink"));
+        assert!(
+            Snapshot::capture(&link, "link.md")
+                .unwrap_err()
+                .contains("symlink")
+        );
         fs::set_permissions(&path, fs::Permissions::from_mode(0o444))?;
         assert!(
-            Snapshot::capture(&path)?
-                .write(&path, "original", "fixed")
+            Snapshot::capture(&path, "input.md")?
+                .write(&path, "input.md", "original", "fixed")
                 .unwrap_err()
                 .contains("read-only")
         );

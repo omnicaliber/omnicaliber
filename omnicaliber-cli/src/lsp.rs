@@ -493,9 +493,9 @@ impl Session {
                 }
                 if let Some(rules) = update(&self.unserved, &report.unserved) {
                     self.warn(format!(
-                        "{SERVER_NAME} didn't run {rules}, because the language server runs no \
-                         rule that needs a model, the network, or other project files. To run \
-                         them, check the file with the `omnicaliber` command."
+                        "{SERVER_NAME} didn't run {rules}, because the language server doesn't \
+                         supply what they need. To run them, check the file with the \
+                         `omnicaliber` command."
                     ))?;
                 }
             }
@@ -1009,7 +1009,7 @@ mod tests {
 
         let (server, client) = Connection::memory();
         // Not the shared temporary directory: a stray `omnicaliber.json` there
-        // would replace the default rules.
+        // would change which rules run.
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         let uri = format!("file://{}", root.join("lsp_probe.md").display());

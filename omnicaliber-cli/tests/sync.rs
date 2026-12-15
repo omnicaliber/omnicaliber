@@ -2,6 +2,8 @@
 //! languages, broken links, suppressions, report evidence, and co-change
 //! against a Git base (ADR 0052).
 #![allow(clippy::unwrap_used, reason = "test fixtures")]
+#[path = "../../tests/common/mod.rs"]
+mod common;
 use std::{fs, path::PathBuf, process::Output};
 
 struct Fixture(PathBuf);
@@ -13,7 +15,8 @@ impl Fixture {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let fixture = Self(root);
-        fixture.write("omnicaliber.json", &format!(r#"{{"rules": {{{rules}}}}}"#));
+        let config = common::only_text(&format!(r#"{{"rules": {{{rules}}}}}"#));
+        fixture.write("omnicaliber.json", &config);
         fixture
     }
 
@@ -1034,8 +1037,7 @@ fn a_bare_directive_that_hides_a_linked_source_finding_is_in_use() {
         }
     }
 
-    // Linked-source rules don't read this form in code or any comment in HTML,
-    // so the directive can't be hiding one of their findings.
+    // Neither file has a TODO for the directive to hide.
     for (file, source) in [
         ("a.py", "# <!-- omnicaliber-disable-next-line -->\nx = 1\n"),
         (
@@ -1055,7 +1057,8 @@ fn a_linked_source_rule_spares_bare_directives_only_in_files_of_its_type() {
     let fixture = Fixture::new("bare-directive-type", "");
     fixture.write(
         "omnicaliber.json",
-        r#"{
+        &common::only_text(
+            r#"{
             "facets": {"genre": {"signals": [
                 {"type": "genre/adr@1", "paths": ["adr/**"]},
                 {"type": "genre/guide@1", "paths": ["guides/**"]}
@@ -1066,6 +1069,7 @@ fn a_linked_source_rule_spares_bare_directives_only_in_files_of_its_type() {
                 "omnicaliber/unused-suppression": {}
             }
         }"#,
+        ),
     );
     let todo = "<!-- TODO(2020-01-01): remove this -->\n";
     let source = format!("<!-- omnicaliber-disable-next-line -->\n{todo}");
@@ -1300,7 +1304,7 @@ fn a_suppressed_block_makes_no_model_call() {
     let fixture = consistency("consistency-suppressed", &decisions);
     fixture.write(
         "server/events.py",
-        &format!("# omnicaliber-disable-next-line omnicaliber/sync-consistency\n{EVENTS_ARCHIVED}"),
+        &format!("# omnicaliber-disable-next-line omnicaliber/sync-consistency: a quotation\n{EVENTS_ARCHIVED}"),
     );
     let (output, report) = judged(&fixture, &["--no-cache"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output));

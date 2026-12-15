@@ -12,6 +12,7 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -31,9 +32,8 @@
       "type": "object"
     },
     "rationale": "A reader who meets an unexplained acronym must guess or search for its meaning. A second expansion suggests the first was missed or the passage was copied.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "An acronym is used before its expansion, is never expanded, or is expanded more than once.",
     "supports_comment_bodies": false,
@@ -50,6 +50,7 @@
     "id": "omnicaliber/date-interval",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$defs": {
         "AbsentPolicy": {
@@ -121,9 +122,8 @@
       "type": "object"
     },
     "rationale": "Calendar-valid dates can still describe a reversed or disallowed empty interval.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "A selected YYYY-MM-DD interval starts after its end, or on an exclusive end date.",
     "supports_comment_bodies": false,
@@ -144,6 +144,7 @@
       "In MDX, doesn't check component props, or JavaScript in imports, exports, and expressions."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$defs": {
         "Dictionary": {
@@ -407,9 +408,8 @@
       "type": "object"
     },
     "rationale": "Declared deterministic checks cannot establish approved meanings or page purpose.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "Check scoped Markdown sentence and paragraph limits, punctuation, vocabulary spelling, and structure under Issue 9.",
     "supports_comment_bodies": false,
@@ -427,6 +427,7 @@
     "id": "omnicaliber/documentation-jev",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$defs": {
         "Dictionary": {
@@ -690,9 +691,10 @@
       "type": "object"
     },
     "rationale": "Missing dictionaries, uncertain judgments, and provider failures remain incomplete checks.",
-    "requires_async_service": true,
-    "requires_decision_model": true,
     "semantics": "1",
+    "services": [
+      "decision-model"
+    ],
     "severity": "warning",
     "summary": "Opt-in judgments of page purpose, required content, instruction voice, vocabulary usage, and uncertainty language.",
     "supports_comment_bodies": false,
@@ -711,6 +713,7 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -728,9 +731,8 @@
       "type": "object"
     },
     "rationale": "An occasional em dash may be fine while a high density signals machine-generated or over-punctuated prose.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "info",
     "summary": "Em dashes exceed the configured rate per 1,000 prose words. One finding per document.",
     "supports_comment_bodies": true,
@@ -755,6 +757,7 @@
       "Frontmatter in MDX isn't checked. In Markdown, it's checked as ordinary text unless a selected rule reads frontmatter."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -792,9 +795,8 @@
       "type": "object"
     },
     "rationale": "A personal, retired, or mistyped address sends readers to the wrong place, or to nobody.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "An email address matches the `denylist`, or an `allowlist` is set and the address doesn't match it.",
     "supports_comment_bodies": false,
@@ -812,6 +814,7 @@
     "id": "omnicaliber/email-address-valid",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -819,9 +822,8 @@
       "type": "object"
     },
     "rationale": "Malformed addresses bounce or are silently dropped; catching the syntax before send avoids a failed delivery.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "An address header (From, Sender, To, Cc, Bcc, or Reply-To) contains a syntactically invalid mailbox.",
     "supports_comment_bodies": false,
@@ -839,6 +841,7 @@
     "id": "omnicaliber/email-body-required",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -846,9 +849,8 @@
       "type": "object"
     },
     "rationale": "An empty body reads as a mistake or a broken template to the recipient.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "The message has no visible plain text, HTML prose, or image content.",
     "supports_comment_bodies": false,
@@ -866,6 +868,7 @@
     "id": "omnicaliber/email-broken-cid",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -873,9 +876,8 @@
       "type": "object"
     },
     "rationale": "A broken content-ID reference shows the recipient a missing inline image.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "A cid: link names an identifier that is empty, malformed, or absent from the message's Content-ID inventory.",
     "supports_comment_bodies": false,
@@ -893,6 +895,7 @@
     "id": "omnicaliber/email-img-alt",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -900,9 +903,8 @@
       "type": "object"
     },
     "rationale": "Alt text is what screen-reader users and clients that block images see in place of the image.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "An HTML image has no alt attribute.",
     "supports_comment_bodies": false,
@@ -920,6 +922,7 @@
     "id": "omnicaliber/email-placeholder-link",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -927,9 +930,8 @@
       "type": "object"
     },
     "rationale": "A placeholder link does nothing when clicked, a sign an unfinished draft was sent.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "An HTML anchor's href trims to empty or to exactly '#'.",
     "supports_comment_bodies": false,
@@ -947,6 +949,7 @@
     "id": "omnicaliber/email-plain-text-alternative",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -954,9 +957,8 @@
       "type": "object"
     },
     "rationale": "Clients that will not render HTML fall back to plain text; without it they show the recipient nothing.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "An HTML body has no plain-text alternative within the same multipart/alternative part.",
     "supports_comment_bodies": false,
@@ -974,6 +976,7 @@
     "id": "omnicaliber/email-recipient-required",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -981,9 +984,8 @@
       "type": "object"
     },
     "rationale": "A message whose header carries no recipient has nowhere to go unless the SMTP envelope supplies one.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "No valid mailbox appears in the To, Cc, or Bcc headers.",
     "supports_comment_bodies": false,
@@ -1001,6 +1003,7 @@
     "id": "omnicaliber/email-sender-required",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1008,9 +1011,8 @@
       "type": "object"
     },
     "rationale": "A message with no sender is ambiguous to recipients and likely to be filtered or rejected.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "The message has no From header, or the From value is whitespace only.",
     "supports_comment_bodies": false,
@@ -1028,6 +1030,7 @@
     "id": "omnicaliber/email-subject-required",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1035,9 +1038,8 @@
       "type": "object"
     },
     "rationale": "A blank subject hurts deliverability and gives recipients nothing to scan, so the message is easy to ignore.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "The message has no Subject header, or the subject is whitespace only.",
     "supports_comment_bodies": false,
@@ -1055,6 +1057,7 @@
     "id": "omnicaliber/email-unique-headers",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1062,9 +1065,8 @@
       "type": "object"
     },
     "rationale": "Duplicate singleton headers are ambiguous and are resolved inconsistently across mail clients.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "A header that should appear once (such as Subject, From, or Date) is repeated.",
     "supports_comment_bodies": false,
@@ -1082,6 +1084,7 @@
     "id": "omnicaliber/email-unresolved-template",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1089,9 +1092,8 @@
       "type": "object"
     },
     "rationale": "An unrendered placeholder means a personalization step was skipped, so recipients see raw tokens.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "A template placeholder (curly-brace or merge token) remains in a header, body text, or link attribute.",
     "supports_comment_bodies": false,
@@ -1110,6 +1112,7 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$defs": {
         "FactCheckPolicy": {
@@ -1185,9 +1188,10 @@
       "type": "object"
     },
     "rationale": "A document can state confident facts that are wrong or unverifiable; checking them catches errors a style or schema rule never could, while the local egress gate keeps internal content off the external verifier.",
-    "requires_async_service": true,
-    "requires_decision_model": true,
     "semantics": "1",
+    "services": [
+      "decision-model"
+    ],
     "severity": "info",
     "summary": "Extracts verifiable claims, withholds any that reference internal information, and reports a verdict (supported, contradicted, insufficient, or ambiguous) for each remaining claim, checked against the model's training data (Jev) or live web evidence with citations (Parallel).",
     "supports_comment_bodies": false,
@@ -1204,6 +1208,7 @@
     "id": "omnicaliber/front-matter-schema",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$defs": {
         "SchemaDocument": {
@@ -1232,11 +1237,38 @@
       "type": "object"
     },
     "rationale": "Frontmatter drives downstream tooling; schema drift produces silent breakage far from the file.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "A Markdown document's YAML frontmatter does not satisfy the configured JSON Schema.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "markdown-metadata",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Quote the entire value to keep the text, or move an intentional comment to its own line.",
+    "fix_safety": null,
+    "id": "omnicaliber/front-matter-truncated-value",
+    "limitations": [
+      "Also reports intentional comments after short values."
+    ],
+    "locality": "document",
+    "on_by_default": true,
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A description can lose instructions even when the shortened text passes schema validation.",
+    "semantics": "1",
+    "services": [],
+    "severity": "warning",
+    "summary": "YAML treats the end of an unquoted frontmatter value as a comment.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
@@ -1251,6 +1283,7 @@
     "id": "omnicaliber/heading-increment",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1258,9 +1291,8 @@
       "type": "object"
     },
     "rationale": "Skipped levels obscure the hierarchy of a document.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "A heading increases by more than one level from the previous heading in its scope.",
     "supports_comment_bodies": false,
@@ -1278,6 +1310,7 @@
     "id": "omnicaliber/html-description-length",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1295,9 +1328,8 @@
       "type": "object"
     },
     "rationale": "An overlong description is truncated in search snippets and share cards.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "The meta description is longer than the configured max_chars.",
     "supports_comment_bodies": false,
@@ -1315,6 +1347,7 @@
     "id": "omnicaliber/html-description-required",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1322,9 +1355,8 @@
       "type": "object"
     },
     "rationale": "The meta description is the summary many search engines and share cards display.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "The page has no meta description, or its content is empty.",
     "supports_comment_bodies": false,
@@ -1342,6 +1374,7 @@
     "id": "omnicaliber/html-description-single",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1349,9 +1382,8 @@
       "type": "object"
     },
     "rationale": "Multiple descriptions are ambiguous about which one applies.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "The page has more than one meta description element.",
     "supports_comment_bodies": false,
@@ -1369,6 +1401,7 @@
     "id": "omnicaliber/html-img-alt",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1376,9 +1409,8 @@
       "type": "object"
     },
     "rationale": "Alt text is the accessible and fallback representation of an image.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "An HTML image has no alt attribute. Empty alt passes.",
     "supports_comment_bodies": false,
@@ -1396,6 +1428,7 @@
     "id": "omnicaliber/html-placeholder-link",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1403,9 +1436,8 @@
       "type": "object"
     },
     "rationale": "A placeholder link does nothing when clicked, a sign of unfinished markup.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "An HTML anchor's href trims to empty or to exactly '#'.",
     "supports_comment_bodies": false,
@@ -1423,6 +1455,7 @@
     "id": "omnicaliber/html-title-length",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1440,9 +1473,8 @@
       "type": "object"
     },
     "rationale": "An overlong title is truncated in tabs and search snippets, hiding its end.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "The title is longer than the configured max_chars.",
     "supports_comment_bodies": false,
@@ -1460,6 +1492,7 @@
     "id": "omnicaliber/html-title-required",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1467,9 +1500,8 @@
       "type": "object"
     },
     "rationale": "The title is the page's primary label in browser tabs, bookmarks, and search results.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "The HTML head has no title, or the title text is whitespace only.",
     "supports_comment_bodies": false,
@@ -1487,6 +1519,7 @@
     "id": "omnicaliber/html-title-single",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1494,9 +1527,8 @@
       "type": "object"
     },
     "rationale": "Multiple titles are ambiguous and are handled inconsistently by browsers and crawlers.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "The HTML head contains more than one title element.",
     "supports_comment_bodies": false,
@@ -1514,6 +1546,7 @@
     "id": "omnicaliber/image-alt-jev",
     "limitations": [],
     "locality": "project",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1521,9 +1554,10 @@
       "type": "object"
     },
     "rationale": "Presence checks cannot detect an alternative that describes an unrelated image. Captured pixels and local page context supply the required evidence.",
-    "requires_async_service": true,
-    "requires_decision_model": true,
     "semantics": "1",
+    "services": [
+      "decision-model"
+    ],
     "severity": "error",
     "summary": "A nonempty image alternative contradicts the displayed image or its page function.",
     "supports_comment_bodies": false,
@@ -1541,6 +1575,7 @@
     "id": "omnicaliber/image-visual-jev",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1548,9 +1583,10 @@
       "type": "object"
     },
     "rationale": "These are visible defects in generated or captured images that OCR and markup checks cannot see.",
-    "requires_async_service": true,
-    "requires_decision_model": true,
     "semantics": "1",
+    "services": [
+      "decision-model"
+    ],
     "severity": "warning",
     "summary": "A decision model reviews PNG pixels for overlapping text, clipped text, or malformed anatomy.",
     "supports_comment_bodies": false,
@@ -1567,6 +1603,7 @@
     "id": "omnicaliber/json-schema",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$defs": {
         "SchemaDocument": {
@@ -1595,9 +1632,8 @@
       "type": "object"
     },
     "rationale": "Schema validation catches malformed or out-of-contract data before it reaches a consumer.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "A structured document (JSON, JSONL, or YAML) does not satisfy the configured JSON Schema.",
     "supports_comment_bodies": false,
@@ -1618,6 +1654,7 @@
       "A baseline that accepts the finding doesn't limit later growth. To limit a file that is already too long, give its path a higher max."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1636,9 +1673,8 @@
       "type": "object"
     },
     "rationale": "A long file is hard to read and review. An agent also loads a whole instruction or skill file into its context, which leaves less room for the task.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "A text file has more lines than the configured max. Every line counts, including blank lines, comments, and frontmatter.",
     "supports_comment_bodies": false,
@@ -1657,6 +1693,7 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "occurrence",
+    "on_by_default": true,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1664,9 +1701,8 @@
       "type": "object"
     },
     "rationale": "The em dash is a common AI-writing tell and a house-style choice many teams ban; the rule name alone does not convey that intent.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "An em dash appears in prose. Numeric ranges such as '10-20' are exempt.",
     "supports_comment_bodies": true,
@@ -1683,6 +1719,7 @@
     "id": "omnicaliber/numeric-bound",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$defs": {
         "AbsentPolicy": {
@@ -1754,9 +1791,8 @@
       "type": "object"
     },
     "rationale": "Individually valid numbers can form an invalid interval; exact comparison avoids rounding boundary values.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "A selected numeric lower bound exceeds its upper bound, or equals an exclusive upper bound.",
     "supports_comment_bodies": false,
@@ -1774,6 +1810,7 @@
     "id": "omnicaliber/pdf-covered-text",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1781,9 +1818,8 @@
       "type": "object"
     },
     "rationale": "A box drawn over text hides it on screen but leaves the original characters in the file, leaking the data the redaction was meant to remove.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "An opaque rectangle fully covers earlier text glyphs, the shape of a visual-only redaction.",
     "supports_comment_bodies": false,
@@ -1801,6 +1837,7 @@
     "id": "omnicaliber/pdf-no-embedded-files",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1808,9 +1845,8 @@
       "type": "object"
     },
     "rationale": "Embedded files travel with the document and can carry stale or unexpected payloads a published PDF should not ship.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "The PDF carries an embedded file stream or a file-attachment annotation.",
     "supports_comment_bodies": false,
@@ -1828,6 +1864,7 @@
     "id": "omnicaliber/pdf-title-required",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1835,9 +1872,8 @@
       "type": "object"
     },
     "rationale": "The title labels the document for accessibility tools, window tabs, and search results; a missing one degrades all three.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "info",
     "summary": "The document Info metadata has no nonblank title.",
     "supports_comment_bodies": false,
@@ -1855,6 +1891,7 @@
     "id": "omnicaliber/pdf-unapplied-redaction",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1862,9 +1899,8 @@
       "type": "object"
     },
     "rationale": "Marking a region for redaction does not remove anything; the sensitive content stays in the file until the redaction is applied.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "A redaction annotation is still marked on a page rather than applied.",
     "supports_comment_bodies": false,
@@ -1883,6 +1919,7 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$defs": {
         "ProseScope": {
@@ -1977,9 +2014,8 @@
       "type": "object"
     },
     "rationale": "Explicit terminology mappings keep project wording consistent.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "Prose contains a configured disallowed term.",
     "supports_comment_bodies": true,
@@ -1998,6 +2034,7 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2005,9 +2042,8 @@
       "type": "object"
     },
     "rationale": "A placeholder left in finished prose means a personalization or templating step was skipped, so the reader sees a raw token. Gating it on the email genre (ADR 0026) keeps it off documents where braces are legitimate syntax.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "An unresolved placeholder token (a {{mustache}}, *|merge|*, or %percent% tag) remains in prose.",
     "supports_comment_bodies": true,
@@ -2034,6 +2070,7 @@
       "A project that the inventory does not declare, or declares incomplete, cannot prove that a target is missing, so such references are execution failures."
     ],
     "locality": "project",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2041,9 +2078,10 @@
       "type": "object"
     },
     "rationale": "A reference to a missing or renamed file or record sends readers nowhere. An identifier that several files define leaves readers to guess which one was meant. A link to a renamed heading opens the file at the top.",
-    "requires_async_service": true,
-    "requires_decision_model": false,
-    "semantics": "3",
+    "semantics": "4",
+    "services": [
+      "project-files"
+    ],
     "severity": "error",
     "summary": "A local link or configured reference names a file or identifier that the project inventory does not contain, or that several of its files define, or a link's fragment names nothing in its file.",
     "supports_comment_bodies": true,
@@ -2062,6 +2100,7 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2069,9 +2108,8 @@
       "type": "object"
     },
     "rationale": "Verbatim repetition is usually an editing or generation artifact that wastes the reader's time.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "A sentence of at least eight words repeats an earlier sentence verbatim.",
     "supports_comment_bodies": true,
@@ -2096,6 +2134,7 @@
       "References are what the Markdown parser and configured reference types find: inline, reference-style, and image links, and symbolic references. In MDX, references in JavaScript comments are not checked. Links written as raw HTML are not checked, a link's fragment does not change which record it names, and a document's links to itself are never stale."
     ],
     "locality": "project",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2103,11 +2142,43 @@
       "type": "object"
     },
     "rationale": "A reference to a superseded decision sends readers to a choice the project no longer follows.",
-    "requires_async_service": true,
-    "requires_decision_model": false,
-    "semantics": "2",
+    "semantics": "3",
+    "services": [
+      "project-files"
+    ],
     "severity": "error",
     "summary": "A link or symbolic reference names a record that another record wholly supersedes.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "source-text",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Fix the finding and remove the directive, or write the reason after a colon: omnicaliber-disable-line omnicaliber/no-em-dash: quoted from the source.",
+    "fix_safety": null,
+    "id": "omnicaliber/suppression-reason",
+    "limitations": [
+      "Checks that a reason is present, not that it is a good one.",
+      "Doesn't check directives in email bodies or in the fields of structured records. A file that has one fails this rule.",
+      "Doesn't check rules that the configuration disables or findings that a baseline accepts. Explain those in a configuration comment or in the pull request.",
+      "No directive hides this finding. To exempt files, use a path override."
+    ],
+    "locality": "document",
+    "on_by_default": true,
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A suppression is a decision not to follow a policy. The reason lets a reviewer judge that decision, and lets a later reader see when it no longer applies.",
+    "semantics": "1",
+    "services": [],
+    "severity": "error",
+    "summary": "An omnicaliber-disable directive gives no reason.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
@@ -2123,6 +2194,7 @@
     "id": "omnicaliber/svg-aspect-ratio",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2130,9 +2202,8 @@
       "type": "object"
     },
     "rationale": "A malformed aspect-ratio setting distorts or mis-fits the drawing in its viewport.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "A preserveAspectRatio value is invalid, or a same-element viewBox it requires is missing.",
     "supports_comment_bodies": false,
@@ -2150,6 +2221,7 @@
     "id": "omnicaliber/svg-unique-ids",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2157,9 +2229,8 @@
       "type": "object"
     },
     "rationale": "Duplicate ids break the references, styling, and scripting that assume a unique target.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "An id attribute repeats a value used earlier in the document.",
     "supports_comment_bodies": false,
@@ -2177,6 +2248,7 @@
     "id": "omnicaliber/svg-viewbox",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2184,9 +2256,8 @@
       "type": "object"
     },
     "rationale": "Without a valid viewBox an SVG does not scale predictably across sizes and viewers.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "The SVG has no root viewBox, or a viewBox is not four finite numbers with positive width and height.",
     "supports_comment_bodies": false,
@@ -2204,6 +2275,7 @@
     "id": "omnicaliber/svg-visual-jev",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2211,9 +2283,10 @@
       "type": "object"
     },
     "rationale": "Overlapping or cut-off labels are legibility defects that markup-only checks cannot see.",
-    "requires_async_service": true,
-    "requires_decision_model": true,
     "semantics": "1",
+    "services": [
+      "decision-model"
+    ],
     "severity": "warning",
     "summary": "A decision model reviews the rendered SVG and reports overlapping or clipped text.",
     "supports_comment_bodies": false,
@@ -2239,6 +2312,7 @@
       "`unused-suppression` reports a stale suppression of this rule in an HTML comment in Markdown or a `{/* */}` comment in MDX. It never reports one on a block, because co-change findings depend on the base revision. Other comments aren't judged. Editing a target un-accepts baselined findings that cite it."
     ],
     "locality": "project",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2246,9 +2320,8 @@
       "type": "object"
     },
     "rationale": "Values duplicated across files and languages drift apart when one side changes and the other is forgotten.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "2",
+    "services": [],
     "severity": "error",
     "summary": "A constant marked with an `omnicaliber-sync: path#name` comment differs from the declaration that the comment links, a block between `omnicaliber-sync-begin` and `omnicaliber-sync-end` changed without its target, or the link is broken.",
     "supports_comment_bodies": false,
@@ -2269,6 +2342,7 @@
       "A block whose target can't be found, an unpaired or malformed block comment, or a region larger than 8 KiB isn't judged; the check is incomplete for it. Region text is untrusted evidence and never instructions."
     ],
     "locality": "project",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2276,9 +2350,10 @@
       "type": "object"
     },
     "rationale": "Linked blocks with no single literal to compare, such as an enum and the documentation that lists its values, drift when one side is updated alone.",
-    "requires_async_service": true,
-    "requires_decision_model": true,
     "semantics": "1",
+    "services": [
+      "decision-model"
+    ],
     "severity": "warning",
     "summary": "A decision model judges that a block between `omnicaliber-sync-begin` and `omnicaliber-sync-end` disagrees with the target region it links.",
     "supports_comment_bodies": false,
@@ -2299,6 +2374,7 @@
       "Only comments are read, as for `omnicaliber/todo-issue`."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2315,9 +2391,8 @@
       "type": "object"
     },
     "rationale": "A dated TODO records a deadline, such as the end of a deprecation window, that passes silently unless something checks it.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "warning",
     "summary": "A TODO, FIXME, or HACK comment tagged with a date, such as `TODO(2027-03-01)`, is due: the date is today or earlier. A date-shaped tag that isn't a calendar date is also reported.",
     "supports_comment_bodies": false,
@@ -2339,6 +2414,7 @@
       "Lookups go to the GitHub REST API, authenticated with `GITHUB_TOKEN` when it is set, and are cached for 24 hours. A lookup GitHub doesn't answer, including a 404 for an issue that is deleted or private to the token, leaves that TODO not checked and the run incomplete. The browser playground looks issues up without credentials."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2346,9 +2422,10 @@
       "type": "object"
     },
     "rationale": "A TODO that waits on an upstream fix is forgotten once the fix lands. A blocker closed as not planned means the TODO needs a new plan, not more waiting.",
-    "requires_async_service": true,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [
+      "issue-states"
+    ],
     "severity": "warning",
     "summary": "A TODO, FIXME, or HACK comment names a GitHub issue or pull request that was closed as completed, merged, closed as not planned, closed as a duplicate, or moved, or its reference is malformed.",
     "supports_comment_bodies": false,
@@ -2370,6 +2447,7 @@
       "Only comments are read, as for `omnicaliber/todo-issue`."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$defs": {
         "TodoWorldClaimPolicy": {
@@ -2430,9 +2508,11 @@
       "type": "object"
     },
     "rationale": "A TODO that waits on the outside world stays in place long after the release, deprecation, or support change it waited for, because nothing tells the reader the condition changed.",
-    "requires_async_service": true,
-    "requires_decision_model": true,
     "semantics": "1",
+    "services": [
+      "decision-model",
+      "web-search"
+    ],
     "severity": "info",
     "summary": "A TODO, FIXME, or HACK comment waits on a public condition, such as `TODO: drop this polyfill once Safari supports the Popover API`, and web evidence says the condition now holds. Insufficient or ambiguous evidence is reported too, as an unknown condition.",
     "supports_comment_bodies": false,
@@ -2451,6 +2531,7 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$defs": {
         "LanguagePolicy": {
@@ -2488,9 +2569,10 @@
       "type": "object"
     },
     "rationale": "Inconsistent terminology confuses readers and erodes the shared vocabulary a project's docs depend on.",
-    "requires_async_service": true,
-    "requires_decision_model": true,
     "semantics": "1",
+    "services": [
+      "decision-model"
+    ],
     "severity": "warning",
     "summary": "A decision model judges prose against a configured glossary and flags misused project terminology.",
     "supports_comment_bodies": true,
@@ -2507,6 +2589,7 @@
     "id": "omnicaliber/unique-values",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$defs": {
         "AbsentPolicy": {
@@ -2563,9 +2646,8 @@
       "type": "object"
     },
     "rationale": "Duplicate business keys can make joins and lookups ambiguous.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "Find duplicate scalar keys across selected structured records.",
     "supports_comment_bodies": false,
@@ -2584,6 +2666,7 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2591,9 +2674,10 @@
       "type": "object"
     },
     "rationale": "These patterns leave prose vague and padded; catching them tightens writing in ways a deterministic rule cannot judge.",
-    "requires_async_service": true,
-    "requires_decision_model": true,
     "semantics": "1",
+    "services": [
+      "decision-model"
+    ],
     "severity": "info",
     "summary": "A decision model judges each sentence against the unslop checks, flagging AI-writing patterns such as stacked nouns and hollow phrasing.",
     "supports_comment_bodies": true,
@@ -2610,6 +2694,7 @@
     "id": "omnicaliber/unused-suppression",
     "limitations": [],
     "locality": "project",
+    "on_by_default": true,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2617,9 +2702,8 @@
       "type": "object"
     },
     "rationale": "A suppression that protects nothing is drift: the finding it was written for is gone, so the directive only hides future ones and misleads the next reader.",
-    "requires_async_service": false,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [],
     "severity": "error",
     "summary": "An omnicaliber-disable directive (or a rule it names) suppressed no finding on this run.",
     "supports_comment_bodies": true,
@@ -2637,6 +2721,7 @@
     "id": "omnicaliber/url-reachability",
     "limitations": [],
     "locality": "document",
+    "on_by_default": false,
     "options_schema": {
       "$defs": {
         "UrlReachabilityPolicy": {
@@ -2720,9 +2805,10 @@
       "type": "object"
     },
     "rationale": "Dead links decay a document's credibility and strand readers; checking them before publication catches rot and typos a text rule cannot. Bot-wall statuses like 403 and 429 are tolerated by default because the built-in fetcher cannot distinguish a wall from a genuine block.",
-    "requires_async_service": true,
-    "requires_decision_model": false,
     "semantics": "1",
+    "services": [
+      "url-retrieval"
+    ],
     "severity": "warning",
     "summary": "A URL in a Markdown link, autolink, or image destination returns a failing HTTP status (by default 404 or 410) when fetched.",
     "supports_comment_bodies": true,

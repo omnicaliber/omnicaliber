@@ -357,7 +357,7 @@ fn config_schema_overrides_and_descriptions_agree() {
     );
     let scoped = serde_json::from_value::<Config>(base.clone())
         .unwrap()
-        .compile(common::registry(), &root)
+        .compile(common::opt_in_registry(), &root)
         .unwrap();
     let rules = scoped
         .select(Some(&root.join("special.json")), &[])
@@ -376,7 +376,7 @@ fn config_schema_overrides_and_descriptions_agree() {
     );
     let scoped = serde_json::from_value::<Config>(inherited)
         .unwrap()
-        .compile(common::registry(), &root)
+        .compile(common::opt_in_registry(), &root)
         .unwrap();
     let rules = scoped
         .select(Some(&root.join("special.json")), &[])
@@ -389,7 +389,7 @@ fn config_schema_overrides_and_descriptions_agree() {
     assert!(
         serde_json::from_value::<Config>(invalid)
             .unwrap()
-            .compile(common::registry(), &root)
+            .compile(common::opt_in_registry(), &root)
             .is_err()
     );
     for settings in [
@@ -401,7 +401,13 @@ fn config_schema_overrides_and_descriptions_agree() {
         let config = serde_json::from_value::<Config>(
             json!({"rules":{"omnicaliber/unique-values":settings}}),
         );
-        assert!(config.is_err() || config.unwrap().compile(common::registry(), &root).is_err());
+        assert!(
+            config.is_err()
+                || config
+                    .unwrap()
+                    .compile(common::opt_in_registry(), &root)
+                    .is_err()
+        );
     }
 }
 

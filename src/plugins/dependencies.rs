@@ -4,6 +4,7 @@ use crate::config::{Config, RuleConfig, plugins::Selection};
 use crate::execution::{Identities, identity::digest};
 use crate::formats::Format;
 use crate::rule_id::RuleId;
+use crate::rule_services::{RuleService, RuleServices};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -151,7 +152,7 @@ impl Host {
         if planned || inputs.values().any(|input| input.graph.is_some()) {
             facts["relationships"] = json!(self.settings().relationship_declarations);
         }
-        if !rule.services.is_empty()
+        if RuleServices::of_worker(&rule.services)?.contains(RuleService::DecisionModel)
             && let Some(models) = &self.models
         {
             facts["model"] = models.provider.identity(false);

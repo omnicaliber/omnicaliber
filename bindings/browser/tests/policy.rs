@@ -1,5 +1,5 @@
 //! Browser policy matches the native run contract, including baseline identity.
-use omnicaliber_browser::{RunOptions, lint_json};
+use omnicaliber_browser::{RunOptions, lint_json, lint_records_json};
 use omnicaliber_core::execution::Services;
 use omnicaliber_core::{
     artifacts::markdown::Document, config::Config, execution::lint_document_sync,
@@ -67,7 +67,11 @@ fn local_run_preserves_findings_and_missing_provider_coverage() -> Result<(), St
     );
     assert_eq!(
         result["report"]["artifacts"][0]["completed"],
-        json!(["omnicaliber/no-em-dash"])
+        json!([
+            "omnicaliber/front-matter-truncated-value",
+            "omnicaliber/no-em-dash",
+            "omnicaliber/suppression-reason"
+        ])
     );
     Ok(())
 }
@@ -283,5 +287,57 @@ async fn remote_runs_on_source_code_check_only_comment_bodies() -> Result<(), St
     let findings = result["findings"].as_array().ok_or("missing findings")?;
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0]["line"], 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_record_check_names_the_service_it_does_not_offer() {
+    let config = r#"{"rules":{"omnicaliber/unslop-jev":{}}}"#;
+    let error = lint_records_json("{}", "json", config, &RunOptions::default())
+        .await
+        .err()
+        .unwrap_or_default();
+    assert!(error.contains("needs a decision model"), "{error}");
+}
+
+#[tokio::test]
+async fn default_rules_that_cannot_check_the_input_are_skipped_in_the_report() -> Result<(), String>
+{
+    let skipped = |result: &serde_json::Value| -> Vec<String> {
+        let skips = result["report"]["artifacts"][0]["skipped"].as_array();
+        skips
+            .into_iter()
+            .flatten()
+            .map(|skip| skip["rule"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    let options = RunOptions::default();
+    let schema =
+        r#"{"rules":{"omnicaliber/json-schema":{"options":{"schema":{"required":["name"]}}}}}"#;
+    let records = lint_records_json("{}", "json", schema, &options).await?;
+    assert_eq!(records["errors"], json!([]), "{records}");
+    assert_eq!(records["findings"].as_array().map(Vec::len), Some(1));
+    assert!(skipped(&records).contains(&"omnicaliber/no-em-dash".to_owned()));
+
+    let defaults = r#"{"rules":{}}"#;
+    let extracted =
+        omnicaliber_browser::lint_extracted_json("One \u{2014} two.", defaults, &options)?;
+    assert_eq!(extracted["errors"], json!([]), "{extracted}");
+    assert_eq!(extracted["findings"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        skipped(&extracted),
+        [
+            "omnicaliber/front-matter-truncated-value",
+            "omnicaliber/suppression-reason"
+        ]
+    );
+
+    // A rule that the configuration names fails instead.
+    let named = r#"{"rules":{"omnicaliber/no-em-dash":{}}}"#;
+    let failed = lint_records_json("{}", "json", named, &options).await?;
+    assert_eq!(failed["report"]["gate"], "error", "{failed}");
+    let failures = failed["report"]["artifacts"][0]["failures"].to_string();
+    assert!(failures.contains("omnicaliber/no-em-dash"), "{failed}");
+    assert!(!skipped(&failed).contains(&"omnicaliber/no-em-dash".to_owned()));
     Ok(())
 }

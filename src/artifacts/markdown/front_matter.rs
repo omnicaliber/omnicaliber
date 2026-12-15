@@ -3,6 +3,8 @@ use std::ops::Range;
 
 use saphyr::{LoadableYamlNode, MarkedYaml, Scalar, YamlData};
 
+use crate::artifacts::text::{Position, SourceIndex};
+
 /// YAML metadata preceding a Markdown body.
 #[derive(Debug)]
 pub struct FrontMatter {
@@ -31,6 +33,22 @@ pub struct FrontMatterNode {
 }
 
 impl FrontMatterNode {
+    /// Whether the original source spells this value as a plain scalar.
+    #[must_use]
+    pub fn is_plain_scalar(&self, source: &str) -> bool {
+        if matches!(
+            self.value,
+            FrontMatterValue::Mapping(_) | FrontMatterValue::Sequence(_)
+        ) {
+            return false;
+        }
+        let Some(written) = source.get(self.span.clone()) else {
+            return false;
+        };
+        let text = without_properties(written);
+        !text.is_empty() && !text.starts_with(['*', '"', '\'', '|', '>'])
+    }
+
     /// Return a decoded string without coercing numbers, booleans, or null.
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {
@@ -72,28 +90,93 @@ pub enum FrontMatterValue {
     Mapping(Vec<(FrontMatterNode, FrontMatterNode)>),
 }
 
-/// Invalid front matter, with a byte location in the original document.
+/// Invalid front matter, located in the original document.
 #[derive(Debug)]
 pub struct FrontMatterError {
     /// Human-readable failure reason.
     pub message: String,
     /// Original source location; parser errors use an empty range.
     pub span: Range<usize>,
+    /// Line and byte column where the span starts.
+    pub position: Position,
 }
 
 impl fmt::Display for FrontMatterError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{} at byte {}", self.message, self.span.start)
+        let Position { line, column } = self.position;
+        write!(
+            formatter,
+            "invalid front matter at line {line}, column {column}: {}",
+            self.message
+        )
     }
 }
 
 impl std::error::Error for FrontMatterError {}
 
-fn error(message: impl Into<String>, offset: usize) -> FrontMatterError {
-    FrontMatterError {
-        message: message.into(),
-        span: offset..offset,
+/// Invalid YAML, at a byte offset that its caller turns into a line and column.
+pub(crate) struct YamlError {
+    message: String,
+    offset: usize,
+}
+
+impl YamlError {
+    fn position(&self, source: &str) -> Position {
+        position(source, self.offset)
     }
+
+    /// The message for a standalone YAML file.
+    pub(crate) fn in_file(&self, source: &str) -> String {
+        let Position { line, column } = self.position(source);
+        format!(
+            "invalid YAML at line {line}, column {column}: {}",
+            self.message
+        )
+    }
+}
+
+/// The line and byte column of `offset`, or of the file's start if it has none.
+pub(super) fn position(source: &str, offset: usize) -> Position {
+    SourceIndex::default()
+        .position(source, offset)
+        .unwrap_or(Position { line: 1, column: 1 })
+}
+
+fn error(message: impl Into<String>, offset: usize) -> YamlError {
+    YamlError {
+        message: message.into(),
+        offset,
+    }
+}
+
+/// Parse a standalone YAML file, which may hold at most one document.
+pub(crate) fn load_file(source: &str) -> Result<Option<FrontMatterNode>, YamlError> {
+    let (documents, offsets) = load(source, 0)?;
+    if let Some(second) = documents.get(1) {
+        let start = offsets[second.span.start.index().min(offsets.len() - 1)];
+        return Err(error("expected a single YAML document", start));
+    }
+    documents
+        .first()
+        .map(|root| convert(root, &offsets, 0, Some(source)))
+        .transpose()
+}
+
+/// Parse `yaml`, which starts at byte `start` of its file. Also returns the byte
+/// offset of each character, because Saphyr counts characters.
+fn load(yaml: &str, start: usize) -> Result<(Vec<MarkedYaml<'_>>, Vec<usize>), YamlError> {
+    let offsets: Vec<_> = yaml
+        .char_indices()
+        .map(|(offset, _)| start + offset)
+        .chain(std::iter::once(start + yaml.len()))
+        .collect();
+    let documents = MarkedYaml::load_from_str(yaml).map_err(|failure| {
+        error(
+            failure.info(),
+            offsets[failure.marker().index().min(offsets.len() - 1)],
+        )
+    })?;
+    Ok((documents, offsets))
 }
 
 // Split all Markdown line endings without normalizing the original source.
@@ -126,7 +209,19 @@ pub(crate) fn body_start(source: &str) -> Result<usize, FrontMatterError> {
     Ok(unmarked)
 }
 
-pub(crate) fn parse(source: &str) -> Result<Option<FrontMatter>, FrontMatterError> {
+/// Parse only the opening YAML block, if present.
+///
+/// # Errors
+/// Returns the location of malformed or unterminated front matter.
+pub fn parse(source: &str) -> Result<Option<FrontMatter>, FrontMatterError> {
+    read(source).map_err(|error| FrontMatterError {
+        position: error.position(source),
+        span: error.offset..error.offset,
+        message: error.message,
+    })
+}
+
+fn read(source: &str) -> Result<Option<FrontMatter>, YamlError> {
     let start = usize::from(source.starts_with('\u{feff}')) * '\u{feff}'.len_utf8();
     let (opening, yaml_start) = line(source, start);
     if opening.trim_end_matches([' ', '\t']) != "---" {
@@ -136,19 +231,7 @@ pub(crate) fn parse(source: &str) -> Result<Option<FrontMatter>, FrontMatterErro
     while cursor < source.len() {
         let (closing, next) = line(source, cursor);
         if matches!(closing.trim_end_matches([' ', '\t']), "---" | "...") {
-            let yaml = &source[yaml_start..cursor];
-            // Saphyr indexes characters; the rest of our API indexes UTF-8 bytes.
-            let offsets: Vec<_> = yaml
-                .char_indices()
-                .map(|(offset, _)| yaml_start + offset)
-                .chain(std::iter::once(cursor))
-                .collect();
-            let documents = MarkedYaml::load_from_str(yaml).map_err(|failure| {
-                error(
-                    failure.info(),
-                    offsets[failure.marker().index().min(offsets.len() - 1)],
-                )
-            })?;
+            let (documents, offsets) = load(&source[yaml_start..cursor], yaml_start)?;
             let mut root = match documents.first() {
                 Some(node) => convert(node, &offsets, 0, None)?,
                 None => FrontMatterNode {
@@ -180,7 +263,7 @@ pub(crate) fn parse(source: &str) -> Result<Option<FrontMatter>, FrontMatterErro
 
 /// End each scalar's span where its text ends. Saphyr runs a quoted scalar, and a
 /// null that isn't written, on to the next token, over spaces and comments.
-fn trim(node: &mut FrontMatterNode, source: &str) {
+pub(crate) fn trim(node: &mut FrontMatterNode, source: &str) {
     match &mut node.value {
         FrontMatterValue::Sequence(items) => {
             for item in items {
@@ -237,16 +320,16 @@ fn quoted_length(text: &str) -> Option<usize> {
     None
 }
 
-pub(crate) fn convert(
+fn convert(
     node: &MarkedYaml<'_>,
     offsets: &[usize],
     depth: usize,
     alias_source: Option<&str>,
-) -> Result<FrontMatterNode, FrontMatterError> {
+) -> Result<FrontMatterNode, YamlError> {
     let start = offsets[node.span.start.index().min(offsets.len() - 1)];
     let end = offsets[node.span.end.index().min(offsets.len() - 1)];
     if depth > 128 {
-        return Err(error("front matter nesting exceeds 128 levels", start));
+        return Err(error("nesting exceeds 128 levels", start));
     }
     let mut span = start..end.max(start);
     let value = match &node.data {
@@ -273,7 +356,8 @@ pub(crate) fn convert(
                     .iter()
                     .map(|(key, value)| {
                         if key.data.as_str().is_none() {
-                            return Err(error("front matter mapping keys must be strings", start));
+                            let key = offsets[key.span.start.index().min(offsets.len() - 1)];
+                            return Err(error("mapping keys must be strings", key));
                         }
                         Ok((
                             convert(key, offsets, depth + 1, alias_source)?,
@@ -283,7 +367,7 @@ pub(crate) fn convert(
                     .collect::<Result<_, _>>()?,
             )
         }
-        _ => return Err(error("unsupported YAML value in front matter", start)),
+        _ => return Err(error("unsupported YAML value", start)),
     };
     let mut result = FrontMatterNode { span, value };
     // Saphyr relocates an alias root but retains the anchor's descendant spans.

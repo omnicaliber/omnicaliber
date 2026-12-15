@@ -78,7 +78,7 @@ the prose comparison uses separately captured statement and reference inputs.
 
 ## Document rules
 
-A rule that requires any of `prose`, `source`, and `front_matter` receives a `Document`. Python rules
+A rule that requires any of `prose`, `source`, `front_matter`, and `data` receives a `Document`. Python rules
 use `DocumentRule` from `omnicaliber_worker`, and JavaScript rules use `documentRule`
 from `omnicaliber-javascript/worker`. [rule.py](rule.py) and [rule.mjs](rule.mjs) are
 the same rule in both languages.
@@ -89,10 +89,12 @@ the same rule in both languages.
 | `document.root`                            | `document.root`                           | The directory of the configuration.                                                                           |
 | `document.prose`                           | `document.prose`                          | Decoded prose, for a rule that requires `prose`.                                                              |
 | `document.source`                          | `document.source`                         | The exact text, for a rule that requires `source`.                                                            |
+| `document.data`                            | `document.data`                           | The decoded YAML or JSON file, for a rule that requires `data`.                                               |
+| `document.key_finding("/name", ...)`       | `document.keyFinding("/name", ...)`       | A finding at the key of a mapping entry.                                                                      |
 | `document.front_matter`                    | `document.frontMatter`                    | The decoded YAML fields, for a rule that requires `front_matter`. Absent for a document without front matter. |
 | `document.prose_finding(start, end, ...)`  | `document.proseFinding(start, end, ...)`  | A finding at that prose.                                                                                      |
 | `document.source_finding(start, end, ...)` | `document.sourceFinding(start, end, ...)` | A finding at that source, such as a path in a code block.                                                     |
-| `document.field_finding("/name", ...)`     | `document.fieldFinding("/name", ...)`     | A finding at a front matter field, by its JSON Pointer.                                                       |
+| `document.field_finding("/name", ...)`     | `document.fieldFinding("/name", ...)`     | A finding at a field value, by its JSON Pointer.                                                              |
 | `document.field_range("/name")`            | `document.fieldRange("/name")`            | The start and end of that value in `source`, for a fix. The rule must also require `source`.                  |
 | `document.file_finding(...)`               | `document.fileFinding(...)`               | A finding about the whole file, such as an empty file or a wrong name.                                        |
 
@@ -116,6 +118,21 @@ are faster with JSON.
 
 A baseline recognizes a whole-file finding by its message. Leave out details that
 change with each edit, such as a line count.
+
+### Check YAML and JSON keys and values
+
+[Python](owner.py) and [TypeScript](../../javascript/examples/owner.ts) implement
+the same rule. Both manifests request `data`. Run either suite from the repository
+root with Python 3.10 or later or Node.js 24.12 or later.
+
+```sh
+target/debug/omnicaliber plugins test examples/plugins/python-owner.cases.json
+target/debug/omnicaliber plugins test examples/plugins/typescript-owner.cases.json
+```
+
+Both workers flag the key in `owner: Platform`. For `{"owner": ""}`, they also
+flag the empty string. The YAML block scalar case shows why it matters to check
+the parsed value. A shell command containing `owner:` has no such key.
 
 ## Native string ranges
 
@@ -250,7 +267,7 @@ nonempty `command` array. It exports any combination of `rules`, `adapters`, and
 and plugin IDs use ASCII letters, digits, dots, underscores, or hyphens. A
 qualified identity is `plugin-id/export-name`.
 
-Rules declare `requires` as a list of `prose`, `source`, and `front_matter`, and `options_schema`. Adapters declare
+Rules declare `requires` as a list of `prose`, `source`, `front_matter`, and `data`, and `options_schema`. Adapters declare
 `provides: ["prose"]` and `options_schema`. Reporter entries are option schemas.
 Schemas use the host's JSON Schema validator; external references are not
 fetched. Unknown manifest fields and invalid schemas fail during loading.
@@ -310,11 +327,11 @@ A `check` request lists the rules to run in `checks: [{export, options}]`, and t
 worker writes one response for each, in order. Other requests have one `export` and
 its `options`.
 
-| Operation | Request data                                                              | Result                                                       |
-| --------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `check`   | `root`, `path?`, `snapshot`, `prose?: {text, words}`, `source?`, `checks` | `findings: [{location, message, fix?}]`                      |
-| `adapt`   | original UTF-8 `source`, `snapshot`                                       | echoed `snapshot`, `fragments: [{text, span: {start, end}}]` |
-| `report`  | completed `report`                                                        | `text` string                                                |
+| Operation | Request data                                                                                        | Result                                                       |
+| --------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `check`   | `root`, `path?`, `snapshot`, `prose?: {text, words}`, `source?`, `front_matter?`, `data?`, `checks` | `findings: [{location, message, fix?}]`                      |
+| `adapt`   | original UTF-8 `source`, `snapshot`                                                                 | echoed `snapshot`, `fragments: [{text, span: {start, end}}]` |
+| `report`  | completed `report`                                                                                  | `text` string                                                |
 
 A `location` is `{"kind": "prose", "span": {start, end}}`, the same with `"source"`,
 or `{"kind": "file"}`. Spans are nonempty, half-open UTF-8 byte ranges. Python
@@ -809,8 +826,9 @@ and environment access. Only host-managed calls appear in this account.
 
 `compare_prose.py`, `coverage.py`, and
 [`comment_rules.py`](../../plugins/code-comments/comment_rules.py) use `InputRule`
-and `Invocation` for fixed manifest inputs. Install the Python package or set
-`PYTHONPATH=python` from the repository root before running these workers.
+and `Invocation` for fixed manifest inputs. Before running `compare_prose.py` or
+`coverage.py`, install the Python package or set `PYTHONPATH=python` from the
+repository root. `comment_rules.py` finds the SDK in this repository itself.
 `proposal.py` uses scalar `Facts`; both APIs call the same `Decisions` client.
 
 Rules yield `invocation.finding(message, *evidence)` or

@@ -9,6 +9,7 @@ use crate::{
     },
     decisions::OpenRouter,
     execution::{AnalysisStage, ExecutionError, LocalFailureContext},
+    finding_management::suppressions::Suppressions,
     rules::{CheckResult, Rule, collection::CollectionCheck, record::RecordCheck},
 };
 
@@ -100,6 +101,8 @@ pub async fn lint_structured_with_collection(
         );
         return super::capture::finish(artifact, provider.is_some_and(OpenRouter::planning));
     }
+    let suppressions = directives(input, rules, &mut artifact);
+    let filter = |result| filter_findings(input, &suppressions, result);
     match input.records_at_existing_path(selection) {
         Err(error) => super::capture::errors(
             &mut artifact,
@@ -107,11 +110,7 @@ pub async fn lint_structured_with_collection(
         ),
         Ok(records) => {
             let fragments = std::sync::Arc::new(Fragments::new(input.source()));
-            let prose_rules: Vec<_> = rules
-                .iter()
-                .filter(|rule| rule.metadata().analysis() == crate::rules::catalog::Analysis::Prose)
-                .cloned()
-                .collect();
+            let prose_rules = field_rules(rules);
             super::capture::errors(
                 &mut artifact,
                 unmatched_fields(input, selection, &records, &prose_rules, &snapshot),
@@ -121,6 +120,7 @@ pub async fn lint_structured_with_collection(
                 rules,
                 &collection_checks,
                 &snapshot,
+                &filter,
                 &mut CheckSink::sharing(input, &mut artifact, &fragments),
             );
             for record in records {
@@ -129,12 +129,14 @@ pub async fn lint_structured_with_collection(
                     rules,
                     &checks,
                     &snapshot,
+                    &filter,
                     &mut CheckSink::sharing(input, &mut artifact, &fragments),
                 );
                 for field in &record.fields {
                     field_prose(
                         field,
                         &prose_rules,
+                        &suppressions,
                         provider,
                         &snapshot,
                         &mut artifact,
@@ -146,6 +148,50 @@ pub async fn lint_structured_with_collection(
         }
     }
     super::capture::finish(artifact, provider.is_some_and(OpenRouter::planning))
+}
+
+fn field_rules(rules: &[Rule]) -> Vec<Rule> {
+    rules
+        .iter()
+        .filter(|rule| rule.metadata().analysis() == crate::rules::catalog::Analysis::Prose)
+        .cloned()
+        .collect()
+}
+
+fn filter_findings(
+    input: &Input<'_>,
+    suppressions: &Suppressions,
+    mut result: CheckResult,
+) -> CheckResult {
+    result.findings.retain(|finding| {
+        !suppressions.suppressed(input, finding.rule_id.as_str(), finding.span.start)
+    });
+    result
+}
+
+fn directives(
+    input: &Input<'_>,
+    rules: &[Rule],
+    artifact: &mut super::run_results::ArtifactAccumulator,
+) -> Suppressions {
+    use super::capture::CheckSink;
+    let comments = if input.is_yaml() && input.source().contains("omnicaliber-") {
+        match super::source_text::native_comments(crate::formats::Format::Yaml, input.source()) {
+            Ok(comments) => comments.all(),
+            Err(error) => {
+                CheckSink::new(input, artifact).error(error.into());
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    let suppressions = Suppressions::from_comments(input, comments).for_rules(rules);
+    for error in super::capture::mistakes_for(input, &suppressions, rules) {
+        CheckSink::new(input, artifact).error(error);
+    }
+    CheckSink::new(input, artifact).forbidden(&suppressions);
+    suppressions.for_embedded(Vec::new())
 }
 
 /// Only prose rules read fields, so an unmatched selector leaves the other rules
@@ -182,13 +228,12 @@ fn unmatched_fields(
 async fn field_prose<'a>(
     field: &'a crate::artifacts::structured::Field<'_>,
     rules: &[Rule],
+    suppressions: &Suppressions,
     provider: Option<&OpenRouter>,
     snapshot: &Snapshot,
     artifact: &mut super::run_results::ArtifactAccumulator,
     fragments: &std::sync::Arc<super::capture::Fragments<'a>>,
 ) {
-    // Fields have no document-level suppression directives.
-    let suppressions = crate::finding_management::suppressions::Suppressions::new(field);
     for rule in rules {
         let mut sink = super::capture::CheckSink::sharing(field, artifact, fragments).for_field(
             &field.address,
@@ -199,7 +244,7 @@ async fn field_prose<'a>(
             field,
             std::slice::from_ref(rule),
             provider,
-            &suppressions,
+            suppressions,
             &mut sink,
         )
         .await;
@@ -224,6 +269,7 @@ fn collection_results(
     rules: &[Rule],
     checks: &[&dyn CollectionCheck],
     artifact: &Snapshot,
+    filter: &impl Fn(CheckResult) -> CheckResult,
     sink: &mut super::capture::CheckSink<'_>,
 ) {
     for rule in rules {
@@ -236,7 +282,7 @@ fn collection_results(
                     rule_ids: vec![rule.id().to_owned()],
                 });
             }
-            sink.append(report);
+            sink.append(filter(report));
         }
     }
     for check in checks {
@@ -248,7 +294,7 @@ fn collection_results(
                 rule_ids: vec![check.id().to_owned()],
             });
         }
-        sink.append(report);
+        sink.append(filter(report));
     }
 }
 
@@ -257,20 +303,21 @@ fn record_results(
     rules: &[Rule],
     checks: &[&dyn RecordCheck],
     artifact: &Snapshot,
+    filter: &impl Fn(CheckResult) -> CheckResult,
     sink: &mut super::capture::CheckSink<'_>,
 ) {
     for rule in rules {
         if let Some(result) = builtin_record(rule, record) {
-            sink.append(record_result(result, rule.id(), record, artifact));
+            sink.append(filter(record_result(result, rule.id(), record, artifact)));
         }
     }
     for check in checks {
-        sink.append(record_result(
+        sink.append(filter(record_result(
             check.check(record),
             check.id(),
             record,
             artifact,
-        ));
+        )));
     }
 }
 

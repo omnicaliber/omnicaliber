@@ -1,0 +1,20 @@
+{
+  "protocol": 2,
+  "id": "python-owner",
+  "version": "1.0.0",
+  "command": [
+    "python3",
+    "./owner.py"
+  ],
+  "rules": {
+    "check": {
+      "requires": [
+        "data"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -47,8 +47,18 @@ fn provider() -> Result<OpenRouter, String> {
     )
 }
 
+/// A configuration that runs only `rules`.
 fn policy(rules: &Value) -> Value {
-    json!({ "rules": rules })
+    let mut only = json!({
+        "omnicaliber/front-matter-truncated-value": {"enabled": false},
+        "omnicaliber/no-em-dash": {"enabled": false},
+        "omnicaliber/suppression-reason": {"enabled": false},
+        "omnicaliber/unused-suppression": {"enabled": false},
+    });
+    for (id, settings) in rules.as_object().into_iter().flatten() {
+        only[id] = settings.clone();
+    }
+    json!({ "rules": only })
 }
 
 fn options(path: &str) -> RunOptions {
@@ -101,6 +111,7 @@ async fn cli(
                 files: &files,
             })),
             left_out: &[],
+            unread_is_reported: false,
         },
         HostServices::default(),
         &Cancellation::default(),
@@ -197,6 +208,7 @@ async fn markdown_rules_match_the_cli() -> Result<(), String> {
     let rules = json!({
         "omnicaliber/heading-increment": {},
         "omnicaliber/email-address-policy": {"options": {"allowlist": ["example.com"]}},
+        "omnicaliber/front-matter-truncated-value": {},
         "omnicaliber/front-matter-schema": {"options": {"schema": {
             "type": "object",
             "required": ["title"],
@@ -205,7 +217,7 @@ async fn markdown_rules_match_the_cli() -> Result<(), String> {
         "omnicaliber/max-lines": {"options": {"max": 5}},
         "omnicaliber/unused-suppression": {}
     });
-    let source = "---\nstatus: late\n---\n\n# Guide 🦀\n\n### Contact\n\nWrite to [us](mailto:a@example.org) or b@example.com.\n";
+    let source = "---\nstatus: late #42\n---\n\n# Guide 🦀\n\n### Contact\n\nWrite to [us](mailto:a@example.org) or b@example.com.\n";
     for path in ["guide.md", "guide.markdown", "guide.mdx"] {
         let found = compare(path, source, &rules).await?;
         assert_eq!(
@@ -214,6 +226,7 @@ async fn markdown_rules_match_the_cli() -> Result<(), String> {
                 "omnicaliber/email-address-policy",
                 "omnicaliber/front-matter-schema",
                 "omnicaliber/front-matter-schema",
+                "omnicaliber/front-matter-truncated-value",
                 "omnicaliber/heading-increment",
                 "omnicaliber/max-lines"
             ],
@@ -375,6 +388,33 @@ async fn directives_for_line_limits_match_the_cli() -> Result<(), String> {
     Ok(())
 }
 
+#[tokio::test]
+async fn missing_reasons_match_the_cli() -> Result<(), String> {
+    let rules = json!({"omnicaliber/suppression-reason": {}});
+    for (path, comment) in [
+        ("a.md", "<!-- omnicaliber-disable@ -->\n"),
+        ("a.mdx", "{/* omnicaliber-disable@ */}\n"),
+        ("a.mdx", "export const a = 1;\n// omnicaliber-disable@\n"),
+        ("a.rs", "// omnicaliber-disable@\n"),
+        ("a.py", "# <!-- omnicaliber-disable@ -->\n"),
+        ("a.yaml", "# omnicaliber-disable@\na: 1\n"),
+        ("a.toml", "# omnicaliber-disable@\na = 1\n"),
+    ] {
+        let found = compare(path, &comment.replace('@', ""), &rules).await?;
+        assert_eq!(
+            rules_found(&found),
+            ["omnicaliber/suppression-reason"],
+            "{path}"
+        );
+        let found = compare(path, &comment.replace('@', ": agreed"), &rules).await?;
+        assert!(
+            found.0.is_empty() && found.1.is_empty(),
+            "{path}: {found:?}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn rules_that_need_a_document_fail_on_other_text() -> Result<(), String> {
     let config = policy(&json!({"omnicaliber/heading-increment": {}})).to_string();
@@ -419,11 +459,11 @@ async fn linked_source_rules_match_the_cli() -> Result<(), String> {
         ("a.md", format!("{}\nText.\n", html(bare)), vec![unused]),
         ("a.mdx", format!("{}\n\nText.\n", mdx(bare)), vec![unused]),
         ("a.md", format!("{}\nText.\n", html(named)), vec![unused]),
-        // The view reads no line-comment directives, so it judges none.
+        // Only the first directive hides a TODO.
         (
             "a.ts",
             format!("// {named}\n// {todo}\n// {named}\nconst a = 1;\n"),
-            vec![],
+            vec![unused],
         ),
         (
             "a.ts",
@@ -439,6 +479,10 @@ async fn linked_source_rules_match_the_cli() -> Result<(), String> {
     let sync = json!({"omnicaliber/sync": {}});
     for (directive, expected) in [
         ("# omnicaliber-disable-next-line omnicaliber/sync\n", vec![]),
+        (
+            "# <!-- omnicaliber-disable-next-line omnicaliber/sync -->\n",
+            vec![],
+        ),
         ("", vec!["omnicaliber/sync"]),
     ] {
         for (path, value) in [("a.toml", "max = 10"), ("a.yaml", "max: 10")] {
@@ -449,14 +493,9 @@ async fn linked_source_rules_match_the_cli() -> Result<(), String> {
         }
     }
 
-    // No rule can read the malformed file, and each says so.
+    // No rule can read the malformed file, so the file fails once.
     let found = compare_beside("a.mdx", "<Tab>\n", &rules, &files).await?;
     assert!(found.0.is_empty(), "{found:?}");
-    for rule in [unused, date, "omnicaliber/sync", "omnicaliber/no-em-dash"] {
-        assert!(
-            found.1.iter().any(|(subject, _)| subject.contains(rule)),
-            "{rule}: {found:?}"
-        );
-    }
+    assert_eq!(found.1.len(), 1, "{found:?}");
     Ok(())
 }

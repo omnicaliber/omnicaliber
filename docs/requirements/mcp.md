@@ -116,7 +116,7 @@ what runs without one.
   share the session account with `lint`. No model shall run inside the fix loop.
 - The result shall contain `files`, `findings`, `errors`, `skipped`, `unread`,
   `blocking`, `incomplete`, and `budget`. `skipped` and `unread` shall work as they do for `lint`. Each requested path shall have a `files` entry
-  with `path` and `proposal`. A proposal shall contain `original_content`,
+  with `path` and `proposal`, in the order of the request. A proposal shall contain `original_content`,
   `proposed_content`, `passes`, and `stop`. Unchanged files shall still have a
   proposal. Clients shall compare the original snapshot with the current file
   before applying the proposed content, since another writer may have changed it.
@@ -125,11 +125,14 @@ what runs without one.
   shall set the top-level `incomplete` flag, even without execution failures.
 - A file that cannot produce a proposal shall retain an entry with a null
   `proposal` and an error. A member of a [file set](rules.md#when-the-rule-runs) with an
-  unknown extension shall have a null `proposal` and no error. Image, PDF, and DOCX inputs shall fail because they
+  unknown extension shall have a null `proposal` and no error, and so shall a file that
+  [every rule skipped](rules.md#rules-that-cant-check-a-file). Image, PDF, and DOCX inputs shall fail because they
   have no editable text source. Input, selection, and evaluation failures shall
   not discard successful proposals from other files. Invalid shared
   configuration shall fail the call.
-- Findings shall describe the proposed content when a proposal exists. If the
+- Findings shall describe the proposed content when a proposal exists. They shall also take
+  the other proposals into account. If one renames a heading, a link to the old heading in
+  another requested file shall be a finding, whatever the order of `paths`. If the
   fix loop fails, the tool shall re-check the original file and retain its valid
   findings alongside errors. Failed selection, unsupported formats, and
   [unknown extensions](cli.md#unknown-extensions) shall
@@ -145,7 +148,8 @@ what runs without one.
 - `list_rules` shall return every built-in rule with its `id`,
   `default_severity`, `analysis` (the artifact type it inspects), `locality`
   ([which files can change its result](rules.md#rule-locality-and-incremental-execution)),
-  `requires_remote_model`, and its documentation: `summary` (what triggers a
+  `services` ([the host services it needs](rules.md#services-that-rules-need)),
+  and its documentation: `summary` (what triggers a
   finding), `rationale` (why it matters), `fix` (how to address it), and
   `limitations` (omitted when the rule declares none). The
   documentation is the same catalog source the CLI `--explain` renders (see the
@@ -170,7 +174,9 @@ what runs without one.
   public contract) and a `files` array, one entry per requested path (or a single
   entry with a null path for the default set). Each rule entry shall carry `id`,
   the effective `severity`, `blocks` (true exactly when that severity is
-  `error`), `analysis`, `locality`, `requires_remote_model`, an optional
+  `error`), `allow_inline_suppression`, `analysis`, `locality`,
+  [`services`](rules.md#services-that-rules-need) (an empty list when the rule
+  needs none), an optional
   `confidence_threshold` (including a rule's declared default), optional resolved
   `parameters`, and the `summary`, `rationale`, `fix`, and optional
   `limitations` documentation.
@@ -217,6 +223,11 @@ both ([ADR 0060](../decisions/0060-mcp-matches-cli-without-a-budget.md)):
 - Programs that a configuration names are the exception. The server starts them
   only from [trusted folders](#executables-named-by-configuration). A blocked
   worker rule shall be reported as blocked, whether or not it also needs a budget.
+- `lint` shall check its files with core's plan and run
+  ([ADR 0065](../decisions/0065-one-run-in-core.md)). The server decides which folders are
+  trusted, connects the models that the plan's rules need, and turns the report into a tool
+  result. The plan selects each file's rules. The run runs the file-set rules, checks each
+  file, and adds the files that only a file-set rule reported.
 
 To stop an agent from spending, start the server with a budget, disable the
 model rules, or don't give the server a credential.
@@ -229,7 +240,8 @@ This table was checked on 2026-12-12:
 | [typescript-eslint](https://github.com/typescript-eslint/typescript-eslint/blob/main/packages/utils/src/eslint-utils/getParserServices.ts) | A rule that needs type information throws when the configuration doesn't supply it. The error names the cause and links the fix. Its [project service](https://typescript-eslint.io/blog/project-service/) gives lint runs the same type information that editors use. | A missing credential is an error that says how to supply it.                                           | Nothing                       |
 | [MCP specification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#error-handling)                                  | Errors that a model can correct belong in a tool result with `isError: true`.                                                                                                                                                                                          | A call that names a rule that can't check any file, or that lacks a credential, returns such an error. | Nothing                       |
 
-Evidence: [shared model services](../../omnicaliber-cli/src/model_services.rs) and
+Evidence: [shared model services](../../omnicaliber-cli/src/model_services.rs),
+[the run](../../src/execution/run.rs), [its tests](../../tests/run.rs), and
 [protocol tests](../../omnicaliber-cli/tests/mcp.rs), which compare the server
 with the command line.
 
@@ -256,7 +268,7 @@ These comparisons were checked on 2026-12-12:
 | [Semgrep MCP server](https://github.com/semgrep/semgrep/blob/develop/cli/src/semgrep/mcp/models.py)                                                                                    | Its result model has a `skipped_rules` list beside `errors`, but the CLI's [output code](https://github.com/semgrep/semgrep/blob/develop/cli/src/semgrep/output.py) always sets that list to empty, with a TODO. | A list of skipped rules beside the findings | A bare list of rule names. Ours gives the files and the reason.                                                      |
 | [SonarQube MCP server](https://github.com/SonarSource/sonarqube-mcp-server/blob/master/src/main/java/org/sonarsource/sonarqube/mcp/tools/analysis/AnalyzeCodeSnippetToolResponse.java) | `analyze_code_snippet` returns issues and their count. The response has no field for rules that didn't run.                                                                                                      | Nothing                                     | An agent can't tell a partial analysis from a clean one.                                                             |
 
-Evidence: [grouping](../../omnicaliber-cli/src/applicability.rs) and
+Evidence: [grouping](../../src/execution/run/skips.rs) and
 [protocol tests](../../omnicaliber-cli/tests/mcp.rs).
 
 ## Executables named by configuration
@@ -320,20 +332,14 @@ Evidence: [trusted folders](../../omnicaliber-cli/src/server_context.rs),
 [adapter host](../../src/plugins/formats.rs), and
 [protocol tests](../../omnicaliber-cli/tests/mcp.rs).
 
-## Draft
+[ADR 0020](../decisions/0020-mcp-budget-gated-paid-rules.md) records the
+original budget policy for model-backed rules
+(internal/131).
+The research notes compare
+the alternatives.
 
-### Other follow-ups
+## Someday
 
-Deferred to a follow-up, tracked in
-[ADR 0017](../decisions/0017-local-mcp-server.md):
-
-- SARIF result output and a `list_policies` surface. Per-rule documentation now
-  rides in `list_rules` output and the CLI `--explain` command; a dedicated MCP
-  `explain` tool is unnecessary while `list_rules` carries the same text.
-
-The budget-gated path for model-backed rules
-(internal/131) is now
-specified above; its comps and best practices are in
-research/mcp-paid-operation-controls.md
-and its decision in
-[ADR 0020](../decisions/0020-mcp-budget-gated-paid-rules.md).
+The server described in [ADR 0017](../decisions/0017-local-mcp-server.md)
+could return SARIF results and expose `list_policies`. The existing `list_rules`
+tool and CLI `--explain` command already provide per-rule documentation.

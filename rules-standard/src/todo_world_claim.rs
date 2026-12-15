@@ -33,9 +33,10 @@ impl RuleDefinition for Definition {
                 ],
             },
             analysis: omnicaliber_core::rules::catalog::Analysis::LinkedSource,
-            requires_provider: true,
-            needs_decision_model: true,
-            requires_web_grounding: true,
+            services: omnicaliber_core::rule_services::RuleServices::of(&[
+                omnicaliber_core::rule_services::RuleService::DecisionModel,
+                omnicaliber_core::rule_services::RuleService::WebSearch,
+            ]),
             fix_safety: None,
             severity: omnicaliber_core::severity::Severity::Info,
             locality: omnicaliber_core::rules::Locality::Document,
@@ -43,6 +44,7 @@ impl RuleDefinition for Definition {
             supports_confidence_threshold: false,
             available_in_browser: true,
             supports_comment_bodies: false,
+            on_by_default: false,
             semantics: "1".into(),
         }
     }

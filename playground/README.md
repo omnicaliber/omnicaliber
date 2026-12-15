@@ -15,7 +15,7 @@ The shared example picker and uploader support these local checks:
 | Input                     | Browser execution                                                                 | Evidence and limits                                                               |
 | ------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | JSON, JSONL, YAML, CSV    | Shared Rust schema, numeric, date, and uniqueness checks                          | Original source ranges and record/field identities; 256 KiB per source and policy |
-| Rust, JS, TS, TSX, Python | Shared Rust tree-sitter comment extraction and prose rules                        | Comment bodies only, mapped to source lines; parse errors stay visible            |
+| Rust, JS, TS, TSX, Python | Shared Rust comment extraction with Oxc and tree-sitter                           | Comment bodies only, mapped to source lines; parse errors stay visible            |
 | PNG, JPEG                 | Tesseract.js English OCR followed by shared prose rules                           | Recognized word boxes and extraction scores; at most 16 million pixels            |
 | Audio                     | Quantized Whisper Tiny English followed by shared prose rules                     | Approximate transcript time intervals; at most 30 seconds                         |
 | PDF                       | PDF.js native text, or OCR of rendered pages without any, then shared prose rules | Page with extracted text run or OCR word box; first 10 pages only                 |

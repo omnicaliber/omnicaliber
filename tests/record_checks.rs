@@ -510,7 +510,7 @@ fn overrides_replace_bounds_and_compile_unmatched_selectors() {
     let root = std::env::current_dir().unwrap();
     let base = json!({"rules":{"omnicaliber/numeric-bound":{ "options": { "bounds":{"lower":"$.lower","upper":"$.upper"} } }},"overrides":[{"files":["special.json"],"rules":{"omnicaliber/numeric-bound":{ "options": { "bounds":{"lower":"$.a","upper":"$.b","allow_equal":false} } }}}]});
     let config: Config = serde_json::from_value(base.clone()).unwrap();
-    let scoped = config.compile(common::registry(), &root).unwrap();
+    let scoped = config.compile(common::opt_in_registry(), &root).unwrap();
     let rules = scoped
         .select(Some(&root.join("special.json")), &[])
         .unwrap();
@@ -523,7 +523,7 @@ fn overrides_replace_bounds_and_compile_unmatched_selectors() {
     assert!(
         serde_json::from_value::<Config>(invalid)
             .unwrap()
-            .compile(common::registry(), &root)
+            .compile(common::opt_in_registry(), &root)
             .is_err()
     );
 }

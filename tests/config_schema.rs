@@ -175,6 +175,7 @@ fn worker_rules_are_open_outside_the_first_party_scope() {
         "sources": {"terms": "terms.json"},
         "rules": {"phrases/avoid": {
             "severity": "warning",
+            "allow_inline_suppression": false,
             "options": {"anything": [1]},
             "projections": {"document": {"lower": "$.lower"}}
         }},
@@ -182,6 +183,8 @@ fn worker_rules_are_open_outside_the_first_party_scope() {
     })));
     for rejected in [
         json!({"rules": {"omnicaliber/unknown": {}}}),
+        json!({"rules": {"omnicaliber/no-em-dash": {"allow_inline_suppression": "false"}}}),
+        json!({"rules": {"phrases/avoid": {"allow_inline_suppression": 1}}}),
         json!({"rules": {}, "overrides": [{"files": ["a"], "rules": {"omnicaliber/unknown": {}}}]}),
         json!({"rules": {"omnicaliber/no-em-dash": {"projections": {}}}}),
         json!({"rules": {"phrases/avoid": {"phrase": "synergy"}}}),

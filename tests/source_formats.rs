@@ -111,19 +111,19 @@ fn files_need_a_recognized_extension_or_a_named_format() {
     for format in Format::all() {
         for extension in format.extensions() {
             assert_eq!(
-                Format::select(None, Path::new(&format!("a.{extension}"))),
+                Format::select(None, Some(Path::new(&format!("a.{extension}")))),
                 Ok(format)
             );
         }
     }
-    assert_eq!(Format::select(None, Path::new("-")), Ok(Format::Markdown));
+    assert_eq!(Format::select(None, None), Ok(Format::Markdown));
     for (path, message) in [
         ("a.tex", "unknown file extension `.tex`"),
         ("a.md.bak", "unknown file extension `.bak`"),
         ("README", "no file extension"),
         (".env", "no file extension"),
     ] {
-        let path = Path::new(path);
+        let path = Some(Path::new(path));
         let error = Format::select(None, path).err().unwrap_or_default();
         assert!(error.contains(message), "{error}");
         assert!(

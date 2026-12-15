@@ -8,16 +8,22 @@ export interface RunOptions {
   files?: Record<string, string>;
 }
 export type RuleId = string;
+export type RuleService =
+  | 'decision-model'
+  | 'web-search'
+  | 'url-retrieval'
+  | 'issue-states'
+  | 'project-files';
 export interface CatalogRule {
   id: RuleId;
   analysis: string;
   options_schema: Record<string, unknown>;
-  requires_async_service: boolean;
+  services: RuleService[];
   severity: 'error' | 'warning' | 'info';
   summary: string;
-  requires_decision_model: boolean;
   supports_confidence_threshold: boolean;
   supports_comment_bodies: boolean;
+  on_by_default: boolean;
   availability: { available: boolean; reason?: string };
 }
 export interface Config {
@@ -25,6 +31,7 @@ export interface Config {
     Record<
       RuleId,
       {
+        enabled?: boolean;
         severity?: 'error' | 'warning' | 'info';
         confidence_threshold?: number;
         options?: Record<string, unknown>;

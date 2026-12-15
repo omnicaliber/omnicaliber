@@ -1,7 +1,7 @@
 # Code comment checks
 
-The engine extracts Rust, JavaScript, TypeScript, JSX, and TSX comments with
-tree-sitter grammars linked into the shared `omnicaliber-syntax` crate
+The shared `omnicaliber-syntax` crate extracts TypeScript and TSX comments
+with Oxc. It uses tree-sitter for Rust, JavaScript, JSX, and Python
 ([ADR 0051](../../docs/decisions/0051-shared-source-code-extraction.md)), so the
 command line and the browser playground parse code the same way. The engine checks
 comment prose, resolves references, grounds diagnostics in the original code file, and runs
@@ -184,6 +184,6 @@ playground engine. Host tests cover
 original evidence, retained findings after parse errors, ADR/file resolution,
 URL reachability, and host-managed semantic decisions.
 
-Semantic comment workers use `omnicaliber_worker`. Install the Python package or
-set `PYTHONPATH=python` from the repository root before running them. The local
-check script sets this path for its tests.
+Semantic comment workers use the `omnicaliber_worker` SDK in this repository, so
+they need no setup. The local check script sets `PYTHONPATH` for its unit tests,
+which import the SDK directly.

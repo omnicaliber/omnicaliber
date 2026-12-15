@@ -65,6 +65,7 @@ fn config_schema(root: &Path, registry: &Registry) -> Result<Value, String> {
         schema["$defs"][&key] = options;
         let mut properties = json!({
             "enabled": {"type": "boolean", "default": true},
+            "allow_inline_suppression": {"type": "boolean", "default": true},
             "severity": {"$ref": "#/$defs/severityPatch"},
             "requires": {"anyOf": [{"$ref": "#/$defs/conceptualType"}, {"type": "null"}]},
             "derivations": {"anyOf": [{"$ref": "#/$defs/derivations"}, {"type": "null"}]},
@@ -90,6 +91,7 @@ fn config_schema(root: &Path, registry: &Registry) -> Result<Value, String> {
             "type": "object", "additionalProperties": false,
             "properties": {
                 "enabled": {"type": ["boolean", "null"]},
+                "allow_inline_suppression": {"type": ["boolean", "null"]},
                 "requires": {"anyOf": [{"$ref": "#/$defs/conceptualType"}, {"type": "null"}]},
                 "derivations": {"anyOf": [{"$ref": "#/$defs/derivations"}, {"type": "null"}]},
                 "severity": {"$ref": "#/$defs/severityPatch"},
@@ -198,7 +200,12 @@ fn run() -> Result<(), String> {
         }
         writeln!(
             &mut documentation,
-            "Default severity: `{}`. Required analysis: `{}`. Locality: `{}`.",
+            "{}Default severity: `{}`. Required analysis: `{}`. Locality: `{}`.",
+            if metadata.on_by_default {
+                "On by default. "
+            } else {
+                ""
+            },
             metadata.default_severity().id(),
             metadata.analysis().id(),
             metadata.locality().id()

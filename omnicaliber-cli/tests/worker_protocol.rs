@@ -101,7 +101,7 @@ impl Project {
         if config["plugins"].is_null() {
             config["plugins"] = json!([{"manifest": "team.json", "version": "1.0.0"}]);
         }
-        self.write("omnicaliber.json", &config.to_string());
+        self.write("omnicaliber.json", &common::only(config).to_string());
     }
 
     fn write(&self, path: &str, text: &str) {
@@ -821,15 +821,28 @@ fn unreadable_front_matter_fails_only_the_rules_that_require_it() {
         &[("fields", &["front_matter"]), ("text", &["source"])],
         "result = {'findings': [{'location': {'kind': 'file'}, 'message': 'ran'}]}",
     );
-    for (source, reason) in [
-        ("---\nname: [a\n---\n", "invalid front matter"),
-        ("---\nname: a\nname: b\n---\n", "duplicated key"),
-        ("---\n- a\n---\n", "single YAML mapping"),
-        ("---\n1: a\n---\n", "keys must be strings"),
-        ("---\nname: a\n", "unterminated"),
-        ("---\na:\n  - .inf\n---\n", "front matter field /a/0"),
-        ("---\na: .nan\n---\n", "front matter field /a"),
-        ("---\na: 12345678901234567890\n---\n", "64 bits"),
+    for (source, subject, reason) in [
+        ("---\nname: [a\n---\n", "input", "at line 3, column 1"),
+        ("---\nname: a\nname: b\n---\n", "input", "duplicated key"),
+        ("---\n- a\n---\n", "input", "single YAML mapping"),
+        ("---\n1: a\n---\n", "input", "keys must be strings"),
+        ("---\nname: a\n", "input", "unterminated"),
+        // YAML allows these values, but a request can't hold them.
+        (
+            "---\na:\n  - .inf\n---\n",
+            "team/fields",
+            "front matter field /a/0",
+        ),
+        (
+            "---\na: .nan\n---\n",
+            "team/fields",
+            "front matter field /a",
+        ),
+        (
+            "---\na: 12345678901234567890\n---\n",
+            "team/fields",
+            "64 bits",
+        ),
     ] {
         project.write("a.md", source);
         let run = project.json(&["a.md"]);
@@ -838,9 +851,50 @@ fn unreadable_front_matter_fails_only_the_rules_that_require_it() {
         let failures = run.failures();
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert!(
-            failures[0].starts_with("a.md: team/fields") && failures[0].contains(reason),
+            failures[0].starts_with(&format!("a.md: {subject}: ")) && failures[0].contains(reason),
             "{failures:?}"
         );
+        assert_eq!(run.artifacts()[0]["completed"], json!(["team/text"]));
+    }
+}
+
+#[test]
+fn malformed_front_matter_is_one_failure_for_every_rule() {
+    let project = Project::new(
+        &[("fields", &["front_matter"]), ("typed", &["source"])],
+        "result = {'findings': []}",
+    );
+    let schema = json!({"options": {"schema": {"type": "object"}}});
+    let typed = json!({"requires": "genre/guide@1"});
+    for rules in [
+        json!({"omnicaliber/front-matter-schema": schema}),
+        json!({"team/fields": {}}),
+        json!({"omnicaliber/front-matter-schema": schema, "team/fields": {}}),
+        json!({"omnicaliber/front-matter-schema": schema, "team/fields": {}, "team/typed": typed}),
+    ] {
+        project.configure(&json!({
+            "facets": {"genre": {"signals": [
+                {"type": "genre/guide@1", "front_matter": ["guide"]},
+            ]}},
+            "rules": rules,
+        }));
+        for path in ["a.md", "a.mdx"] {
+            project.write(path, "---\nname: 'é' b\n---\n\nText.\n");
+            let run = project.json(&[path]);
+            assert_eq!(run.code, Some(2), "{rules}: {}{}", run.stdout, run.stderr);
+            let failures = run.failures();
+            assert_eq!(failures.len(), 1, "{rules}: {failures:?}");
+            assert!(
+                failures[0]
+                    .starts_with(&format!("{path}: input: invalid front matter at line 2, ")),
+                "{failures:?}"
+            );
+            assert_eq!(run.artifacts()[0]["completed"], json!([]), "{rules}");
+            let fix = project.run(&["--fix", path]);
+            assert_eq!(fix.code, Some(2), "{rules}: {}", fix.stderr);
+            let repeats = fix.stderr.matches("invalid front matter").count();
+            assert_eq!(repeats, 1, "{rules}: {}", fix.stderr);
+        }
     }
 }
 
@@ -924,4 +978,152 @@ fn a_path_keeps_the_name_that_the_user_gave() {
     let findings = project.json(&[name]).findings();
     assert!(findings[0].ends_with(name), "{findings:?}");
     assert!(Path::new(name).is_absolute());
+}
+
+#[test]
+fn data_preserves_source_order_keys_and_scalar_roots() {
+    let body = FIELDS
+        .replace("front_matter", "data")
+        .replace("['fields']", "['value']");
+    for (encoding, worker) in [
+        (
+            "json",
+            common::worker(
+                "team",
+                &format!("{body}\nresult = {{'findings': findings}}"),
+            ),
+        ),
+        (
+            "msgpack",
+            MSGPACK.replace("BODY", &body.replace('\n', "\n        ")),
+        ),
+    ] {
+        let project = encoded(encoding, &[("rule", &["data"])], &worker);
+        for (path, source, expected) in [
+            (
+                "a.yml",
+                "on: 'push' # trigger\na/b~: [é]\n",
+                json!([{"on":"push","a/b~":["é"]},[["",null,null],["/on","on","'push'"],["/a~1b~0","a/b~",null],["/a~1b~0/0",null,"é"]]]),
+            ),
+            (
+                "a.json",
+                r#"[{"a":{"old":1},"z":"é","a":2}]"#,
+                json!([[{"z":"é","a":2}],[["",null,null],["/0",null,null],["/0/z","\"z\"","\"é\""],["/0/a","\"a\"","2"]]]),
+            ),
+            ("a.json", "null", json!([null, [["", null, "null"]]])),
+            ("a.yaml", "false\n", json!([false, [["", null, "false"]]])),
+            ("a.yaml", "", json!([null, [["", null, null]]])),
+        ] {
+            project.write(path, source);
+            let run = project.json(&[path]);
+            let findings = run.findings();
+            assert_eq!(findings.len(), 1, "{}{}", run.stdout, run.stderr);
+            let message = findings[0]
+                .strip_prefix(&format!("{path}: team/rule: "))
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(message).unwrap(),
+                expected,
+                "{encoding} {source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_data_rules_fail_or_skip_when_data_is_unavailable() {
+    let project = Project::new(
+        &[
+            ("first", &["data"]),
+            ("second", &["source", "data"]),
+            ("text", &["source"]),
+        ],
+        "result = {'findings': [{'location': {'kind': 'file'}, 'message': 'ran'}]}",
+    );
+    for path in ["a.json", "a.yaml", "a.md", "a.csv", "a.jsonl"] {
+        let malformed = matches!(path, "a.json" | "a.yaml");
+        project.write(path, if malformed { "[" } else { "1" });
+        let run = project.json(&[path]);
+        assert_eq!(
+            run.findings(),
+            [format!("{path}: team/text: ran")],
+            "{}{}",
+            run.stdout,
+            run.stderr
+        );
+        if malformed {
+            let failures = run.failures().join("\n");
+            for rule in ["team/first", "team/second"] {
+                assert!(failures.contains(rule), "{failures}");
+            }
+        } else {
+            assert!(
+                run.stderr.contains("needs a YAML or JSON file"),
+                "{}",
+                run.stderr
+            );
+        }
+    }
+}
+
+#[test]
+fn a_data_rule_can_report_both_the_key_and_the_value_without_source() {
+    let project = Project::new(
+        &[("rule", &["data"])],
+        "
+assert 'source' not in r
+at = r['data']['locations'][1]
+result = {'findings': [{'location': {'kind': 'source', 'span': at[k]}, 'message': k}
+                       for k in ('key', 'value')]}
+",
+    );
+    for (path, source, column) in [
+        ("a.yml", "name: 'Café'\n", 7),
+        ("a.json", r#"{"name":"Café"}"#, 9),
+    ] {
+        project.write(path, source);
+        let run = project.run(&[path]);
+        let key = if path == "a.json" { 2 } else { 1 };
+        for (position, label) in [(key, "key"), (column, "value")] {
+            assert!(
+                run.stdout
+                    .contains(&format!("{path}:1:{position}: error: team/rule: {label}")),
+                "{}{}",
+                run.stdout,
+                run.stderr
+            );
+        }
+    }
+}
+
+#[test]
+fn data_rejects_rounded_integers_in_either_encoding() {
+    for (encoding, worker) in [
+        ("json", common::worker("team", "result = {'findings': []}")),
+        ("msgpack", MSGPACK.replace("BODY", "findings = []")),
+    ] {
+        let project = encoded(encoding, &[("rule", &["data"])], &worker);
+        project.write("a.json", "[18446744073709551617]");
+        let run = project.json(&["a.json"]);
+        assert!(
+            run.failures().join("\n").contains("64 bits"),
+            "{}",
+            run.stdout
+        );
+    }
+}
+
+#[test]
+fn data_limits_repeated_pointer_prefixes() {
+    let project = Project::new(&[("rule", &["data"])], "result = {'findings': []}");
+    let source = format!(r#"{{"{}":[{}0]}}"#, "x".repeat(65536), "0,".repeat(550));
+    for path in ["a.json", "a.yml"] {
+        project.write(path, &source);
+        let run = project.json(&[path]);
+        assert!(
+            run.failures().join("\n").contains("32 MiB"),
+            "{}",
+            run.stdout
+        );
+    }
 }

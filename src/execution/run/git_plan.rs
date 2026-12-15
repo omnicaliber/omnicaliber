@@ -4,12 +4,19 @@ use std::{
     process::Command,
 };
 
-pub(crate) struct GitBaseline {
+/// A commit whose unchanged files an estimate counts as already checked.
+#[derive(Clone)]
+pub struct GitBaseline {
     root: PathBuf,
-    pub(crate) commit: String,
+    /// The resolved commit.
+    pub commit: String,
 }
 impl GitBaseline {
-    pub(crate) fn resolve(reference: &str) -> Result<Self, String> {
+    /// Find the commit that `reference` names in the current directory's repository.
+    ///
+    /// # Errors
+    /// Reports a directory outside a repository, and a name that is no commit.
+    pub fn resolve(reference: &str) -> Result<Self, String> {
         let root = git(&["rev-parse", "--show-toplevel"])?;
         let root = PathBuf::from(root.trim_end());
         let commit = git(&[
@@ -24,10 +31,11 @@ impl GitBaseline {
         })
     }
 
-    pub(crate) fn unchanged(&self, path: &Path) -> Result<bool, String> {
-        if path.as_os_str() == "-" {
-            return Ok(false);
-        }
+    /// Whether the file at `path` has the bytes that it had at the commit.
+    ///
+    /// # Errors
+    /// Reports a file that can't be read, and Git when it can't run.
+    pub fn unchanged(&self, path: &Path) -> Result<bool, String> {
         let metadata = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
         if !metadata.is_file() {
             return Ok(false);

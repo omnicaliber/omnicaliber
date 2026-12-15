@@ -62,9 +62,9 @@ TOML, Markdown, and MDX files. In MDX, write a directive as `{/* omnicaliber-syn
    check files that Git ignores. To check only some files, write their names
    in the command.
 
-   The command fails if it cannot read a file. Examples are a JSON file with
-   comments and a YAML file with more than one document. Add these files to the
-   `exclude` array in `sync-rules.json`.
+   The command fails if it cannot read a file that can contain links. An example is
+   a YAML file with more than one document. Add these files to the `exclude` array in
+   `sync-rules.json`.
 
 3. Read the findings. A value that is different gives an error, for example:
 

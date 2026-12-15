@@ -2,8 +2,10 @@
 use crate::artifacts::text::ProseArtifact;
 use crate::cancellation::Cancellation;
 use crate::execution::applicability::Runner;
-use crate::execution::rule_executor::Executor;
+use crate::execution::rule_executor::{Executor, ProjectRelationshipsCheck};
+use crate::execution::{Granted, ProjectRelationships, Services};
 use crate::formats::InputKind;
+use crate::rules::CheckResult;
 use crate::{
     artifacts::markdown::Document, decisions::OpenRouter,
     finding_management::suppressions::Suppressions, rules::Rule,
@@ -21,9 +23,10 @@ use crate::execution::capture::CheckSink;
 pub(crate) async fn evaluate_markdown(
     document: &Document<'_>,
     rules: &[Rule],
-    services: crate::execution::Services<'_>,
+    services: Services<'_>,
     cancel: &Cancellation,
     sink: &mut CheckSink<'_>,
+    body: Option<Suppressions>,
 ) {
     if let Err(error) = Runner::asynchronous(InputKind::Markdown).validate(rules, true) {
         sink.error(error.to_string().into());
@@ -31,9 +34,19 @@ pub(crate) async fn evaluate_markdown(
     }
     let scoped = services.provider.map(OpenRouter::for_artifact);
     let provider = scoped.as_ref();
-    let suppressions = Suppressions::new(document);
+    let planning = provider.is_some_and(OpenRouter::planning);
+    let granted = Granted::new(Services {
+        provider,
+        ..services
+    });
+    let embedded = body.is_some();
+    let suppressions =
+        body.unwrap_or_else(|| crate::execution::markdown_suppressions(document, rules));
+    if !embedded {
+        sink.forbidden(&suppressions);
+    }
     let mistakes = crate::execution::capture::mistakes_for(document, &suppressions, rules);
-    let mut complete = mistakes.is_empty() && !provider.is_some_and(OpenRouter::planning);
+    let mut complete = mistakes.is_empty() && !planning;
     for error in mistakes {
         sink.error(error);
     }
@@ -56,43 +69,29 @@ pub(crate) async fn evaluate_markdown(
                 &suppressions,
             ),
             Executor::Markdown(check) => check(document, &suppressions),
-            Executor::AsyncProse(check) => check(document, provider, &suppressions).await,
+            Executor::AsyncProse(check) => {
+                check(document, granted.to(rule).provider, &suppressions).await
+            }
+            Executor::AsyncMarkdown(_) if granted.unplanned(rule) => CheckResult::default(),
             Executor::AsyncMarkdown(check) => {
                 check(
                     document,
-                    crate::execution::Services {
-                        provider,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        urls: services.urls,
-                        issues: services.issues,
+                    Services {
                         // Only the project stage may read other files (ADR 0059).
                         project: None,
+                        ..granted.to(rule)
                     },
                     cancel,
                     &suppressions,
                 )
                 .await
             }
-            Executor::ProjectRelationships(check) => match services.project {
-                Some(Err(reason)) => crate::rules::CheckResult {
-                    errors: vec![crate::execution::unavailable_project(reason).into()],
-                    ..crate::rules::CheckResult::default()
-                },
-                Some(Ok(project)) if !project.references.describes(document.source()) => {
-                    crate::rules::CheckResult {
-                        errors: vec!["the reference overlay describes a different snapshot".into()],
-                        ..crate::rules::CheckResult::default()
-                    }
-                }
-                Some(Ok(project)) => check(document, project, &suppressions),
-                None => crate::rules::CheckResult {
-                    errors: vec![
-                        "project relationships are unavailable: the host supplied no project inputs, or none of their projects contains this document"
-                            .into(),
-                    ],
-                    ..crate::rules::CheckResult::default()
-                },
-            },
+            Executor::ProjectRelationships(check) => relationships(
+                check.as_ref(),
+                document,
+                granted.to(rule).project,
+                &suppressions,
+            ),
             Executor::SuppressionFinalizer(_) => continue,
             _ => {
                 complete = false;
@@ -106,8 +105,11 @@ pub(crate) async fn evaluate_markdown(
             rule.id(),
         ));
     }
+    if embedded {
+        return;
+    }
     if !complete {
-        if !provider.is_some_and(OpenRouter::planning) {
+        if !planning {
             sink.append(crate::execution::rule_executor::incomplete_finalizer(
                 document, rules,
             ));
@@ -125,6 +127,29 @@ pub(crate) async fn evaluate_markdown(
     sink.findings(unused);
 }
 
+/// Run a project-relationship check, or report why its inputs are unusable.
+fn relationships(
+    check: &ProjectRelationshipsCheck,
+    document: &Document<'_>,
+    project: Option<Result<ProjectRelationships<'_>, &str>>,
+    suppressions: &Suppressions,
+) -> CheckResult {
+    let error = match project {
+        Some(Ok(project)) if project.references.describes(document.source()) => {
+            return check(document, project, suppressions);
+        }
+        Some(Ok(_)) => "the reference overlay describes a different snapshot".into(),
+        Some(Err(reason)) => crate::execution::unavailable_project(reason),
+        None => crate::execution::unavailable_project(
+            "the host supplied no project inputs, or none of their projects contains this document",
+        ),
+    };
+    CheckResult {
+        errors: vec![error.into()],
+        ..CheckResult::default()
+    }
+}
+
 /// Run shared local prose rules and optional sentence judgments on any prose artifact.
 pub(crate) async fn evaluate_prose(
     document: &dyn ProseArtifact,
@@ -138,7 +163,8 @@ pub(crate) async fn evaluate_prose(
     }
     let scoped = provider.map(OpenRouter::for_artifact);
     let provider = scoped.as_ref();
-    let suppressions = Suppressions::new(document);
+    let suppressions = Suppressions::new(document).for_rules(rules);
+    sink.forbidden(&suppressions);
     let complete = lint_prose_async_with(document, rules, provider, &suppressions, sink).await;
     if !complete && !provider.is_some_and(OpenRouter::planning) {
         sink.append(crate::execution::rule_executor::incomplete_finalizer(
@@ -167,6 +193,7 @@ pub(crate) async fn lint_prose_async_with(
     suppressions: &Suppressions,
     sink: &mut CheckSink<'_>,
 ) -> bool {
+    let granted = Granted::new(Services::new(provider));
     let prose = document.prose();
     sink.unread(&prose, rules);
     let prepared = crate::execution::synchronous::prepare_occurrences(document, rules, &prose);
@@ -184,7 +211,9 @@ pub(crate) async fn lint_prose_async_with(
                 &prepared,
                 suppressions,
             ),
-            Executor::AsyncProse(check) => check(document, provider, suppressions).await,
+            Executor::AsyncProse(check) => {
+                check(document, granted.to(rule).provider, suppressions).await
+            }
             Executor::SuppressionFinalizer(_) => continue,
             _ => {
                 complete = false;
@@ -205,7 +234,7 @@ pub(crate) async fn lint_prose_async_with(
 pub async fn lint_async(
     document: &Document<'_>,
     rules: &[Rule],
-    services: crate::execution::Services<'_>,
+    services: Services<'_>,
     cancel: &crate::cancellation::Cancellation,
 ) -> crate::execution::run_results::RunReport {
     crate::execution::lint_document(document, rules, services, cancel).await

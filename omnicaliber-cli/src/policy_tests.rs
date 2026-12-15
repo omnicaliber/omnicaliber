@@ -35,38 +35,59 @@ fn captured(findings: Vec<Finding>, failed: bool, planned: bool) -> RunReport {
     )
 }
 
-fn context(severity: &str, structured: bool) -> Result<FileContext, String> {
+/// The options of one command, and the configuration that its run resolves reports with.
+struct Command {
+    presentation: Presentation,
+    config: omnicaliber_core::config::ScopedConfig,
+    baseline: Option<Baseline>,
+}
+
+fn command(severity: &str) -> Result<Command, String> {
     let config: Config = serde_json::from_value(serde_json::json!({"rules": {
         "omnicaliber/image-visual-jev": {"severity": severity, "confidence_threshold": 0.8}
     }}))
     .map_err(|error| error.to_string())?;
-    let mut context = server_context::structured_context(
-        config.compile(&crate::composition::registry()?, std::path::Path::new("/"))?,
-        None,
-        Severity::Info,
-        omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
-        &omnicaliber_core::cancellation::Cancellation::default(),
-    )?;
-    if !structured {
-        context.output_format = Some(OutputFormat::Text);
-    }
-    Ok(context)
+    Ok(Command {
+        presentation: Presentation {
+            filter: FindingFilter {
+                show_accepted: false,
+                show_low_confidence: false,
+                ..FindingFilter::default()
+            },
+            format: None,
+            verbose: false,
+            generates_baseline: false,
+        },
+        config: config.compile(&crate::composition::registry()?, std::path::Path::new("/"))?,
+        baseline: None,
+    })
 }
 
-fn visible_count(context: &FileContext, result: &FileResult) -> Result<usize, String> {
+impl Command {
+    /// Resolve `report` as core's run does. `key` is the file's name in reports.
+    fn finish(&self, key: &str, mut report: RunReport) -> Result<RunReport, String> {
+        let policy = self
+            .config
+            .finding_policy(Some(std::path::Path::new("/input")))?;
+        let baseline = self.baseline.as_ref();
+        omnicaliber_core::execution::sdk::resolve_report(&mut report, key, &policy, baseline);
+        Ok(report)
+    }
+}
+
+fn text(command: &Command, report: &mut RunReport) -> Vec<u8> {
+    let input = RunInput::file(std::path::Path::new("/"), std::path::Path::new("input"));
+    command.presentation.render(&input, report)
+}
+
+fn visible_count(command: &Command, report: &RunReport) -> Result<usize, String> {
     let mut bytes = Vec::new();
-    output_format::write_run(
-        OutputFormat::Json,
-        &mut bytes,
-        &result.report,
-        omnicaliber_core::reporting::FindingFilter {
-            minimum: context.display.minimum,
-            quiet: context.generate_baseline || result.report.planned(),
-            show_accepted: false,
-            show_low_confidence: context.display.show_low_confidence,
-        },
-    )
-    .map_err(|error| error.to_string())?;
+    let filter = FindingFilter {
+        quiet: command.presentation.generates_baseline || report.planned(),
+        ..command.presentation.filter
+    };
+    output_format::write_run(OutputFormat::Json, &mut bytes, report, filter)
+        .map_err(|error| error.to_string())?;
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
     Ok(value["artifacts"]
@@ -100,28 +121,26 @@ fn reporting_applies_shared_policy_before_text_or_structured_output() -> Result<
     ];
     for (severity, confidence, show_low, minimum, failed, planning, status, visible) in cases {
         for structured in [false, true] {
-            let mut context = context(severity, structured)?;
-            context.display.show_low_confidence = show_low;
-            context.display.minimum = minimum;
-            let result = context.finalize_run(
-                std::path::Path::new("/input"),
+            let mut command = command(severity)?;
+            command.presentation.filter.show_low_confidence = show_low;
+            command.presentation.filter.minimum = minimum;
+            let mut result = command.finish(
                 "input",
                 captured(vec![finding(Some(confidence))], failed, planning),
-                None,
             )?;
             assert_eq!(
-                result.report.exit_code(),
+                result.exit_code(),
                 status,
                 "{severity}, {confidence}, structured={structured}: {:?}",
-                result.errors()
+                crate::escaped_errors(&result)
             );
             let reported = if structured {
-                visible_count(&context, &result)? > 0
+                visible_count(&command, &result)? > 0
             } else {
-                !result.output.is_empty()
+                !text(&command, &mut result).is_empty()
             };
             assert_eq!(reported, visible);
-            assert_eq!(result.errors().len(), usize::from(failed));
+            assert_eq!(crate::escaped_errors(&result).len(), usize::from(failed));
         }
     }
     Ok(())
@@ -129,18 +148,16 @@ fn reporting_applies_shared_policy_before_text_or_structured_output() -> Result<
 
 #[test]
 fn failed_capture_preserves_valid_siblings_and_error_gate() -> Result<(), String> {
-    let context = context("error", true)?;
+    let command = command("error")?;
     let mut invalid = finding(None);
     invalid.span = 100..101;
-    let result = context.finalize_run(
-        std::path::Path::new("/input"),
+    let result = command.finish(
         "input",
         captured(vec![invalid, finding(None)], false, false),
-        None,
     )?;
-    assert_eq!(result.report.exit_code(), 2);
-    assert_eq!(result.errors().len(), 1);
-    assert_eq!(visible_count(&context, &result)?, 1);
+    assert_eq!(result.exit_code(), 2);
+    assert_eq!(crate::escaped_errors(&result).len(), 1);
+    assert_eq!(visible_count(&command, &result)?, 1);
     Ok(())
 }
 
@@ -150,8 +167,6 @@ fn renderer_boundary_excludes_policy_and_exit_status_owners() {
     for forbidden in [
         "FindingPolicy",
         "GateEffect",
-        "FileContext",
-        "FileResult",
         "Gate",
         "Severity::",
         ".classify(",
@@ -241,7 +256,7 @@ fn hosts_route_files_through_core_views_and_one_policy_step() -> Result<(), Stri
             policy_steps += source.matches(".apply_policy(").count();
         }
     }
-    assert_eq!(policy_steps, 1, "only finalize_run applies finding policy");
+    assert_eq!(policy_steps, 0, "core applies finding policy");
     Ok(())
 }
 
@@ -249,39 +264,31 @@ fn hosts_route_files_through_core_views_and_one_policy_step() -> Result<(), Stri
 fn baseline_acceptance_hides_complete_findings_but_never_execution_failures() -> Result<(), String>
 {
     for failed in [false, true] {
-        let context = context("error", true)?;
+        let mut command = command("error")?;
         let mut accepted = captured(vec![finding(None)], false, false);
         accepted.identify("input");
-        *context.baseline.lock().map_err(|error| error.to_string())? =
-            Some(Baseline::from_report(&accepted)?);
-        let result = context.finalize_run(
-            std::path::Path::new("/input"),
-            "input",
-            captured(vec![finding(None)], failed, false),
-            None,
-        )?;
-        assert_eq!(result.report.exit_code(), if failed { 2 } else { 0 });
-        assert_eq!(result.errors().len(), usize::from(failed));
-        assert_eq!(visible_count(&context, &result)?, usize::from(failed));
+        command.baseline = Some(Baseline::from_report(&accepted)?);
+        let result = command.finish("input", captured(vec![finding(None)], failed, false))?;
+        assert_eq!(result.exit_code(), if failed { 2 } else { 0 });
+        assert_eq!(crate::escaped_errors(&result).len(), usize::from(failed));
+        assert_eq!(visible_count(&command, &result)?, usize::from(failed));
     }
     Ok(())
 }
 
 #[test]
 fn baseline_generation_records_eligible_findings_without_blocking() -> Result<(), String> {
-    let mut context = context("error", true)?;
-    context.generate_baseline = true;
-    context.display.show_low_confidence = true;
+    let mut command = command("error")?;
+    command.presentation.generates_baseline = true;
+    command.presentation.filter.show_low_confidence = true;
     let mut low_confidence = finding(Some(0.7));
     low_confidence.span = 0..1;
-    let result = context.finalize_run(
-        std::path::Path::new("/input"),
+    let result = command.finish(
         "input",
         captured(vec![finding(Some(0.8)), low_confidence], false, false),
-        None,
     )?;
-    assert_eq!(visible_count(&context, &result)?, 0);
-    let finalized = omnicaliber_core::execution::sdk::finish_report(result.report, None, true)?;
+    assert_eq!(visible_count(&command, &result)?, 0);
+    let finalized = omnicaliber_core::execution::sdk::finish_report(result, None, true)?;
     assert_eq!(finalized.exit_code(), 0);
     let mut current = captured(vec![finding(Some(0.8))], false, false);
     current.identify("input");
@@ -295,17 +302,15 @@ fn baseline_generation_records_eligible_findings_without_blocking() -> Result<()
 
 #[test]
 fn baseline_comparison_failure_preserves_valid_findings() -> Result<(), String> {
-    let context = context("error", true)?;
-    *context.baseline.lock().map_err(|error| error.to_string())? = Some(Baseline::empty());
-    let result = context.finalize_run(
-        std::path::Path::new("/input"),
+    let mut command = command("error")?;
+    command.baseline = Some(Baseline::empty());
+    let result = command.finish(
         "", // A revision can't name an artifact without a path.
         captured(vec![finding(None)], false, false),
-        None,
     )?;
-    assert_eq!(result.report.exit_code(), 2);
-    assert_eq!(result.errors().len(), 1);
-    assert!(result.errors()[0].contains("baseline:"));
-    assert_eq!(visible_count(&context, &result)?, 1);
+    assert_eq!(result.exit_code(), 2);
+    assert_eq!(crate::escaped_errors(&result).len(), 1);
+    assert!(crate::escaped_errors(&result)[0].contains("baseline:"));
+    assert_eq!(visible_count(&command, &result)?, 1);
     Ok(())
 }
