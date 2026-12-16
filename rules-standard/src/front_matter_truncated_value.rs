@@ -104,6 +104,7 @@ fn visit(node: &FrontMatterNode, source: &str, findings: &mut Vec<Finding>) {
             findings.push(Finding {
                 rule_id: Definition::metadata().id,
                 finding_code: None,
+                reference_type: None,
                 structured: None,
                 message: format!("YAML drops {text:?} from this value. Quote the entire value to keep it, or move the comment to its own line."),
                 span: start..start + 1,

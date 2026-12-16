@@ -51,6 +51,7 @@ fn report_gap(
     let finding = Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static("pacing/long-silence"),
         finding_code: None,
+        reference_type: None,
         structured: None,
         message: format!(
             "{:.1}s of dead air from {start:.1}s to {end:.1}s",

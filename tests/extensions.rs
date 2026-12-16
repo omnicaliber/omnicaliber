@@ -114,6 +114,7 @@ fn finding() -> Finding {
     omnicaliber_core::rules::Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static("test/test"),
         finding_code: None,
+        reference_type: None,
         structured: None,
         message: "message".into(),
         span: 0..2,

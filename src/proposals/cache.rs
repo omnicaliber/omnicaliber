@@ -54,12 +54,14 @@ impl ProposalCache {
     }
 
     pub(super) fn key(&self, endpoint: &str, scope: &str, body: &serde_json::Value) -> String {
-        crate::decision_cache::decision_key(
-            &format!("proposals-v1:{}", self.namespace),
+        // Proposal keys retain their original schema and credential partition.
+        crate::decision_cache::canonical_digest(serde_json::json!([
+            "decision-cache-v1",
+            format!("proposals-v1:{}", self.namespace),
             endpoint,
             scope,
-            body,
-        )
+            body
+        ]))
     }
 
     pub(super) async fn read(&self, key: &str) -> Result<Option<Candidate>, String> {
@@ -131,4 +133,19 @@ fn now() -> Result<i64, String> {
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())
         .and_then(|d| i64::try_from(d.as_secs()).map_err(|e| e.to_string()))
+}
+
+#[tokio::test]
+async fn proposal_key_retains_v1_format_and_credential_scope() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let cache =
+        ProposalCache::open(dir.path().join("cache"), "test", Duration::from_secs(60)).await?;
+    let body = serde_json::json!({"model":"test","input":"abc"});
+    let key = |scope| cache.key("https://example.org", scope, &body);
+    assert_eq!(
+        key("scope-a"),
+        "22Rh-Mt3Z6fR2gc3B2BcypMr1TRLf_fO4iyWUfjn75c"
+    );
+    assert_ne!(key("scope-a"), key("scope-b"));
+    Ok(())
 }

@@ -121,8 +121,8 @@ change with each edit, such as a line count.
 
 ### Check YAML and JSON keys and values
 
-[Python](owner.py) and [TypeScript](../../javascript/examples/owner.ts) implement
-the same rule. Both manifests request `data`. Run either suite from the repository
+[Python](owner.py) and [TypeScript](../../javascript/examples/owner.ts) check
+ownership fields. Both manifests request `data`. Run either suite from the repository
 root with Python 3.10 or later or Node.js 24.12 or later.
 
 ```sh
@@ -133,39 +133,50 @@ target/debug/omnicaliber plugins test examples/plugins/typescript-owner.cases.js
 Both workers flag the key in `owner: Platform`. For `{"owner": ""}`, they also
 flag the empty string. The YAML block scalar case shows why it matters to check
 the parsed value. A shell command containing `owner:` has no such key.
+The Python example also reports an empty mapping (`{}`) on the whole file.
 
 ## Native string ranges
 
-Rules that work with the wire types can convert positions themselves. Python workers can import `LocatedText` from `omnicaliber_worker.prose` with
-`python/` on their import path. JavaScript workers import it from
-`javascript/src/located-text.ts`. Neither helper loads the native parser.
-Construct one helper for the decoded prose that the host supplies, then pass
-native search or regex indexes to `span(start, end)`:
+For a source location, search the original source and build one `LocatedText`
+for that string. For a prose location, use the decoded prose for both steps.
+The worker packages need no native parser for either conversion.
 
 ```python
-located = LocatedText(text)
-for match in re.finditer(r"TODO", text):
-    span = wire.Span(**located.span(*match.span()))
+import re
+
+from omnicaliber_worker import LocatedText
+
+source = "Résumé skill"
+located = LocatedText(source)
+match = re.search(r"skill", source)
+assert match is not None
+span = located.byte_span(*match.span())
+assert span == {"start": 9, "end": 14}
+assert source.encode()[span["start"] : span["end"]].decode() == match.group()
 ```
 
-```javascript
-const located = new LocatedText(text);
-for (const match of text.matchAll(/TODO/gu)) {
-  const span = located.span(match.index, match.index + match[0].length);
-}
+```js
+import assert from 'node:assert/strict';
+import { LocatedText } from 'omnicaliber-javascript/worker';
+
+const source = 'Résumé skill';
+const located = new LocatedText(source);
+const match = /skill/u.exec(source);
+assert.ok(match);
+const span = located.byteSpan(match.index, match.index + match[0].length);
+assert.deepEqual(span, { start: 9, end: 14 });
+assert.equal(Buffer.from(source).subarray(span.start, span.end).toString(), match[0]);
 ```
 
-The returned `start` and `end` are UTF-8 byte offsets into decoded prose.
-Python accepts character indexes; JavaScript accepts UTF-16 indexes. Each
-constructor builds an offset table in linear time and space, so subsequent
-conversions take constant time. Keep using the same text for searches.
+Both methods convert the half-open range `[start, end)` to UTF-8 byte offsets.
+Python counts Unicode code points and JavaScript counts UTF-16 code units.
+Reuse the index for constant-time lookups. Empty matches give equal offsets,
+even at the end of the string. Use `span(start, end)` to reject empty matches.
 
-Both helpers reject empty, reversed, fractional, negative, or out-of-bounds
-ranges. Python also rejects boolean indexes. JavaScript rejects ranges that
-split a surrogate pair and rejects unpaired surrogates anywhere in its input.
-Python rejects surrogate code points during construction with
-`UnicodeEncodeError`, including explicitly spelled surrogate pairs. Python
-range errors raise `ValueError`; JavaScript errors raise `RangeError`.
+Reversed, fractional, negative or out-of-bounds indexes raise `ValueError` in
+Python and `RangeError` in JavaScript. Python also rejects boolean indexes.
+JavaScript rejects boundaries inside surrogate pairs and unpaired surrogates.
+Python raises `UnicodeEncodeError` for surrogate code points in the input.
 
 The phrase examples reject empty phrases and advance to each match's end, so
 matches don't overlap. The Python example uses the same converted span for a
@@ -180,13 +191,26 @@ worker's `check` through the real adapter and asserts its findings
 ([ADR 0012](../../docs/decisions/0012-rule-testing-harness.md)). A suite names a
 `config` and lists `cases`. Each case names its qualified `rule` and supplies a
 `fixture` path, inline `text` with a `format` or `path`, or a list of `files`.
-List every finding in `expect` by its `finding` id and a `substring` it covers.
+List every finding in `expect` by its `finding` id. Choose a nonempty `substring`
+for a span or `"whole_file": true` for the file itself. For example,
+`{"finding": "python-owner/check", "whole_file": true}` fails if the rule
+highlights the braces in `{}`. In a `files` case, include the primary `path`
+in each expectation. Related files don't count.
 Give each rule at least one case with an empty `expect` to check for false positives.
-On `main`, an unknown field such as `message` in an expectation causes exit code 2.
+An unknown field in an expectation causes exit code 2.
 The error gives the field name, file, line and column.
 
-Version 0.5.0 takes one `rule` at the top of the suite.
-Use a CLI built from `main` for the examples with a `rule` in each case.
+To check which warning fired on that text, add a [finding code](../../schemas/worker-protocol/README.md#finding-codes).
+The [Rust suite](rust-phrases.cases.json) requires `"code": "avoid-phrase"`
+in its Markdown case. A different or missing code fails even if the message
+matches. For a text-only validator, `"message": "Avoid this phrase"` checks
+the exact wording. Omit `message` for model output or other variable text.
+
+**Upgrading from 0.5.0?** Keep `config` at the root of the suite. Copy the
+root `rule` into every case, including cases with `"expect": []`, then remove
+`rule` from the root. Leave the suite in place so relative paths to the config
+and fixtures still resolve. The [0.6.0 release notes](https://github.com/omnicaliber/omnicaliber/releases/tag/v0.6.0)
+show the same suite before and after the change.
 
 For a file-set rule, supply the whole set as `files` and include the primary
 `path` in each expectation. The [two-rule suite](../file-sets/rules.cases.json)
@@ -340,7 +364,7 @@ its `options`.
 
 | Operation | Request data                                                                                        | Result                                                       |
 | --------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `check`   | `root`, `path?`, `snapshot`, `prose?: {text, words}`, `source?`, `front_matter?`, `data?`, `checks` | `findings: [{location, message, fix?}]`                      |
+| `check`   | `root`, `path?`, `snapshot`, `prose?: {text, words}`, `source?`, `front_matter?`, `data?`, `checks` | `findings: [{location, message, code?, fix?}]`               |
 | `adapt`   | original UTF-8 `source`, `snapshot`                                                                 | echoed `snapshot`, `fragments: [{text, span: {start, end}}]` |
 | `report`  | completed `report`                                                                                  | `text` string                                                |
 
@@ -444,7 +468,7 @@ value. Missing fields have no source location; the date example treats missing
 and null operands as errors.
 
 Return an `inputs` map echoing every supplied input's `identity`, `capability`,
-and `snapshot`, even for a clean result. Each finding has a `message` and `facts`
+and `snapshot`, even for a clean result. Each finding has an optional `code`, a `message` and `facts`
 references with `input`, `identity`, and `fact`. The first reference is primary;
 others provide related evidence. The host validates each reference against its
 supplied projection and resolves original locations. Do not return byte offsets
@@ -849,10 +873,17 @@ input identities, and retains valid results alongside evaluation failures.
 `invocation.inputs` exposes captured projections for ordinary traversal and
 comparison. Changing that dictionary cannot change the echoed identities.
 
-The coverage example counts distinct approved reviewers and decides absence
-using `absence_complete`. Comment policies distinguish syntax completeness from
-factual sufficiency. Prose comparisons retain incomplete extraction and uncertain
-judgments; their prompts and thresholds stay in the example code.
+Suppose [the coverage rule](coverage.py) finds one approved reviewer and
+requires two. If `absence_complete` is true, the rule reports a finding.
+Otherwise, the input could omit a second reviewer. The rule yields
+`invocation.outcome("coverage", requirement.id, reason)`, which defaults to
+`inconclusive`. Pass `status="failed"` if the check failed to run.
+Both statuses leave the rule incomplete. The host records the same status
+in the target outcome and the corresponding rule failure.
+
+Comment policies distinguish syntax completeness from factual sufficiency.
+Prose comparisons retain incomplete extraction and uncertain judgments.
+The example code defines the prompts and thresholds.
 
 `facts.py` and `planning.py` deliberately retain explicit protocol messages to
 illustrate fixed-input and planning exchanges for authors implementing another

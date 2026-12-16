@@ -233,6 +233,7 @@ class GitHubAdapterTests(unittest.TestCase):
             ],
             capture_output=True,
             check=False,
+            timeout=30,
         )
         self.assertEqual(result.returncode, 2)
 

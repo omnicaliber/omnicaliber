@@ -39,6 +39,7 @@ mod server_context;
 mod signals;
 mod suggest;
 mod unmatched_overrides;
+mod url_progress;
 mod watch;
 use omnicaliber_core::cancellation::Cancellation;
 use omnicaliber_core::execution::run::{
@@ -452,7 +453,13 @@ async fn lint(args: Arguments) -> Result<u8, String> {
         mut report,
         skips,
         host,
-    } = fix_or_check(&args, prepared, network, settings, &presentation).await?;
+    } = url_progress::during(
+        network.urls.progress(),
+        args.output.min_severity(),
+        &cancel,
+        fix_or_check(&args, prepared, network, settings, &presentation),
+    )
+    .await?;
     for line in skip_summary(&args, &named, &skips, &report)
         .into_iter()
         .chain(unread_notes(&report))
@@ -1479,7 +1486,17 @@ fn main() -> ExitCode {
         eprintln!("cannot assemble rule registry: {error}");
         return ExitCode::from(2);
     }
-    let args = Arguments::parse();
+    // Clap treats every word after a leading option as a possible lint path
+    // under args_conflicts_with_subcommands. Only reorder this exact prefix.
+    let mut command_line: Vec<_> = std::env::args_os().collect();
+    if let [_, flag, group, action, ..] = command_line.as_slice()
+        && flag == "--no-env-file"
+        && group == "plugins"
+        && action == "test"
+    {
+        command_line[1..4].rotate_left(1);
+    }
+    let args = Arguments::parse_from(command_line);
     // `check` and `suggest` handle Ctrl-C themselves.
     let interrupts = !matches!(args.command, None | Some(plugin_cli::Command::Suggest(_)));
     if let Err(error) = signals::contain_programs(interrupts) {
@@ -1779,6 +1796,7 @@ mod tests {
         let finding = Finding {
             rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/image-alt-jev"),
             finding_code: Some("unrelated-alt"),
+            reference_type: None,
             structured: None,
             message: "Alternative describes another image".into(),
             span: 0..source.len(),

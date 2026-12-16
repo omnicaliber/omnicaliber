@@ -58,10 +58,14 @@ test('findings use byte spans of the text that they name', () => {
       prose: { text: 'é TODO', words: 2 },
     }),
   );
-  assert.deepEqual(document.proseFinding(2, 6, 'prose').wire, {
-    location: { kind: 'prose', span: { start: 3, end: 7 } },
-    message: 'prose',
-  });
+  assert.deepEqual(
+    document.proseFinding(2, 6, 'prose').withCode('style').wire,
+    {
+      code: 'style',
+      location: { kind: 'prose', span: { start: 3, end: 7 } },
+      message: 'prose',
+    },
+  );
   assert.deepEqual(document.sourceFinding(6, 10, 'source').wire.location, {
     kind: 'source',
     span: { start: 7, end: 11 },

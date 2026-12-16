@@ -24,11 +24,19 @@ export type CheckOutput = Iterable<CheckItem> | AsyncIterable<CheckItem> | void;
 export class Finding {
   readonly message: string;
   readonly evidence: readonly Evidence[];
+  readonly code?: string;
 
-  constructor(message: string, evidence: readonly Evidence[]) {
+  constructor(message: string, evidence: readonly Evidence[], code?: string) {
+    if (code !== undefined) {
+      this.code = code;
+    }
     this.message = message;
     this.evidence = Object.freeze([...evidence]);
     Object.freeze(this);
+  }
+
+  withCode(code: string): Finding {
+    return new Finding(this.message, this.evidence, code);
   }
 }
 
@@ -281,6 +289,7 @@ export class Invocation {
     });
     this.#findings.push({
       message: item.message,
+      ...(item.code !== undefined && { code: item.code }),
       facts: facts as InputFinding['facts'],
     });
   }

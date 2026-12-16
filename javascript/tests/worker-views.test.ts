@@ -91,12 +91,13 @@ test('valid results survive foreign handles and later callback failure', async (
   const evidence = invocation.prose('prose').segments[0].evidence;
   invocation.outcome('prose', 's', 'not collected');
   const result = await invocation.evaluate(function* () {
-    yield invocation.finding('valid', evidence);
+    yield invocation.finding('valid', evidence).withCode('valid');
     yield invocation.finding('foreign', foreign);
     yield invocation.outcome('prose', 'omitted', 'extraction omitted target');
     throw new Error('later callback failed');
   });
   assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].code, 'valid');
   assert.equal(result.outcomes?.length, 1);
   assert.ok(result.errors?.includes('later callback failed'));
   assert.ok(result.errors?.includes('evidence belongs to another invocation'));

@@ -29,7 +29,7 @@ impl ProseCheck for Placeholder {
                         span.start,
                     ) {
                         result.findings.push(omnicaliber_core::execution::Finding {
-                            rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/prose-placeholder"), finding_code: None, structured: None,
+                            rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/prose-placeholder"), finding_code: None, reference_type: None, structured: None,
                             message: "Unresolved placeholder token in prose; a templating or personalization step was skipped.".into(),
                             span, related: Vec::new(), frequency: None, confidence: None, fix: None,
                         });

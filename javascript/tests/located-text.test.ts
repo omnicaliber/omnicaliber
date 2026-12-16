@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { LocatedText } from '../src/located-text.ts';
+import { LocatedText } from '../src/worker.ts';
+
+test('byteSpan recovers regex matches from the original UTF-8 bytes', () => {
+  for (const source of ['', 'skill', 'Résumé skill', '😀 café']) {
+    const located = new LocatedText(source);
+    const encoded = Buffer.from(source);
+    for (const match of source.matchAll(/skill|😀|café|(?= )|$/gu)) {
+      const { start, end } = located.byteSpan(
+        match.index,
+        match.index + match[0].length,
+      );
+      assert.equal(start, Buffer.byteLength(source.slice(0, match.index)));
+      assert.equal(encoded.subarray(start, end).toString(), match[0]);
+      assert.equal(end, start + Buffer.byteLength(match[0]));
+    }
+  }
+});
 
 test('regex ranges after accented, combining, and non-BMP text', () => {
   const text = 'é e\u{301} 😀 café café';
@@ -34,6 +50,8 @@ test('rejects invalid ranges, split pairs, and malformed text', () => {
   ]) {
     assert.throws(() => located.span(start, end), RangeError);
   }
+  assert.throws(() => located.byteSpan(1, 1), RangeError);
+  assert.throws(() => located.byteSpan(4, 4), RangeError);
   assert.throws(() => new LocatedText('').span(0, 0), RangeError);
   for (const text of ['\u{D800}', '\u{DFFF}', 'a\u{D800}b']) {
     assert.throws(() => new LocatedText(text), RangeError);

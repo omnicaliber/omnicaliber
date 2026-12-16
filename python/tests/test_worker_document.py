@@ -54,6 +54,63 @@ def unframe(data):
 
 
 class DocumentTests(unittest.TestCase):
+    def test_ast_span_slices_original_source(self):
+        for newline in ("\n", "\r", "\r\n"):
+            for prefix, argument in (("x = ", "42"), ("café = '😀'; ", "'é😀'")):
+                call = f"show({newline}    {argument}{newline})"
+                source = f"# header{newline}{prefix}{call}"
+                document = Document({"source": source})
+                tree = ast.parse(source)
+                for node in ast.walk(tree):
+                    if isinstance(node, (ast.expr, ast.stmt)):
+                        with self.subTest(source=source, node=node):
+                            start, end = document.ast_span(node)
+                            self.assertEqual(
+                                source[start:end], ast.get_source_segment(source, node)
+                            )
+                            if isinstance(node, ast.Call):
+                                self.assertEqual(source[start:end], call)
+                                finding = document.source_finding(start, end, "call")
+                                span = finding.location["span"]
+                                self.assertEqual(
+                                    source.encode()[span["start"] : span["end"]],
+                                    call.encode(),
+                                )
+
+    def test_ast_span_line_boundaries(self):
+        source = "x = 'a\u2028b'\r\ny\r\n"
+        document = Document({"source": source})
+        node = ast.parse(source).body[1]
+        self.assertEqual(document.ast_span(node), (source.index("y"), len(source) - 2))
+        node.lineno = node.end_lineno = 3
+        node.col_offset = node.end_col_offset = 0
+        self.assertEqual(document.ast_span(node), (len(source), len(source)))
+
+    def test_invalid_ast_locations(self):
+        for source in ("abc\r\nx", "é😀\r\nx"):
+            document = Document({"source": source})
+            with self.assertRaises(ValueError):
+                document.ast_span(ast.parse(""))
+            for field, values in {
+                "lineno": [None, False, 0, 3, 2],
+                "end_lineno": [None, 1.0, 0, 3],
+                "col_offset": [None, True, -1, 7],
+                "end_col_offset": [None, -1, 7],
+            }.items():
+                for value in values:
+                    with self.subTest(source=source, field=field, value=value):
+                        node = ast.parse("ab").body[0]
+                        setattr(node, field, value)
+                        with self.assertRaises(ValueError):
+                            document.ast_span(node)
+
+        document = Document({"source": "é😀"})
+        for start, end in ((1, 6), (0, 3), (4, 6), (0, 5), (6, 2)):
+            node = ast.parse("ab").body[0]
+            node.col_offset, node.end_col_offset = start, end
+            with self.assertRaises(ValueError):
+                document.ast_span(node)
+
     def test_data_is_ordered_and_copied(self):
         key = {"start": 1, "end": 4}
         value = {"start": 5, "end": 6}

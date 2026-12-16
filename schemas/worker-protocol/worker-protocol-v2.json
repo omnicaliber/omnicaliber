@@ -316,6 +316,10 @@
         },
         "data": {
           "$ref": "#/$defs/ParsedData"
+        },
+        "references": {
+          "$ref": "#/$defs/FileReferences",
+          "description": "Configured matches in this snapshot, present only for sets requiring references."
         }
       },
       "required": [
@@ -331,6 +335,188 @@
         }
       ],
       "description": "Collect facts from one file of a file-set rule (ADR 0064). The host sends one\nrequest for each file and set, in no particular order."
+    },
+    "FileReferences": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "$ref": "#/$defs/ReferenceTarget"
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReferenceMatch"
+          }
+        }
+      },
+      "required": [
+        "origin",
+        "matches"
+      ],
+      "additionalProperties": false
+    },
+    "ReferenceTarget": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "path",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "ReferenceMatch": {
+      "type": "object",
+      "properties": {
+        "reference_type": {
+          "type": "string"
+        },
+        "spelling": {
+          "type": "string",
+          "description": "Exact source bytes of the full regex match, including text outside id."
+        },
+        "span": {
+          "$ref": "#/$defs/Span"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResolvedReference"
+            },
+            {
+              "$ref": "#/$defs/DirectoryReference"
+            },
+            {
+              "$ref": "#/$defs/MissingReference"
+            },
+            {
+              "$ref": "#/$defs/AmbiguousReference"
+            },
+            {
+              "$ref": "#/$defs/UnavailableReference"
+            }
+          ]
+        }
+      },
+      "required": [
+        "reference_type",
+        "spelling",
+        "span",
+        "resolution"
+      ],
+      "additionalProperties": false
+    },
+    "ResolvedReference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "resolved"
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/ReferenceTarget"
+        }
+      },
+      "required": [
+        "kind",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "DirectoryReference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "directory"
+          ]
+        },
+        "project": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "project",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "MissingReference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "missing"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "AmbiguousReference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "ambiguous"
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReferenceTarget"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "candidates"
+      ],
+      "additionalProperties": false
+    },
+    "UnavailableReference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "unavailable"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "additionalProperties": false
     },
     "CollectedFile": {
       "type": "object",
@@ -520,7 +706,7 @@
         "kind",
         "span"
       ],
-      "description": "A nonempty range of the file's source. The rule must require `source`,\n`front_matter` or `data`.",
+      "description": "A nonempty range of the file's source. The rule must require `source`,\n`front_matter` or `data`. A file-set fact can also use `references`.",
       "additionalProperties": false
     },
     "FileLocation": {
@@ -542,6 +728,10 @@
     "Finding": {
       "type": "object",
       "properties": {
+        "code": {
+          "type": "string",
+          "description": "Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter."
+        },
         "location": {
           "anyOf": [
             {
@@ -684,6 +874,10 @@
     "SetFinding": {
       "type": "object",
       "properties": {
+        "code": {
+          "type": "string",
+          "description": "Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter."
+        },
         "message": {
           "type": "string"
         },
@@ -2187,6 +2381,10 @@
     "InputFinding": {
       "type": "object",
       "properties": {
+        "code": {
+          "type": "string",
+          "description": "Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter."
+        },
         "facts": {
           "type": "array",
           "items": {

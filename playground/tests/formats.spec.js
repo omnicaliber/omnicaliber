@@ -50,16 +50,18 @@ test('uploads are read by extension, like the CLI', async ({page}) => {
   }
 });
 
-test('the document policy example reports each rule once', async ({page}) => {
+test('document policy highlights a rejected key separately from an invalid value', async ({page}) => {
   await page.goto('./');
   await page.locator('#examples').selectOption('document-policy');
   await run(page);
   await expect(page.locator('#errors')).toBeEmpty();
-  await expect(page.locator('.finding')).toHaveCount(4);
-  for (const text of ['in review', 'oncall@example.net', 'line count is 16']) {
+  await expect(page.locator('.finding')).toHaveCount(5);
+  await page.locator('.finding').filter({hasText: 'ownre'}).click();
+  expect(await page.locator('#editor').evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd))).toBe('ownre');
+  for (const text of ['in review', 'oncall@example.net', 'line count is 17']) {
     await expect(page.locator('.finding').filter({hasText: text})).toHaveCount(1);
   }
-  await expect(page.locator('.finding').filter({hasText: 'heading increment'})).toContainText('Line 8');
+  await expect(page.locator('.finding').filter({hasText: 'heading increment'})).toContainText('Line 9');
 });
 
 test('the line limit covers every text format, and document checks only Markdown', async ({page}) => {

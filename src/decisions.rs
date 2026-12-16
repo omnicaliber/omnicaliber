@@ -242,9 +242,8 @@ impl Dialect {
         }
         wire
     }
-    /// A tag folded into the request body so two dialects sharing an endpoint and
-    /// model still take distinct cache keys. `None` for Jev keeps its body, and
-    /// thus every recorded cassette and cache row, byte-identical to before.
+    /// Tag grounded requests so they cannot reuse a Jev answer from the same
+    /// endpoint and model. System One has a separate cache body.
     fn body_tag(self) -> Option<&'static str> {
         match self {
             Self::Jev | Self::SystemOne => None,
@@ -328,7 +327,7 @@ pub struct OpenRouter {
     #[cfg(not(target_arch = "wasm32"))]
     cassette: Option<crate::decision_cassette::Cassette>,
     #[cfg(not(target_arch = "wasm32"))]
-    cache_scope: String,
+    host_cache_identity: Option<String>,
     artifact: Option<String>,
     sources: BTreeMap<String, crate::accounting::context::SourceSnapshot>,
     cancel: Option<Cancellation>,
@@ -341,8 +340,8 @@ pub struct OpenRouter {
 impl OpenRouter {
     /// Construct a provider with a host-owned transport and no persistent cache.
     /// The host retains credentials; the core enforces policy and accounting.
-    /// `cache_identity` must distinguish the provider endpoint and credential scope
-    /// if a native caller later attaches a persistent cache or cassette.
+    /// For caches and cassettes, `cache_identity` must identify the endpoint and
+    /// any deployment or routing settings that affect answers. Omit credentials.
     /// # Errors
     /// Rejects invalid concurrency, retry, timeout, or model settings.
     pub fn with_transport(
@@ -378,9 +377,7 @@ impl OpenRouter {
             #[cfg(not(target_arch = "wasm32"))]
             endpoint: "host-transport".into(),
             #[cfg(not(target_arch = "wasm32"))]
-            cache_scope: crate::artifacts::evidence::Snapshot::new(cache_identity.as_bytes())
-                .digest()
-                .into(),
+            host_cache_identity: Some(format!("host-transport:{cache_identity}")),
             #[cfg(not(target_arch = "wasm32"))]
             cache: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -480,11 +477,7 @@ impl OpenRouter {
             sources: BTreeMap::new(),
             cancel: None,
             verifier: None,
-            cache_scope: crate::decision_cache::digest(if dialect == Dialect::SystemOne {
-                b"system-one-v1"
-            } else {
-                key.as_bytes()
-            }),
+            host_cache_identity: None,
         })
     }
 
@@ -521,7 +514,9 @@ impl OpenRouter {
         Ok(self)
     }
 
-    /// Attach an exact request cache. Planning always bypasses cache reads and writes.
+    /// Attach an exact request cache. Planning bypasses reads and writes.
+    /// Credentials do not partition entries. Use distinct namespaces when
+    /// accounts route the same model to different deployments.
     #[must_use]
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_cache(mut self, cache: crate::decision_cache::DecisionCache) -> Self {
@@ -819,9 +814,14 @@ impl OpenRouter {
             body.clone()
         };
         #[cfg(not(target_arch = "wasm32"))]
+        let cache_endpoint = self
+            .host_cache_identity
+            .as_deref()
+            .unwrap_or(&self.endpoint);
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(cassette) = &self.cassette {
             use crate::decision_cassette::CassetteMode;
-            let key = cassette.key(&self.endpoint, &self.cache_scope, &cache_body);
+            let key = cassette.key(cache_endpoint, &cache_body);
             let grounded = match cassette.lookup(&key) {
                 Some(grounded) => grounded,
                 None => match cassette.mode() {
@@ -850,7 +850,7 @@ impl OpenRouter {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(cache) = &self.cache {
-            let key = cache.key(&self.endpoint, &self.cache_scope, &cache_body);
+            let key = cache.key(cache_endpoint, &cache_body);
             let (grounded, reused, origin) = cache
                 .decide(key, context, || async {
                     self.request(context, body.clone(), questions)

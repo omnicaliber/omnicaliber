@@ -443,6 +443,7 @@ fn record(evaluation: &Evaluation, report: &mut CheckResult, suppressed: bool) {
     report.findings.push(Finding {
         rule_id: crate::rule_id::RuleId::from_static(ID),
         finding_code: Some(finding_code),
+        reference_type: None,
         structured: None,
         message: format!(
             "Citation {:?}: {:?}",

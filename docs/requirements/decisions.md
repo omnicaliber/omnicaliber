@@ -46,8 +46,8 @@ ungrounded answers. The `ParallelGrounded` dialect shall authenticate with
 citations alongside its answers. The hosted dialects share the `{model, state, questions}` request shape, the retry, concurrency, deadline, metering, cache, and
 cancellation behavior, and the `[0, 1]` answer validation. A grounded request
 shall carry a `dialect` field in its body so two dialects sharing an endpoint and
-model still take distinct cache identities; the default `Jev` body shall be
-unchanged, so existing keys and recordings stay identical.
+model still take distinct cache identities. The default `Jev` body shall omit
+the dialect field.
 
 Questions shall be a `noul` (a yes/no judgment) or a `score` (a bounded ordinal
 judgment). A `score` answer shall have type `score` and a finite value in
@@ -266,13 +266,19 @@ shall remain uncached unless the caller attaches a `DecisionCache` using
 `OpenRouter::with_cache`. Cache clones shall share memory and pending work.
 
 Keys shall hash canonical JSON containing the cache schema version, namespace,
-endpoint, credential digest, and full request, including model, state, and
-questions. Object key order shall not affect identity. Arrays and text shall
-retain order and exact contents. Raw credentials and request content shall not
+endpoint and full request, including model, state and questions. Object key
+order shall not affect identity. Arrays and text shall retain order and exact
+contents. Raw credentials and request content shall not
 be stored. Diagnostic artifact labels, rule IDs, and logical request IDs shall
-not change cache equivalence or appear in persisted entries. Rotating credentials
-shall invalidate reuse. Policy values that are applied only after the response,
-such as thresholds, shall not invalidate answers.
+not change cache equivalence or appear in persisted entries. Policy values
+applied after the response, such as thresholds, shall not invalidate answers.
+
+The [decision key](../decisions/0072-decision-cache-identity.md) shall exclude
+provider credentials and their digests across pending requests, memory,
+SQLite and cassette replay. A change of credentials alone shall preserve
+reuse. Host transports shall supply a stable identity for the endpoint and
+any routing settings that affect answers. A cassette miss in replay mode
+shall fail without calling the provider.
 
 Only successful validated probability maps shall be stored, including negative
 answers. A grounded decision's web citations shall be stored alongside its

@@ -90,6 +90,7 @@ pub fn append(
         findings.push(Finding {
             rule_id: crate::rule_id::RuleId::from_static(ID),
             finding_code: None,
+            reference_type: None,
             structured: None,
             message: message(&unused.dead_rules, unused.whole),
             span: unused.span,

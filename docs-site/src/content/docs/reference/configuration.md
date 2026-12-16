@@ -287,7 +287,7 @@ can still hide findings from other rules.
 To make an exception, set `allow_inline_suppression` to `true` for that rule
 in a path override. A reason in the comment does not grant permission.
 
-On `main`, a protected rule does not also cause an `omnicaliber/unused-suppression` finding.
+Since version 0.6.0, a protected rule does not also cause an `omnicaliber/unused-suppression` finding.
 If a directive names only protected rules, `--fix` can remove the single-line comment.
 If it names both protected and unprotected rules, the CLI keeps the comment.
 Only unprotected rules that ran and hid nothing can cause an unused suppression finding in that comment.

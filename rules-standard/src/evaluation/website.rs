@@ -65,7 +65,7 @@ pub(crate) async fn evaluate(
                             detail,
                         )),
                         "mismatch" => result.findings.push(Finding {
-                            rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/image-alt-jev"), finding_code: Some("unrelated-alt"), structured: None,
+                            rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/image-alt-jev"), finding_code: Some("unrelated-alt"), reference_type: None, structured: None,
                             message: format!("Image {}: alt text appears unrelated to the displayed image or its function ({detail}).", record.index),
                             span: 0..document.source().len(),
                             related: vec![RelatedLocation::CrossArtifact { artifact: ArtifactRef { project: "website-capture".into(), path: path.into(), revision: snapshot.digest().into() }, anchor: None }],

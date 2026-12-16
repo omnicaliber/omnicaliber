@@ -89,14 +89,14 @@ connecting them. This contract borrows those concepts without implementing RDF.
 
 ## Implementation and tests
 
-- [Snapshot identity and location types](../../src/artifacts/evidence.rs#L1).
-- [Capture and report composition](../../src/execution/results.rs#L118).
-- [Audio snapshot constructor](../../src/artifacts/audio.rs#L166),
-  [OCR binding](../../src/artifacts/image.rs#L215), and
-  [PDF inspection](../../src/artifacts/pdf.rs#L28).
-- [Reporting](../../src/reporting.rs#L1),
-  [mapping and mismatch tests](../../tests/evidence.rs#L1), and
-  [PDF reporting tests](../../omnicaliber-cli/tests/pdf.rs#L250).
+- [Snapshot identity and location types](../../src/artifacts/evidence.rs).
+- [Capture and report composition](../../src/execution/results.rs).
+- [Audio snapshot constructor](../../src/artifacts/audio.rs),
+  [OCR binding](../../src/artifacts/image.rs), and
+  [PDF inspection](../../src/artifacts/pdf.rs).
+- [Reporting](../../src/reporting.rs),
+  [mapping and mismatch tests](../../tests/evidence.rs), and
+  [PDF reporting tests](../../omnicaliber-cli/tests/pdf.rs).
 
 Source diagnostics at `0..0` represent whole-artifact evidence, preserving
 existing missing-field rules. Other zero-width source ranges identify an original

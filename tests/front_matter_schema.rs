@@ -19,6 +19,56 @@ fn rule(schema: &serde_json::Value) -> Rule {
 }
 
 #[test]
+fn additional_properties_highlight_keys_regardless_of_value_type() {
+    let rules = [rule(
+        &json!({"properties": {"name": {}}, "additionalProperties": false}),
+    )];
+    for (entry, key) in [
+        ("scope: true", "scope"),
+        ("settings:\n  nested: yes", "settings"),
+    ] {
+        let source = format!("---\nname: example\n{entry}\n---\n");
+        let document = Document::parse_with_front_matter(&source).unwrap();
+        let findings = lint(&document, &rules).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(document.source_text(findings[0].span()), Some(key));
+    }
+}
+
+#[test]
+fn additional_properties_resolve_the_exact_mapping_and_preserve_key_spelling() {
+    let source = "---\nextra: allowed\n'a/b~c':\n  - 'extra': true\n---\n";
+    let document = Document::parse_with_front_matter(source).unwrap();
+    let findings = lint(
+        &document,
+        &[rule(&json!({
+            "properties": {"a/b~c": {"items": {"additionalProperties": false}}}
+        }))],
+    )
+    .unwrap();
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].message.starts_with("/a~1b~0c/0:"));
+    assert_eq!(document.source_text(findings[0].span()), Some("'extra'"));
+}
+
+#[test]
+fn grouped_additional_properties_keep_the_object_anchor() {
+    let source = "---\nname: example\nscope: true\nInstall: local\n---\n";
+    let document = Document::parse_with_front_matter(source).unwrap();
+    let findings = lint(
+        &document,
+        &[rule(&json!({
+            "properties": {"name": {}}, "additionalProperties": false
+        }))],
+    )
+    .unwrap();
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].message.contains("scope"));
+    assert!(findings[0].message.contains("Install"));
+    assert_eq!(findings[0].span(), 4..4);
+}
+
+#[test]
 fn length_limits_count_decoded_unicode_and_only_selected_fields() {
     let source =
         "---\nTitle: \"é😀\"\nSummary: \"\\u00e9😀x\"\nIgnored: A much longer string\n---\n";

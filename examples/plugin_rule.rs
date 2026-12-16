@@ -13,6 +13,7 @@ fn avoid(text: &str, options: &Value) -> Result<Value, &'static str> {
             let span = json!({"start": start, "end": start + value.len()});
             json!({
                 "location": {"kind": "prose", "span": span},
+                "code": "avoid-phrase",
                 "message": "Avoid this phrase",
             })
         })

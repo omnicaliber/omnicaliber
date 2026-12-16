@@ -63,7 +63,10 @@ for(const sample of ['markdown','brand-ad']) {
     await context.route('https://openrouter.ai/**',route=>{remote++;return route.abort();});
     await mockChrome(page);
     await page.goto('./');
-    if(sample!=='markdown') await page.locator('#examples').selectOption(sample);
+    if(sample==='brand-ad') {
+      await page.locator('#examples').selectOption(sample);
+      await expect(page.getByRole('heading',{name:'brand-ad.png',exact:true})).toBeVisible();
+    }
     await expect(page.locator('.ai-provider-states')).toContainText('Local AI: Ready · In use');
     expect(await page.evaluate(()=>chromeCalls.created)).toBe(0);
     await enableClaims(page);

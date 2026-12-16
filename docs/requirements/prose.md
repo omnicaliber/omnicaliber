@@ -143,16 +143,84 @@ Chinese characters counts as one word under this convention.
 
 ## Worker string indexes
 
-The Python `omnicaliber_worker.prose.LocatedText` and JavaScript
-`javascript/src/located-text.ts` helpers shall convert native string ranges to
-worker-protocol UTF-8 byte spans without loading a native parser. Construction
-shall take linear time and space; each span conversion shall take constant time.
-Python shall accept character indexes and JavaScript UTF-16 indexes.
+Python's `omnicaliber_worker` and JavaScript's `omnicaliber-javascript/worker`
+shall export `LocatedText` without loading a native parser. For source spans,
+construct it from the original source without normalization. For prose spans,
+use the decoded prose. Search the same string in either case.
 
-Both helpers shall reject noninteger, empty, reversed, negative, and
-out-of-bounds ranges. Python shall reject boolean indexes. JavaScript shall
-reject boundaries within surrogate pairs and input containing unpaired
-surrogates. Python shall reject all surrogate code points in input.
+`byte_span(start, end)` in Python and `byteSpan(start, end)` in JavaScript
+shall convert zero-based, half-open ranges to UTF-8 byte ranges with the same
+exclusive end convention. Python counts Unicode code points and JavaScript
+counts UTF-16 code units. For `Résumé skill`, `[7, 12)` becomes `[9, 14)`.
+Empty matches shall give equal offsets, including at end of input. The
+`span` method shall additionally reject empty ranges for findings.
+
+Both methods shall reject noninteger, reversed, negative and out-of-bounds
+indexes. Python shall raise `ValueError`, including for booleans. JavaScript
+shall raise `RangeError`, including for boundaries inside surrogate pairs.
+Construction shall reject surrogate code points in Python (`UnicodeEncodeError`)
+and unpaired surrogates in JavaScript (`RangeError`).
+
+Construction shall take at most linear time and space. ASCII needs no table.
+For other text the table costs memory even for one match, but each lookup takes
+constant time. Encoding a prefix for every match can take quadratic time when
+matches occur throughout a file.
+
+### Offset conversion tradeoffs
+
+- [Google BigQuery](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/string_functions#byte_length)
+  distinguishes byte length from character length. We use the byte length of
+  each prefix as the expected offset in tests. Its
+  [SUBSTR](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/string_functions#substr)
+  treats position zero as one and accepts negative positions. Workers keep
+  zero-based regex indexes and reject negatives so an unmatched group can't
+  point into the file.
+- [Ropey](https://docs.rs/ropey/latest/ropey/struct.Rope.html#method.char_to_byte)
+  accepts the character index just past the last character and rejects larger
+  indexes. We keep that boundary for insertions. Its logarithmic lookup suits
+  editable text. A worker searches an immutable string, so a flat table avoids
+  a tree traversal for each match.
+- [Cameron's SIMD study](https://www.cs.sfu.ca/~cameron/ppopp074-cameron.pdf)
+  accounts for two UTF-16 units per four-byte UTF-8 sequence. We use that
+  correspondence to reject a boundary inside a pair. The paper converts whole
+  streams with parallel bit deletion. That operation alone leaves no index
+  for later regex lookups, so the SDKs keep byte offsets instead.
+
+### Python AST locations
+
+`LocatedText(source).ast_span(node)` shall return a pair of absolute Python
+character indexes `(start, end)` for a node parsed from that source.
+`source[start:end]` shall preserve the original spelling and line endings.
+[CPython](https://docs.python.org/3.14/library/ast.html#ast.AST.lineno)
+counts lines from one and UTF-8 byte columns from zero. The end is exclusive.
+
+A line ends before LF, CR or CRLF. The next line starts after the entire
+terminator, even if that leaves an empty final line. Both endpoints may
+fall at the end of a line. Equal endpoints give an empty slice.
+
+The helper shall raise `ValueError` for a missing or noninteger coordinate
+(including `None` and booleans), an unknown line, a column outside the line
+or inside a UTF-8 character, or an end before the start. Callers must use
+the same source they parsed. Coordinates alone can't establish that identity.
+
+#### Comparison of location indexes
+
+- [Apple's NSString](https://developer.apple.com/documentation/foundation/nsstring/getlinestart%28_%3Aend%3Acontentsend%3Afor%3A%29?language=objc)
+  separates the end of a line's content from the end of its terminator and
+  rejects invalid ranges. We use that distinction for CRLF. Its broader set of
+  separators would count U+2028 inside a Python string as a new source line.
+- [ASTTokens](https://asttokens.readthedocs.io/en/latest/_modules/asttokens/line_numbers.html)
+  indexes line starts and caches character positions for each byte on demand.
+  We index lines once on first use. Clamping a column or mapping every byte of
+  a character to its start could move a finding, so we require an exact match.
+- [Rank and Select for Succinct Data Structures](https://www.sciencedirect.com/science/article/pii/S157106610900098X)
+  studies counting occurrences in byte sequences. Counting character starts
+  before a byte boundary gives its character index. We use that observation
+  without building a second rank index. Binary search in the existing byte
+  table costs logarithmic time in the line length. ASCII needs only addition
+  after the bounds check.
+
+### Phrase workers
 
 The phrase workers shall reject empty phrases and return non-overlapping
 matches. Replacement edits shall use the converted match span. The host shall

@@ -258,6 +258,7 @@ mod tests {
                 complete: true,
                 heading_anchors: None,
                 line_links: false,
+                site_routes: Vec::new(),
             }],
             targets: vec![
                 from(),

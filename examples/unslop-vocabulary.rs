@@ -64,6 +64,7 @@ fn check(document: &Document<'_>, project_allow: &HashSet<String>) -> Result<Vec
                     "example/unslop-vocabulary",
                 ),
                 finding_code: None,
+                reference_type: None,
                 structured: None,
                 message: format!(
                     "Consider a plainer word than {:?}, or allow this domain term.",

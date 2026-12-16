@@ -426,6 +426,7 @@ fn outcome(
     Some(Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
         finding_code: Some(finding_code),
+        reference_type: None,
         structured: None,
         message,
         span: claim.span.clone(),

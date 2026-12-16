@@ -59,6 +59,7 @@ fn check(suppressions: &Suppressions) -> CheckResult {
         .map(|span| Finding {
             rule_id: RuleId::from_static(RULE),
             finding_code: None,
+            reference_type: None,
             structured: None,
             message: "This directive doesn't say why the policy isn't followed here. Add a colon and the reason after the directive and its rule IDs.".into(),
             span,

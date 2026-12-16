@@ -114,7 +114,7 @@ test('findings name facts and files of the request', async () => {
         related: [first, failed],
         requiresComplete: ['registry'],
       });
-      yield failed.finding('whole file');
+      yield failed.finding('whole file').withCode('missing');
     },
   });
   const fact = { kind: 'fact', set: 'usages', path: 'a.ts' };
@@ -131,6 +131,7 @@ test('findings name facts and files of the request', async () => {
       },
       {
         message: 'whole file',
+        code: 'missing',
         primary: { kind: 'file', path: 'b.ts' },
         related: [],
       },
@@ -167,6 +168,36 @@ test('data alone locates a mapping key and its value', async () => {
       { value: 'value', location: { kind: 'source', span: value } },
       { value: 'root' },
     ],
+    errors: [],
+  });
+});
+
+test('reference facts keep UTF-8 byte offsets without source', async () => {
+  const span = { start: 3, end: 8 };
+  const request: CollectRequest = {
+    ...collect,
+    references: {
+      origin: { project: 'p', revision: 'r', path: 'doc.md' },
+      matches: [
+        {
+          reference_type: 'skill',
+          spelling: 'a.txt',
+          span,
+          resolution: { kind: 'missing', reason: 'p:a.txt' },
+        },
+      ],
+    },
+  };
+  delete request.source;
+  const collected = await result(request, {
+    *collect(member) {
+      for (const match of member.references.matches) {
+        yield member.referenceFact(match, match.spelling);
+      }
+    },
+  });
+  assert.deepEqual(collected, {
+    facts: [{ value: 'a.txt', location: { kind: 'source', span } }],
     errors: [],
   });
 });

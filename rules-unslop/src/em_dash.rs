@@ -42,6 +42,7 @@ impl NoEmDash {
             .map(|occurrence| Finding {
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/no-em-dash"),
                 finding_code: None,
+                reference_type: None,
                 structured: None,
                 message: "Avoid em dashes in prose; use a comma, colon, or parentheses.".into(),
                 span: occurrence.spans[0].clone(),
@@ -85,6 +86,7 @@ impl CompiledEmDashFrequency {
                     "omnicaliber/em-dash-frequency",
                 ),
                 finding_code: None,
+                reference_type: None,
                 structured: None,
                 message: format!(
                     "Found {} em dashes in {} words: {} per {} words, above the configured limit of {}.",

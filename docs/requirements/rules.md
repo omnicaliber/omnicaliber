@@ -594,7 +594,7 @@ source code:
 | [ESLint](https://eslint.org/docs/latest/use/configure/rules)                                          | None                          | Later objects override earlier ones. A project includes the `recommended` configuration itself.    | The merge, and the declaration in the rule itself (`meta.docs.recommended`) | Starting from nothing. A project that doesn't know about the recommended rules never gets them.                          |
 | [Ruff](https://docs.astral.sh/ruff/settings/)                                                         | A selected set                | `select` replaces the defaults, and `extend-select` adds to them.                                  | Nothing                                                                     | Replacement. Selecting one rule drops the defaults, and nothing says so.                                                 |
 
-These tools don't apply one rule set to several kinds of file as we do, so none has a
+These tools don't apply one ruleset to several kinds of file as we do, so none has a
 default rule that can't check a file. Biome is the closest: it applies each rule only
 to the rule's own language, and doesn't mention the others. We skip too, but we report
 it, because a skipped rule must not look like a passing one.
@@ -743,7 +743,7 @@ it isn't a default rule.
 [rule tests](../../tests/rules.rs), and
 [frequency cases](../../examples/frequency-cases.json).
 
-## Truncated front matter values
+## Truncated frontmatter values
 
 In `description: Fix conflicts on #42`, YAML gives the reader only
 `Fix conflicts on`. A schema that requires a string accepts it.
@@ -753,7 +753,7 @@ the text YAML leaves out. Quote the whole value to keep the text, as in
 line. The rule has no options or automatic fix. Only the author knows which
 text belongs in the value.
 
-In Markdown and MDX front matter, check each plain scalar value, including
+In Markdown and MDX frontmatter, check each plain scalar value, including
 nested fields and list items. One or more spaces or tabs between its end
 and a `#` on the same line shall trigger the warning. This includes
 `status: accepted # see notes`. A length cutoff would also miss `title: Fix #42`.
@@ -761,7 +761,7 @@ Skip keys, aliases, empty values, quoted and block scalars, `issue#42`
 and comments on separate lines.
 
 The four-repository scan in internal/741
-found two matches in 493 Markdown files with front matter. Both lost text.
+found two matches in 493 Markdown files with frontmatter. Both lost text.
 That's a small sample, but the loss was silent, so the warning is on by default.
 In standalone YAML, at least 159 of about 360 matches were intentional,
 including version notes after pinned actions. The rule skips standalone YAML.
@@ -791,8 +791,8 @@ and HTTP retrieval are disabled, so unresolved external references fail during
 compilation. `format` follows the selected draft's default behavior, including
 annotation-only behavior in draft 2020-12.
 
-The rule converts decoded YAML values into JSON values. Missing or empty front
-matter becomes an empty object, allowing `required` to enforce field presence.
+The rule converts decoded YAML values into JSON values. Missing or empty
+frontmatter becomes an empty object, allowing `required` to enforce field presence.
 YAML infinity and NaN cannot be represented as JSON and produce a rule error.
 Plain CommonMark snapshots passed by Rust callers are reparsed for metadata;
 malformed YAML produces an error rather than a clean result.
@@ -808,12 +808,20 @@ Each validator violation produces a finding containing its JSON Pointer and
 message. The pointer resolves through mappings and sequence indexes to an
 original Markdown byte span. Escaped pointer tokens `~0` and `~1` resolve to
 literal `~` and `/` in YAML keys. String findings underline the whole scalar
-source envelope, including quoted or multiline spelling. Collection violations
-and missing-property errors point to the containing collection's start. With no
-front matter, the anchor is byte zero. Findings use the existing source ordering,
-suppression, and baseline mechanisms. YAML comments and strings inside front
-matter cannot introduce suppression directives, even in a plain CommonMark
-snapshot. When the block is missing, a Markdown directive on the first line can
+source envelope, including quoted or multiline spelling. By default, collection
+violations and missing-property errors point to the collection's start.
+
+When `additionalProperties: false` rejects one key, the finding keeps the
+object's JSON Pointer and highlights the key in that mapping. The excerpt
+preserves the YAML spelling, including quotes. For example, `Install: local`
+gives the excerpt `Install`. If the validator groups several keys in one error
+or the rule cannot locate a unique key, the finding keeps the validator's
+message and points to the start of the mapping with an empty excerpt.
+
+Without frontmatter, the anchor is byte zero. Findings use the existing
+source ordering, suppression, and baseline mechanisms. YAML comments and
+strings inside frontmatter cannot introduce suppression directives, even in
+a plain CommonMark snapshot. When the block is missing, a Markdown directive on the first line can
 suppress a finding at byte zero.
 
 The example configuration in
@@ -839,7 +847,7 @@ ignoring blank lines and lines beginning with `#` after trimming. The document's
 `unslop_allow` front-matter field supplies additional exceptions as a list of
 nonempty strings. Other types are errors. Both sources use trimmed,
 case-insensitive exact-term matching; document exceptions apply only to that
-document. Missing project files and malformed front matter are input errors.
+document. Missing project files and malformed frontmatter are input errors.
 
 The example exits 0 without findings, 1 with findings, and 2 on errors. It does
 not register a built-in rule or change the main CLI configuration. Its unit tests
@@ -1030,13 +1038,13 @@ shall decide each file's types once, before any rule reads the file, and shall
 apply the result to built-in rules, worker rules, and
 [linked-source rules](#synced-values) alike.
 
-- Signals shall decide first: front matter, then `paths`, then `filenames`. When
+- Signals shall decide first: frontmatter, then `paths`, then `filenames`. When
   one matches, the host shall ask no model.
 - When the type doesn't match, the host shall [skip and report the rule](#rules-that-cant-check-a-file). A skip shall not make the run incomplete.
 - When no signal matches and the namespace has a `question`, the decision model
   shall decide from the file's text, or from the pixels of a PNG file. Other
   binary files need a signal.
-- Front matter that doesn't parse might declare a type. When the namespace has
+- Frontmatter that doesn't parse might declare a type. When the namespace has
   `front_matter` signals and no path or filename matches, the host shall not
   decide the type, and shall not ask the model.
 - When the host can't decide a type, each rule that requires a type from that
@@ -1289,9 +1297,13 @@ A suite has a `config` path and a nonempty array of `cases`
 ([ADR 0069](../decisions/0069-rule-test-cases.md)). Each case names one
 qualified `rule` to run. The loader shall require a silent case for **each**
 distinct rule. An empty or omitted `expect` asserts silence. Otherwise the
-case lists every finding by `finding` (the case's rule) and `substring`.
-The loader shall reject unknown fields, including `message`, with their name,
-file, line and column. A load error gives `omnicaliber plugins test` exit status 2.
+case lists every finding by `finding` (the case's rule) and
+[primary location](#comparing-findings).
+It may also assert a [code or message](#finding-codes-and-message-assertions).
+The loader shall reject unknown fields with their name,
+file, line and column. If the suite has a root-level `rule`, the error shall
+tell the author to move `rule` into each case and keep `config` at the root.
+A load error gives `omnicaliber plugins test` exit status 2.
 
 Each case shall supply exactly one of `fixture`, `text` or `files`. The suite's
 directory resolves both `config` and `fixture`. Inline `text` requires a `path`
@@ -1375,9 +1387,29 @@ Comparable tools informed `path` (reviewed 2026-12-13):
 
 ### Comparing findings
 
-For each expected path, match the stable rule id and the substring the span
-covers in the original source, never by message text, which may hold
-model-generated prose. The harness shall group findings by path in the shared
+Match the stable rule id, primary location and any requested code or message.
+Each expectation shall specify exactly one of these locations:
+
+- A nonempty `substring` must occur in the original source excerpts of the
+  primary spans. In a checkout comparison it can match any member.
+- `"whole_file": true` requires a finding about the file itself. For `text` or
+  `fixture`, the primary file must be the one the case supplies, even if the
+  rule reads other files on disk. For `files`, the expectation's `path`
+  identifies the primary member. A span covering the entire source, an empty
+  span and a related file all fail this assertion.
+
+The loader shall reject both assertions together, neither, `whole_file: false`
+and an empty substring. Every excerpt contains the empty string, so it would
+hide a change from a file finding to a span. The error shall name both choices.
+
+The [Python suite](../../examples/plugins/python-owner.cases.json) checks an
+empty mapping with `{"finding": "python-owner/check", "whole_file": true}`.
+Run it from the repository root with
+`target/debug/omnicaliber plugins test examples/plugins/python-owner.cases.json`.
+For a duplicate handle in an inline set, use
+`{"finding": "people/duplicate", "path": "people/b.json", "whole_file": true, "code": "duplicate-handle"}`.
+
+The harness shall group findings by path in the shared
 finding order and require an exact
 multiset match: every expectation matches a distinct finding and no finding is
 left over. A fixture whose adapter or check fails shall fail its case with the
@@ -1400,6 +1432,74 @@ Evidence: [`src/execution/harness.rs`](../../src/execution/harness.rs),
 [`src/plugin_cli.rs`](../../omnicaliber-cli/src/plugin_cli.rs),
 [`tests/harness.rs`](../../tests/harness.rs), and the polyglot suites in
 [`examples/plugins`](../../examples/plugins/README.md).
+
+### Finding codes and message assertions
+
+A suite may require a [worker finding code](#worker-finding-codes) with
+`code` and exact text with `message` ([ADR 0071](../decisions/0071-worker-finding-codes.md)).
+Both comparisons are case-sensitive. Every supplied field must match the
+same finding. An absent code fails a code assertion. Omit a field to ignore
+it. The loader rejects null assertions and codes outside the protocol syntax.
+
+For example, this `expect` array requires two warnings on the same name.
+Changing either warning's wording leaves the test intact.
+
+```json
+[
+  {"finding": "skills/name", "substring": "admin", "code": "reserved"},
+  {"finding": "skills/name", "substring": "admin", "code": "mismatch"}
+]
+```
+
+For a validator that returns only deterministic text, use an expectation
+such as `{"finding":"project/validate","whole_file":true,"message":"Duplicate handle"}`.
+Even a punctuation change will fail the case. For translated, model-generated
+or otherwise variable text, omit `message`. Use a code from the structured
+result when available. Without one, a test can check location and count but
+can't distinguish two errors at that location.
+
+#### Comparison of diagnostic selectors
+
+- [Visual Studio code analysis](https://learn.microsoft.com/en-us/visualstudio/code-quality/in-source-suppression-overview)
+  has a rule ID and, for some legacy rules, a message ID that can identify a
+  symbol. We keep the rule as the scope. A symbol would identify the same
+  skill name for both warnings. Microsoft's example concerns suppression,
+  so it gives no evidence about test matching.
+- [ESLint](https://eslint.org/docs/latest/extend/custom-rules#messageids)
+  lets rules name messages and [test by ID](https://eslint.org/docs/latest/integrate/nodejs-api#ruletester).
+  We adopt local IDs and allow literal text for validators without IDs.
+  We skip a shared template catalog because workers already render messages
+  in their own languages. A broad text pattern could accept either warning.
+- The [Checker Framework research](https://homes.cs.washington.edu/~mernst/pubs/pluggable-checkers-issta2008.pdf)
+  describes pluggable Java checkers. Its [manual](https://checkerframework.org/manual/manual.html)
+  documents how the project's tests use `-Anomsgtext` to survive English
+  wording changes. We keep that independence but send the key alongside
+  the explanation so the same worker response serves tests and readers.
+
+### How other tools distinguish file findings from spans
+
+[Visual Studio](https://learn.microsoft.com/visualstudio/msbuild/msbuild-diagnostic-format-for-tasks)
+accepts a filename with optional line and column information. We keep that
+distinction. A test has to say when the file itself matters, since omitted
+coordinates could also mean the author doesn't care where the finding lands.
+[IntelliJ IDEA's highlighting tests](https://plugins.jetbrains.com/docs/intellij/testing-highlighting.html)
+mark the expected range with tags. They pinpoint repeated text, but inserting
+tags into a JSON fixture would require a separate parsing step.
+
+[Clang's verifier](https://clang.llvm.org/docs/InternalsManual.html#verifying-diagnostics)
+can match any line in a named file with `*`. We keep the file check and omit
+the wildcard. It would let a diagnostic move to a line undetected.
+
+In research on diagnostic matching,
+[NIST's fifth Static Analysis Tool Exposition](https://www.nist.gov/itl/csd/secure-systems-and-applications/static-analysis-tool-exposition-sate-v)
+distinguishes equivalent warnings from warnings that share only part of a
+path. We keep that distinction by excluding related locations. Grading
+similarity helps compare different analyzers, but a test of one rule needs
+a definite pass or fail. We searched for compiler error localization and
+static analysis benchmarks that match warnings by file and line. The
+Haskell study
+evaluates how accurately a compiler locates an error. Neither study specifies
+how a test author should assert a whole-file finding.
 
 ### Cases use the same run as the command line
 
@@ -1472,7 +1572,7 @@ nesting limits. JSON5 and TOML input are not supported.
 Each violation shall include its instance pointer and a half-open UTF-8 byte
 span in the original source. JSON spans cover the complete value, including
 quotes or collection delimiters. YAML scalars retain their source envelope;
-collections use an empty span at their start, as in front matter. An aliased
+collections use an empty span at their start, as in frontmatter. An aliased
 collection and its descendants use the alias occurrence as their source envelope. Missing fields
 and collection constraints anchor at their parent value. Escaped property names,
 array indices, Unicode, CRLF, and YAML aliases shall retain source coordinates.
@@ -1989,7 +2089,7 @@ shall send one response for each rule, in order, as it finishes.
 | `prose`        | The decoded prose and its word count, for rules that require `prose`.                                                   |
 | `source`       | The exact text, for rules that require `source`.                                                                        |
 | `data`         | The decoded YAML or JSON file and its locations, for rules that require `data`.                                         |
-| `front_matter` | The decoded front matter and its locations, for rules that require `front_matter`.                                      |
+| `front_matter` | The decoded frontmatter and its locations, for rules that require `front_matter`.                                       |
 | `snapshot`     | The digest and length of the source bytes.                                                                              |
 
 - The host shall not resolve symbolic links in `path`, because the name that the
@@ -2030,13 +2130,13 @@ Each finding shall name its location:
   changed message shall make it a new finding.
 - [Inline suppressions](finding-management.md#inline-suppressions) shall hide a
   whole-file finding only where a directive can cover the start of the file. That
-  is line 1 in Markdown, MDX, and HTML, if no front matter comes first. In source
+  is line 1 in Markdown, MDX, and HTML, if no frontmatter comes first. In source
   code and data files, use a path override or a baseline.
 - A fix may accompany any location, as specified in
   [Applying fixes](#applying-fixes-adr-0019). It shall edit prose for a prose
   finding and source for the others.
 
-#### Front matter input
+#### Frontmatter input
 
 `front_matter` shall carry the YAML that the host decodes for
 [`omnicaliber/front-matter-schema`](#front-matter-schema-validation), so that a
@@ -2053,8 +2153,8 @@ worker needs no YAML parser and can't disagree with the host about a file.
 }
 ```
 
-- `fields` shall be `null` for a document without front matter, and an empty object
-  for front matter that has no fields. Numbers, booleans, and null shall keep their
+- `fields` shall be `null` for a document without frontmatter, and an empty object
+  for frontmatter that has no fields. Numbers, booleans, and null shall keep their
   types. YAML dates are strings. JavaScript rounds integers over 2^53, as it does for
   any JSON.
 - `locations` shall list every field and list item in source order, each before the
@@ -2075,7 +2175,7 @@ worker needs no YAML parser and can't disagree with the host about a file.
   infinity, NaN, an integer over 64 bits, and nesting or aliases over the parser's
   limits. The plugin's other rules shall still run.
 - A file that starts with `---` as a thematic break shall fail those rules too,
-  because the host can't tell it from front matter that is broken. A rule that checks
+  because the host can't tell it from frontmatter that is broken. A rule that checks
   the `---` lines themselves should require `source`.
 - Decoded values omit YAML comments, so a rule about them shall require `source`.
 
@@ -2106,13 +2206,13 @@ conclude that a flag is missing from a registry it never read.
 
 - `data.value` shall hold the decoded root, including a list, scalar, or null.
   Empty YAML gives null. The host shall reject multiple YAML documents, repeated
-  YAML keys, and values it cannot encode, as for front matter. For repeated JSON
+  YAML keys, and values it cannot encode, as for frontmatter. For repeated JSON
   keys the last entry wins, including its locations.
-- `data.locations` shall use the [front matter](#front-matter-input) location
+- `data.locations` shall use the [frontmatter](#frontmatter-input) location
   type and source order. The first pointer shall be `""` for the root. Mapping
   keys and written scalar values shall have separate source spans. In standalone
   YAML, fields reached through an alias point to the alias occurrence.
-- Python and JavaScript shall expose separate properties because front matter
+- Python and JavaScript shall expose separate properties because frontmatter
   must be a mapping and may be absent. Each read of `data` returns a fresh copy.
   Both inputs share the helpers for keys and values. A value without a span
   uses the nearest containing key or, if none exists, the whole file. A key
@@ -2189,7 +2289,8 @@ The configuration shall say which files are in each set:
 ```
 
 - `requires` shall accept the inputs of a [document rule](#document-rules): `prose`,
-  `source`, `front_matter`, and `data`.
+  `source`, `front_matter`, and `data`. Sets may also require
+  [`references`](references.md#matches-for-file-set-workers).
 - A rule entry shall give `files` for every set in the manifest and no others. A missing
   or unknown set shall fail loading, including for a disabled rule.
 - An export with `sets` shall not also have a top-level `requires` or `inputs`.
@@ -2260,6 +2361,17 @@ MCP, and absolute when it's outside. The top-level `exclude` shall not hide a fi
 The host shall send one `collect` request for each member and set, with the fields of a
 document request. The response shall have a `facts` array and may have an `errors` array.
 
+Only a set that requires `references` shall receive the `references` object with
+`origin` and `matches`. It may return source locations even when it omits `source`.
+The host shall send the full text only if requested. Compare receives only the
+facts the worker returns and the usual member and set status.
+
+The host shall share the extraction and its errors across sets collecting the same
+member in one run. It shall collect again on each run, including watch cycles and
+after fixes. A member digest alone can't establish freshness. A change to the
+origin, type definitions, project inventory or symlinks can change the result
+without changing a command.
+
 - A fact shall have a JSON `value`. It may have a `location`, which shall be the `prose` or
   `source` location of a [document rule's finding](#document-rules), with the same checks. A
   set that requires both inputs has two texts, so a bare span wouldn't say which one it means.
@@ -2294,7 +2406,7 @@ The response shall have a `findings` array and may have an `errors` array. An en
   whole file. A reference to a fact or file that isn't in the request shall fail
   [only its finding](#invalid-worker-findings).
 - A finding that names an unknown set in `requires_complete` shall be invalid.
-- Two findings with the same primary location and message shall be reported once. A withheld
+- Two findings with the same primary location, code and message shall be reported once. A withheld
   one shall not hide one that holds.
 - A finding with a `fix` shall be invalid.
 
@@ -2314,6 +2426,10 @@ reach, read every member, and got valid facts from each.
 #### Limits on file sets
 
 - One rule shall have at most 10,000 members.
+- The `references` object shall fit 8 MiB as compact JSON in either transport.
+  The host shall count matches as it builds the object, including every candidate
+  of each ambiguous match. If it exceeds the limit, collection shall fail for that
+  member without sending a partial list.
 - One collect response and the compare request shall each fit 8 MiB. Over a limit, the rule
   shall fail. The host shall never drop members or facts to fit.
 - The plugin's `timeout_seconds` shall bound each collect answer and the compare answer.
@@ -2412,6 +2528,14 @@ Evidence: [member discovery](../../src/plugins/file_sets.rs),
 [requests](../../src/plugins/set_calls.rs), [the stage](../../src/execution/file_sets.rs),
 [tests](../../omnicaliber-cli/tests/file_sets.rs), and an
 [example](../../examples/file-sets/README.md).
+
+### Worker finding codes
+
+Document, file-set and named-input rules may return a `code` on each finding.
+The [protocol](../../schemas/worker-protocol/README.md#finding-codes) defines its syntax.
+The host shall reject an invalid code on that finding alone and carry a valid
+one into the diagnostic's `finding_code`. The usual ordering and baseline
+checks include it. Whole-file baselines still depend on the message.
 
 ### Invalid worker findings
 
@@ -2930,7 +3054,7 @@ heading; returning to an existing scope resumes its previous rank. A reset uses
 a fresh scope ID. The two shipped adapters use one scope for the whole document.
 
 Markdown includes CommonMark ATX and Setext headings, including headings inside
-lists and block quotes. MDX adds headings inside components. Code and raw HTML do not supply headings. Recognized front matter is excluded
+lists and block quotes. MDX adds headings inside components. Code and raw HTML do not supply headings. Recognized frontmatter is excluded
 when using `parse_with_front_matter`, as the CLI does; plain `parse` retains
 CommonMark interpretation of the entire source.
 A front-matter title does not seed an implicit level-1 heading. Heading evidence

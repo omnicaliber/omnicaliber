@@ -346,7 +346,7 @@ The execution layer shall classify individual extracted PNGs once, using the
 existing facet plan restricted to the rules over that extraction: pixel rules and
 prose rules that read each image's OCR text. A classification failure shall fail
 only the rules with a type requirement. Parent filenames and document
-front matter shall not classify child images. Rules with no type requirement
+frontmatter shall not classify child images. Rules with no type requirement
 shall run on every successfully extracted picture. A `chart/chart@1` requirement
 shall gate visual review on the chart classifier, preserving `other`, `unknown`,
 and classification failures separately in the library report. Text output shall

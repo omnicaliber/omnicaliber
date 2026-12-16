@@ -142,6 +142,7 @@ pub(crate) async fn lint(
         return report;
     };
 
+    let mut batch = retrieval.begin_batch(by_url.len());
     let mut pending = stream::iter(by_url.into_iter().map(|(url, spans)| async move {
         let outcome = retrieval
             .fetch_cached(
@@ -157,6 +158,9 @@ pub(crate) async fn lint(
     .buffer_unordered(16);
 
     while let Some((url, spans, outcome)) = pending.next().await {
+        if !cancel.cancelled() {
+            batch.complete_one();
+        }
         let cached = outcome.cached;
         match outcome.outcome {
             FetchOutcome::Status(code) if policy.failed_status_codes.contains(&code) => {
@@ -250,6 +254,7 @@ fn finding(url: &str, code: u16, span: Range<usize>, cached: bool) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
         finding_code: None,
+        reference_type: None,
         structured: None,
         message: format!("URL is unreachable: {url} returned HTTP {code}{source}."),
         span,

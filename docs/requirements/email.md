@@ -69,9 +69,10 @@ path overrides and baselines shall remain available.
 
 All email rules shall be opt-in, accept no options, deduplicate repeated
 selection, and sort findings by original source offset then rule ID.
-The [example profile](../../examples/email.json) enables all eleven rules.
-They evaluate final rendered messages; template source and previews awaiting
-personalization must use a profile without the unresolved-template rule.
+To list the rules in the [example profile](../../examples/email.json), run
+`jq -r '.rules | keys[]' examples/email.json` from the repository root.
+The rules evaluate final rendered messages. For template source and previews
+awaiting personalization, use a profile without the unresolved-template rule.
 
 | Rule                                       | Contract                                                                                                                                                                                                                                                                                                                                                                 |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -124,5 +125,5 @@ Grounding shall identify the original UTF-8 message snapshot. Evidence overlappi
 a decoded header, body, or HTML field shall retain its full source envelope and
 coarse precision. Literal source fragments keep their original byte coordinates.
 See [evidence provenance](evidence.md), the
-[adapter](../../src/artifacts/email.rs#L145), and
+[adapter](../../src/artifacts/email.rs), and
 [provenance tests](../../tests/evidence.rs).

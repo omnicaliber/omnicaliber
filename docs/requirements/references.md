@@ -93,6 +93,63 @@ matches across Markdown nodes or decode entities before symbolic matching.
 Each occurrence shall retain its original half-open UTF-8 byte span. Link
 labels may contain symbolic references independently of their destinations.
 
+## Matches for file-set workers
+
+A [file-set rule](rules.md#collecting) can ask for `references` on a set of Markdown
+or MDX files. For example, a checkout and an installed command can both name
+`skills/example/SKILL.md`. Resolving that file says nothing about whether an
+installer creates a link under `$HOME`. The [worker](../../examples/file-sets/README.md#check-installation-paths)
+can tell which command the author wrote.
+
+The host shall select all configured types that apply to the member's inventory
+path. The usual `documents`, `inline_code` and `code_blocks` settings apply.
+Ordinary links and images have no configured type and shall contribute no match
+of their own. The host shall use the Markdown parser on the captured file or the
+MDX parser for MDX, including [comments](#comments-in-mdx). Enabling
+`omnicaliber/references-exist` is independent of this input.
+
+- `origin` shall identify the referring file by project, path and revision.
+  The request's `path` is still relative to the configuration directory.
+- Each entry in `matches` shall give the configured `reference_type`, `spelling`,
+  `span` and `resolution`. The span runs from the first byte of the **whole regex
+  match** to just past its last byte, starting at zero in the request's UTF-8
+  snapshot. Spelling is that exact slice, including any prefix outside `id`.
+  A worker can therefore see `$HOME/.agents/` even when only the remaining path
+  goes to the resolver. Built-in path findings still cover just `id`.
+- Sort by start, then end, then declaration order. Keep repetitions and
+  overlaps across types, even for the same target. An empty array means no
+  applicable pattern matched.
+- `resolution.kind` shall distinguish `resolved` with its `target`, `directory`
+  with `project` and `path`, `ambiguous` with ordered `candidates`, and `missing`
+  or `unavailable` with a `reason`. Configured paths treat fragment markers
+  literally. Only Markdown destinations can have missing fragments.
+
+A missing or ambiguous target is a result the worker can judge. An unavailable
+resolution, an inventory gap or a span the host can't map shall fail the member
+and keep usable matches and facts. Without an inventory, an inventoried origin
+or a readable document, collection for that member shall fail. The host shall
+never substitute a successful empty collection for a failed extraction.
+
+### How other tools share references
+
+[JetBrains' IntelliJ IDEA plugin API](https://plugins.jetbrains.com/docs/intellij/references-and-resolve.html)
+lets an extension inspect a use separately from the declaration it resolves to.
+We keep that distinction. The basic `resolve()` call can return `null`. That
+answer alone would leave a worker guessing whether the file is missing or the
+host couldn't check the project.
+
+The open-source [typescript-eslint parser services](https://typescript-eslint.io/developers/custom-rules/)
+let a rule ask for the symbol at a syntax node. We share the host's work too.
+Calling back for every match would add a round trip per use across the worker
+process boundary. Sending all matches costs more bytes when a rule wants only
+one type, but keeps collection to one request per member and set.
+
+[Basten et al.'s M³ model](https://homepages.cwi.nl/~jurgenv/papers/SWAN2015.pdf)
+relates physical use sites to logical names. We keep both ends of that relation.
+A pair of locations alone would force a worker to fetch the source to see the
+installation prefix. Copying the spelling lets the worker check the command
+without reading the rest of the file.
+
 ## File references
 
 - Markdown links and images, including effective reference-style links, shall
@@ -125,6 +182,94 @@ labels may contain symbolic references independently of their destinations.
   require only file existence. Other fragments follow
   [the target project's options](#link-fragments).
 
+### Published site routes
+
+A site can serve `/omnicaliber/how-to/install/` from
+`docs-site/src/content/docs/how-to/install.md`. To check those links, save
+this project input at the repository root and pass it to `--project` with
+`omnicaliber/references-exist` enabled.
+
+```json
+{
+  "projects": [
+    {
+      "name": "local",
+      "root": ".",
+      "revision": "working-tree",
+      "gitignore": true,
+      "heading_anchors": "gfm",
+      "site_routes": [
+        {
+          "prefix": "/omnicaliber/",
+          "source": "docs-site/src/content/docs"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Each project defaults to an empty `site_routes` list. A prefix is `/` or a
+decoded absolute path with a trailing slash. Index construction shall reject
+duplicate prefixes, queries or fragments in prefixes, and noncanonical path
+components. A source is a canonical project-relative directory or `.` for the
+project root.
+
+For a root-relative link or image, decode and normalize the path before
+matching. The longest case-sensitive prefix wins at a segment boundary.
+A trailing slash makes no difference, including at the prefix itself.
+Relative links, paths captured by reference types, paths outside the prefixes
+and paths whose final component below the prefix contains a dot keep their
+ordinary file semantics. This leaves links to assets and explicit source files
+alone. External URLs stay outside the check.
+
+- At the prefix itself, look up only `index.md` in the source directory.
+  For a suffix such as `how-to/install`, look up both `how-to/install.md`
+  and `how-to/install/index.md` there. Record both dependencies for watch mode.
+  A directory alone cannot supply a page. There is no fallback to a repository
+  path or a shorter prefix.
+- Follow the project's symlink rules. Two distinct files mean `Ambiguous`,
+  even if only one has the heading. An incomplete scope or a candidate that
+  can't be checked means `Unavailable`. With neither file, report `Missing`
+  for the route. Generated pages and redirects without Markdown sources can
+  therefore produce findings.
+- For one file, apply the same [fragment checks](#link-fragments) and query
+  handling as a direct link to it. A missing heading produces `MissingFragment`.
+  Findings keep the referring link's span. The check cannot verify what a
+  deployed server returns or which anchors a different renderer adds.
+
+#### Comparison of route and anchor checks
+
+[Mintlify's authoring rules](https://www.mintlify.com/library/mintlify-agent-skill)
+use root-relative links without the source extension. Its
+[link checker](https://www.mintlify.com/library/documentation-linting)
+reports internal links before deployment. We follow both conventions for
+published pages. Applying them throughout the repository would change the
+meaning of existing file links. Mintlify's description doesn't establish how
+it checks individual fragments, so we require an explicit heading style.
+
+[JetBrains Writerside](https://www.jetbrains.com/help/writerside/semantic-markup-reference.html)
+lets authors name an anchor in a target topic and mark a link as nullable
+when the topic is absent. We likewise check anchors within the selected
+document. Silently dropping a link to an absent topic would hide a broken
+route in an already authored Markdown file, so we report it.
+
+[MkDocs](https://www.mkdocs.org/user-guide/configuration/) shows how a page
+and a directory index can produce the same directory URL. It also distinguishes
+a missing target from a missing anchor. We keep that distinction and check
+both possible sources. MkDocs can warn about a directory URL in Markdown and
+suggest the source path. Here the URL is intentional, so we accept it when
+the source is unique. Checking source headings costs less than building the
+site but misses anchors that plugins generate.
+
+A search for academic work on static HTML link checking, fragment validation
+and site generation found [Fernández et al. on Strudel](https://www.cs.du.edu/~leut/4423/papers/strudel.pdf).
+Strudel separates site structure from source data and generates HTML from a
+site graph. We keep the separation. A prefix and two path lookups suffice for
+this layout, so we avoid requiring a graph query and HTML generation. The
+paper describes forward generation. We found no direct evaluation of mapping
+published routes back to Markdown headings.
+
 ### Link fragments
 
 Two options of the target's project enable fragment checks. Each describes one
@@ -156,7 +301,7 @@ it names one of these:
 
 Fragments shall be percent-decoded. They shall match an anchor exactly or after
 lowercasing, with or without the `user-content-` prefix, because GitHub's page
-accepts all of these. Front matter isn't part of the body. A document's links to
+accepts all of these. Frontmatter isn't part of the body. A document's links to
 itself shall use the content being checked, not the stored file.
 
 #### Lines
@@ -182,7 +327,7 @@ produce `Unavailable`:
 - a footnote fragment, such as `#fn-1`, in a file with footnotes, because GitHub
   adds a suffix to these anchors in some views; and
 - a fragment in a file whose content is unavailable, isn't UTF-8, or has invalid
-  front matter.
+  frontmatter.
 
 We took the anchor rules from the output of GitHub's Markdown API, and the
 matching rules from github.com in a browser, on 2026-12-13. Three differences remain.
@@ -336,6 +481,33 @@ apply to findings, but shall not turn unavailable resolution into a clean
 check. The CLI shall support baselines for these findings through its existing
 finding-management pipeline.
 
+### Reference types in findings
+
+For a configured path or identifier, each finding shall carry the matching
+pattern's exact name in `reference_type`. If two patterns match the same bytes
+and both report a missing target, each shall produce its own finding with
+`finding_code` set to `missing`. A Markdown link or image has no configured
+type. See the [JSON example](cli.md#reference-findings-in-json).
+
+### How other tools record the source of a match
+
+[JetBrains Qodana](https://www.jetbrains.com/help/qodana/qodana-inspection-output.html)
+reports the rule, location and inspection properties separately in SARIF.
+We keep one rule ID so a single suppression still covers all reference types.
+A named field lets consumers filter by type without searching a list of tags.
+
+The open-source link checker lychee records the element, attribute and span on
+a [request](https://docs.rs/lychee-lib/0.24.2/lychee_lib/struct.Request.html).
+Its [response](https://docs.rs/lychee-lib/0.24.2/lychee_lib/struct.ResponseBody.html)
+includes the span and status but leaves out the element and attribute. We also
+capture the source when extracting a reference. We keep the type in the report
+because even the path and span together can match two patterns.
+
+The [OSSMETER researchers' M3 model](https://homepages.cwi.nl/~jurgenv/papers/D3.2ReportonSourceCodeActivityMetrics.pdf#page=13)
+distinguishes physical source locations from logical names such as Java class
+and method names. We keep the source span separate too. Encoding the type in
+a target name would lose it when resolution finds no target or several.
+
 ## CLI project inputs
 
 `--project FILE.json` shall load the project inputs that supply the inventory.
@@ -352,7 +524,8 @@ enabled rules. The project input file shall reject unknown fields. Example:
 }
 ```
 
-A project may set [`heading_anchors` and `line_links`](#link-fragments) to check
+A project may map [published site routes](#published-site-routes) with `site_routes`.
+It may set [`heading_anchors` and `line_links`](#link-fragments) to check
 link fragments. The CLI and the MCP server read a target file when a link names a
 fragment in it.
 
@@ -545,7 +718,7 @@ For each record, the host shall read the top-level front-matter field:
 
 The value shall resolve as an identifier of the named reference type to exactly
 one record of the declared type, which supersedes the record that declares it.
-Invalid front matter, an empty list, a list with several items, another value
+Invalid frontmatter, an empty list, a list with several items, another value
 kind, and a value that names no record, several records, or a file of another
 type shall record an error against the declaring record and add no edge. The
 error for several records shall name them. An absent field adds no edge. Partial
@@ -709,9 +882,9 @@ cycles, missing context, configured inputs, and `gitignore`.
     because a bare `config.py` often names a kind of file. ctxlint instead reports
     many globs that match nothing. We don't, because a glob isn't a reference to one
     target.
-  - We follow both in checking the file in `src/a.py:42` and not the line. They remove
-    the suffix themselves. Here the pattern does, because `:` and `#` are legal in
-    file names.
+  - Like both tools, we check the file and ignore line numbers. They strip
+    suffixes such as `:42` themselves. We let the pattern strip them because
+    file names can contain `:` and `#`.
   - We reject their built-in path detection. Both need long lists of special cases:
     ctxlint has directory names, and driftwatch has file extensions and host names. A project knows its own
     layout, and its pattern shows what is checked.

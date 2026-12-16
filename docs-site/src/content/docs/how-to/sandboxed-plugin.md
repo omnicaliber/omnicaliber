@@ -4,8 +4,7 @@ title: Install a sandboxed plugin
 description: Check a GitHub release, select the plugin functions and use the same files in CI.
 ---
 
-[Build the CLI from main](/omnicaliber/how-to/build-cli/).
-Version 0.5.0 cannot load WebAssembly plugins.
+[Install CLI 0.6.0 or later](/omnicaliber/how-to/install/).
 Install the GitHub CLI with support for `gh attestation verify`.
 
 The publisher must supply `manifest.json` and `guest.wasm` in one GitHub release.

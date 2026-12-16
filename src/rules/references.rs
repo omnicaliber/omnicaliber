@@ -4,7 +4,7 @@ use crate::{
     artifacts::markdown::Document,
     execution::Finding,
     finding_management::suppressions::Suppressions,
-    references::{ArtifactRef, Reference, ReferenceResolver, Resolution},
+    references::{ArtifactRef, Reference, ReferenceKind, ReferenceResolver, Resolution},
 };
 
 /// Apply existence and uniqueness policy to references using any resolver.
@@ -62,6 +62,11 @@ pub fn check_references(
             report.findings.push(Finding {
                 rule_id: crate::rule_id::RuleId::from_static(rule_id),
                 finding_code: Some(finding_code),
+                reference_type: match &reference.kind {
+                    ReferenceKind::Path { reference_type, .. }
+                    | ReferenceKind::Symbol { reference_type, .. } => Some(reference_type.clone()),
+                    ReferenceKind::File(_) => None,
+                },
                 structured: None,
                 message,
                 span: reference.span.clone(),

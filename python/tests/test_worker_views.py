@@ -97,7 +97,7 @@ class WorkerViewTests(unittest.TestCase):
         invocation.outcome("prose", "s", "not collected")
 
         def check():
-            yield invocation.finding("valid", evidence)
+            yield invocation.finding("valid", evidence, code="valid")
             yield invocation.finding("foreign", foreign)
             yield invocation.outcome("prose", "omitted", "extraction omitted target")
             raise RuntimeError("later callback failed")
@@ -105,6 +105,7 @@ class WorkerViewTests(unittest.TestCase):
         result = invocation.result(check())
         self.assertEqual(len(result["findings"]), 1)
         self.assertEqual(len(result["outcomes"]), 1)
+        self.assertEqual(result["findings"][0]["code"], "valid")
         self.assertIn("later callback failed", result["errors"])
         self.assertIn("evidence belongs to another invocation", result["errors"])
         with self.assertRaises(ValueError):

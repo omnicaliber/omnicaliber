@@ -5,7 +5,7 @@
       "rule": "rust-phrases/avoid",
       "name": "fires on the phrase in Markdown",
       "fixture": "sample.md",
-      "expect": [{ "finding": "rust-phrases/avoid", "substring": "Café" }]
+      "expect": [{ "finding": "rust-phrases/avoid", "substring": "Café", "code": "avoid-phrase" }]
     },
     {
       "rule": "rust-phrases/avoid",

@@ -12,11 +12,9 @@
   "exclude": [
     // Vendored sources keep their upstream text.
     "vendor",
-    // Fixtures and demos contain violations on purpose. The terminology cases
-    // in examples/ubiquitous-language-cases.jsonl are the one checked example.
+    // Fixtures and demos contain violations on purpose. Check both JSONL evaluation corpora.
     "examples/*/**",
     "examples/*.{csv,eml,html,json,md,svg}",
-    "examples/logical-fallacies-cases.jsonl",
     "tests",
     "python/tests",
     "javascript/tests",
@@ -48,7 +46,136 @@
   "overrides": [
     {
       "files": [
-        "**/*.rs"
+        ".agents/skills/**/SKILL.md"
+      ],
+      "rules": {
+        "omnicaliber/front-matter-schema": {
+          "severity": "error",
+          "options": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name",
+                "description"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "description": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "{src,omnicaliber-cli/src,rules-standard/src,rules-unslop/src,syntax/src,tools/rule-codegen/src}/**/*.rs"
+      ],
+      "rules": {
+        "omnicaliber/todo-date": {
+          "severity": "error"
+        }
+      }
+    },
+    {
+      "files": [
+        "examples/logical-fallacies-cases.jsonl"
+      ],
+      "structured": {
+        "fields": [
+          "$.text"
+        ],
+        "record_id": "$.name",
+        "require_match": true
+      },
+      "rules": {
+        "omnicaliber/json-schema": {
+          "severity": "error",
+          "options": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "name",
+                "text",
+                "expected"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "text": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "expected": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "README.md",
+        "docs/requirements/*.md",
+        "docs-site/src/content/docs/**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/prose-placeholder": {
+          "severity": "error"
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/front-matter-schema": {
+          "severity": "error",
+          "options": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "title",
+                "description"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "description": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "**/*.rs",
+        "**/README.md",
+        "research/dogfooding/*.md"
       ],
       "rules": {
         "omnicaliber/repeated-sentence": {
@@ -96,7 +223,9 @@
     },
     {
       "files": [
-        "docs-site/**/*.md"
+        "docs-site/**/*.md",
+        "README.md",
+        "docs/requirements/*.md"
       ],
       "rules": {
         "omnicaliber/preferred-terms": {
@@ -115,6 +244,31 @@
             }
           }
         }
+      }
+    },
+    {
+      "files": [
+        "playground/index.html"
+      ],
+      "rules": {
+        "omnicaliber/html-img-alt": { "severity": "error" },
+        "omnicaliber/html-placeholder-link": { "severity": "error" },
+        "omnicaliber/html-title-length": { "severity": "error", "options": { "max_chars": 60 } },
+        "omnicaliber/html-description-length": { "severity": "error", "options": { "max_chars": 160 } },
+        "omnicaliber/html-title-required": { "severity": "error" },
+        "omnicaliber/html-title-single": { "severity": "error" },
+        "omnicaliber/html-description-required": { "severity": "error" },
+        "omnicaliber/html-description-single": { "severity": "error" }
+      }
+    },
+    {
+      "files": [
+        "docs-site/public/**/*.svg"
+      ],
+      "rules": {
+        "omnicaliber/svg-viewbox": { "severity": "error" },
+        "omnicaliber/svg-unique-ids": { "severity": "error" },
+        "omnicaliber/svg-aspect-ratio": { "severity": "error" }
       }
     },
     {
@@ -299,6 +453,8 @@
         "docs-site/src/content/docs/reference/rules.md"
       ],
       "rules": {
+        // The generated reference shows literal examples of placeholder tokens.
+        "omnicaliber/prose-placeholder": { "enabled": false },
         "omnicaliber/documentation": {
           "enabled": false,
           "options": {
@@ -780,6 +936,11 @@
     {
       "files": [
         "AGENTS.md",
+        ".agents/skills/**/SKILL.md",
+        "**/README.md",
+        "docs/*.md",
+        "docs-site/src/content/docs/**/*.md",
+        "research/**/*.md",
         "docs/decisions/*.md",
         "docs/requirements/*.md"
       ],

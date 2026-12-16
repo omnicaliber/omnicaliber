@@ -115,8 +115,8 @@ impl DecisionCache {
         })
     }
 
-    pub(crate) fn key(&self, endpoint: &str, scope: &str, body: &serde_json::Value) -> String {
-        decision_key(&self.namespace, endpoint, scope, body)
+    pub(crate) fn key(&self, endpoint: &str, body: &serde_json::Value) -> String {
+        decision_key(&self.namespace, endpoint, body)
     }
 
     pub(crate) async fn decide<F, Fut>(
@@ -248,15 +248,17 @@ impl DecisionCache {
     }
 }
 
-/// The `decision-cache-v1` key shared by the persistent cache and test cassettes
-/// so a recorded decision replays identically through either (ADR 0006, 0013).
-pub(crate) fn decision_key(
-    namespace: &str,
-    endpoint: &str,
-    scope: &str,
-    body: &serde_json::Value,
-) -> String {
-    let mut material = serde_json::json!(["decision-cache-v1", namespace, endpoint, scope, body]);
+/// Persistent decisions and cassettes share request identity across API keys (ADR 0072).
+pub(crate) fn decision_key(namespace: &str, endpoint: &str, body: &serde_json::Value) -> String {
+    canonical_digest(serde_json::json!([
+        "decision-cache-v2",
+        namespace,
+        endpoint,
+        body
+    ]))
+}
+
+pub(crate) fn canonical_digest(mut material: serde_json::Value) -> String {
     material.sort_all_objects();
     digest(material.to_string().as_bytes())
 }

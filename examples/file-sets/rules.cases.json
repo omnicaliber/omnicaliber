@@ -26,6 +26,21 @@
     },
     {
       "rule": "project/flag-has-entry",
+      "name": "the flag is missing from the registry",
+      "files": [
+        { "path": "flags.json", "text": "{}" },
+        { "path": "src/app.ts", "text": "isEnabled('beta')" }
+      ],
+      "expect": [
+        {
+          "finding": "project/flag-has-entry",
+          "path": "src/app.ts",
+          "substring": "beta"
+        }
+      ]
+    },
+    {
+      "rule": "project/flag-has-entry",
       "name": "the registry lists the flag",
       "files": [
         { "path": "flags.json", "text": "{\"beta\": true}" },

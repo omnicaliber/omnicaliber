@@ -45,6 +45,46 @@ pub trait UrlFetcher: Send + Sync {
 pub struct UrlRetrieval {
     fetcher: Arc<dyn UrlFetcher>,
     cache: cache::FetchCache,
+    progress: tokio::sync::watch::Sender<UrlCounts>,
+}
+
+/// Logical URL checks across all documents using this service.
+#[derive(Clone, Copy, Default)]
+pub struct UrlCounts {
+    /// Checks that returned an observation, including failures and cache hits.
+    pub completed: usize,
+    /// Queued and in-flight checks.
+    pub pending: usize,
+}
+
+/// Tracks a document's outstanding checks until completion or cancellation.
+pub struct UrlBatch<'a> {
+    progress: &'a tokio::sync::watch::Sender<UrlCounts>,
+    remaining: usize,
+}
+
+impl UrlBatch<'_> {
+    /// Record one final result, regardless of the number of attempts.
+    ///
+    /// # Panics
+    /// Panics if the batch has no checks left.
+    pub fn complete_one(&mut self) {
+        assert!(self.remaining > 0, "URL batch already complete");
+        self.remaining -= 1;
+        self.progress.send_modify(|counts| {
+            counts.pending -= 1;
+            counts.completed += 1;
+        });
+    }
+}
+
+impl Drop for UrlBatch<'_> {
+    fn drop(&mut self) {
+        if self.remaining > 0 {
+            self.progress
+                .send_modify(|counts| counts.pending -= self.remaining);
+        }
+    }
 }
 
 /// Storage for URL observations. Hosts should use a distinct database path for
@@ -66,6 +106,23 @@ impl UrlRetrieval {
         Self {
             fetcher,
             cache: cache::FetchCache::new(storage),
+            progress: tokio::sync::watch::channel(UrlCounts::default()).0,
+        }
+    }
+
+    /// Subscribe to aggregate reachability counts without exposing destinations.
+    #[must_use]
+    pub fn progress(&self) -> tokio::sync::watch::Receiver<UrlCounts> {
+        self.progress.subscribe()
+    }
+
+    /// Include queued destinations before the evaluator limits concurrency.
+    #[must_use]
+    pub fn begin_batch(&self, size: usize) -> UrlBatch<'_> {
+        self.progress.send_modify(|counts| counts.pending += size);
+        UrlBatch {
+            progress: &self.progress,
+            remaining: size,
         }
     }
 

@@ -23,7 +23,7 @@ the `omnicaliber` program on your `PATH`.
    }
    ```
 
-In version 0.5.0 and on `main`, this configuration disables `omnicaliber/no-em-dash` and enables
+Since version 0.5.0, this configuration disables `omnicaliber/no-em-dash` and enables
 `omnicaliber/repeated-sentence`. The other
 [default rules](/omnicaliber/reference/configuration/#rule-selection)
 stay enabled.
@@ -49,8 +49,7 @@ selection and the two em dash rules.
 
 ## Check why a rule runs
 
-[Build the CLI from main](/omnicaliber/how-to/build-cli/) to see what enabled each rule.
-Version 0.5.0 does not show this information.
+CLI 0.6.0 and later show what enabled each rule.
 Run this command in the directory that contains `my-rules.json`.
 
 ```sh

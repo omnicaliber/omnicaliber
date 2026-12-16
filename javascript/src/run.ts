@@ -174,6 +174,9 @@ export interface RunFragment {
   column: number;
 }
 
+/**
+SDK checks have no CLI outcome. Read report.gate, report.completion and baseline_error.
+*/
 export interface RunResult {
   report: {
     version: number;

@@ -9,9 +9,7 @@ For all options, use `omnicaliber --help`.
 
 ## Check files from a list
 
-This option requires a [CLI built from main](/omnicaliber/how-to/build-cli/). Version 0.5.0 does not have this option.
-
-Use `--files-from FILE` when the names might exceed the command-line length
+In CLI 0.6.0 or later, use `--files-from FILE` when the names might exceed the command-line length
 limit. The CLI checks the files in one run, so rules that compare files can
 run once across the set. Use `--files-from -` to read the list from stdin.
 
@@ -79,7 +77,7 @@ explains the difference between a finding and a check that does not complete.
 
 `omnicaliber describe document.md` shows the rules for a file without running the checks.
 Use `--output-format text` to read the list.
-On `main`, the default JSON output includes two fields that version 0.5.0 omits.
+Version 0.6.0 added two fields to the default JSON output.
 
 - `origin` identifies what last enabled the rule. Its value is `default`, `rules` or `overrides[N]`.
   The first override has index 0.
@@ -89,6 +87,20 @@ On `main`, the default JSON output includes two fields that version 0.5.0 omits.
 For example, if you change only the severity of a default rule in `rules`,
 `origin` stays `default` and `configured_by` is `["rules"]`.
 See [Select rules for a file](/omnicaliber/how-to/configure-rules/#check-why-a-rule-runs).
+
+## URL check progress
+
+The [CLI built from main](/omnicaliber/how-to/build-cli/) writes a line
+to standard error every five seconds while URL checks are pending.
+
+```text
+URL checks: 12 completed, 3 pending
+```
+
+The counts start over on each watch cycle. Progress can appear even when the
+report stays the same. JSON and SARIF on standard output stay separate from
+these lines. Use `--quiet` or `--min-severity error` to hide progress and
+findings below error severity.
 
 ## Watch mode
 
@@ -113,7 +125,7 @@ The CLI shows the report for a timed check only if the report changes.
 If you use `--no-cache` or a cache entry expires, the CLI can repeat a paid
 model request even when the report stays the same.
 
-On `main`, an incomplete directory or glob search prevents watch mode from starting.
+An incomplete directory or glob search prevents watch mode from starting.
 It also prevents the CLI from writing a baseline. Correct the search error and start the command again.
 
 An error in a file does not stop watch mode. After you correct the file, the CLI
@@ -168,12 +180,12 @@ The value of `command.outcome` is `failed` or `succeeded`. Error findings alone 
 not change it to `failed`. Each notification has a `kind`:
 
 - `unmatched_override`: A pattern in `overrides` matches no checked file.
-- `skipped_symlink` (on `main` after 0.5.0) gives the `path` and `reason` for each link skipped during
+- `skipped_symlink` gives the `path` and `reason` for each link skipped during
   directory or glob discovery. Text counts links with unchecked targets.
   Use `--verbose` to list all skipped links or `--error-on-skipped-symlinks`
   to exit 2 even when another path reached the same file. To check a linked
   file, pass its path directly.
-- `discovery_error` (on `main` after 0.5.0) names a path the CLI could not read during a directory or glob
+- `discovery_error` names a path the CLI could not read during a directory or glob
   search. The report still includes findings from readable files. The CLI exits 2.
 - `interrupted`: Ctrl+C stopped the command.
 - `baseline_not_generated`: The CLI could not make the baseline.
@@ -181,3 +193,66 @@ not change it to `failed`. Each notification has a `kind`:
 The CLI writes the baseline file after the report. If it cannot write the file, the
 report does not show the failure. Standard error and the exit code show it. Reports from watch mode do not
 contain `command`.
+
+### Read a JSON report in CI
+
+A dashboard that checks only `completion` and `gate` can show a failed scan as
+clean. Save the exit code before you read the report. For a single check, treat
+exit 2 or `command.outcome` of `failed` as a command failure. Exit 1 means the
+command succeeded and findings block the change.
+
+Try these commands in an empty directory on a system with symbolic links.
+The quotes around the glob let the CLI find the broken link.
+
+```sh
+echo "{rules: {'omnicaliber/max-lines': {severity: 'error', options: {max: 1}}}}" > omnicaliber.json5
+echo ok > clean.md
+ln -s missing.md link.md
+
+status=0
+omnicaliber --output-format json --error-on-skipped-symlinks '*.md' > links.json || status=$?
+echo "$status"
+
+status=0
+printf 'clean.md\0missing.md\0' | omnicaliber --output-format json --files-from - --null > files.json || status=$?
+echo "$status"
+
+printf 'one\ntwo\n' > long.md
+status=0
+omnicaliber --output-format json long.md > lines.json || status=$?
+echo "$status"
+```
+
+| Report       | Exit | `command.outcome` | `completion` | `gate`     |
+| ------------ | ---- | ----------------- | ------------ | ---------- |
+| `links.json` | 2    | `failed`          | `complete`   | `clean`    |
+| `files.json` | 2    | `failed`          | `partial`    | `error`    |
+| `lines.json` | 1    | `succeeded`       | `complete`   | `findings` |
+
+Use `jq` to read the reason for each failure and keep findings from every
+file, even on exit 2.
+
+```sh
+jq '{outcome: .command.outcome,
+     notifications: [.command.notifications[] | {level, kind, message}],
+     files: [.artifacts[] | {path, failures, outcomes, findings}]}' links.json files.json lines.json
+```
+
+The first run checks `clean.md` and reports `link.md` in a `skipped_symlink`
+notification at level `error`. The second run tries to check `missing.md`.
+Look in that file's `failures` even if the command has no notifications.
+
+In the [CLI built from main](/omnicaliber/how-to/build-cli/), a worker
+can report an `inconclusive` result when it has insufficient evidence.
+The entry in `outcomes` gives the target and the reason.
+The corresponding entry in `failures` has the same `status`.
+If the worker also reports an invalid target, the CLI adds a separate
+failure with status `failed`. The report keeps the valid findings.
+
+For a single check, mark the scan as failed if the report is missing,
+invalid or lacks `command`. Show the exit code and standard error. For
+example, `omnicaliber --config missing.json --output-format json clean.md`
+exits 2 before it writes a report.
+SDK, browser, MCP and watch reports can omit `command`. In that case the
+command status is unknown. See the
+[command outcome contract](https://github.com/omnicaliber/omnicaliber/blob/main/docs/requirements/cli.md#command-outcome).

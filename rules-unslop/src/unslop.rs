@@ -232,6 +232,7 @@ impl Detector {
         Finding {
             rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/unslop-jev"),
             finding_code: Some(self.id),
+            reference_type: None,
             structured: None,
             message: format!(
                 "{}: {} sentences above probability {}, {:.2} per 1000 words exceeds {}.",

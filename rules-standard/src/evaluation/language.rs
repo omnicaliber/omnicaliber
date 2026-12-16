@@ -119,6 +119,7 @@ pub(crate) async fn lint(
             Ok(DecisionOutcome::Evaluated(answers)) if answers[QUESTION] >= policy.threshold => report.findings.push(Finding {
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
                 finding_code: Some(QUESTION),
+                reference_type: None,
                         structured: None,
                 message: format!("Possible terminology mismatch with the configured glossary (model score {:.3}, threshold {}). Review the terms in: {:?}",
                     answers[QUESTION], policy.threshold, &prose.text()[occurrence.text.clone()]),

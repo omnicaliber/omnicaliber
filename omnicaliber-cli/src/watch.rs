@@ -272,7 +272,12 @@ impl Session {
             }
         };
         let finished = {
-            let driver = drive(prepared);
+            let driver = super::url_progress::during(
+                self.network.urls.progress(),
+                self.args.output.min_severity(),
+                &cancel,
+                Box::pin(drive(prepared)),
+            );
             tokio::pin!(driver);
             tokio::select! {
                 biased;

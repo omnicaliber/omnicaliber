@@ -155,9 +155,9 @@ the names of the inputs to `requires` in the manifest:
 - `front_matter` gives the values of the YAML fields. The CLI does not run this rule
   on files that are not Markdown or MDX.
 
-This example contains two rules. The `skill-name` rule requires `front_matter`. It
-compares the `name` field of a skill with its directory. The `not-empty` rule requires
-`source`. It gives an error for an empty file:
+The `skill-name` rule requires `front_matter`. It compares the `name` field of a
+skill with its directory. The `not-empty` rule requires `source`. It gives an error
+for an empty file:
 
 ```python
 from pathlib import PurePosixPath
@@ -199,6 +199,72 @@ not correct YAML, the CLI does not run the rule and the exit code is 2.
 
 A rule must give the same findings for a document each time. Do not keep results from
 one document for the next document.
+
+## Report a Python call
+
+Use the worker package from `main` for this example and the regex example below.
+
+Python's abstract syntax tree (AST) gives a line number and a byte column for
+each end of a call. Use `document.ast_span(node)` to get the character indexes
+that `source_finding` and `Edit` take. Parse the exact text in `document.source`.
+The slice `document.source[start:end]` includes the call's closing parenthesis.
+
+Save this worker as `no_print.py`. In the manifest and policy above, replace
+`no-todo` with `no-print`. In the manifest, change the script to `./no_print.py`
+and set `requires` to `["source"]`.
+
+```python
+import ast
+
+from omnicaliber_worker import DocumentRule, Worker
+
+
+def no_print(document, _options):
+    for node in ast.walk(ast.parse(document.source)):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id == "print":
+                start, end = document.ast_span(node)
+                yield document.source_finding(start, end, "Use the logger.")
+
+
+Worker("project", "1.0.0", {"no-print": DocumentRule(no_print)}).serve()
+```
+
+Run the worker on a Python file with an accent before the call.
+
+```sh
+echo 'café = 1; print("😀")' > demo.py
+omnicaliber --config policy.json demo.py
+```
+
+The finding covers `print("😀")`. A node with missing or invalid coordinates
+raises `ValueError`. For example, the module that `ast.parse` returns has no
+source range.
+
+## Convert a regex match to bytes
+
+If you build a protocol message yourself, use `LocatedText` on the exact string
+you searched. Each `é` in `Résumé` takes two UTF-8 bytes, so `skill` starts at
+string index 7 and byte 9.
+
+```python
+import re
+
+from omnicaliber_worker import LocatedText
+
+source = "Résumé skill"
+located = LocatedText(source)
+match = re.search(r"skill", source)
+assert match is not None
+span = located.byte_span(*match.span())
+assert span == {"start": 9, "end": 14}
+assert source.encode()[span["start"] : span["end"]].decode() == match.group()
+```
+
+Reuse one `LocatedText` for all matches in that string. Pass `byte_span` the
+start and exclusive end in Unicode code points. An empty match gives two equal
+byte offsets. Use `span` when a finding requires a nonempty match.
+Document finding methods already convert string indexes for you.
 
 ## Check a YAML or JSON file
 
@@ -301,6 +367,13 @@ processes.
 The [file-set example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md)
 also has a rule with two sets.
 
+To check how a guide spells a path, use the CLI and worker package from
+`main`. Set `"requires": ["references"]` on the Markdown or MDX set and
+pass `--project` a project file with `reference_types`. Each match includes
+the full spelling, its UTF-8 byte range, the configured type and the result
+of resolving the target. The [installation path example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#check-installation-paths)
+shows how two commands can name the same file through different paths.
+
 ## Read shared data one time
 
 Some rules compare each document with the same data, such as a list of decision
@@ -338,8 +411,8 @@ The data does not stay in memory for the next run:
 `omnicaliber plugins test` runs a rule on example documents and compares the findings
 with the findings that you expect.
 
-Use a [CLI built from main](/omnicaliber/how-to/build-cli/) for this example.
-Each case selects its own `rule`. Version 0.5.0 requires one `rule` for the full suite.
+In CLI 0.6.0 and later, each case selects its own `rule`. To update a 0.5.0
+suite, move `rule` from the top level into every case.
 
 1. Write the test cases in `no-todo.cases.json`. Give each rule at least
    one case that expects no findings.
@@ -380,13 +453,34 @@ Each case selects its own `rule`. Version 0.5.0 requires one `rule` for the full
 The exit code is 1 when a case fails. A case also fails when the configuration does not
 enable the rule for its path.
 
-An unknown field such as `message` in `expect` gives exit code 2.
+To skip loading `.env`, run `omnicaliber plugins test --no-env-file no-todo.cases.json`.
+In 0.6.0, putting `--no-env-file` before `plugins test` can cause the CLI to
+lint files and skip the suite.
+
 For a rule that compares files, supply a `files` array of objects with `path` and `text`.
 Include the primary file's `path` in each expected finding.
 See the [example with two rules](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/rules.cases.json).
 
 The [test reference](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/README.md#test-a-rule)
 shows how to use files as examples and how to test fixes.
+
+### Assert the location and reason
+
+Use a [CLI built from main](/omnicaliber/how-to/build-cli/) and the
+worker package from the same checkout for these assertions.
+
+Each expected finding needs either a nonempty `substring` or `"whole_file": true`.
+For example, `{"finding": "project/validate", "whole_file": true}` checks that
+the rule reports the file itself. A span covering every character fails this test.
+
+To distinguish two warnings on the same text, pass `code="unresolved"` to `prose_finding`.
+Add `"code": "unresolved"` to the expected finding. The test will still pass
+when you reword the warning.
+
+For a validator that returns only fixed text,
+use `"message": "Resolve the TODO."` to check the whole message instead.
+Both comparisons are case-sensitive. If you supply both fields, they must
+match the same finding. An unknown field in `expect` gives exit code 2.
 
 ## Read large documents faster
 

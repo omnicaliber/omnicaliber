@@ -93,6 +93,7 @@ impl ProseCheck for Prepared {
             result.findings.push(Finding {
                 rule_id: RuleId::from_static("example/probe"),
                 finding_code: None,
+                reference_type: None,
                 structured: None,
                 message: "marker".into(),
                 span: occurrence.spans[0].clone(),
@@ -429,6 +430,7 @@ impl ProseCheck for OccurrenceCheck {
                 .map(|occurrence| Finding {
                     rule_id: RuleId::from_static("example/occurrences"),
                     finding_code: None,
+                    reference_type: None,
                     structured: None,
                     message: "exclamation".into(),
                     span: occurrence.spans[0].clone(),

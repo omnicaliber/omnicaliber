@@ -57,6 +57,8 @@ pub struct Finding {
     pub rule_id: crate::rule_id::RuleId,
     /// Stable code for the kind of finding within the rule.
     pub finding_code: Option<&'static str>,
+    /// Configured reference type that matched this occurrence, if any.
+    pub reference_type: Option<String>,
     /// Structured record and field identity, when the input supplies it.
     pub structured: Option<crate::artifacts::structured::RecordLocation>,
     /// Human-readable explanation.

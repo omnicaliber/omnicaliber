@@ -11,6 +11,8 @@ from omnicaliber_worker import Document, DocumentFinding, DocumentRule, Worker
 
 def check(document: Document, _options: dict) -> Iterator[DocumentFinding]:
     data = document.data
+    if data == {}:
+        yield document.file_finding("Give the team a name in this empty mapping.")
     if isinstance(data, dict) and "owner" in data:
         yield document.key_finding("/owner", "Rename owner to team.")
         if data["owner"] == "":

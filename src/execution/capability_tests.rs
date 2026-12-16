@@ -82,6 +82,7 @@ impl ProseCheck for PreparedProse {
             findings: vec![super::Finding {
                 rule_id: RuleId::from_static("test/custom-prose"),
                 finding_code: None,
+                reference_type: None,
                 structured: None,
                 span: 0..document.source().len(),
                 message: "Retained finding".into(),

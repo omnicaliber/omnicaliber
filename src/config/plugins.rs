@@ -97,16 +97,22 @@ pub(crate) struct DocumentInputs {
     pub source: bool,
     pub front_matter: bool,
     pub data: bool,
+    pub references: bool,
 }
 impl DocumentInputs {
     /// Read a `requires` array, which names each input at most once.
     pub(crate) fn parse(requires: &[String]) -> Option<Self> {
+        Self::parse_set(requires).filter(|inputs| !inputs.references)
+    }
+
+    pub(crate) fn parse_set(requires: &[String]) -> Option<Self> {
         let mut inputs = Self::default();
         for name in requires {
             let input = match name.as_str() {
                 "prose" => &mut inputs.prose,
                 "source" => &mut inputs.source,
                 "data" => &mut inputs.data,
+                "references" => &mut inputs.references,
                 "front_matter" => &mut inputs.front_matter,
                 _ => return None,
             };

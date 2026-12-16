@@ -4,10 +4,10 @@ use omnicaliber_core::Severity;
 #[derive(clap::Args)]
 pub(crate) struct OutputArguments {
     /// Hide findings whose resolved severity is below this level. A view filter
-    /// only: it never changes which rules run or the exit status.
+    /// only. The error level also silences URL progress.
     #[arg(long, value_enum, value_name = "LEVEL")]
     min_severity: Option<MinSeverity>,
-    /// Show only error-severity findings; sugar for --min-severity error.
+    /// Show only error-severity findings and silence URL progress.
     #[arg(long, conflicts_with = "min_severity")]
     quiet: bool,
 }

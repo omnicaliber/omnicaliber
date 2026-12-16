@@ -248,6 +248,12 @@ These documents contain four errors. If you use your own documents, go to
      related file docs/adr/0002-database.md
    ```
 
+   The missing `issue` has no text to highlight, so the finding points to the
+   start of the mapping. If you add `"additionalProperties": false` to a
+   schema, the [CLI built from main](/omnicaliber/how-to/build-cli/)
+   highlights a single unexpected key. If one error lists several keys,
+   the finding points to the start of the mapping.
+
 2. Correct the errors in the example documents:
 
    - In `docs/adr/0002-database.md`, change `approved` to `accepted`.

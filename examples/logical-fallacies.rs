@@ -76,6 +76,7 @@ fn finding(
     Ok(Some(Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static("example/logical-fallacies"),
         finding_code: Some(id),
+        reference_type: None,
         structured: None,
         message: format!(
             "Review document for {id} (model score {score:.3}, threshold {THRESHOLD}). Anchor marks the start of prose, not the faulty inference."

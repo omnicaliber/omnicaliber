@@ -198,6 +198,7 @@ fn finding(check: &'static str, span: std::ops::Range<usize>, mut message: Strin
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/documentation"),
         finding_code: Some(check),
+        reference_type: None,
         message,
         span,
         related: Vec::new(),

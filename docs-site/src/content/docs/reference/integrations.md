@@ -8,7 +8,7 @@ This page lists the available integrations and their access requirements.
 
 ## Browser playground
 
-The [playground](/omnicaliber/playground/) accepts UTF-8 text, Markdown, MDX,
+The [playground](/omnicaliber/playground/) accepts UTF-8 text, Markdown, MDX, <!-- omnicaliber-disable-line omnicaliber/references-exist: Pages copies the playground from a separate build. -->
 code, structured records, and TOML, as well as images, audio, PDF, and DOCX files. It
 accepts a maximum of 10 files. Each text file can contain a maximum of 256 KiB.
 

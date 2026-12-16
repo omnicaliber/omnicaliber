@@ -3,6 +3,13 @@
   "cases": [
     {
       "rule": "python-owner/check",
+      "name": "report an empty mapping on the whole file",
+      "format": "json",
+      "text": "{}",
+      "expect": [{ "finding": "python-owner/check", "whole_file": true }]
+    },
+    {
+      "rule": "python-owner/check",
       "name": "report the YAML key",
       "format": "yaml",
       "text": "owner: Platform\n",

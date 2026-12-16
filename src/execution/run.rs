@@ -651,6 +651,7 @@ impl Run {
             return Ok(None);
         }
         let options = FileSetOptions {
+            references: self.references.as_ref(),
             texts: &self.texts,
             display: &|path| display_name(&self.base, path),
             planning: self.planning,

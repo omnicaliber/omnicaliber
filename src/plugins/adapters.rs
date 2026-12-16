@@ -364,7 +364,14 @@ pub(super) fn check_each<T>(
                     },
                 )
                 .unwrap_or_default();
-            check(value).map_err(|error| format!("findings[{index}]{message}: {error}"))
+            let valid = match value.get("code") {
+                None => Ok(()),
+                Some(Value::String(code)) => super::validate_finding_code(code),
+                Some(_) => Err("finding code must be a string".into()),
+            };
+            valid
+                .and_then(|()| check(value))
+                .map_err(|error| format!("findings[{index}]{message}: {error}"))
         })
         .collect()
 }

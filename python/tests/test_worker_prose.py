@@ -8,7 +8,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from omnicaliber_worker.prose import LocatedText
+from omnicaliber_worker import LocatedText
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -35,6 +35,18 @@ def ask(script, text, *checks):
 
 
 class LocatedTextTests(unittest.TestCase):
+    def test_byte_span_recovers_regex_matches(self):
+        for source in ("", "skill", "Résumé skill", "😀 café"):
+            located = LocatedText(source)
+            encoded = source.encode()
+            for match in re.finditer(r"skill|😀|café|(?= )|$", source):
+                with self.subTest(source=source, match=match.span()):
+                    span = located.byte_span(*match.span())
+                    start, end = span["start"], span["end"]
+                    self.assertEqual(start, len(source[: match.start()].encode()))
+                    self.assertEqual(encoded[start:end].decode(), match.group())
+                    self.assertEqual(end, start + len(match.group().encode()))
+
     def test_regex_ranges_after_unicode(self):
         text = "é e\u0301 😀 café café"
         located = LocatedText(text)
@@ -50,6 +62,8 @@ class LocatedTextTests(unittest.TestCase):
         for start, end in [(-1, 1), (1, 0), (0, 0), (0, 3), (True, 2), (0, 1.5)]:
             with self.subTest(start=start, end=end), self.assertRaises(ValueError):
                 located.span(start, end)  # ty: ignore[invalid-argument-type]
+        with self.assertRaises(ValueError):
+            located.byte_span(3, 3)
         with self.assertRaises(ValueError):
             LocatedText("").span(0, 0)
         for text in ["\ud800", "\udfff", "\ud83d\ude00"]:
@@ -87,7 +101,7 @@ class LocatedTextTests(unittest.TestCase):
                 "-S",
                 "-c",
                 (
-                    "from omnicaliber_worker.prose import LocatedText; import sys; "
+                    "from omnicaliber_worker import LocatedText; import sys; "
                     "assert 'omnicaliber._native' not in sys.modules; "
                     "assert LocatedText('é').span(0, 1) == {'start': 0, 'end': 2}"
                 ),
@@ -96,5 +110,6 @@ class LocatedTextTests(unittest.TestCase):
             capture_output=True,
             text=True,
             check=False,
+            timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stderr)

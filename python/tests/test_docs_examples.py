@@ -25,6 +25,7 @@ class DocsExampleTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 check=True,
+                timeout=30,
             )
         expected = (EXAMPLES / "run/sdk-output.txt").read_text(encoding="utf-8")
         self.assertEqual(result.stdout, expected)

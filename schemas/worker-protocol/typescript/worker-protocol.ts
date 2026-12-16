@@ -61,6 +61,7 @@ export type CollectRequest = ExportRequest & {
   source?: string;
   front_matter?: FrontMatter;
   data?: ParsedData;
+  references?: FileReferences;
 };
 export type CompareRequest = ExportRequest & {
   operation: 'compare';
@@ -241,6 +242,45 @@ export interface RuleCheck {
   export: string;
   options: RecordUnknown;
 }
+export interface FileReferences {
+  origin: ReferenceTarget;
+  matches: ReferenceMatch[];
+}
+export interface ReferenceTarget {
+  project: string;
+  path: string;
+  revision: string;
+}
+export interface ReferenceMatch {
+  reference_type: string;
+  /**
+   * Exact source bytes of the full regex match, including text outside id.
+   */
+  spelling: string;
+  span: Span;
+  resolution: ResolvedReference | DirectoryReference | MissingReference | AmbiguousReference | UnavailableReference;
+}
+export interface ResolvedReference {
+  kind: 'resolved';
+  target: ReferenceTarget;
+}
+export interface DirectoryReference {
+  kind: 'directory';
+  project: string;
+  path: string;
+}
+export interface MissingReference {
+  kind: 'missing';
+  reason: string;
+}
+export interface AmbiguousReference {
+  kind: 'ambiguous';
+  candidates: ReferenceTarget[];
+}
+export interface UnavailableReference {
+  kind: 'unavailable';
+  reason: string;
+}
 export interface CollectedFile {
   /**
    * The file's path, relative to the request's `root`.
@@ -293,6 +333,10 @@ export interface FileLocation {
   kind: 'file';
 }
 export interface Finding {
+  /**
+   * Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter.
+   */
+  code?: string;
   location: ProseLocation | SourceLocation | FileLocation;
   message: string;
   fix?: Fix;
@@ -330,6 +374,10 @@ export interface FileReference {
   path: string;
 }
 export interface SetFinding {
+  /**
+   * Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter.
+   */
+  code?: string;
   message: string;
   primary: FactReference | FileReference;
   /**
@@ -657,6 +705,10 @@ export interface InputReference {
   fact: string;
 }
 export interface InputFinding {
+  /**
+   * Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter.
+   */
+  code?: string;
   /**
    * @minItems 1
    */

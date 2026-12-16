@@ -682,6 +682,7 @@ mod tests {
         let raw = omnicaliber_core::execution::Finding {
             rule_id: visual.rule_id,
             finding_code: Some(visual.finding_code),
+            reference_type: None,
             structured: None,
             message: "review image".into(),
             span: 0..1,

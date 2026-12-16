@@ -11,8 +11,8 @@ use crate::{
     config::{NamespacePlan, ScopedConfig},
     execution::views::ProjectInputs,
     references::{
-        ArtifactRef, HeadingAnchors, Inventory, ReferenceIndex, ReferenceType, Scope, Symlink,
-        SymlinkTarget, TargetSource,
+        ArtifactRef, HeadingAnchors, Inventory, ReferenceIndex, ReferenceType, Scope, SiteRoute,
+        Symlink, SymlinkTarget, TargetSource,
     },
     relationships::supersession::{
         ReplacementId, SupersessionDeclaration, SupersessionOverlay, SupersessionRecord,
@@ -48,6 +48,8 @@ struct Project {
     /// Whether fragments such as `#L10` name lines.
     #[serde(default)]
     line_links: bool,
+    #[serde(default)]
+    site_routes: Vec<SiteRoute>,
 }
 
 /// Reads link targets from the project roots, and logs the paths looked up there.
@@ -164,6 +166,7 @@ impl ReferenceInputs {
                 complete: gaps.0.len() == known,
                 heading_anchors: project.heading_anchors,
                 line_links: project.line_links,
+                site_routes: project.site_routes,
             });
         }
         let index = ReferenceIndex::new(Inventory {
@@ -219,13 +222,22 @@ impl ReferenceInputs {
         if let Some(reason) = &self.unavailable {
             return Err(reason);
         }
-        Ok(ProjectInputs {
+        Ok(self.inputs(path))
+    }
+
+    /// Keep usable matches when the inventory has gaps. The caller must fail the set.
+    pub(crate) fn for_collection(&self, path: &Path) -> (ProjectInputs<'_>, Option<&str>) {
+        (self.inputs(Some(path)), self.unavailable.as_deref())
+    }
+
+    fn inputs(&self, path: Option<&Path>) -> ProjectInputs<'_> {
+        ProjectInputs {
             target: path
                 .and_then(|path| resolved_path(path).ok())
                 .and_then(|path| self.targets.get(&path)),
             index: &self.index,
             supersession: self.supersession.as_ref(),
-        })
+        }
     }
 }
 

@@ -9,6 +9,7 @@ use super::{
     identity::Identities,
     linked_source::Text,
     plugins::{ParsedInputs, WorkerProse, prose_spans, source_span, whole_file_fragment},
+    run::reference_inputs::ReferenceInputs,
     run_results::{
         ArtifactAccumulator, Diagnostic, Failure, FailureSubject, FileSetMember, FileSetMembers,
         FileSetRecord, Fragment, RunReport,
@@ -17,15 +18,17 @@ use super::{
     views::HostServices,
 };
 use crate::{
-    artifacts::evidence::Snapshot,
+    artifacts::{evidence::Snapshot, markdown::Document},
     cancellation::Cancellation,
     extractors::ConfiguredPrograms,
     finding_management::{suppressions::Suppressions, unused_suppression::OtherStage},
+    formats::Format,
     plugins::{
         CollectInput, Comparison, FactCache, FileSetRule, Host, Requested, own_path,
         protocol::{self, FactLocation, SetFindingPrimary, SetFindingRelatedItem},
         read_stable,
     },
+    references::{ArtifactRef, ReferenceResolver, Resolution},
     rule_id::RuleId,
     texts::Texts,
 };
@@ -59,6 +62,7 @@ fn evidence_by_file(
 
 /// How a host runs its file-set rules.
 pub(super) struct FileSetOptions<'a> {
+    pub references: Option<&'a Result<ReferenceInputs, String>>,
     /// Read instead of the files on disk.
     pub texts: &'a Texts,
     /// How the run's report names a file.
@@ -145,6 +149,127 @@ struct Job<'a> {
     path: &'a str,
 }
 
+struct MemberInputs<'a> {
+    facts: FactCache,
+    prose: Option<WorkerProse>,
+    parsed: ParsedInputs,
+    projects: Option<&'a Result<ReferenceInputs, String>>,
+    references: Option<Result<(protocol::FileReferences, Vec<String>), String>>,
+}
+
+impl From<&ArtifactRef> for protocol::ReferenceTarget {
+    fn from(target: &ArtifactRef) -> Self {
+        Self {
+            project: target.project.clone(),
+            path: target.path.clone(),
+            revision: target.revision.clone(),
+        }
+    }
+}
+
+fn resolution(result: Resolution) -> protocol::ReferenceMatchResolution {
+    match result {
+        Resolution::Resolved(target) => protocol::ResolvedReference {
+            kind: protocol::ResolvedReferenceKind::Resolved,
+            target: (&target).into(),
+        }
+        .into(),
+        Resolution::Directory { project, path } => protocol::DirectoryReference {
+            kind: protocol::DirectoryReferenceKind::Directory,
+            project,
+            path,
+        }
+        .into(),
+        Resolution::Missing(reason) | Resolution::MissingFragment(reason) => {
+            protocol::MissingReference {
+                kind: protocol::MissingReferenceKind::Missing,
+                reason,
+            }
+            .into()
+        }
+        Resolution::Ambiguous(targets) => protocol::AmbiguousReference {
+            kind: protocol::AmbiguousReferenceKind::Ambiguous,
+            candidates: targets.iter().map(Into::into).collect(),
+        }
+        .into(),
+        Resolution::Unavailable(reason) => protocol::UnavailableReference {
+            kind: protocol::UnavailableReferenceKind::Unavailable,
+            reason,
+        }
+        .into(),
+    }
+}
+
+fn file_references(
+    host: &Host,
+    projects: Option<&Result<ReferenceInputs, String>>,
+    path: &Path,
+    source: &str,
+) -> Result<(protocol::FileReferences, Vec<String>), String> {
+    const LIMIT: usize = 8 * 1_048_576;
+    let (project, gap) = projects
+        .ok_or("the references input requires a project inventory")?
+        .as_ref()
+        .map_err(Clone::clone)?
+        .for_collection(path);
+    let from = project
+        .target
+        .ok_or("file is outside the project inventory")?;
+    let document = match Format::from_extension(&host.extension(path)) {
+        Some(Format::Markdown) => Document::parse(source),
+        Some(Format::Mdx) => Document::parse_mdx(source).map_err(|error| error.to_string())?,
+        _ => return Err("references needs a Markdown or MDX file".into()),
+    };
+    let mut references = protocol::FileReferences {
+        origin: from.into(),
+        matches: Vec::new(),
+    };
+    let mut errors: Vec<_> = gap.into_iter().map(str::to_owned).collect();
+    // Count the empty envelope once, then each match and its separating comma.
+    // A short identifier can expand into thousands of candidates on every use.
+    let mut bytes = serde_json::to_vec(&references).map_err(|e| e.to_string())?;
+    let mut size = bytes.len();
+    let check_size = |size: usize| {
+        if size > LIMIT {
+            return Err("references input exceeds 8 MiB".to_owned());
+        }
+        Ok(())
+    };
+    check_size(size)?;
+    let gaps = project
+        .index
+        .visit_configured(&document, from, |name, span, kind| {
+            let Some(spelling) = source.get(span.clone()) else {
+                errors.push(format!("invalid source span for {name}"));
+                return Ok(());
+            };
+            let result = project.index.resolve(&kind, from);
+            if let Resolution::Unavailable(reason) = &result {
+                errors.push(format!("{name} at byte {}: {reason}", span.start));
+            }
+            let item = protocol::ReferenceMatch {
+                reference_type: name.into(),
+                spelling: spelling.into(),
+                span: protocol::Span {
+                    start: span.start as u64,
+                    end: span.end as u64,
+                },
+                resolution: resolution(result),
+            };
+            bytes.clear();
+            serde_json::to_writer(&mut bytes, &item).map_err(|e| e.to_string())?;
+            size += bytes.len() + usize::from(!references.matches.is_empty());
+            check_size(size)?;
+            references.matches.push(item);
+            Ok(())
+        })?;
+    errors.extend(gaps);
+    references
+        .matches
+        .sort_by_key(|item| (item.span.start, item.span.end));
+    Ok((references, errors))
+}
+
 /// The facts of one file, and why they may not be all of them.
 struct Collected {
     facts: Vec<Fact>,
@@ -165,6 +290,7 @@ struct ReadFile {
 
 /// A finding before its evidence is captured.
 struct Pending {
+    code: Option<String>,
     message: String,
     primary: Place,
     related: Vec<Place>,
@@ -442,9 +568,13 @@ impl Host {
             Err(error) => return failed(None, error),
         };
         let snapshot = Snapshot::new(&bytes);
-        let mut facts = FactCache::with_sources(sources);
-        let mut prose: Option<WorkerProse> = None;
-        let mut parsed = ParsedInputs::default();
+        let mut cache = MemberInputs {
+            facts: FactCache::with_sources(sources),
+            prose: None,
+            parsed: ParsedInputs::default(),
+            projects: options.references,
+            references: None,
+        };
         let mut results = Vec::with_capacity(jobs.len());
         for job in jobs {
             results.push(
@@ -452,7 +582,7 @@ impl Host {
                     ids[job.rule],
                     job,
                     (path, &bytes, &snapshot),
-                    (&mut facts, &mut prose, &mut parsed),
+                    &mut cache,
                     cancel,
                 )
                 .await,
@@ -474,7 +604,7 @@ impl Host {
         id: &RuleId,
         job: &Job<'_>,
         (path, bytes, snapshot): (&Path, &[u8], &Snapshot),
-        (facts, prose, parsed): (&mut FactCache, &mut Option<WorkerProse>, &mut ParsedInputs),
+        cache: &mut MemberInputs<'_>,
         cancel: &Cancellation,
     ) -> Result<Collected, String> {
         let inputs = self.set_inputs(id, job.set)?;
@@ -483,6 +613,22 @@ impl Host {
         }
         let source =
             std::str::from_utf8(bytes).map_err(|_| "the file isn't valid UTF-8".to_owned())?;
+        let MemberInputs {
+            facts,
+            prose,
+            parsed,
+            projects,
+            references,
+        } = cache;
+        let (references, failures) = if inputs.references {
+            let (matches, failures) = references
+                .get_or_insert_with(|| file_references(self, *projects, path, source))
+                .as_ref()
+                .map_err(Clone::clone)?;
+            (Some(matches), failures.as_slice())
+        } else {
+            (None, [].as_slice())
+        };
         if inputs.prose && prose.is_none() {
             *prose = Some(self.worker_prose(path, source, facts, cancel).await);
         }
@@ -493,6 +639,7 @@ impl Host {
         };
         let (fields, data) = parsed.get(self, inputs, path, source)?;
         let input = CollectInput {
+            references,
             set: job.set,
             path: job.path,
             snapshot,
@@ -527,6 +674,7 @@ impl Host {
             facts: Vec::new(),
             errors: unread.to_vec(),
         };
+        collected.errors.extend_from_slice(failures);
         collected.errors.extend(own);
         for fact in returned {
             match fact {
@@ -602,7 +750,11 @@ impl Host {
                         match pending {
                             Err(error) => failures.push(error),
                             Ok((pending, holds)) => {
-                                let key = (pending.primary.clone(), pending.message.clone());
+                                let key = (
+                                    pending.primary.clone(),
+                                    pending.code.clone(),
+                                    pending.message.clone(),
+                                );
                                 if !holds {
                                     withholding.insert(key);
                                 } else if reported.insert(key) {
@@ -683,6 +835,7 @@ impl Host {
                         continue;
                     }
                 };
+                diagnostic.finding_code = finding.code;
                 diagnostic.whole_file = whole_file;
                 diagnostic.identifying = Some(identifying);
                 if let Some(file) = files.get_mut(&member_key(&finding.primary.file, inline)) {
@@ -998,6 +1151,7 @@ impl Evaluation<'_> {
             }
         }
         Ok(Pending {
+            code: finding.code,
             message: finding.message,
             primary,
             related,

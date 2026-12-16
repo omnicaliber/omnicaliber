@@ -78,6 +78,7 @@ pub(crate) async fn check_svg(
                         "omnicaliber/svg-visual-jev",
                     ),
                     finding_code: Some(*id),
+                    reference_type: None,
                     structured: None,
                     message: format!(
                         "Possible issue in the rendered SVG: {} (probability {probability:.2}).",

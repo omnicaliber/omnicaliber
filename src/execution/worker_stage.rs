@@ -149,8 +149,15 @@ impl Host {
             let result = match checked.remove(id) {
                 Some(result) => result,
                 None => {
-                    self.check_fact_rule(id, settings, (path, source), &mut facts, cancel)
-                        .await
+                    self.check_fact_rule(
+                        id,
+                        settings,
+                        (path, source),
+                        &mut facts,
+                        &mut artifact,
+                        cancel,
+                    )
+                    .await
                 }
             };
             results.push((id.clone(), result));

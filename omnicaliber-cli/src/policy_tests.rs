@@ -7,6 +7,7 @@ fn finding(confidence: Option<f64>) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/image-visual-jev"),
         finding_code: None,
+        reference_type: None,
         structured: None,
         message: "punctuation".into(),
         span: 1..4,

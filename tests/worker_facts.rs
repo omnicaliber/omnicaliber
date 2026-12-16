@@ -462,13 +462,17 @@ async fn ambiguous_selectors_and_missing_evidence_cannot_be_clean() {
 #[tokio::test]
 async fn malformed_findings_preserve_valid_siblings_but_identity_failure_invalidates_all() {
     let fixture = Fixture::new("heading-increment");
-    let findings = "result['findings']=[{'facts':[ref(f['headings'][1]['id']),ref(f['headings'][0]['id'])],'message':'valid finding'}, {'facts':[ref('unknown')],'message':'bad evidence'}, {'message':'missing facts'}]";
+    let findings = "result['findings']=[{'facts':[ref(f['headings'][1]['id']),ref(f['headings'][0]['id'])],'message':'valid finding','code':'order'}, {'facts':[ref('unknown')],'message':'bad evidence'}, {'message':'missing facts'}]";
     fixture.response(findings);
     let report = fixture.run("input.md", "# First\n### Jump\n").await;
     let artifact = &report.artifacts()[0];
     assert_eq!(report.gate(), Gate::Error);
     assert_eq!(artifact.findings().len(), 1);
     assert_eq!(artifact.findings()[0].message, "valid finding");
+    assert_eq!(
+        artifact.findings()[0].finding_code.as_deref(),
+        Some("order")
+    );
     let failures: Vec<_> = artifact.failures().iter().map(|f| &f.message).collect();
     assert_eq!(
         failures,
@@ -1766,11 +1770,19 @@ async fn target_outcome_validation_preserves_sibling_findings() {
         report.artifacts()[0].outcomes()[0].status,
         OutcomeStatus::Inconclusive
     );
+    let failures = report.artifacts()[0].failures();
+    assert_eq!(failures.len(), 2);
     assert!(
-        report.artifacts()[0]
-            .failures()
-            .iter()
-            .any(|f| f.message.contains("attribution"))
+        failures.iter().any(|failure| {
+            failure.status == OutcomeStatus::Inconclusive && failure.message.contains("ambiguous")
+        }),
+        "{failures:?}"
+    );
+    assert!(
+        failures.iter().any(|failure| {
+            failure.status == OutcomeStatus::Failed && failure.message.contains("attribution")
+        }),
+        "{failures:?}"
     );
 }
 

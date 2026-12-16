@@ -56,6 +56,7 @@ fn transcript_rule(document: &Document) -> Result<Vec<String>, String> {
                     "language/inclusive-address",
                 ),
                 finding_code: None,
+                reference_type: None,
                 structured: None,
                 message: "consider everyone instead of you guys".into(),
                 span: occurrence.spans[0].clone(),

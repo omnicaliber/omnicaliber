@@ -44,6 +44,16 @@ class Member(Document):
         """The set's name in the manifest."""
         return self._request["set"]
 
+    @property
+    def references(self) -> dict:
+        """The origin and configured matches, with spans in UTF-8 bytes."""
+        self._require("references")
+        return self._request["references"]
+
+    def reference_fact(self, match: Mapping, value: object) -> Fact:
+        """Collect a fact at a match's original byte span."""
+        return Fact(value, {"kind": "source", "span": match["span"]})
+
     def prose_fact(self, start: int, end: int, value: object) -> Fact:
         """Collect a fact from a nonempty character range of `prose`."""
         return Fact(value, self.prose_finding(start, end, "").location)
@@ -77,9 +87,12 @@ class SetFinding:
     message: str
     related: tuple[dict, ...]
     requires_complete: tuple[str, ...] | None
+    code: str | None = None
 
     def encode(self) -> dict:
         encoded: dict = {"primary": self.primary, "message": self.message}
+        if self.code is not None:
+            encoded["code"] = self.code
         if self.related:
             encoded["related"] = list(self.related)
         if self.requires_complete is not None:
@@ -97,6 +110,7 @@ class _Place:
         self,
         message: str,
         *,
+        code: str | None = None,
         related: Iterable[CollectedFact | CollectedFile] = (),
         requires_complete: Iterable[str] | None = None,
     ) -> SetFinding:
@@ -108,7 +122,7 @@ class _Place:
         """
         names = None if requires_complete is None else tuple(requires_complete)
         places = tuple(place._reference for place in related)
-        return SetFinding(self._reference, message, places, names)
+        return SetFinding(self._reference, message, places, names, code)
 
 
 @dataclass(frozen=True)

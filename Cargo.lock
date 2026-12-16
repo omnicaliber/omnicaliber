@@ -2506,7 +2506,7 @@ dependencies = [
 
 [[package]]
 name = "omnicaliber-browser"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "js-sys",
  "omnicaliber-core",
@@ -2522,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "omnicaliber-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2554,7 +2554,7 @@ dependencies = [
 
 [[package]]
 name = "omnicaliber-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "ahash",
  "base64 0.23.1",
@@ -2608,7 +2608,7 @@ dependencies = [
 
 [[package]]
 name = "omnicaliber-javascript"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "napi",
  "napi-build",
@@ -2621,7 +2621,7 @@ dependencies = [
 
 [[package]]
 name = "omnicaliber-python"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "omnicaliber-core",
  "pyo3",
@@ -2632,7 +2632,7 @@ dependencies = [
 
 [[package]]
 name = "omnicaliber-syntax"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -3632,7 +3632,7 @@ dependencies = [
 
 [[package]]
 name = "rule-codegen"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde_json",
  "syn 3.0.10",
@@ -3640,7 +3640,7 @@ dependencies = [
 
 [[package]]
 name = "rules-standard"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -3658,7 +3658,7 @@ dependencies = [
 
 [[package]]
 name = "rules-unslop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "futures-util",
  "omnicaliber-core",

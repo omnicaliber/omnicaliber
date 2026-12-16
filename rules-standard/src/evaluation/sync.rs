@@ -1072,6 +1072,7 @@ fn finding(
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(RULE),
         finding_code: Some(check),
+        reference_type: None,
         structured: None,
         message,
         span,

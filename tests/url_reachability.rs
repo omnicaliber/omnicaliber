@@ -280,11 +280,29 @@ fn ttl_defaults_validation_and_description_agree() {
 }
 
 #[test]
+fn dropping_a_batch_removes_only_its_outstanding_checks() {
+    let retrieval =
+        url_fetch::UrlRetrieval::new(Arc::new(StubFetcher), url_fetch::CacheStorage::Memory);
+    let progress = retrieval.progress();
+    let mut first = retrieval.begin_batch(20);
+    let mut second = retrieval.begin_batch(1);
+    assert_eq!(progress.borrow().pending, 21);
+    first.complete_one();
+    drop(first);
+    assert_eq!(progress.borrow().pending, 1);
+    assert_eq!(progress.borrow().completed, 1);
+    second.complete_one();
+    assert_eq!(progress.borrow().pending, 0);
+    assert_eq!(progress.borrow().completed, 2);
+}
+
+#[test]
 fn repeated_runs_reuse_successes_and_failures() {
     let retrieval =
         url_fetch::UrlRetrieval::new(Arc::new(StubFetcher), url_fetch::CacheStorage::Memory);
     let run = |source: &str, policy| run_with(source, policy, &retrieval);
     let source = "[ok](https://example.com/cached-runs/200) [dead](https://example.com/cached-runs/404) [error](https://example.com/cached-runs/boom)";
+    let progress = retrieval.progress();
     for cached in [false, true] {
         let report = run(
             source,
@@ -293,6 +311,9 @@ fn repeated_runs_reuse_successes_and_failures() {
                 ..UrlReachabilityPolicy::default()
             },
         );
+        let counts = *progress.borrow();
+        assert_eq!(counts.pending, 0);
+        assert_eq!(counts.completed, if cached { 6 } else { 3 });
         assert_eq!(report.findings().len(), 1);
         assert_eq!(report.execution_errors().len(), 1);
         assert_eq!(

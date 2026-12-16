@@ -18,17 +18,78 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// One expected finding: a stable rule id and a substring its span must cover.
-/// Message text is never asserted; it may contain model-generated prose.
+/// One expected finding, identified by rule and primary location.
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RawExpectation")]
 pub struct Expectation {
     /// Qualified `plugin-id/rule-name` the finding must carry.
     pub finding: String,
-    /// Substring the finding's original source excerpts must contain.
-    pub substring: String,
+    /// Primary evidence required for this finding.
+    pub location: ExpectedLocation,
+    /// Exact rule-local diagnostic identifier.
+    pub code: Option<String>,
+    /// Exact wording for deterministic validators.
+    pub message: Option<String>,
     /// Primary file for a finding in an inline file set.
     pub path: Option<PathBuf>,
+}
+
+/// How the rule located its finding.
+#[derive(Debug)]
+pub enum ExpectedLocation {
+    /// A span whose source excerpts contain this text.
+    Substring(String),
+    /// The file itself, even when a span would cover all its text.
+    WholeFile,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawExpectation {
+    finding: String,
+    path: Option<PathBuf>,
+    #[serde(default, deserialize_with = "present")]
+    substring: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    whole_file: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    code: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    message: Option<String>,
+}
+
+// Reject explicit nulls so they cannot hide a second assertion.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+impl TryFrom<RawExpectation> for Expectation {
+    type Error = String;
+
+    fn try_from(raw: RawExpectation) -> Result<Self, Self::Error> {
+        let location = match (raw.substring, raw.whole_file) {
+            (Some(text), None) if !text.is_empty() => ExpectedLocation::Substring(text),
+            (None, Some(true)) => ExpectedLocation::WholeFile,
+            _ => {
+                return Err(format!(
+                    "{}: specify exactly one of a nonempty `substring` or `whole_file: true`",
+                    raw.finding
+                ));
+            }
+        };
+        if let Some(code) = &raw.code {
+            crate::plugins::validate_finding_code(code)?;
+        }
+        Ok(Self {
+            finding: raw.finding,
+            code: raw.code,
+            message: raw.message,
+            path: raw.path,
+            location,
+        })
+    }
 }
 
 /// One member of an inline file set.
@@ -162,8 +223,17 @@ impl Suite {
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = fs::read_to_string(path)
             .map_err(|e| format!("cannot read case file {}: {e}", path.display()))?;
-        let mut suite: Self = serde_json::from_str(&text)
-            .map_err(|e| format!("invalid case file {}: {e}", path.display()))?;
+        let mut suite: Self = serde_json::from_str(&text).map_err(|e| {
+            let mut message = format!("invalid case file {}: {e}", path.display());
+            if serde_json::from_str::<serde_json::Value>(&text)
+                .is_ok_and(|root| root.get("rule").is_some())
+            {
+                message.push_str(
+                    ". Move the root-level `rule` into each case and keep `config` at the root.",
+                );
+            }
+            message
+        })?;
         suite.root = path
             .parent()
             .unwrap_or_else(|| Path::new("."))
@@ -382,7 +452,7 @@ impl Suite {
         compare(
             &case.expect,
             findings(&outcome.report),
-            case.files.is_some(),
+            case.files.is_none().then_some(fixtures[0].path.as_path()),
         )?;
         match &case.fixed {
             Some(expected) => assert_fixed(prepare(&fixtures)?, &fixtures[0], expected).await,
@@ -545,44 +615,96 @@ impl Drop for TempDir {
 fn compare(
     expected: &[Expectation],
     mut remaining: Vec<(&Path, &Diagnostic)>,
-    inline: bool,
+    single_path: Option<&Path>,
 ) -> Result<(), String> {
     // Each artifact already orders its findings. Preserve that order within a path.
     remaining.sort_by_key(|(path, _)| *path);
-    let describe = |path: Option<&Path>, rule: &str, text: &str| {
+    let describe = |path: Option<&Path>,
+                    rule: &str,
+                    location: &ExpectedLocation,
+                    code: Option<&str>,
+                    message: Option<&str>| {
         let prefix = path.map_or_else(String::new, |p| format!("{}: ", p.display()));
-        format!("{prefix}{rule} ~ {text:?}")
+        let code = code.map_or_else(String::new, |c| format!(" code={c:?}"));
+        let message = message.map_or_else(String::new, |m| format!(" message={m:?}"));
+        let place = match location {
+            ExpectedLocation::Substring(text) => format!("~ {text:?}"),
+            ExpectedLocation::WholeFile => "(whole file)".into(),
+        };
+        format!("{prefix}{rule} {place}{code}{message}")
     };
+    let locations: Vec<_> = remaining
+        .iter()
+        .map(|(_, f)| {
+            if f.whole_file {
+                ExpectedLocation::WholeFile
+            } else {
+                ExpectedLocation::Substring(excerpt(f))
+            }
+        })
+        .collect();
+    // Only a span can match another member of a checkout comparison.
+    let paths: Vec<_> = expected
+        .iter()
+        .map(|want| match want.location {
+            ExpectedLocation::WholeFile => want.path.as_deref().or(single_path),
+            ExpectedLocation::Substring(_) => want.path.as_deref(),
+        })
+        .collect();
+    let mut owners = vec![None; remaining.len()];
     let mut missing = Vec::new();
-    for want in expected {
-        if let Some(index) = remaining.iter().position(|(path, finding)| {
-            want.path.as_deref().is_none_or(|p| member_path(p) == *path)
-                && finding_matches(finding, want)
+    for (index, want) in expected.iter().enumerate() {
+        if !assign(index, &mut owners, |i, j| {
+            let want = &expected[i];
+            let (path, finding) = remaining[j];
+            paths[i].is_none_or(|p| member_path(p) == path)
+                && finding.rule_id.as_str() == want.finding
+                && match (&want.location, &locations[j]) {
+                    (ExpectedLocation::Substring(text), ExpectedLocation::Substring(actual)) => {
+                        actual.contains(text)
+                    }
+                    (ExpectedLocation::WholeFile, ExpectedLocation::WholeFile) => true,
+                    _ => false,
+                }
+                && want
+                    .code
+                    .as_ref()
+                    .is_none_or(|code| finding.finding_code.as_ref() == Some(code))
+                && want
+                    .message
+                    .as_ref()
+                    .is_none_or(|message| &finding.message == message)
         }) {
-            remaining.remove(index);
-        } else {
             missing.push(describe(
-                want.path.as_deref(),
+                paths[index],
                 &want.finding,
-                &want.substring,
+                &want.location,
+                want.code.as_deref(),
+                want.message.as_deref(),
             ));
         }
     }
-    if missing.is_empty() && remaining.is_empty() {
+    if missing.is_empty() && owners.iter().all(Option::is_some) {
         return Ok(());
     }
     let mut parts = Vec::new();
     if !missing.is_empty() {
         parts.push(format!("missing [{}]", missing.join(", ")));
     }
-    if !remaining.is_empty() {
+    if owners.iter().any(Option::is_none) {
+        let show_message = expected.iter().any(|want| want.message.is_some());
         let extra = remaining
             .iter()
-            .map(|(path, finding)| {
+            .zip(&locations)
+            .zip(owners)
+            .filter_map(|(item, owner)| owner.is_none().then_some(item))
+            .map(|((path, finding), location)| {
                 describe(
-                    inline.then_some(*path),
+                    Some(*path),
                     finding.rule_id.as_str(),
-                    &excerpt(finding),
+                    location,
+                    finding.finding_code.as_deref(),
+                    show_message.then_some(&finding.message),
                 )
             })
             .collect::<Vec<_>>()
@@ -612,8 +734,40 @@ fn is_below(path: &Path) -> bool {
             .all(|part| matches!(part, Component::CurDir | Component::Normal(_)))
 }
 
-fn finding_matches(finding: &Diagnostic, want: &Expectation) -> bool {
-    finding.rule_id.as_str() == want.finding && excerpt(finding).contains(&want.substring)
+// A broad expectation can take the only match for a later code or message.
+// Search for a free finding, then move earlier matches along that path.
+fn assign(
+    start: usize,
+    owners: &mut [Option<usize>],
+    matches: impl Fn(usize, usize) -> bool,
+) -> bool {
+    let mut queue = std::collections::VecDeque::from([(start, None)]);
+    let mut via = vec![None; owners.len()];
+    let mut unvisited = owners.len();
+    while let Some((want, previous)) = queue.pop_front() {
+        for index in 0..owners.len() {
+            if via[index].is_some() || !matches(want, index) {
+                continue;
+            }
+            via[index] = Some((want, previous));
+            if let Some(owner) = owners[index] {
+                unvisited -= 1;
+                if unvisited == 0 {
+                    return false;
+                }
+                queue.push_back((owner, Some(index)));
+            } else {
+                let mut i = index;
+                while let Some((owner, previous)) = via[i] {
+                    owners[i] = Some(owner);
+                    let Some(parent) = previous else { break };
+                    i = parent;
+                }
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Only primary spans identify a finding. Related files can quote the same text.

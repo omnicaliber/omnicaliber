@@ -312,6 +312,22 @@ else:
 ";
 
 #[test]
+fn set_findings_distinguish_codes_and_keep_valid_siblings() {
+    let worker = MESSAGES.replace("'message': line", "'message': 'problem', 'code': line");
+    let project = Project::with_worker(&["source"], &["*.md"], &worker);
+    project.write("a.md", "One.\n");
+    project.write("messages.txt", "first\nfirst\ninvalid code\nsecond");
+    let run = project.json(&["a.md"]);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert!(run.failures().join("").contains("invalid finding code"));
+    let report = run.report();
+    let findings = report["artifacts"][0]["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    assert_eq!(findings[0]["finding_code"], "first");
+    assert_eq!(findings[1]["finding_code"], "second");
+}
+
+#[test]
 fn a_set_without_facts_is_still_compared() {
     let project = Project::with_worker(&["source"], &["*.md"], MESSAGES);
     project.write("a.md", "One.\n");
@@ -1424,4 +1440,225 @@ fn inline_members_stay_distinct_across_directory_symlinks() {
     check();
     std::os::unix::fs::symlink("ci", project.0.path().join("alias")).unwrap();
     check();
+}
+
+#[test]
+fn configured_matches_keep_command_spelling_and_resolution_without_source() {
+    let project = Project::with_worker(
+        &["references"],
+        &["guide.md"],
+        r"
+if r['operation'] == 'collect':
+    assert 'source' not in r
+    refs = r['references']
+    assert refs['origin'] == {'project': 'p', 'revision': 'work', 'path': r['path']}
+    local, installed, missing = refs['matches']
+    assert [m['reference_type'] for m in refs['matches']] == ['checkout', 'installed', 'installed']
+    assert local['spelling'] == './skills/example/SKILL.md'
+    assert installed['spelling'] == '$HOME/.agents/skills/example/SKILL.md'
+    start = len('Café\n```sh\ncat ./skills/example/SKILL.md\ncat '.encode())
+    assert installed['span'] == {'start': start, 'end': start + len(installed['spelling'])}
+    assert local['resolution'] == installed['resolution'] == {
+        'kind': 'resolved', 'target': {'project': 'p', 'revision': 'work', 'path': 'skills/example/SKILL.md'}}
+    assert missing['resolution']['kind'] == 'missing'
+    result = {'facts': [{'value': installed['spelling'], 'location': {'kind': 'source', 'span': installed['span']}}]}
+else:
+    file, = r['sets']['all']['files']
+    result = {'findings': [{'primary': {'kind': 'fact', 'set': 'all', 'path': file['path'], 'index': 0},
+                            'message': 'check installation of ' + file['facts'][0]}]}
+",
+    );
+    project.write("guide.md", "Café\n```sh\ncat ./skills/example/SKILL.md\ncat $HOME/.agents/skills/example/SKILL.md\ncat $HOME/.agents/skills/absent/SKILL.md\n```\n[link](other)\n");
+    project.write("skills/example/SKILL.md", "Example");
+    project.write("inventory.json", json!({
+        "projects": [{"name":"p", "root":".", "revision":"work"}],
+        "reference_types": [
+            {"name":"installed","paths_from":"project","code_blocks":true,
+             "references":r"\$HOME/\.agents/(?P<id>skills/\w+/SKILL\.md)"},
+            {"name":"checkout","paths_from":"project","code_blocks":true,
+             "references":r"\./(?P<id>skills/\w+/SKILL\.md)"},
+            {"name":"ignored","paths_from":"project","documents":["other.md"],"code_blocks":true,
+             "references":r"(?P<id>skills/\w+/SKILL\.md)"}
+        ]
+    }).to_string());
+    let run = project.json(&["--project", "inventory.json", "guide.md"]);
+    assert_eq!(run.code, Some(1), "{} {}", run.stdout, run.stderr);
+    assert_eq!(
+        run.findings(),
+        ["guide.md: check installation of $HOME/.agents/skills/example/SKILL.md"]
+    );
+    let no_inventory = project.json(&["guide.md"]);
+    assert_eq!(no_inventory.code, Some(2));
+    assert!(
+        no_inventory
+            .failures()
+            .join(" ")
+            .contains("project inventory")
+    );
+}
+
+#[test]
+fn unavailable_references_keep_other_facts_and_fail_the_set() {
+    let project = Project::with_worker(
+        &["references"],
+        &["guide.md"],
+        r"
+if r['operation'] == 'collect':
+    good, unknown = r['references']['matches']
+    assert unknown['resolution']['kind'] == 'unavailable'
+    result = {'facts': [{'value': good['resolution']['kind']}]}
+else:
+    assert not r['sets']['all']['complete']
+    file, = r['sets']['all']['files']
+    result = {'findings': [{'primary': {'kind': 'fact', 'set': 'all', 'path': file['path'], 'index': 0},
+                            'message': file['facts'][0], 'requires_complete': []}]}
+",
+    );
+    project.write("guide.md", "p:guide.md other:target.md");
+    project.write(
+        "inventory.json",
+        json!({
+            "projects": [{"name":"p", "root":".", "revision":"work"}],
+            "reference_types": [{"name":"path","paths_from":"project",
+                "references":r"(?P<project>\w+):(?P<id>\w+\.md)"}]
+        })
+        .to_string(),
+    );
+    let run = project.json(&["--project", "inventory.json", "guide.md"]);
+    assert_eq!(run.code, Some(2), "{}", run.stdout);
+    assert_eq!(run.findings(), ["guide.md: resolved"]);
+    assert!(run.failures().join(" ").contains("absent or incomplete"));
+}
+
+#[test]
+fn reference_sets_keep_ties_in_declaration_order_and_recheck_targets() {
+    let project = Project::with_worker(
+        &["references"],
+        &["*.mdx"],
+        r"
+if r['operation'] == 'collect':
+    matches = r['references']['matches']
+    if r['path'] == 'empty.mdx':
+        assert matches == []
+        result = {'facts': []}
+    else:
+        assert [m['reference_type'] for m in matches] == ['z', 'a', 'z', 'a']
+        assert all(m['spelling'] == 'ID-1' for m in matches)
+        assert matches[0]['span'] == {'start': 6, 'end': 10}
+        result = {'facts': [{'value': matches[0]['resolution']['kind']}]}
+else:
+    result = {'findings': [{'primary': {'kind': 'file', 'path': 'guide.mdx'},
+                            'message': r['sets']['all']['files'][1]['facts'][0]}]}
+",
+    );
+    project.write("guide.mdx", "Café ID-1\n\n{/* ID-1 */}\n");
+    project.write("empty.mdx", "Nothing here.");
+    let pattern = |name: &str| {
+        json!({
+            "name": name, "references": "ID-(?P<id>[0-9]+)",
+            "definitions": r"^record-(?P<id>[0-9]+)-.*\.txt$"
+        })
+    };
+    project.write(
+        "inventory.json",
+        json!({
+            "projects": [{"name":"p", "root":".", "revision":"work"}],
+            "reference_types": [pattern("z"), pattern("a")]
+        })
+        .to_string(),
+    );
+    let check = |kind: &str| {
+        let run = project.json(&["--project", "inventory.json", "guide.mdx"]);
+        assert_eq!(run.code, Some(1), "{} {}", run.stdout, run.stderr);
+        assert_eq!(run.findings(), [format!("guide.mdx: {kind}")]);
+    };
+    check("missing");
+    project.write("record-1-a.txt", "First");
+    check("resolved");
+    project.write("record-1-b.txt", "Second");
+    check("ambiguous");
+}
+
+#[test]
+fn repeated_ambiguous_matches_fail_before_sending_an_oversized_input() {
+    let project = Project::with_worker(
+        &["references"],
+        &["guide.md"],
+        "result = {'facts': []} if r['operation'] == 'collect' else {'findings': []}",
+    );
+    project.write("guide.md", "ID-1 ".repeat(2_000));
+    for n in 0..100 {
+        project.write(&format!("record-1-{n}.txt"), "");
+    }
+    project.write(
+        "inventory.json",
+        json!({
+            "projects": [{"name":"p", "root":".", "revision":"work"}],
+            "reference_types": [{"name":"record","references":"ID-(?P<id>[0-9]+)",
+                "definitions":r"^record-(?P<id>[0-9]+)-.*\.txt$"}]
+        })
+        .to_string(),
+    );
+    let run = project.json(&["--project", "inventory.json", "guide.md"]);
+    assert_eq!(run.code, Some(2), "{}", run.stdout);
+    assert!(
+        run.failures()
+            .join(" ")
+            .contains("references input exceeds 8 MiB")
+    );
+}
+
+#[test]
+fn whole_file_matches_only_the_primary_member() {
+    let project = Project::with_worker(
+        &["source"],
+        &["*.md"],
+        "
+if r['operation'] == 'collect':
+    result = {'facts': []}
+else:
+    files = r['sets']['all']['files']
+    places = [{'kind': 'file', 'path': f['path']} for f in files]
+    found = {'message': 'duplicate', 'primary': places[0], 'related': places[1:2]}
+    result = {'findings': [found] if len(files) > 1 else []}
+",
+    );
+    project.write("a.md", "same");
+    project.write("b.md", "same");
+    let file = |path: &str| json!({"path": path, "text": "same"});
+    let files = json!([file("a.md"), file("b.md"), file("c.md")]);
+    let inline = |name: &str, path: &str| {
+        json!({
+            "rule": "project/check", "name": name, "files": files,
+            "expect": [{"finding": "project/check", "path": path, "whole_file": true}]
+        })
+    };
+    let checkout = |path: &str| {
+        json!({
+            "rule": "project/check", "name": path, "path": path, "text": "same",
+            "expect": [{"finding": "project/check", "whole_file": true}]
+        })
+    };
+    project.write(
+        "cases.json",
+        json!({"config": "omnicaliber.json", "cases": [
+            {"rule": "project/check", "name": "quiet", "files": [file("a.md")]},
+            inline("primary", "a.md"), inline("related", "b.md"), inline("other", "c.md"),
+            checkout("a.md"), checkout("b.md")
+        ]})
+        .to_string(),
+    );
+    let run = project.run(&["plugins", "test", "cases.json"]);
+    assert_eq!(run.code, Some(1), "{} {}", run.stderr, run.stdout);
+    for expected in [
+        "ok project/check :: primary",
+        "FAIL project/check :: related",
+        "FAIL project/check :: other",
+        "ok project/check :: a.md",
+        "FAIL project/check :: b.md",
+        "missing [b.md: project/check (whole file)]",
+        "unexpected [a.md: project/check (whole file)]",
+    ] {
+        assert!(run.stdout.contains(expected), "{expected}: {}", run.stdout);
+    }
 }

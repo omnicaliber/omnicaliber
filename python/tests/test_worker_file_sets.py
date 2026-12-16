@@ -64,6 +64,30 @@ def respond(request, collect=nothing, compare=nothing):
 
 
 class FileSetTests(unittest.TestCase):
+    def test_reference_fact_keeps_byte_offsets_without_source(self):
+        span = {"start": 3, "end": 8}
+        request = {k: v for k, v in COLLECT.items() if k != "source"}
+        request["references"] = {
+            "origin": {"project": "p", "revision": "r", "path": "docs/é.md"},
+            "matches": [
+                {
+                    "span": span,
+                    "reference_type": "skill",
+                    "spelling": "a.txt",
+                    "resolution": {"kind": "missing", "reason": "p:a.txt"},
+                }
+            ],
+        }
+
+        def collect(member, _options):
+            (match,) = member.references["matches"]
+            yield member.reference_fact(match, match["spelling"])
+
+        self.assertEqual(
+            respond(request, collect)["result"]["facts"],
+            [{"value": "a.txt", "location": {"kind": "source", "span": span}}],
+        )
+
     def test_data_facts_without_source(self):
         key = {"start": 1, "end": 4}
         value = {"start": 5, "end": 6}
@@ -153,7 +177,7 @@ class FileSetTests(unittest.TestCase):
                 related=[first, failed],
                 requires_complete=["registry"],
             )
-            yield failed.finding("whole file")
+            yield failed.finding("whole file", code="missing")
             yield "not a finding"
 
         def fact(index):
@@ -170,7 +194,7 @@ class FileSetTests(unittest.TestCase):
                     "related": [fact(0), whole],
                     "requires_complete": ["registry"],
                 },
-                {"primary": whole, "message": "whole file"},
+                {"primary": whole, "message": "whole file", "code": "missing"},
             ],
         )
         self.assertEqual(len(result["errors"]), 1)

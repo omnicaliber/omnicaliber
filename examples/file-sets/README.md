@@ -51,3 +51,45 @@ Each `files` entry supplies a path relative to the configuration and its text.
 Only those files can join the sets. The workflows on disk stay out of the test.
 Read the member data the host sends you. Opening a path yourself reads the
 filesystem, where the file may have different content or be missing.
+
+## Check installation paths
+
+Suppose the installer links skills only inside the checkout. A guide tells
+readers to run `cat $HOME/.agents/skills/example/SKILL.md`. The skill exists,
+but the installer never created that link.
+
+Give the guide set `"requires": ["references"]` in the worker manifest.
+Pass a project inventory with `--project` and put these entries in its
+`reference_types` array. Both patterns resolve the same captured path.
+
+```json
+[
+  {
+    "name": "checkout",
+    "references": "\\./(?P<id>skills/[\\w-]+/SKILL\\.md)",
+    "paths_from": "project",
+    "code_blocks": true
+  },
+  {
+    "name": "installed",
+    "references": "\\$HOME/\\.agents/(?P<id>skills/[\\w-]+/SKILL\\.md)",
+    "paths_from": "project",
+    "code_blocks": true
+  }
+]
+```
+
+The project's Python rule can collect the installed spelling even when the
+file resolves. It needs neither a second regex nor the full text.
+
+```python
+def collect(member, options):
+    for match in member.references["matches"]:
+        if match["reference_type"] == "installed":
+            yield member.reference_fact(match, match["spelling"])
+```
+
+Compare can report each fact as a command that needs a local path. A project
+that installs global links would choose a different policy. In TypeScript,
+iterate over `member.references.matches` and use `member.referenceFact(match, value)`.
+Both helpers take the original byte span directly.

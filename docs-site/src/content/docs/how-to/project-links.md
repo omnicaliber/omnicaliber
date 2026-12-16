@@ -166,6 +166,36 @@ A link can also go to a line of code, such as `main.py#L10`. To check these link
 add `"line_links": true` to the project. Then the rule makes sure that the file
 has that line.
 
+## Check links to published pages
+
+Suppose your site serves `/guide/install/` from `docs/install.md`.
+[Build the CLI from main](/omnicaliber/how-to/build-cli/) to check
+the link against the Markdown source before you publish.
+
+1. Add `site_routes` to the `local` project in `project.json`. The project
+   object now looks like this.
+
+   ```json
+   {
+     "name": "local",
+     "root": ".",
+     "revision": "working-tree",
+     "gitignore": true,
+     "site_routes": [{ "prefix": "/guide/", "source": "docs" }]
+   }
+   ```
+
+2. Create `docs/install.md` and change the link in `README.md` to
+   `[installation guide](/guide/install/)`. Run `omnicaliber README.md`.
+
+The link passes if exactly one of `docs/install.md` and
+`docs/install/index.md` exists. If both exist, the target is ambiguous.
+The link `/guide/` itself needs `docs/index.md`.
+
+The longest matching prefix wins. Use a leading and trailing slash in the
+prefix. A link can omit the trailing slash. Relative links still use the ordinary file
+lookup. So do paths with a dot in the last component, such as `/guide/logo.svg`.
+
 ## Select the files that can be targets
 
 The CLI makes a list of the files below `root`. A link is correct if its target
@@ -331,6 +361,12 @@ the CLI how to find these references and the records that they identify.
    design.md:4:1: error: omnicaliber/references-exist: reference target does not exist: local:adr:0003
      "ADR-0003"
    ```
+
+   With a [CLI built from main](/omnicaliber/how-to/build-cli/), run
+   `omnicaliber --output-format json design.md`. The finding for `ADR-0003`
+   has `"reference_type": "adr"` and `"finding_code": "missing"`.
+   Use the first field to identify the pattern and the second to group failures
+   by cause. Ordinary Markdown links and images omit `reference_type`.
 
 6. Change `ADR-0001` to `ADR-0002`. Remove the line that contains `ADR-0003`.
    Then run the command again.

@@ -180,6 +180,34 @@ model CollectRequest extends ExportRequest {
   /** Present when the set requires `front_matter`. */
   front_matter?: FrontMatter;
   data?: ParsedData;
+
+  /** Configured matches in this snapshot, present only for sets requiring references. */
+  references?: FileReferences;
+}
+
+model FileReferences {
+  origin: ReferenceTarget;
+  matches: ReferenceMatch[];
+}
+
+model ReferenceTarget {
+  project: string;
+  path: string;
+  revision: string;
+}
+
+model ResolvedReference { kind: "resolved"; target: ReferenceTarget; }
+model DirectoryReference { kind: "directory"; project: string; path: string; }
+model MissingReference { kind: "missing"; reason: string; }
+model AmbiguousReference { kind: "ambiguous"; candidates: ReferenceTarget[]; }
+model UnavailableReference { kind: "unavailable"; reason: string; }
+
+model ReferenceMatch {
+  reference_type: string;
+  /** Exact source bytes of the full regex match, including text outside id. */
+  spelling: string;
+  span: Span;
+  resolution: ResolvedReference | DirectoryReference | MissingReference | AmbiguousReference | UnavailableReference;
 }
 
 /** What the host knows about one file of a set. */
@@ -267,7 +295,7 @@ model ProseLocation {
 
 /**
  * A nonempty range of the file's source. The rule must require `source`,
- * `front_matter` or `data`.
+ * `front_matter` or `data`. A file-set fact can also use `references`.
  */
 model SourceLocation {
   kind: "source";
@@ -284,6 +312,8 @@ model FileLocation {
 
 /** One rule finding. The location is required, so a lost span can't pass as a whole-file finding. */
 model Finding {
+  /** Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter. */
+  code?: string;
   location: ProseLocation | SourceLocation | FileLocation;
   message: string;
 
@@ -338,6 +368,8 @@ model FileReference {
 
 /** One finding of a file-set rule. It belongs to the file of its primary location. */
 model SetFinding {
+  /** Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter. */
+  code?: string;
   message: string;
   primary: FactReference | FileReference;
 
@@ -556,6 +588,8 @@ model InputReference {
   fact: string;
 }
 model InputFinding {
+  /** Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter. */
+  code?: string;
   @minItems(1)
   facts: InputReference[];
   message: string;

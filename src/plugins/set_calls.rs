@@ -23,6 +23,7 @@ pub(crate) struct CollectInput<'a> {
     pub(crate) snapshot: &'a Snapshot,
     pub(crate) source: Option<&'a str>,
     pub(crate) prose: Option<&'a ProseView>,
+    pub(crate) references: Option<&'a protocol::FileReferences>,
     pub(crate) data: Option<&'a protocol::ParsedData>,
     pub(crate) front_matter: Option<&'a protocol::FrontMatter>,
 }
@@ -45,7 +46,7 @@ impl Host {
         self.rule_definition(id.as_str())?
             .sets
             .get(set)
-            .and_then(|set| DocumentInputs::parse(&set.requires))
+            .and_then(|set| DocumentInputs::parse_set(&set.requires))
             .ok_or_else(|| format!("{id}: unknown set {set}"))
     }
 
@@ -58,7 +59,9 @@ impl Host {
         if inputs.source && !configured && format.is_some_and(|format| !format.is_text()) {
             return Some("needs a text file");
         }
-        if inputs.front_matter && !matches!(format, Some(Format::Markdown | Format::Mdx)) {
+        if (inputs.front_matter || inputs.references)
+            && !matches!(format, Some(Format::Markdown | Format::Mdx))
+        {
             return Some("needs a Markdown or MDX file");
         }
         if inputs.data && self.data_format(path).is_none() {
@@ -97,6 +100,7 @@ impl Host {
             source: input.source.map(str::to_owned),
             front_matter: input.front_matter.cloned(),
             data: input.data.cloned(),
+            references: input.references.cloned(),
         };
         let mut result = self.call(worker, request, cancellation, None).await?;
         let facts = take(&mut result, "facts")

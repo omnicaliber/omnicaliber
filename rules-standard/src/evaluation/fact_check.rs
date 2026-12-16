@@ -436,6 +436,7 @@ fn withheld(claim: &Claim) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
         finding_code: Some("withheld-internal"),
+        reference_type: None,
         structured: None,
         message: format!(
             "Claim withheld: {:?} references information that cannot be verified against the open web; not sent to the external verifier.",
@@ -453,6 +454,7 @@ fn skipped(claim: &Claim, floor: f64) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
         finding_code: Some("skipped-low-salience"),
+        reference_type: None,
         structured: None,
         message: format!(
             "Claim skipped: salience {:.3} is below the configured floor {floor:.3}; not checked.",
@@ -470,6 +472,7 @@ fn prior_contradicted(claim: &Claim, prior: &Feature<f64>) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
         finding_code: Some("prior-contradicted"),
+        reference_type: None,
         structured: None,
         message: format!(
             "Fact-check prior contradicted for {:?} (background knowledge of {}, no retrieved evidence; prior contradicted {:.3}). The verifier was not called.",
@@ -487,6 +490,7 @@ fn retrieval_failure(claim: &Claim) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
         finding_code: Some("retrieval-failure"),
+        reference_type: None,
         structured: None,
         message: format!(
             "Fact-check could not establish evidence for {:?} (retrieval failed); this is not a verdict.",
@@ -530,6 +534,7 @@ fn verdict(claim: &Claim, grounded: &Grounded, threshold: f64, grounded_dialect:
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
         finding_code: Some(verdict.finding_code()),
+        reference_type: None,
         structured: None,
         message: format!(
             "Fact-check verdict {} for {:?} ({grounding}; supported {supported:.3}, contradicted {contradicted:.3}).",

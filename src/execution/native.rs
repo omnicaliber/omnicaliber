@@ -326,6 +326,7 @@ impl<I> NativeCheck<I> {
             super::plugins::fact_diagnostic(
                 &self.rule,
                 FactDiagnostic {
+                    code: None,
                     message: message.into(),
                     evidence,
                 },

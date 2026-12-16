@@ -4,8 +4,9 @@ title: Build the CLI from source
 description: Compile the command-line interface and put it on your PATH.
 ---
 
-Use this procedure if there is no release for your computer, or if you want to
-change the source. For all other uses,
+Build from source to try an unreleased feature on `main` or change the code.
+You can also build the CLI if no release supports your computer.
+Otherwise,
 [install a release](/omnicaliber/how-to/install/) of the command-line
 interface, or CLI.
 

@@ -161,6 +161,7 @@ impl Policy {
                 (!suppressions.suppressed(source, ID, address.span.start)).then(|| Finding {
                     rule_id: RuleId::from_static(ID),
                     finding_code: None,
+                    reference_type: None,
                     structured: None,
                     message,
                     span: address.span.clone(),

@@ -295,6 +295,17 @@ pub fn yaml_to_json(node: &FrontMatterNode) -> Result<Value, ProseError> {
 /// Locate a JSON Pointer in the original YAML source.
 #[must_use]
 pub fn yaml_location(root: &FrontMatterNode, pointer: &str) -> Range<usize> {
+    yaml_target(root, pointer, None)
+}
+
+/// Locate a unique key in the mapping at a JSON Pointer, falling back to the
+/// enclosing node when the path or key cannot be resolved.
+#[must_use]
+pub fn yaml_key_location(root: &FrontMatterNode, pointer: &str, name: &str) -> Range<usize> {
+    yaml_target(root, pointer, Some(name))
+}
+
+fn yaml_target(root: &FrontMatterNode, pointer: &str, property: Option<&str>) -> Range<usize> {
     let mut node = root;
     for token in pointer
         .strip_prefix('/')
@@ -309,8 +320,19 @@ pub fn yaml_location(root: &FrontMatterNode, pointer: &str) -> Range<usize> {
             }
             _ => None,
         };
-        let Some(next) = next else { break };
+        let Some(next) = next else {
+            return node.span.clone();
+        };
         node = next;
+    }
+    if let (Some(name), FrontMatterValue::Mapping(entries)) = (property, &node.value) {
+        let mut keys = entries
+            .iter()
+            .map(|(key, _)| key)
+            .filter(|key| key.as_str() == Some(name));
+        if let (Some(key), None) = (keys.next(), keys.next()) {
+            return key.span.clone();
+        }
     }
     node.span.clone()
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import posixpath
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -38,9 +39,12 @@ class DocumentFinding:
     location: dict
     message: str
     fix: dict | None = None
+    code: str | None = None
 
     def encode(self) -> dict:
         encoded = {"location": self.location, "message": self.message}
+        if self.code is not None:
+            encoded["code"] = self.code
         return encoded if self.fix is None else {**encoded, "fix": self.fix}
 
 
@@ -135,20 +139,39 @@ class Document:
         return {location["pointer"]: location for location in locations}
 
     def prose_finding(
-        self, start: int, end: int, message: str, fix: Fix | None = None
+        self,
+        start: int,
+        end: int,
+        message: str,
+        fix: Fix | None = None,
+        *,
+        code: str | None = None,
     ) -> DocumentFinding:
         """Report a nonempty character range of `prose`."""
         text = self._located_prose
         location = {"kind": "prose", "span": text.span(start, end)}
-        return DocumentFinding(location, message, _fix(fix, text))
+        return DocumentFinding(location, message, _fix(fix, text), code)
+
+    def ast_span(self, node: ast.AST) -> tuple[int, int]:
+        """Return character indexes into source for a node parsed from it.
+
+        Pass the pair to source_finding or Edit. Invalid locations raise ValueError.
+        """
+        return self._located_source.ast_span(node)
 
     def source_finding(
-        self, start: int, end: int, message: str, fix: Fix | None = None
+        self,
+        start: int,
+        end: int,
+        message: str,
+        fix: Fix | None = None,
+        *,
+        code: str | None = None,
     ) -> DocumentFinding:
         """Report a nonempty character range of `source`."""
         text = self._located_source
         location = {"kind": "source", "span": text.span(start, end)}
-        return DocumentFinding(location, message, _fix(fix, text))
+        return DocumentFinding(location, message, _fix(fix, text), code)
 
     def _location(self, pointer: str) -> dict:
         if "data" not in self._request:
@@ -171,15 +194,22 @@ class Document:
         start = len(source[: span["start"]].decode())
         return start, start + len(source[span["start"] : span["end"]].decode())
 
-    def key_finding(self, pointer: str, message: str) -> DocumentFinding:
+    def key_finding(
+        self, pointer: str, message: str, *, code: str | None = None
+    ) -> DocumentFinding:
         """Report the mapping key at a JSON Pointer."""
         key = self._location(pointer).get("key")
         if key is None:
             raise ValueError(f"no key at {pointer!r}")
-        return DocumentFinding({"kind": "source", "span": key}, message)
+        return DocumentFinding({"kind": "source", "span": key}, message, code=code)
 
     def field_finding(
-        self, pointer: str, message: str, fix: Fix | None = None
+        self,
+        pointer: str,
+        message: str,
+        fix: Fix | None = None,
+        *,
+        code: str | None = None,
     ) -> DocumentFinding:
         """Report a field by its JSON Pointer, such as `/tags/0`.
 
@@ -192,20 +222,22 @@ class Document:
         location = self._location(pointer)
         while "value" not in location and "key" not in location:
             if not pointer:
-                return self.file_finding(message, fix)
+                return self.file_finding(message, fix, code=code)
             pointer = pointer.rpartition("/")[0]
             location = self._locations[pointer]
         span = location.get("value") or location["key"]
         edits = None if fix is None else _fix(fix, self._located_source)
-        return DocumentFinding({"kind": "source", "span": span}, message, edits)
+        return DocumentFinding({"kind": "source", "span": span}, message, edits, code)
 
-    def file_finding(self, message: str, fix: Fix | None = None) -> DocumentFinding:
+    def file_finding(
+        self, message: str, fix: Fix | None = None, *, code: str | None = None
+    ) -> DocumentFinding:
         """Report the whole file, for a problem that no text shows.
 
         A fix edits `source`, so it needs the rule to require that.
         """
         edits = None if fix is None else _fix(fix, self._located_source)
-        return DocumentFinding({"kind": "file"}, message, edits)
+        return DocumentFinding({"kind": "file"}, message, edits, code)
 
 
 def _ordered(value: object, pointer: str, order: Mapping[str, int]) -> object:
@@ -234,7 +266,7 @@ def _fix(fix: Fix | None, text: LocatedText) -> dict | None:
         "safety": fix.safety,
         "edits": [
             {
-                "span": text.edit_span(edit.start, edit.end),
+                "span": text.byte_span(edit.start, edit.end),
                 "replacement": edit.replacement,
             }
             for edit in fix.edits

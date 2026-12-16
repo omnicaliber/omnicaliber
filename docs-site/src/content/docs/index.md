@@ -70,7 +70,7 @@ rule with your usual tools without learning a special rule language.
 ### Limit what third-party rules can access
 
 A worker runs with your permissions. Use only workers you trust.
-On `main`, you can [install a sandboxed WebAssembly plugin](/omnicaliber/how-to/sandboxed-plugin/).
+With CLI 0.6.0, you can [install a sandboxed WebAssembly plugin](/omnicaliber/how-to/sandboxed-plugin/).
 The plugin receives the inputs you permit. It has no direct access to files,
 the network or environment variables.
 

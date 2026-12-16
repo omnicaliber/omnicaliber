@@ -212,6 +212,7 @@ pub(crate) type FactResults<T> = (
 );
 
 pub(crate) struct FactDiagnostic {
+    pub code: Option<String>,
     pub message: String,
     pub evidence: Vec<FactEvidence>,
 }
@@ -281,9 +282,9 @@ fn validate_sets(rule: &crate::config::plugins::Rule, name: &str) -> Result<(), 
     for (set, input) in &rule.sets {
         crate::config::plugins::identity(set)
             .map_err(|error| format!("{name}: sets.{set}: {error}"))?;
-        if crate::config::plugins::DocumentInputs::parse(&input.requires).is_none() {
+        if crate::config::plugins::DocumentInputs::parse_set(&input.requires).is_none() {
             return Err(format!(
-                "{name}: sets.{set}: requires must list any of prose, source, front_matter, and data"
+                "{name}: sets.{set}: requires must list any of prose, source, front_matter, data, and references"
             ));
         }
     }
@@ -661,6 +662,7 @@ impl Host {
                 })
                 .collect::<Result<_, String>>()?;
             ground(FactDiagnostic {
+                code: finding.code,
                 message: finding.message,
                 evidence,
             })
@@ -757,10 +759,6 @@ fn validate_outcomes(
             errors.push("invalid target outcome attribution or reason".into());
             continue;
         }
-        errors.push(format!(
-            "{}: {}: {}",
-            outcome.target, outcome.status, outcome.reason
-        ));
         outcomes.push(crate::execution::run_results::TargetOutcome {
             rule: rule.clone(),
             input: outcome.input,

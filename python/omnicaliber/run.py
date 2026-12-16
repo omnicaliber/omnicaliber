@@ -47,6 +47,9 @@ def run(
 ) -> dict[str, Any]:
     """Evaluate named rules once and return report, baseline, and baseline_error.
 
+    The SDK report has no CLI command outcome. Read ``gate`` and ``completion``
+    in the report and check ``baseline_error`` alongside it.
+
     Keys are qualified IDs, such as omnicaliber/no-em-dash or project/terminology.
     Rust evaluates built-in handles; custom rules' check methods run once here.
     Callback exceptions preserve findings already yielded and make work incomplete.
@@ -112,6 +115,9 @@ def check_file(
 ) -> dict[str, Any]:
     """Check one file's bytes with a configuration and return report, baseline,
     and baseline_error.
+
+    The SDK report has no CLI command outcome. Read ``gate`` and ``completion``
+    in the report and check ``baseline_error`` alongside it.
 
     ``config`` has the schema the CLI reads: its rules, overrides, severity
     policy, and extractors apply. ``config_dir`` anchors override globs and

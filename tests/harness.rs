@@ -94,20 +94,87 @@ async fn wrong_substring_fails_its_case_and_leaves_negatives_passing() {
     assert!(outcome.cases[1].failure.is_none());
 }
 
+#[tokio::test]
+async fn a_suite_rule_must_move_into_each_case() {
+    let rule = "phrases/avoid";
+    let config = json!(examples().join("policy.json"));
+    let mut cases = json!([
+        {"name": "hit", "text": "Café & tea", "format": "md",
+         "expect": [{"finding": rule, "substring": "Café"}]},
+        {"name": "quiet", "text": "tea", "format": "md", "expect": []}
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("suite.json");
+    for fields in [
+        format!(r#""rule":"{rule}","cases":{cases}"#),
+        format!(r#""cases":{cases},"rule":"{rule}""#),
+    ] {
+        fs::write(&path, format!(r#"{{"config":{config},{fields}}}"#)).unwrap();
+        let error = Suite::load(&path).unwrap_err();
+        assert!(error.contains(&path.display().to_string()), "{error}");
+        assert!(error.contains("line 1 column"), "{error}");
+        assert!(
+            error.contains("Move the root-level `rule` into each case"),
+            "{error}"
+        );
+        assert!(error.contains("keep `config` at the root"), "{error}");
+    }
+
+    for case in cases.as_array_mut().unwrap() {
+        case["rule"] = json!(rule);
+    }
+    let mut migrated = json!({"config": config, "cases": cases});
+    fs::write(&path, migrated.to_string()).unwrap();
+    let outcome = Suite::load(&path)
+        .unwrap()
+        .run(common::registry(), None, &Cancellation::default())
+        .await
+        .unwrap();
+    assert_eq!(outcome.cases.len(), 2);
+    assert!(outcome.passed(), "{:?}", outcome.cases);
+
+    migrated["rules"] = json!([rule]);
+    fs::write(&path, migrated.to_string()).unwrap();
+    let error = Suite::load(&path).unwrap_err();
+    assert!(error.contains("unknown field `rules`"), "{error}");
+    assert!(!error.contains("root-level"), "{error}");
+}
+
 #[test]
 fn load_reports_unknown_expectation_fields_at_their_source() {
     let suite = Scratch::new(&json!({
         "config": examples().join("policy.json"),
         "cases": [
             { "rule": "phrases/avoid", "name": "hit", "text": "Café", "format": "md",
-              "expect": [{ "finding": "phrases/avoid", "substring": "Café", "message": "wrong" }] },
+              "expect": [{ "finding": "phrases/avoid", "substring": "Café", "wording": "wrong" }] },
             { "rule": "phrases/avoid", "name": "quiet", "text": "tea", "format": "md", "expect": [] }
         ]
     }));
     let error = Suite::load(&suite.path).unwrap_err();
     assert!(error.contains(&suite.path.display().to_string()), "{error}");
-    assert!(error.contains("unknown field `message`"), "{error}");
+    assert!(error.contains("unknown field `wording`"), "{error}");
+    assert!(!error.contains("root-level"), "{error}");
     assert!(error.contains("line 1 column"), "{error}");
+}
+
+#[test]
+fn invalid_assertions_cannot_silently_turn_into_wildcards() {
+    for (key, value) in [
+        ("code", json!(null)),
+        ("message", json!(null)),
+        ("code", json!("")),
+        ("code", json!("a/b")),
+    ] {
+        let suite = Scratch::new(&json!({
+            "config": examples().join("policy.json"),
+            "cases": [
+                {"rule":"phrases/avoid","name":"hit","text":"Café","format":"md",
+                 "expect":[{"finding":"phrases/avoid","substring":"Café",(key):value}]},
+                {"rule":"phrases/avoid","name":"quiet","text":"tea","format":"md"}
+            ]
+        }));
+        assert!(Suite::load(&suite.path).is_err(), "{key} = {value}");
+    }
 }
 
 #[test]
@@ -170,7 +237,12 @@ def name(document, _options):
     directory = pathlib.PurePosixPath(document.path).parent.name
     found = re.search(r"^name: (.+)$", document.source, re.M)
     reserved = (pathlib.Path(document.root) / "reserved.txt").read_text().split()
-    if found[1] != directory or found[1] in reserved:
+    if found[1] == "duplicate":
+        yield document.file_finding("Duplicate handle", code="duplicate-handle")
+    elif found[1] == "both":
+        yield document.source_finding(*found.span(1), "reserved name", code="reserved")
+        yield document.source_finding(*found.span(1), directory, code="mismatch")
+    elif found[1] != directory or found[1] in reserved:
         fix = Fix("safe", (Edit(*found.span(1), directory),))
         yield document.source_finding(*found.span(1), "wrong name", fix)
 
@@ -232,6 +304,64 @@ impl Skills {
             .into_iter()
             .map(|case| case.failure)
             .collect()
+    }
+}
+
+#[tokio::test]
+async fn whole_file_assertions_distinguish_validation_errors() {
+    let project = Skills::new();
+    let case = |code: &str| {
+        json!({
+            "name":code, "rule":"skills/name", "path":"skills/a/SKILL.md", "text":"name: duplicate\n",
+            "expect":[{"finding":"skills/name","whole_file":true,"code":code,"message":"Duplicate handle"}]
+        })
+    };
+    let failures = project
+        .run(json!([
+            {"rule":"skills/name","name":"quiet","path":"skills/a/SKILL.md","text":"name: a\n"},
+            case("duplicate-handle"), case("invalid-name")
+        ]))
+        .await;
+    assert_eq!(&failures[..2], &[None, None]);
+    assert!(failures[2].as_deref().unwrap().contains("duplicate-handle"));
+}
+
+#[tokio::test]
+async fn expectations_distinguish_warnings_on_the_same_name() {
+    let project = Skills::new();
+    let case = |name: &str, directory: &str, text: &str, expect: serde_json::Value| {
+        json!({
+            "rule": "skills/name", "name": name, "path": format!("skills/{directory}/SKILL.md"),
+            "text": format!("name: {text}\n"), "expect": expect
+        })
+    };
+    let broad = json!({"finding":"skills/name","substring":"both"});
+    let mismatch = json!({"finding":"skills/name","substring":"both","code":"mismatch"});
+    let reserved = json!({"finding":"skills/name","substring":"both","code":"reserved"});
+    let by_text = json!({"finding":"skills/name","substring":"bad","message":"wrong name"});
+    let failures = project.run(json!([
+        case("quiet", "a", "a", json!([])),
+        case("two codes", "a", "both", json!([reserved, mismatch])),
+        case("changed wording", "b", "both", json!([reserved, mismatch])),
+        case("broad first", "a", "both", json!([broad, mismatch])),
+        case("wrong code", "a", "both", json!([reserved, reserved])),
+        case("text only", "a", "bad", json!([by_text])),
+        case("missing code", "a", "bad", json!([{"finding":"skills/name","substring":"bad","code":"reserved"}])),
+        case("partial text", "a", "bad", json!([{"finding":"skills/name","substring":"bad","message":"wrong"}])),
+        case("different findings", "a", "both", json!([broad, {"finding":"skills/name","substring":"both","message":"reserved name","code":"mismatch"}])),
+        case("too many copies", "a", "both", json!([broad, broad, broad]))
+    ])).await;
+    assert_eq!(&failures[..4], &[None, None, None, None]);
+    assert_eq!(failures[5], None);
+    for (index, detail) in [
+        (4, "mismatch"),
+        (6, "reserved"),
+        (7, "wrong name"),
+        (8, "reserved name"),
+        (9, "missing"),
+    ] {
+        let failure = failures[index].as_deref().unwrap();
+        assert!(failure.contains(detail), "{failure}");
     }
 }
 
@@ -446,4 +576,66 @@ fn inline_files_need_distinct_paths_and_unambiguous_expectations() {
             "{case}"
         );
     }
+}
+
+#[test]
+fn expectations_require_one_explicit_location() {
+    let choice = "nonempty `substring` or `whole_file: true`";
+    for (want, reason) in [
+        (json!({"finding": "a/b"}), choice),
+        (json!({"finding": "a/b", "substring": ""}), choice),
+        (json!({"finding": "a/b", "whole_file": false}), choice),
+        (
+            json!({"finding": "a/b", "substring": "owner", "whole_file": true}),
+            choice,
+        ),
+        (
+            json!({"finding": "a/b", "substring": "owner", "whole_file": false}),
+            choice,
+        ),
+        (
+            json!({"finding": "a/b", "substring": null, "whole_file": true}),
+            "null",
+        ),
+        (
+            json!({"finding": "a/b", "substring": "owner", "whole_file": null}),
+            "null",
+        ),
+        (
+            json!({"finding": "a/other", "whole_file": true}),
+            "another rule",
+        ),
+    ] {
+        let suite = Scratch::new(&json!({"config": "policy.json", "cases": [
+            {"rule": "a/b", "name": "quiet", "text": "", "format": "md"},
+            {"rule": "a/b", "name": "invalid", "text": "x", "format": "md",
+             "expect": [want]}
+        ]}));
+        let error = Suite::load(&suite.path).unwrap_err();
+        assert!(error.contains(reason), "{want}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn whole_file_rejects_a_key_span() {
+    let suite = Scratch::new(&json!({
+        "config": examples().join("python-owner-policy.json"),
+        "cases": [
+            {"rule": "python-owner/check", "name": "quiet", "text": "team: Platform", "format": "yaml"},
+            {"rule": "python-owner/check", "name": "key", "text": "owner: Platform", "format": "yaml",
+             "expect": [{"finding": "python-owner/check", "whole_file": true}]}
+        ]
+    }));
+    let result = Suite::load(&suite.path)
+        .unwrap()
+        .run(common::registry(), None, &Cancellation::default())
+        .await
+        .unwrap();
+    let error = result.cases[1].failure.as_ref().unwrap();
+    assert!(
+        error.contains("(whole file)")
+            && error.contains("unexpected")
+            && error.contains("~ \"owner\""),
+        "{error}"
+    );
 }

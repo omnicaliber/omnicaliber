@@ -46,6 +46,64 @@ class Request:
     operation: str
 
 
+@dataclass
+class ReferenceTarget:
+    project: str
+    path: str
+    revision: str
+
+
+class Kind(Enum):
+    resolved = "resolved"
+
+
+@dataclass
+class ResolvedReference:
+    kind: Kind
+    target: ReferenceTarget
+
+
+class Kind1(Enum):
+    directory = "directory"
+
+
+@dataclass
+class DirectoryReference:
+    kind: Kind1
+    project: str
+    path: str
+
+
+class Kind2(Enum):
+    missing = "missing"
+
+
+@dataclass
+class MissingReference:
+    kind: Kind2
+    reason: str
+
+
+class Kind3(Enum):
+    ambiguous = "ambiguous"
+
+
+@dataclass
+class AmbiguousReference:
+    kind: Kind3
+    candidates: list[ReferenceTarget]
+
+
+class Kind4(Enum):
+    unavailable = "unavailable"
+
+
+@dataclass
+class UnavailableReference:
+    kind: Kind4
+    reason: str
+
+
 class Status(Enum):
     collected = "collected"
     failed = "failed"
@@ -77,33 +135,33 @@ class FixSafety(Enum):
     display = "display"
 
 
-class Kind(Enum):
+class Kind5(Enum):
     prose = "prose"
 
 
 @dataclass
 class ProseLocation:
-    kind: Kind
+    kind: Kind5
     span: Span
 
 
-class Kind1(Enum):
+class Kind6(Enum):
     source = "source"
 
 
 @dataclass
 class SourceLocation:
-    kind: Kind1
+    kind: Kind6
     span: Span
 
 
-class Kind2(Enum):
+class Kind7(Enum):
     file = "file"
 
 
 @dataclass
 class FileLocation:
-    kind: Kind2
+    kind: Kind7
 
 
 @dataclass
@@ -118,25 +176,25 @@ class Collected:
     errors: list[str] | None = None
 
 
-class Kind3(Enum):
+class Kind8(Enum):
     fact = "fact"
 
 
 @dataclass
 class FactReference:
-    kind: Kind3
+    kind: Kind8
     set: str
     path: str
     index: int
 
 
-class Kind4(Enum):
+class Kind9(Enum):
     file = "file"
 
 
 @dataclass
 class FileReference:
-    kind: Kind4
+    kind: Kind9
     path: str
 
 
@@ -144,6 +202,7 @@ class FileReference:
 class SetFinding:
     message: str
     primary: FactReference | FileReference
+    code: str | None = None
     related: list[FactReference | FileReference] | None = None
     requires_complete: list[str] | None = None
 
@@ -354,7 +413,7 @@ class RelationshipEdge:
     evidence: str
 
 
-class Kind5(Enum):
+class Kind10(Enum):
     module = "module"
     stdlib = "stdlib"
     terminal = "terminal"
@@ -364,7 +423,7 @@ class Kind5(Enum):
 @dataclass
 class DependencyNode:
     id: str
-    kind: Kind5
+    kind: Kind10
     file: str | None = None
 
 
@@ -414,6 +473,7 @@ class InputReference:
 class InputFinding:
     facts: list[InputReference]
     message: str
+    code: str | None = None
 
 
 @dataclass
@@ -467,7 +527,7 @@ class DependencySource:
     snapshot: Snapshot
 
 
-class Kind6(Enum):
+class Kind11(Enum):
     runtime = "runtime"
     type_only = "type-only"
 
@@ -478,7 +538,7 @@ class DependencyImport:
     target: str
     file: str
     span: Span
-    kind: Kind6
+    kind: Kind11
 
 
 @dataclass
@@ -578,16 +638,17 @@ class CheckRequest(Request):
 
 
 @dataclass
-class CollectRequest(ExportRequest):
-    operation: Literal["collect"]
-    set: str
-    root: str
-    path: str
-    snapshot: Snapshot
-    prose: Prose | None = None
-    source: str | None = None
-    front_matter: FrontMatter | None = None
-    data: ParsedData | None = None
+class ReferenceMatch:
+    reference_type: str
+    spelling: str
+    span: Span
+    resolution: (
+        ResolvedReference
+        | DirectoryReference
+        | MissingReference
+        | AmbiguousReference
+        | UnavailableReference
+    )
 
 
 @dataclass
@@ -613,6 +674,7 @@ class Fix:
 class Finding:
     location: ProseLocation | SourceLocation | FileLocation
     message: str
+    code: str | None = None
     fix: Fix | None = None
 
 
@@ -870,6 +932,12 @@ RecordRelationshipDeclaration: TypeAlias = dict[str, RelationshipDeclaration]
 
 
 @dataclass
+class FileReferences:
+    origin: ReferenceTarget
+    matches: list[ReferenceMatch]
+
+
+@dataclass
 class DeclarationFact:
     id: str
     name: str
@@ -893,6 +961,20 @@ class RelationshipFacts:
     nodes: list[RelationshipNode]
     edges: list[RelationshipEdge]
     outcomes: list[ExtractionOutcome]
+
+
+@dataclass
+class CollectRequest(ExportRequest):
+    operation: Literal["collect"]
+    set: str
+    root: str
+    path: str
+    snapshot: Snapshot
+    prose: Prose | None = None
+    source: str | None = None
+    front_matter: FrontMatter | None = None
+    data: ParsedData | None = None
+    references: FileReferences | None = None
 
 
 @dataclass

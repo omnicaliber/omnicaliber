@@ -44,6 +44,7 @@ class CoverageWorkerTests(unittest.TestCase):
             text=True,
             capture_output=True,
             check=True,
+            timeout=30,
         )
         result = json.loads(process.stdout)["result"]
         self.assertEqual(len(result["findings"]), 1)

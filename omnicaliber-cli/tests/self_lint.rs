@@ -10,6 +10,8 @@ use std::{
     process::{Command, Output},
 };
 
+const SKILL: &str = "---\nname: example\ndescription: Check a file.\n---\nSee `src/lib.rs`.\n";
+
 const CASE: &str =
     "{\"name\":\"case-1\",\"text\":\"Deliberately wrong terminology.\",\"violation\":true}\n";
 
@@ -130,7 +132,7 @@ exec "$SELF_LINT_TEST_BINARY" "$@"
     );
     write(&root, "README.md", "Project documentation.\n");
     write(&root, "src/lib.rs", "// A comment.\nfn example() {}\n");
-    write(&root, ".agents/skills/example/SKILL.md", "Skill text.\n");
+    write(&root, ".agents/skills/example/SKILL.md", SKILL);
     write(
         &root,
         "schemas/project schema.json",
@@ -204,11 +206,11 @@ fn self_lint_checks_project_fields_and_dataset_without_linting_negative_fixtures
     write(&root, "src/lib.rs", "// A comment.\nfn example() {}\n");
 
     let skill = ".agents/skills/example/SKILL.md";
-    write(&root, skill, "Skill—text.\n");
+    write(&root, skill, &format!("{SKILL}Skill—text.\n"));
     let output = run(&root);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains(skill));
-    write(&root, skill, "Skill text.\n");
+    write(&root, skill, SKILL);
 
     write(
         &root,
@@ -255,18 +257,77 @@ fn self_lint_checks_project_fields_and_dataset_without_linting_negative_fixtures
     let diagnostics = String::from_utf8_lossy(&output.stdout);
     assert!(diagnostics.contains("documentation:"));
     assert!(diagnostics.contains("documentation-type"));
+    assert!(diagnostics.contains("omnicaliber/front-matter-schema"));
     write(
         &root,
         "docs-site/src/content/docs/reference/new-page.md",
-        "---\ndocumentation-type: reference\n---\nThis page describes local checks.\n",
+        "---\ndocumentation-type: reference\ntitle: Local checks\ndescription: Check files.\n---\nThis page describes local checks.\n",
     );
-    // Restore the dataset before checking the corrected documentation.
-    write(&root, "examples/ubiquitous-language-cases.jsonl", CASE);
     let output = run(&root);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 
     let output = run_with_build_exit(&root, 37);
     assert_eq!(output.status.code(), Some(37), "{output:?}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn self_lint_checks_authored_content_and_keeps_evaluation_examples() {
+    let root = fixture("authored");
+    let cases = "examples/logical-fallacies-cases.jsonl";
+    let catalog = "docs-site/src/content/docs/reference/rules.md";
+    write(
+        &root,
+        catalog,
+        "---\ntitle: Rules\ndescription: Rule examples.\n---\nAn example {{token}}.\n",
+    );
+    write(
+        &root,
+        cases,
+        r#"{"name":"clean","text":"A near miss.","expected":[]}"#,
+    );
+    write(&root, "src/lib.rs", "// TODO(2099-01-01): Review this.\n");
+    let output = run(&root);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    write(
+        &root,
+        ".agents/skills/example/SKILL.md",
+        "---\nname: example\n---\nSee `src/gone.rs`.\n",
+    );
+    write(&root, "README.md", "Check the rule set for {{name}}.\n");
+    write(&root, "src/lib.rs", "// TODO(2000-01-01): Review this.\n");
+    write(
+        &root,
+        cases,
+        r#"{"name":"duplicate","text":"An example.","expected":["a","a"]}"#,
+    );
+    write(
+        &root,
+        "playground/index.html",
+        &format!(
+            r##"<title>{}</title><meta name="description" content="{}"><img src="a.png"><a href="#">Link</a>"##,
+            "a".repeat(61),
+            "b".repeat(161)
+        ),
+    );
+    let output = run(&root);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let diagnostics = String::from_utf8_lossy(&output.stdout);
+    for expected in [
+        "local:src/gone.rs",
+        "omnicaliber/front-matter-schema",
+        "omnicaliber/preferred-terms",
+        "omnicaliber/prose-placeholder",
+        "omnicaliber/todo-date",
+        "omnicaliber/json-schema",
+        "omnicaliber/html-title-length",
+        "omnicaliber/html-description-length",
+        "omnicaliber/html-img-alt",
+        "omnicaliber/html-placeholder-link",
+    ] {
+        assert!(diagnostics.contains(expected), "{diagnostics}");
+    }
     fs::remove_dir_all(root).unwrap();
 }
 

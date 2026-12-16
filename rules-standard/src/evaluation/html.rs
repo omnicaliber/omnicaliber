@@ -80,6 +80,7 @@ impl HtmlRule {
                 findings.push(Finding {
                     rule_id: omnicaliber_core::rule_id::RuleId::from_static(self.id()),
                     finding_code: None,
+                    reference_type: None,
                     structured: None,
                     message,
                     span,

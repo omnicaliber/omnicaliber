@@ -137,3 +137,40 @@ The pipeline also generates standalone SDK record limits from
 `StructuredRecords.records.maxItems`. Python packages its generated constant in
 `python/omnicaliber_worker/_limits.py`; TypeScript imports `typescript/limits.ts`.
 Both files participate in the codegen drift check.
+
+## Finding codes
+
+In protocol 2, `Finding`, `SetFinding` and `InputFinding` may carry a string
+`code` alongside the required `message`. Omit it when the validator has no
+stable identifier. The host requires an ASCII letter followed by zero or
+more ASCII letters, digits, hyphens or underscores. A null, empty or invalid
+code fails only that finding. Both encodings use the same field.
+
+Keep a code stable across wording changes. Each qualified rule owns its
+codes, so two rules can both report `duplicate-handle`. Never reuse a code
+for a different failure within one rule. Changing it affects suites and
+baseline identity. The host stores it as `finding_code`.
+
+For example, a file-level diagnostic can distinguish a duplicate handle
+from other validation failures in the same file.
+
+```json
+{"location":{"kind":"file"},"code":"duplicate-handle","message":"Handle already used"}
+```
+
+Python finding helpers accept `code=`, as in
+`document.file_finding("Handle already used", code="duplicate-handle")`.
+In JavaScript, use `document.fileFinding('Handle already used').withCode('duplicate-handle')`.
+The same options work on findings from collected files, facts and named inputs.
+
+### Comparison with other protocols
+
+[ESLint message IDs](https://eslint.org/docs/latest/extend/custom-rules#messageids)
+and the [Checker Framework's message keys](https://checkerframework.org/manual/manual.html)
+let tests select a diagnostic independently of the prose. We send both values
+together. The host needs no message catalog or special test mode. Some
+[Visual Studio rules](https://learn.microsoft.com/en-us/visualstudio/code-quality/in-source-suppression-overview)
+use an additional identifier for an individual symbol. A symbol can trigger
+several warnings, so our code identifies the kind of warning. See the
+[comparison of test selectors](../../docs/requirements/rules.md#comparison-of-diagnostic-selectors)
+for the tradeoffs when a validator returns only text.

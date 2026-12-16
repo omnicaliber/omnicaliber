@@ -313,6 +313,23 @@ mod tests {
                     }],
                     value: json!("hello"),
                 }),
+                references: Some(FileReferences {
+                    origin: ReferenceTarget {
+                        project: "docs".into(),
+                        path: "a.md".into(),
+                        revision: "work".into(),
+                    },
+                    matches: vec![ReferenceMatch {
+                        reference_type: "greeting".into(),
+                        spelling: "hello".into(),
+                        span: Span { start: 0, end: 5 },
+                        resolution: MissingReference {
+                            kind: MissingReferenceKind::Missing,
+                            reason: "docs:hello".into(),
+                        }
+                        .into(),
+                    }],
+                }),
                 front_matter: None,
             },
             "CollectRequest",

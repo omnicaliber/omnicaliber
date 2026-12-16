@@ -152,9 +152,9 @@ the names of the inputs to `requires` in the manifest:
 - `front_matter` gives the values of the YAML fields. The CLI does not run this rule
   on files that are not Markdown or MDX.
 
-This example contains two rules. The `skill-name` rule requires `front_matter`. It
-compares the `name` field of a skill with its directory. The `not-empty` rule requires
-`source`. It gives an error for an empty file:
+The `skill-name` rule requires `front_matter`. It compares the `name` field of a
+skill with its directory. The `not-empty` rule requires `source`. It gives an error
+for an empty file:
 
 ```js
 import { documentRule, Worker } from 'omnicaliber-javascript/worker';
@@ -198,6 +198,32 @@ not correct YAML, the CLI does not run the rule and the exit code is 2.
 
 A rule must give the same findings for a document each time. Do not keep results from
 one document for the next document.
+
+## Convert a regex match to bytes
+
+Use the worker package from `main` for this example.
+
+If you build a protocol message yourself, use `LocatedText` on the exact string
+you searched. Each `é` in `Résumé` takes two UTF-8 bytes, so `skill` starts at
+string index 7 and byte 9.
+
+```js
+import assert from 'node:assert/strict';
+import { LocatedText } from 'omnicaliber-javascript/worker';
+
+const source = 'Résumé skill';
+const located = new LocatedText(source);
+const match = /skill/u.exec(source);
+assert.ok(match);
+const span = located.byteSpan(match.index, match.index + match[0].length);
+assert.deepEqual(span, { start: 9, end: 14 });
+assert.equal(Buffer.from(source).subarray(span.start, span.end).toString(), match[0]);
+```
+
+Reuse one `LocatedText` for all matches in that string. Pass `byteSpan` the
+start and exclusive end in UTF-16 code units. An empty match gives two equal
+byte offsets. Use `span` when a finding requires a nonempty match.
+Document finding methods already convert string indexes for you.
 
 ## Check a YAML or JSON file
 
@@ -307,6 +333,13 @@ processes.
 The [file-set example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md)
 also has a rule with two sets.
 
+To check how a guide spells a path, use the CLI and worker package from
+`main`. Set `"requires": ["references"]` on the Markdown or MDX set and
+pass `--project` a project file with `reference_types`. Each match includes
+the full spelling, its UTF-8 byte range, the configured type and the result
+of resolving the target. The [installation path example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#check-installation-paths)
+shows how two commands can name the same file through different paths.
+
 ## Read shared data one time
 
 Some rules compare each document with the same data, such as a list of decision
@@ -348,8 +381,8 @@ The data does not stay in memory for the next run:
 `omnicaliber plugins test` runs a rule on example documents and compares the findings
 with the findings that you expect.
 
-Use a [CLI built from main](/omnicaliber/how-to/build-cli/) for this example.
-Each case selects its own `rule`. Version 0.5.0 requires one `rule` for the full suite.
+In CLI 0.6.0 and later, each case selects its own `rule`. To update a 0.5.0
+suite, move `rule` from the top level into every case.
 
 1. Write the test cases in `no-todo.cases.json`. Give each rule at least
    one case that expects no findings.
@@ -390,13 +423,34 @@ Each case selects its own `rule`. Version 0.5.0 requires one `rule` for the full
 The exit code is 1 when a case fails. A case also fails when the configuration does not
 enable the rule for its path.
 
-An unknown field such as `message` in `expect` gives exit code 2.
+To skip loading `.env`, run `omnicaliber plugins test --no-env-file no-todo.cases.json`.
+In 0.6.0, putting `--no-env-file` before `plugins test` can cause the CLI to
+lint files and skip the suite.
+
 For a rule that compares files, supply a `files` array of objects with `path` and `text`.
 Include the primary file's `path` in each expected finding.
 See the [example with two rules](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/rules.cases.json).
 
 The [test reference](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/README.md#test-a-rule)
 shows how to use files as examples and how to test fixes.
+
+### Assert the location and reason
+
+Use a [CLI built from main](/omnicaliber/how-to/build-cli/) and the
+worker package from the same checkout for these assertions.
+
+Each expected finding needs either a nonempty `substring` or `"whole_file": true`.
+For example, `{"finding": "project/validate", "whole_file": true}` checks that
+the rule reports the file itself. A span covering every character fails this test.
+
+To distinguish two warnings on the same text, append `.withCode('unresolved')` to the call to `proseFinding`.
+Add `"code": "unresolved"` to the expected finding. The test will still pass
+when you reword the warning.
+
+For a validator that returns only fixed text,
+use `"message": "Resolve the TODO."` to check the whole message instead.
+Both comparisons are case-sensitive. If you supply both fields, they must
+match the same finding. An unknown field in `expect` gives exit code 2.
 
 ## Read large documents faster
 

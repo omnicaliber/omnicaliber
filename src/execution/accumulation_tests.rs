@@ -415,6 +415,7 @@ fn capture_keeps_valid_siblings_and_qualified_rule_identity() {
     let finding = super::Finding {
         rule_id: crate::rule_id::RuleId::from_static("custom/check"),
         finding_code: None,
+        reference_type: None,
         message: "valid".into(),
         span: 0..4,
         related: vec![],

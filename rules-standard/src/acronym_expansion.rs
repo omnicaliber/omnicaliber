@@ -227,6 +227,7 @@ fn push(
     result.findings.push(Finding {
         rule_id: RuleId::from_static(RULE),
         finding_code: Some(finding_code),
+        reference_type: None,
         structured: None,
         message,
         span: first[0].clone(),

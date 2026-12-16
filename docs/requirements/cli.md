@@ -188,9 +188,37 @@ independently of input discovery and lint configuration.
 
 Errors shall take precedence over findings. Completed findings shall remain
 reportable when another check fails. A display filter (`--min-severity`,
-`--quiet`, or `--show-low-confidence`) shall change only standard-output
-diagnostics, never the exit code or baseline contents. Baseline generation has
+`--quiet`, or `--show-low-confidence`) shall never change the exit code or baseline
+contents. The error threshold also suppresses URL progress. Baseline generation has
 the success semantics in [finding management](finding-management.md).
+
+### URL check progress
+
+For each check or watch cycle, the CLI waits five seconds after it first sees
+pending URL checks. If any are still pending, it writes a line such as
+`URL checks: 12 completed, 3 pending` to standard error and checks again every
+five seconds. If a tick finds no pending work, the timer waits for new work
+before starting another five-second delay. Completion stops the timer without
+a final line. Counts start over each cycle.
+
+Terminals and redirected streams get the same plain lines, including with JSON
+and SARIF output. Progress contains only counts and fixed text. It never
+includes URLs, paths or credentials. Both `--quiet` and `--min-severity error`
+suppress progress. Progress cannot change findings, standard output or exit
+status. See [progress counts](url-reachability.md#progress-counts) for the unit
+of work and how the rule handles retries.
+
+#### Comparison with transfer tools
+
+[The AWS CLI](https://docs.aws.amazon.com/cli/latest/reference/s3/cp.html)
+lets users set the interval between updates or silence them. We use the
+existing quiet setting and a fixed interval to keep short runs silent and
+limit long runs to twelve lines per minute without another option.
+[curl](https://curl.se/docs/manpage.html#Progressmeter) hides its meter when
+response data would share the terminal. We keep progress visible in CI and
+write complete lines to standard error so callers can parse standard output
+independently. The [research comparison](url-reachability.md#comparison-with-other-tools-and-research)
+explains why we omit a time estimate.
 
 ### File lists
 
@@ -322,7 +350,9 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
   the measurements behind an inconclusive status. It shall list in `related` any
   other evidence the rule cites. Text output shall start the
   line with `path:line:column` when a location is known and label the status
-  `error` or `inconclusive`. Target outcomes shall have the same two statuses.
+  `error` or `inconclusive`. A worker's target outcome and its corresponding
+  rule failure shall agree on status. An invalid target in the same response
+  shall produce a separate failure without changing the valid outcome.
   Display filters shall project findings without changing completion or gate.
   `command` shall hold the [command's outcome](#command-outcome).
   The former flat version-1 native finding document is replaced by this shared
@@ -362,6 +392,31 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
   of unread text, starting with `path:line:column`.
 - In [watch mode](#watch-mode), `json` and `sarif` shall write one complete
   document for each reported cycle.
+
+### Reference findings in JSON
+
+For `omnicaliber/references-exist`, `reference_type` shall name the
+[configured type](references.md#reference-types-in-findings) that matched.
+The reporter shall omit the field when no configured type applies, including
+for ordinary Markdown links and images. The same fields appear under
+`properties.finding` in SARIF.
+
+For example, these selected fields from `artifacts[].findings[]` show why a
+reference failed and where the pattern matched in a file starting with
+`gone.md`.
+
+```json
+{
+  "rule_id": "omnicaliber/references-exist",
+  "reference_type": "repo-file",
+  "finding_code": "missing",
+  "fragments": [{ "excerpt": "gone.md", "span": { "start": 0, "end": 7 } }]
+}
+```
+
+The [comparison with other tools](references.md#how-other-tools-record-the-source-of-a-match)
+explains why the type travels with each finding. A consumer can group all
+missing targets by `finding_code` and still tell which pattern matched each one.
 
 ### Command outcome
 
@@ -418,6 +473,48 @@ any file writes no document. Standard error names all of these.
 `command` is a new field, so the report stays at version 4. Only a renamed field or
 a changed type raises the version ([ADR 0032](../decisions/0032-machine-readable-output.md)).
 
+#### Reading a saved report
+
+A dashboard shall keep findings from every artifact even when the command
+failed. Show command notifications alongside artifact failures. For example,
+a glob can skip a broken symlink before any check runs on that path. With
+`--error-on-skipped-symlinks`, the command fails even if all the files it
+checked passed. A missing file named in `--files-from` counts as a failed
+input instead. See the [worked examples](../../docs-site/src/content/docs/reference/command-line.md#read-a-json-report-in-ci).
+
+In Rust, `RunReport::command()` returns an optional `CommandReport`.
+Use its `outcome()` and `notifications()` when present. A false
+`command_failed()` covers both success and absence. A consumer that needs to
+distinguish them must keep the option.
+
+The Rust SDK builds reports in memory. The [Python and JavaScript SDKs](bindings.md)
+decode native binding results. None parses CLI output. Adding a command
+helper to those bindings would suggest they know how a process exited.
+Their callers need the check gate, completion and any baseline error.
+A type for a reader that accepts both CLI and SDK reports would need an
+optional `command` with a required outcome and notification list when present.
+
+[SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html)
+section 3.14.11 allows a run to omit `invocations`. We allow the same
+absence for library reports but require `command` in single-check CLI JSON.
+Otherwise a saved report can hide the symlink failure.
+
+- [Snyk test](https://docs.snyk.io/developer-tools/snyk-cli/commands/test)
+  supports JSON and separates vulnerabilities (exit 1) from failure (exit 2).
+  We follow that split. Its `--fail-fast` option stops at the first project
+  error. We keep checking readable files so a missing path can't hide findings.
+- [ESLint](https://eslint.org/docs/latest/use/command-line-interface#exit-codes)
+  also treats exit 1 as successful linting. Its
+  [JSON formatter](https://eslint.org/docs/latest/use/formatters/#json)
+  returns file results. We keep the exit convention but need a place outside
+  the file list to record a failure when discovery skips a link.
+- Beyer, Löwe and Wendler's BenchExec research
+  concerns measured process runs. Its [result handling](https://github.com/sosy-lab/benchexec/blob/main/benchexec/model.py#L1153-L1224)
+  gives a timeout priority over a tool verdict. We likewise give execution
+  failures priority. A single benchmark status would lose the distinction
+  between a failed scan and a clean gate. The paper and implementation cover
+  launched tools and give no rule for an SDK report without a process.
+
 #### Command outcomes in other tools
 
 We ran these tools on 2026-12-13, except for the SARIF standard.
@@ -426,7 +523,7 @@ We ran these tools on 2026-12-13, except for the SARIF standard.
 | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html), sections 3.20.9-3.20.22 | Puts conditions for the people who configure a tool in `toolConfigurationNotifications`, and runtime conditions in `toolExecutionNotifications`. An `error` in either array means that the run failed. `executionSuccessful` can be true with a nonzero exit code. | Both arrays, the meaning of `error`, and success for a run that only has findings                       | `exitCode`, which the standard recommends. `executionSuccessful` and the run's `gate` already separate the exit codes, and a later failed write would make all of them wrong. |
 | Knip 6.56.0                                                                                                    | With `--reporter json`, prints no configuration hints in the report or on standard error. With `--treat-config-hints-as-errors` it then exits 1 and gives no reason.                                                                                               | Nothing                                                                                                 | The silence. It is the problem that this section prevents.                                                                                                                    |
-| ESLint 10.17.0, with `@microsoft/eslint-formatter-sarif` 3.1.0                                                 | When `--max-warnings` fails the command, only standard error says so. The JSON is an array of files, and the SARIF has no `invocations`.                                                                                                                           | Nothing                                                                                                 | An array of files as the whole document, because it has no place for a fact about the command.                                                                                |
+| ESLint 10.17.0, with `@microsoft/eslint-formatter-sarif` 3.1.0                                                 | When `--max-warnings` fails the command, only standard error says so. The JSON is an array of files, and the SARIF has no `invocations`.                                                                                                                           | Exit 1 for successful linting with blocking findings                                                    | An array of files as the whole document, because it has no place for a fact about the command.                                                                                |
 | Ruff 0.17.7                                                                                                    | Writes no `invocations` in SARIF, even for a file that it can't parse.                                                                                                                                                                                             | Nothing                                                                                                 | Leaving out `invocations`, for the same reason.                                                                                                                               |
 | golangci-lint 2.5.0                                                                                            | When `warn-unused` is true, lists an unused exclusion in the JSON report's `Report.Warnings`, apart from `Issues`. Each entry has a tag and text. The SARIF report leaves it out.                                                                                  | A list beside the findings                                                                              | Text as the only detail, because a consumer would have to parse the pattern out of it. Leaving it out of SARIF.                                                               |
 | PHPStan 2.4.0                                                                                                  | Reports an unmatched ignore pattern as an error in the configuration file, with the identifier `ignore.unmatched`. It exits 1.                                                                                                                                     | A stable identifier for the condition                                                                   | Reporting it as a finding. A baseline could then accept it, and `gate` would no longer describe only the checks.                                                              |
@@ -652,9 +749,9 @@ skipped without them.
 
 ## Front-matter validation
 
-The CLI parses YAML front matter in Markdown when it selects
+The CLI parses YAML frontmatter in Markdown when it selects
 `omnicaliber/front-matter-truncated-value` (on by default) or
-`omnicaliber/front-matter-schema`. MDX always parses front matter.
+`omnicaliber/front-matter-schema`. MDX always parses frontmatter.
 Metadata is excluded from the Markdown body and other prose rules in that run.
 Malformed metadata is an input error with exit code 2; other files still run. The
 file shall have one failure, with a line and column, however many built-in and
@@ -707,7 +804,8 @@ support, and the baseline itself. The checks shall cover:
 - `schemas/**/*.json`, selecting titles and descriptions for prose checks.
 - `.github/workflows/*.yml`, `.github/workflows/*.yaml`, and
   `.pre-commit-config.yaml`, selecting names for prose checks.
-- `examples/ubiquitous-language-cases.jsonl`, selecting each record's `text`.
+- `examples/ubiquitous-language-cases.jsonl` and `examples/logical-fallacies-cases.jsonl`,
+  selecting each record's `text`.
 - Workflows in `.github/workflows` and the templates in `scripts/publication/workflows`,
   which shall pin each action to one version. The `one-action-version` rule of the
   [file-set example](../../examples/file-sets/README.md) checks them.
@@ -718,9 +816,12 @@ run skips those rules and doesn't parse the files. The `check-json` and
 `check-yaml` hooks report invalid syntax.
 
 The repository configuration shall enable local `omnicaliber/no-em-dash` checks on those
-fields and comments, and `omnicaliber/repeated-sentence` on Rust comments. The
-JSONL dataset shall also require unique nonempty string `name` IDs and schema validation of nonempty `name`/`text` strings and a boolean `violation`,
-with no extra properties. Intentional terminology violations shall not trigger
+fields and comments, and `omnicaliber/repeated-sentence` on Rust comments. Both
+JSONL datasets shall require unique nonempty string `name` IDs and nonempty
+`text` strings. Terminology cases shall have a boolean `violation`. Fallacy
+cases shall have an `expected` array of distinct nonblank strings. The array
+may be empty. Fallacy names and text shall reject whitespace-only values.
+Neither schema shall allow extra properties. Intentional terminology violations shall not trigger
 semantic checks. Structured demonstration fixtures with intentional violations
 shall remain excluded.
 
@@ -1247,7 +1348,10 @@ options above apply only to model decisions.
 
 Local-only runs and `--plan` shall not open or create a decision cache. Remote
 runs shall still require credentials even when every decision is cached.
-Explicit cache options shall not cause local rules to require a provider.
+Changing the provider key alone shall preserve cached decisions. Use separate
+`--cache-namespace` values when accounts route the same model to different
+deployments. Restrict access to the cache directory to trusted readers and
+writers. Explicit cache options shall not cause local rules to require a provider.
 A blank namespace shall fail when opening a cache. Invalid TTL arguments shall
 fail argument parsing. Users may select a new namespace after a model update,
 or bypass caching for independent repeated evaluations.
@@ -1349,8 +1453,10 @@ session doesn't observe the whole inventory, because a large tree could exhaust 
 file-watch handles. When a cycle runs a worker rule or a rule that reads project
 inputs, or reads a file with a [format adapter](rules.md), the session shall therefore
 run again after `--watch-refresh-seconds` without a change. The default is 30, from
-1 through 86,400. A refresh shall check every input and shall print only when the
-report differs from the last one. It shall reuse cached model decisions, so it
+1 through 86,400. A refresh shall check every input and print the completed report
+only if it differs from the last one. Slow refreshes can still emit
+[URL check progress](#url-check-progress) on standard error before the report
+is ready. A refresh shall reuse cached model decisions, so it
 repeats a paid request only with `--no-cache` or after the cache entry expires. A
 refresh shall not cancel a running cycle. Other built-in rules on bundled formats
 shall not cause timed refreshes.
@@ -1843,7 +1949,7 @@ Accepted findings shall remain present with `accepted: true` in JSON. Text and
 SARIF shall omit accepted findings. `--min-severity info|warning|error` shall
 default to `info`. `--quiet` shall mean `--min-severity error` and conflict with an
 explicit `--min-severity`. Invalid severity values shall fail argument parsing.
-These flags shall filter only displayed findings after baseline handling and
+These flags shall filter displayed findings after baseline handling and
 gate computation, retaining error details and execution failures. Fix output
 shall require text format.
 
@@ -1982,6 +2088,9 @@ Architecture: [ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md).
 
 - `plugins test SUITE...` shall run
   [rule-test suites](rules.md#rule-testing-harness-for-plugin-authors).
+  The CLI shall run the suites with `--no-env-file` immediately before or after
+  `plugins test`, even when both names match local directories.
+  In `omnicaliber --no-env-file -- plugins test`, the CLI shall lint both paths.
 - `plugins browser-plan --config FILE [--rule ID]... CAPTURE.html` shall print the
   [live-page plan](rules.md#live-page-scanner-providers).
 

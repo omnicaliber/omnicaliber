@@ -65,6 +65,7 @@ impl CompiledPreferredTerms {
                     "omnicaliber/preferred-terms",
                 ),
                 finding_code: None,
+                reference_type: None,
                 structured: None,
                 message: format!("Use {replacement:?} instead of {:?}.", &prose.text()[range]),
                 span,

@@ -83,6 +83,62 @@ pub struct Scope {
     /// unavailable.
     #[serde(default)]
     pub line_links: bool,
+    /// Published URL prefixes that serve Markdown pages in this project.
+    #[serde(default)]
+    pub site_routes: Vec<SiteRoute>,
+}
+
+/// A directory of Markdown sources mounted at a site path.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SiteRoute {
+    /// Absolute URL path with a trailing slash.
+    pub prefix: String,
+    /// Canonical project-relative directory, or `.` for the project root.
+    pub source: String,
+}
+
+impl Scope {
+    fn validate_routes(&self) -> Result<(), String> {
+        let mut prefixes = BTreeSet::new();
+        for route in &self.site_routes {
+            let prefix = &route.prefix;
+            if prefix != "/"
+                && !prefix
+                    .strip_prefix('/')
+                    .and_then(|path| path.strip_suffix('/'))
+                    .is_some_and(|path| canonical(path) && !path.contains(['?', '#']))
+            {
+                return Err(format!(
+                    "invalid site route prefix {prefix:?}, expected / or /path/"
+                ));
+            }
+            if !prefixes.insert(prefix) {
+                return Err(format!("duplicate site route prefix {prefix:?}"));
+            }
+            if route.source != "." && !canonical(&route.source) {
+                return Err(format!("invalid site route source {:?}", route.source));
+            }
+        }
+        Ok(())
+    }
+
+    fn page(&self, path: &str) -> Option<String> {
+        if self.site_routes.is_empty() || !path.starts_with('/') {
+            return None;
+        }
+        let path = format!("/{}/", normalize(path)?);
+        let route = self
+            .site_routes
+            .iter()
+            .filter(|route| path.starts_with(&route.prefix))
+            .max_by_key(|route| route.prefix.len())?;
+        let rest = path[route.prefix.len()..].trim_end_matches('/');
+        if rest.rsplit('/').next()?.contains('.') {
+            return None;
+        }
+        Some(format!("{}/{rest}", route.source))
+    }
 }
 
 /// Portable inventory. Loading it performs no network or filesystem access.
@@ -109,6 +165,8 @@ pub enum ReferenceKind {
     /// Literal file path that a configured reference type captured. Unlike a link
     /// destination, it has no percent escapes, query, or fragment.
     Path {
+        /// Name of the configured pattern that captured the path.
+        reference_type: String,
         /// Path as written.
         path: String,
         /// Where a path without a leading `/` starts.
@@ -243,7 +301,9 @@ impl ReferencePattern {
     pub fn extract(&self, document: &Document<'_>) -> Vec<Reference> {
         let mut result = Vec::new();
         for (id, node) in document.nodes().iter().enumerate() {
-            self.extract_node(document, id, node, &mut result);
+            self.extract_node(document, id, node, &mut |reference, _| {
+                result.push(reference);
+            });
         }
         result
     }
@@ -253,7 +313,7 @@ impl ReferencePattern {
         document: &Document<'_>,
         id: NodeId,
         node: &Node<'_>,
-        result: &mut Vec<Reference>,
+        emit: &mut impl FnMut(Reference, Range<usize>),
     ) {
         let spans = match node.kind() {
             NodeKind::Text(_) => vec![node.span()],
@@ -277,7 +337,7 @@ impl ReferencePattern {
             parent = ancestor.parent();
         }
         for span in spans {
-            self.extract_span(document, span, result);
+            self.extract_span(document, span, emit);
         }
     }
 
@@ -285,7 +345,7 @@ impl ReferencePattern {
         &self,
         document: &Document<'_>,
         span: Range<usize>,
-        result: &mut Vec<Reference>,
+        emit: &mut impl FnMut(Reference, Range<usize>),
     ) {
         let source = &document.source()[span.clone()];
         for captures in self.references.captures_iter(source) {
@@ -298,6 +358,7 @@ impl ReferencePattern {
                     // A pattern often has to match the text around a path.
                     Some(base) => (
                         ReferenceKind::Path {
+                            reference_type: self.name.clone(),
                             path: id.as_str().into(),
                             base,
                             project,
@@ -314,12 +375,15 @@ impl ReferencePattern {
                         whole,
                     ),
                 };
-                result.push(Reference {
-                    kind,
-                    span: span.start + found.start()..span.start + found.end(),
-                    image: false,
-                    in_comment: false,
-                });
+                emit(
+                    Reference {
+                        kind,
+                        span: span.start + found.start()..span.start + found.end(),
+                        image: false,
+                        in_comment: false,
+                    },
+                    span.start + whole.start()..span.start + whole.end(),
+                );
             }
         }
     }
@@ -424,6 +488,7 @@ impl ReferenceIndex {
             reference_types: Vec::new(),
         };
         for scope in inventory.projects {
+            scope.validate_routes()?;
             if scope.name.is_empty() || index.scopes.insert(scope.name.clone(), scope).is_some() {
                 return Err("project namespaces must be nonempty and unique".into());
             }
@@ -592,6 +657,89 @@ impl ReferenceIndex {
         extract_references(document, patterns.map(|scoped| &scoped.pattern))
     }
 
+    /// Keep the full match for workers even when only the id names the target.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn visit_configured(
+        &self,
+        document: &Document<'_>,
+        from: &ArtifactRef,
+        mut visit: impl FnMut(&str, Range<usize>, ReferenceKind) -> Result<(), String>,
+    ) -> Result<Vec<String>, String> {
+        let mut errors = Vec::new();
+        let patterns: Vec<_> = self
+            .reference_types
+            .iter()
+            .filter(|p| p.applies_to(from))
+            .map(|scoped| &scoped.pattern)
+            .collect();
+        let mut scan = |doc: &Document<'_>, mappings: Option<&crate::artifacts::text::Mappings>| {
+            for (id, node) in doc.nodes().iter().enumerate() {
+                for pattern in &patterns {
+                    let mut result = Ok(());
+                    pattern.extract_node(doc, id, node, &mut |reference, span| {
+                        if result.is_err() {
+                            return;
+                        }
+                        let span = match mappings {
+                            None => span,
+                            Some(map) => match original_span(map, span) {
+                                Ok(span) => span,
+                                Err(error) => {
+                                    errors.push(error);
+                                    return;
+                                }
+                            },
+                        };
+                        result = visit(&pattern.name, span, reference.kind);
+                    });
+                    result?;
+                }
+            }
+            Ok::<_, String>(())
+        };
+        scan(document, None)?;
+        if document.syntax() == Syntax::Mdx {
+            for (body, map) in mdx::comment_bodies(document) {
+                scan(&Document::parse(&body), Some(&map))?;
+            }
+        }
+        Ok(errors)
+    }
+
+    fn locate_link(&self, scope: &Scope, from: &ArtifactRef, path: &str) -> Resolution {
+        let decoded = match decode(path) {
+            Ok(path) => path,
+            Err(error) => return Resolution::Unavailable(error),
+        };
+        if let Some(page) = scope.page(&decoded) {
+            self.locate_page(&scope.name, &page, path)
+        } else if decoded.is_empty() {
+            self.locate(&scope.name, &from.path)
+        } else {
+            self.locate(&scope.name, &from_document(&decoded, from))
+        }
+    }
+
+    fn locate_page(&self, project: &str, page: &str, route: &str) -> Resolution {
+        // Watch both paths even when one lookup fails or finds a page.
+        let flat = (!page.ends_with('/')).then(|| self.locate(project, &format!("{page}.md")));
+        let index = self.locate(project, &format!("{page}/index.md"));
+        let mut targets = Vec::new();
+        for result in flat.into_iter().chain([index]) {
+            match result {
+                Resolution::Resolved(target) => targets.push(target),
+                Resolution::Directory { .. } | Resolution::Missing(_) => {}
+                other => return other,
+            }
+        }
+        targets.dedup();
+        match targets.len() {
+            0 => Resolution::Missing(format!("{project}:{route}")),
+            1 => Resolution::Resolved(targets.remove(0)),
+            _ => Resolution::Ambiguous(targets),
+        }
+    }
+
     /// Find the file or directory at a path from the project root.
     fn locate(&self, project: &str, path: &str) -> Resolution {
         let Some(path) = normalize(path) else {
@@ -663,15 +811,7 @@ impl ReferenceIndex {
                     .split_once('#')
                     .map_or((destination.as_str(), None), |(p, f)| (p, Some(f)));
                 let (path, query) = path.split_once('?').unwrap_or((path, ""));
-                let decoded = match decode(path) {
-                    Ok(path) => path,
-                    Err(error) => return Resolution::Unavailable(error),
-                };
-                let found = if decoded.is_empty() {
-                    self.locate(project, &from.path)
-                } else {
-                    self.locate(project, &from_document(&decoded, from))
-                };
+                let found = self.locate_link(scope, from, path);
                 let Some(fragment) = fragment.filter(|fragment| !fragment.is_empty()) else {
                     return found;
                 };
@@ -963,7 +1103,9 @@ pub fn extract_references<'a>(
             }
             _ => {
                 for pattern in &patterns {
-                    pattern.extract_node(document, id, node, &mut result);
+                    pattern.extract_node(document, id, node, &mut |reference, _| {
+                        result.push(reference);
+                    });
                 }
             }
         }

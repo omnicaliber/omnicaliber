@@ -40,6 +40,7 @@ class CompareProseTests(unittest.TestCase):
             text=True,
             capture_output=True,
             check=True,
+            timeout=30,
         )
         return [json.loads(line) for line in result.stdout.splitlines()]
 

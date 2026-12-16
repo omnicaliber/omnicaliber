@@ -1,7 +1,8 @@
 //! JSON Schema policies for structured documents and Markdown front matter.
 use std::sync::Arc;
 
-use omnicaliber_core::artifacts::structured::{yaml_location as location, yaml_to_json as to_json};
+use jsonschema::error::ValidationErrorKind;
+use omnicaliber_core::artifacts::structured::{yaml_key_location, yaml_location, yaml_to_json};
 use serde_json::{Map, Value};
 
 use omnicaliber_core::{
@@ -36,6 +37,7 @@ impl JsonSchema {
                         "omnicaliber/json-schema",
                     ),
                     finding_code: None,
+                    reference_type: None,
                     structured: Some(omnicaliber_core::artifacts::structured::RecordLocation {
                         record_id: None,
                         record_line: None,
@@ -99,7 +101,7 @@ impl JsonSchema {
         };
         let root = document.front_matter().map(|metadata| &metadata.root);
         let instance = match root {
-            Some(root) if !matches!(root.value, FrontMatterValue::Null) => to_json(root)?,
+            Some(root) if !matches!(root.value, FrontMatterValue::Null) => yaml_to_json(root)?,
             _ => Value::Object(Map::new()),
         };
         Ok(self
@@ -107,7 +109,14 @@ impl JsonSchema {
             .iter_errors(&instance)
             .filter_map(|error| {
                 let pointer = error.instance_path().as_str();
-                let span = root.map_or(0..0, |root| location(root, pointer));
+                let span = root.map_or(0..0, |root| {
+                    if let ValidationErrorKind::AdditionalProperties { unexpected } = error.kind()
+                        && let [name] = unexpected.as_slice()
+                    {
+                        return yaml_key_location(root, pointer, name);
+                    }
+                    yaml_location(root, pointer)
+                });
                 if suppressions.suppressed(document, "omnicaliber/front-matter-schema", span.start)
                 {
                     return None;
@@ -117,6 +126,7 @@ impl JsonSchema {
                         "omnicaliber/front-matter-schema",
                     ),
                     finding_code: None,
+                    reference_type: None,
                     structured: None,
                     message: format!(
                         "{}: {error}",

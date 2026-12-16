@@ -79,6 +79,7 @@ impl RepeatedSentence {
                 findings.push(Finding {
                     rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/repeated-sentence"),
                     finding_code: None,
+                    reference_type: None,
                     structured: None,
                     message: "This sentence repeats an earlier sentence. Review whether the repetition is needed.".into(),
                     span: occurrence.spans[0].clone(),

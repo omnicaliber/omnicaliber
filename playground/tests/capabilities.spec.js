@@ -57,3 +57,38 @@ test('source code checks comment bodies with original evidence', async ({page}) 
   await page.locator('#run-checks').click();
   await expect(page.locator('.finding')).toHaveCount(1);
 });
+
+test('native workflows leave the current browser run intact', async ({page}) => {
+  await page.goto('./');
+  await page.locator('#examples').selectOption('document-policy');
+  await page.locator('#run-checks').click();
+  await expect(page.locator('.finding')).toHaveCount(5);
+  await page.locator('.native-examples > summary').click();
+  const card = page.locator('.walkthrough');
+  const picker = card.getByRole('combobox', {name: 'Native workflow'});
+  for (const [id, command] of [
+    ['instructions', 'skill:deploy'],
+    ['links', 'site_routes'],
+    ['suites', 'plugins test rules.cases.json'],
+  ]) {
+    await picker.selectOption(id);
+    await expect(card.locator('.example-command')).toContainText(command);
+    await expect(page.locator('#editor')).toHaveValue(/On-call guide/);
+    await expect(page.locator('.finding')).toHaveCount(5);
+  }
+  await page.locator('#examples').selectOption('prose');
+  await expect(picker).toHaveValue('text');
+});
+
+test('a records example restores its workflow after a JSON upload', async ({page}) => {
+  await page.goto('./');
+  await page.locator('#files').setInputFiles({
+    name: 'data.json', mimeType: 'application/json', buffer: Buffer.from('{}'),
+  });
+  await expect(page.locator('#record-source')).toHaveValue('{}');
+  await page.locator('.native-examples > summary').click();
+  const picker = page.getByRole('combobox', {name: 'Native workflow'});
+  await picker.selectOption('suites');
+  await page.locator('#examples').selectOption('records');
+  await expect(picker).toHaveValue('records');
+});

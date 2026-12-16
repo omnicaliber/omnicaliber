@@ -1,5 +1,6 @@
 import docxFile from '../../examples/embedded-images/pie-chart.docx?url&no-inline';
 import chart from '../../examples/embedded-images/pie-chart.png?no-inline';
+import suite from '../../examples/file-sets/rules.cases.json?raw';
 import publicationPolicy from '../../examples/pdf/publication.json?raw';
 import pdfFile from '../../examples/pdf/release-draft.pdf?url&no-inline';
 import scannedPolicy from '../../examples/pdf/scanned.json?raw';
@@ -16,7 +17,124 @@ export const documentation = '../';
 export const githubUrl = 'https://github.com/omnicaliber/omnicaliber';
 export const repository = `${githubUrl}/blob/main/`;
 
+const instructions =
+  'Use `skill:release` to tag the build.\nRun `skill:deploy` to publish it.';
+const links =
+  '[Install](/guide/install/#setup)\n[Upgrade](/guide/upgrade/)\n[Old heading](/guide/install/#start)';
+const local = { name: 'local', root: '.', revision: 'working-tree' };
+
+function referenceCommand(
+  input: string,
+  source: string,
+  setup: string,
+  inventory: object,
+) {
+  return `(
+  set -e
+  dir=$(mktemp -d)
+  cd "$dir"
+  ${setup}
+  cat > ${input} <<'MARKDOWN'
+${source}
+MARKDOWN
+  cat > project.json <<'JSON'
+${JSON.stringify(inventory, null, 2)}
+JSON
+  echo '{"rules":{"omnicaliber/references-exist":{}}}' > omnicaliber.json
+  omnicaliber --project project.json ${input}
+)`;
+}
+
 export const walkthroughs = {
+  instructions: {
+    label: 'Agent instructions',
+    formats: 'AGENTS.md · SKILL.md',
+    title: 'Catch a renamed skill in agent instructions.',
+    description:
+      'The team renamed deploy to release. A custom reference type matches each skill name in AGENTS.md to a skill directory.',
+    example: 'AGENTS.md',
+    source: instructions,
+    observation:
+      'Only skill:deploy is missing. Change it to skill:release and rerun the command.',
+    evidence: [
+      'The reference type and missing name',
+      'The location of the stale instruction',
+    ],
+    requirement:
+      'Use a shell with the CLI built from main on PATH. This creates a temporary project with one skill.',
+    command: referenceCommand(
+      'AGENTS.md',
+      instructions,
+      'mkdir -p .agents/skills/release\n  touch .agents/skills/release/SKILL.md',
+      {
+        projects: [local],
+        reference_types: [
+          {
+            name: 'skill',
+            references: 'skill:(?P<id>[a-z-]+)',
+            definitions: '^[.]agents/skills/(?P<id>[a-z-]+)/SKILL[.]md$',
+          },
+        ],
+      },
+    ),
+    path: 'docs/requirements/references.md',
+  },
+  links: {
+    label: 'Documentation links',
+    formats: 'Markdown · Published site routes',
+    title: 'Check published links before you deploy.',
+    description:
+      'Map /guide/ to the docs directory so the CLI can check pages and headings in the checkout.',
+    example: 'README.md',
+    source: links,
+    observation:
+      'The first link resolves to the Setup heading in docs/install.md. The upgrade page is missing and the install page has no Start heading.',
+    evidence: [
+      'The original link location',
+      'Separate findings for the missing page and heading',
+    ],
+    requirement:
+      'Use a shell with the CLI built from main on PATH. This creates a temporary site with one page.',
+    command: referenceCommand(
+      'README.md',
+      links,
+      "mkdir docs\n  echo '# Setup' > docs/install.md",
+      {
+        projects: [
+          {
+            ...local,
+            heading_anchors: 'gfm',
+            site_routes: [{ prefix: '/guide/', source: 'docs' }],
+          },
+        ],
+      },
+    ),
+    path: 'docs/requirements/references.md#published-site-routes',
+  },
+  suites: {
+    label: 'Plugin tests',
+    formats: 'JSON · YAML · Python',
+    title: 'Test a custom rule across two workflows.',
+    description:
+      'One test suite checks action versions and feature flags. Each case selects its rule and supplies its own files.',
+    example: 'The second case in rules.cases.json',
+    source: JSON.stringify(
+      (JSON.parse(suite) as { cases: unknown[] }).cases[1],
+      null,
+      2,
+    ),
+    observation:
+      'The suite passes because the rule flags checkout@v4 in b.yml. Change the expected path to workflows/a.yml and rerun to see the mismatch.',
+    evidence: [
+      'The rule selected for each case',
+      'The expected file and matching text',
+    ],
+    requirement:
+      'Run from the repository root with Python 3.10 or later and the CLI on PATH.',
+    command:
+      'cd examples/file-sets && omnicaliber plugins test rules.cases.json',
+    path: 'examples/file-sets/rules.cases.json',
+  },
   text: {
     label: 'Code and docs',
     formats: 'Rust · TypeScript · Python · Config · Markdown',

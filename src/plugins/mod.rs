@@ -96,6 +96,19 @@ pub struct Host {
     #[cfg(not(target_arch = "wasm32"))]
     component: Option<Arc<dyn Component>>,
 }
+
+pub(crate) fn validate_finding_code(code: &str) -> Result<(), String> {
+    if code.starts_with(|c: char| c.is_ascii_alphabetic())
+        && code
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        Ok(())
+    } else {
+        Err("invalid finding code, expected [A-Za-z][A-Za-z0-9_-]*".into())
+    }
+}
+
 impl Host {
     /// Every rule ID that the host or a pinned plugin defines.
     pub(crate) fn known_rules(&self) -> crate::rule_id::KnownRules {

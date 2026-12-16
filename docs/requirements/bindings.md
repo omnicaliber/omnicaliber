@@ -229,14 +229,14 @@ The dedicated `omnicaliber-browser` Wasm binding shall compose the first-party s
 and run the shared Rust parser and rules. The static page shall run this binding
 in a module Worker. The catalog determines browser availability from the required
 analysis and provider capability. The text entry points accept rules that read prose,
-headings, email addresses, front matter, linked files, or
+headings, email addresses, frontmatter, linked files, or
 [source text](rules.md#line-limit). Prose rules can use a decision model. URL fetching
 remains unavailable.
 Browser fact-checking shall support the ungrounded decision verifier through
 OpenRouter or Chrome Decisions API. Selecting the Parallel
 verifier shall return an explicit unsupported error.
 The browser shall skip and report unrequested defaults that cannot check
-the input, including front matter checks on code and plain text.
+the input, including frontmatter checks on code and plain text.
 Explicitly requested unsupported rules, path overrides, and conceptual-type classification shall
 produce an explicit error. Native configuration validation and severity settings
 shall apply to the supported subset.
@@ -248,7 +248,7 @@ to 256 KiB per file; binary inputs shall be limited to 10 MiB. The extension
 shall select the same reader as in the CLI. `.md` and `.markdown` files are
 Markdown. `.mdx` files are [MDX](markdown.md#mdx) for every rule, and a malformed one
 fails. `.txt` files are [plain text](cli.md#plain-text). Prose rules shall show as
-inapplicable to TOML. Rules that read headings, email addresses, or front matter shall
+inapplicable to TOML. Rules that read headings, email addresses, or frontmatter shall
 show as inapplicable to every file except Markdown and MDX. `omnicaliber/max-lines` and
 `omnicaliber/suppression-reason` shall apply to every text and record file, and show as
 inapplicable to text extracted from images, audio, PDF, and DOCX files. The CLI command
@@ -259,7 +259,7 @@ shall show as inapplicable. An example loads a Rust file whose comments and stri
 literal both contain em dashes; only the comments produce findings. An MDX example
 checks prose nested in components, and another example shows a
 [misspelled suppression comment](finding-management.md#mistakes-in-directives).
-"Markdown · Front matter, headings, addresses, and length" has one finding for each of
+`Markdown · Front matter, headings, addresses, and length` has one finding for each of
 `omnicaliber/front-matter-schema`, `omnicaliber/heading-increment`,
 `omnicaliber/email-address-policy`, and `omnicaliber/max-lines`.
 
@@ -350,7 +350,9 @@ work, retain completed file results, and mark unfinished files explicitly.
 Input and findings shall retain a consistent layout. Structure and claims,
 baselines, exports, and native walkthroughs shall remain secondary disclosures.
 Native references shall identify execution requirements and distinguish their
-capabilities from browser evaluations. Repository links shall disclose that access
+capabilities from browser evaluations. Selecting a native walkthrough shall leave
+the browser input, checks, and findings intact. Loading a browser example shall
+select its associated walkthrough. Repository links shall disclose that access
 is required. The
 competitor workflow review
 records the observations and alternatives behind this design.
@@ -744,10 +746,10 @@ Both worker SDKs shall supply a class for rules that check a whole document:
 function of a `Document` and its options that returns or yields findings. A rule may
 be asynchronous in TypeScript.
 
-- `Document` shall have the path, root, prose, source, and front matter of the
+- `Document` shall have the path, root, prose, source, and frontmatter of the
   [request](rules.md#document-rules). Reading an input that the manifest doesn't
   require shall raise an error that names the missing requirement.
-- Front matter shall be a new copy of the decoded fields in source order, or
+- Frontmatter shall be a new copy of the decoded fields in source order, or
   `None` or `undefined` for a document without any. JavaScript puts keys such as `1`
   before the others.
 - A finding constructor for fields shall take a JSON Pointer and report the value.
@@ -766,7 +768,7 @@ be asynchronous in TypeScript.
   the `msgpack` package in Python and `@msgpack/msgpack` in TypeScript. The SDKs shall
   load it only for a plugin that selects MessagePack, and an error shall name the
   missing package. Other workers shall need no package. In TypeScript, a MessagePack
-  request fails if its options or front matter have a key named `__proto__`, which the library rejects.
+  request fails if its options or frontmatter have a key named `__proto__`, which the library rejects.
 - While `serve()` runs, output that a rule prints shall go to standard error. In
   Python that includes the output of programs that the rule starts. Node can't
   redirect those, so a TypeScript rule must not let a program inherit standard
@@ -778,6 +780,15 @@ Evidence: [Python documents](../../python/omnicaliber_worker/document.py) and
 [tests](../../javascript/tests/worker-channel.test.ts), and
 [TypeScript documents](../../javascript/src/worker/document.ts) and
 [tests](../../javascript/tests/worker-document.test.ts).
+
+Rules that construct protocol spans directly can use
+[LocatedText](prose.md#worker-string-indexes) on the string they searched.
+
+Python document rules that require `source` shall have `Document.ast_span(node)`.
+It shall reuse the document's source index and follow the
+[Python AST location contract and comparison](prose.md#python-ast-locations).
+The pair can go directly to `Edit` or, for a nonempty range, `source_finding`.
+Both helpers belong to `omnicaliber_worker` and require only the standard library.
 
 ## File-set rule authoring
 

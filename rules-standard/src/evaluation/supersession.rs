@@ -173,6 +173,7 @@ pub fn stale_references(graph: &RelationshipGraph) -> Vec<ReferrerFinding> {
             Finding {
                 rule_id: RuleId::from_static(ID),
                 finding_code: Some("malformed-chain"),
+                reference_type: None,
                 structured: None,
                 message: format!("reference points into a malformed supersession chain: {error}"),
                 span,
@@ -188,6 +189,7 @@ pub fn stale_references(graph: &RelationshipGraph) -> Vec<ReferrerFinding> {
             Finding {
                 rule_id: RuleId::from_static(ID),
                 finding_code: Some("stale"),
+                reference_type: None,
                 structured: None,
                 message: format!(
                     "reference to superseded {}; current is {}",

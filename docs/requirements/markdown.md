@@ -53,7 +53,7 @@ CommonMark specification examples, deep nesting, references, and line endings.
 ## MDX
 
 `Document::parse_mdx` shall read [MDX 3](https://mdxjs.com/docs/what-is-mdx/) into
-the same tree as Markdown, so prose, heading, link, front matter, and
+the same tree as Markdown, so prose, heading, link, frontmatter, and
 documentation rules read both. `syntax()` shall say which language a document
 used. `.mdx` files and `--format mdx` shall select it.
 
@@ -63,7 +63,7 @@ used. `.mdx` files and `--format mdx` shall select it.
   node kinds. A JSX node shall give its element name, and the element's children
   shall be its child nodes.
 - GFM footnotes shall be on, as in Markdown.
-- A leading YAML block shall always be front matter. MDX would otherwise read its
+- A leading YAML block shall always be frontmatter. MDX would otherwise read its
   `{` and `<` as JavaScript and JSX.
 - Every span shall hold original bytes, including after entities, escapes, tabs,
   CRLF, and quote or list prefixes.
@@ -213,11 +213,11 @@ These shall give no addresses, and nothing shall report them:
 - HTML attributes and MDX props other than `href`, unless a prop holds an address
   inside JSX.
 - An MDX `href` whose JavaScript doesn't contain `mailto:`.
-- Front matter, when the document is parsed with it. MDX always is. The CLI parses
-  Markdown front matter only when a selected rule reads it. Otherwise, and for
-  plugins, front matter is ordinary text, as it is for prose rules.
+- Frontmatter, when the document is parsed with it. MDX always is. The CLI parses
+  Markdown frontmatter only when a selected rule reads it. Otherwise, and for
+  plugins, frontmatter is ordinary text, as it is for prose rules.
 
-## YAML front matter
+## YAML frontmatter
 
 Rust callers may opt into `Document::parse_with_front_matter`. `Document::parse`
 continues to parse the body alone. The SDKs use that default. The CLI enables front-matter parsing when it selects

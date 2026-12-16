@@ -32,6 +32,14 @@ const CLOSED = new Set([
   "StructuredFields",
   "StructuredRecords",
   "ProjectedRecord",
+  "ReferenceMatch",
+  "ReferenceTarget",
+  "FileReferences",
+  "ResolvedReference",
+  "DirectoryReference",
+  "MissingReference",
+  "AmbiguousReference",
+  "UnavailableReference",
   "Span",
   "Snapshot",
   "Prose",
@@ -112,6 +120,7 @@ for (const name of CLOSED) {
 // typify reads a string const as any string. Finding locations and references differ
 // only by `kind`, so spell it as a one-value enum, which the generated type enforces.
 for (const { $ref } of [
+  ...defs.ReferenceMatch.properties.resolution.anyOf,
   ...defs.Finding.properties.location.anyOf,
   ...defs.SetFinding.properties.primary.anyOf,
 ]) {

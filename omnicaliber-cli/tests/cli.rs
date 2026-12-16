@@ -19,20 +19,68 @@ fn workspace_root() -> std::path::PathBuf {
         .to_path_buf()
 }
 
-fn run(args: &[&str], input: &[u8]) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-        .current_dir(workspace_root())
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    if let Err(error) = child.stdin.take().unwrap().write_all(input) {
-        // Argument and configuration errors can exit before reading stdin.
-        assert_eq!(error.kind(), ErrorKind::BrokenPipe, "{error}");
+fn run_with_input(command: &mut tokio::process::Command, input: &[u8]) -> Output {
+    use tokio::io::AsyncWriteExt;
+
+    let mut execute = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut child = command
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .kill_on_drop(true)
+                    .spawn()
+                    .unwrap();
+                let mut stdin = child.stdin.take().unwrap();
+                tokio::time::timeout(std::time::Duration::from_secs(30), async move {
+                    let write = async move {
+                        if let Err(error) = stdin.write_all(input).await {
+                            // Argument and configuration errors can exit before reading stdin.
+                            assert_eq!(error.kind(), ErrorKind::BrokenPipe, "{error}");
+                        }
+                    };
+                    let ((), output) = tokio::join!(write, child.wait_with_output());
+                    output.unwrap()
+                })
+                .await
+                .unwrap_or_else(|_| panic!("CLI timed out during piped input or output"))
+            })
+    };
+    if tokio::runtime::Handle::try_current().is_ok() {
+        std::thread::scope(|scope| scope.spawn(execute).join().unwrap())
+    } else {
+        execute()
     }
-    child.wait_with_output().unwrap()
+}
+
+fn run(args: &[&str], input: &[u8]) -> Output {
+    run_with_input(
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(workspace_root())
+            .args(args),
+        input,
+    )
+}
+
+#[test]
+fn piped_input_drains_output_while_writing() {
+    let input = vec![b'x'; 1024 * 1024];
+    let output = run_with_input(
+        tokio::process::Command::new("python3").args([
+            "-c",
+            "import sys
+sys.stdout.buffer.write(b'x' * 1048576)
+sys.stdout.flush()
+sys.exit(len(sys.stdin.buffer.read()) != 1048576)",
+        ]),
+        &input,
+    );
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout.len(), input.len());
 }
 
 #[test]
@@ -632,6 +680,99 @@ fn baseline_generation_respects_suppressions_and_aggregate_evidence() {
     std::fs::write(directory.join("input.md"), "old—prose").unwrap();
     assert_eq!(invoke("--baseline").status.code(), Some(0));
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn plugins_test_runs_with_no_env_file_before_or_after_the_command() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("invalid.json"), "{}").unwrap();
+    std::fs::write(
+        root.join("policy.json"),
+        r#"{"rules":{"omnicaliber/no-em-dash":{"severity":"error"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("valid.json"),
+        r#"{"config":"policy.json","cases":[
+            {"rule":"omnicaliber/no-em-dash","name":"clean","format":"md","text":"ok","expect":[]}
+        ]}"#,
+    )
+    .unwrap();
+
+    for with_paths in [false, true] {
+        if with_paths {
+            for name in ["plugins", "test"] {
+                std::fs::create_dir(root.join(name)).unwrap();
+                std::fs::write(root.join(name).join("input.md"), "ok").unwrap();
+            }
+        }
+        for prefix in [
+            ["--no-env-file", "plugins", "test"],
+            ["plugins", "test", "--no-env-file"],
+        ] {
+            let invoke = |suite, status| {
+                let mut args = prefix.to_vec();
+                args.push(suite);
+                discovery_output(root, &args, status)
+            };
+            let invalid = invoke("invalid.json", 2);
+            let error = String::from_utf8(invalid.stderr).unwrap();
+            assert!(error.contains("missing field `config`"), "{error}");
+
+            let valid = invoke("valid.json", 0);
+            let output = String::from_utf8(valid.stdout).unwrap();
+            assert!(
+                output.contains("ok omnicaliber/no-em-dash :: clean"),
+                "{output}"
+            );
+        }
+    }
+}
+
+#[test]
+fn plugins_and_test_after_double_dash_are_lint_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    for name in ["plugins", "test"] {
+        std::fs::create_dir(root.join(name)).unwrap();
+        std::fs::write(root.join(name).join("input.md"), "a—b").unwrap();
+    }
+    let result = discovery_output(root, &["--no-env-file", "--", "plugins", "test"], 0);
+    let output = String::from_utf8(result.stdout).unwrap();
+    for name in ["plugins", "test"] {
+        assert!(output.contains(&format!("{name}/input.md")), "{output}");
+    }
+}
+
+#[test]
+fn schema_rule_highlights_the_unexpected_key_in_cli_and_rule_tests() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let rule = "omnicaliber/front-matter-schema";
+    let config = serde_json::json!({"rules": { (rule): {"options": {"schema": {
+        "type": "object", "properties": {"name": {}, "description": {}},
+        "additionalProperties": false
+    }}}}});
+    std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
+    let text = "---\nname: example\ndescription: ok\nInstall: local\n---\n";
+    std::fs::write(root.join("skill.md"), text).unwrap();
+    let output = discovery_output(root, &["skill.md"], 1);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains(&format!("skill.md:4:1: error: {rule}:")),
+        "{stdout}"
+    );
+    assert!(stdout.contains("  \"Install\"\n"), "{stdout}");
+
+    let suite = serde_json::json!({"config": "omnicaliber.json", "cases": [
+        {"rule": rule, "name": "unexpected", "format": "md", "text": text,
+         "expect": [{"finding": rule, "substring": "Install"}]},
+        {"rule": rule, "name": "allowed", "format": "md",
+         "text": "---\nname: example\ndescription: ok\n---\n", "expect": []}
+    ]});
+    std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
+    discovery_output(root, &["plugins", "test", "cases.json"], 0);
 }
 
 #[test]
@@ -2885,21 +3026,12 @@ fn published_pre_commit_hook_matches_the_cli() {
 fn directory_inputs_accept_a_piped_configuration() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("a.md"), "a—b").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-        .current_dir(directory.path())
-        .args(["--no-env-file", "--config", "/dev/stdin", "."])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(br#"{"rules":{"omnicaliber/no-em-dash":{"severity":"error"}}}"#)
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
+    let output = run_with_input(
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(directory.path())
+            .args(["--no-env-file", "--config", "/dev/stdin", "."]),
+        br#"{"rules":{"omnicaliber/no-em-dash":{"severity":"error"}}}"#,
+    );
     assert_eq!(output.status.code(), Some(1), "{output:?}");
 }
 
@@ -3681,6 +3813,84 @@ fn url_cache_survives_cli_restart_and_no_cache_bypasses_it() {
 }
 
 #[test]
+fn url_progress_counts_final_results_and_keeps_json_clean() {
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("config.json"), r#"{"rules":{"omnicaliber/url-reachability":{"severity":"error","options":{"url_reachability":{"strict":true,"timeout_seconds":3,"retry_count":1}}}}}"#).unwrap();
+    let dead = TcpListener::bind("127.0.0.1:0").unwrap();
+    dead.set_nonblocking(true).unwrap();
+    // Leave both attempts queued in the listener until the client times out.
+    let slow = TcpListener::bind("127.0.0.1:0").unwrap();
+    let missing = format!("[broken](http://{}/private)", dead.local_addr().unwrap());
+    let delayed = format!(
+        "[slow](http://{}/slow?token=secret)",
+        slow.local_addr().unwrap()
+    );
+    std::fs::write(
+        root.path().join("private.md"),
+        format!("{missing} {missing} {delayed}"),
+    )
+    .unwrap();
+
+    let check = |extra: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(root.path())
+            .args(["--config", "config.json", "--output-format", "json"])
+            .args(extra)
+            .arg("private.md")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("URL checks did not terminate");
+            }
+            match dead.accept() {
+                Ok((mut socket, _)) => {
+                    socket
+                        .set_read_timeout(Some(Duration::from_secs(2)))
+                        .unwrap();
+                    let mut request = [0; 4096];
+                    let _ = socket.read(&mut request).unwrap();
+                    socket.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        }
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let findings = report["artifacts"][0]["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 2, "{report}");
+        assert!(
+            findings
+                .iter()
+                .all(|f| f["message"].as_str().unwrap().contains("HTTP 404"))
+        );
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with("URL checks:"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(check(&[]), ["URL checks: 1 completed, 1 pending"]);
+    assert_eq!(check(&[]), Vec::<String>::new());
+    assert_eq!(check(&["--quiet", "--no-cache"]), Vec::<String>::new());
+}
+
+#[test]
 fn url_rule_timeout_limits_an_unresponsive_server() {
     let root = std::env::temp_dir().join(format!("lint-url-timeout-cli-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
@@ -3776,29 +3986,20 @@ fn local_decisions_need_no_dotenv_or_api_key_and_report_failures() {
     }"#,
     )
     .unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-        .args([
-            "--config",
-            config.to_str().unwrap(),
-            "--no-cache",
-            "--env-file",
-            "missing-local-env-file",
-            "-",
-        ])
-        .env_remove("OPENROUTER_API_KEY")
-        .current_dir(&dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all("Bad—prose.".as_bytes())
-        .unwrap();
-    let result = child.wait_with_output().unwrap();
+    let result = run_with_input(
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .args([
+                "--config",
+                config.to_str().unwrap(),
+                "--no-cache",
+                "--env-file",
+                "missing-local-env-file",
+                "-",
+            ])
+            .env_remove("OPENROUTER_API_KEY")
+            .current_dir(&dir),
+        "Bad—prose.".as_bytes(),
+    );
     assert!(!result.status.success());
     let output = format!(
         "{}{}",
@@ -4856,19 +5057,13 @@ fn run_json(
     args: &[&str],
     input: &str,
 ) -> (Option<i32>, serde_json::Value, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-        .current_dir(directory)
-        .args(["--output-format", "json"])
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    if let Err(error) = child.stdin.take().unwrap().write_all(input.as_bytes()) {
-        assert_eq!(error.kind(), ErrorKind::BrokenPipe, "{error}");
-    }
-    let output = child.wait_with_output().unwrap();
+    let output = run_with_input(
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(directory)
+            .args(["--output-format", "json"])
+            .args(args),
+        input.as_bytes(),
+    );
     (
         output.status.code(),
         serde_json::from_slice(&output.stdout).unwrap_or_default(),

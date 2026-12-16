@@ -111,8 +111,10 @@ export const documentPolicyOptions: Record<string, string> = {
       schema: {
         type: 'object',
         required: ['title', 'status'],
+        additionalProperties: false,
         properties: {
           title: { type: 'string', minLength: 1 },
+          owner: { type: 'string' },
           status: { enum: ['draft', 'approved'] },
         },
       },

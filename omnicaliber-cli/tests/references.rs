@@ -35,12 +35,14 @@ fn inventory() -> Inventory {
                 complete: true,
                 heading_anchors: None,
                 line_links: false,
+                site_routes: Vec::new(),
             },
             Scope {
                 name: "platform".into(),
                 complete: true,
                 heading_anchors: None,
                 line_links: false,
+                site_routes: Vec::new(),
             },
         ],
         targets: vec![
@@ -1826,6 +1828,59 @@ fn a_path_finding_covers_only_the_path() {
 }
 
 #[test]
+fn json_keeps_each_reference_type_at_the_same_missing_path() {
+    let fixture = Fixture::new("json-reference-types");
+    std::fs::write(
+        fixture.0.join("references.json"),
+        r#"{
+            "projects":[{"name":"local","root":"local","revision":"worktree"}],
+            "reference_types":[
+                {"name":"repo-file","references":"(?P<id>gone[.]md)","paths_from":"project"},
+                {"name":"skill-file","references":"(?P<id>gone[.]md)","paths_from":"document"},
+                {"name":"adr","references":"ADR-(?P<id>[0-9]+)","definitions":"^docs/(?P<id>[0-9]+)[.]md$"}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let output = fixture.run(
+        "gone.md ADR-42 [link](other.md)",
+        &["--output-format", "json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["artifacts"][0]["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 4, "{report}");
+    for finding in findings {
+        assert_eq!(finding["finding_code"], "missing");
+    }
+    for finding in &findings[..2] {
+        let fragment = &finding["fragments"][0];
+        assert_eq!(fragment["excerpt"], "gone.md");
+        assert_eq!(fragment["span"], serde_json::json!({"start": 0, "end": 7}));
+    }
+    assert_eq!(findings[0]["reference_type"], "repo-file");
+    assert_eq!(findings[1]["reference_type"], "skill-file");
+    assert_eq!(findings[2]["reference_type"], "adr");
+    assert!(findings[3].get("reference_type").is_none());
+}
+
+#[test]
+fn ambiguous_identifier_keeps_its_type_in_sarif() {
+    let fixture = Fixture::new("ambiguous-type");
+    std::fs::write(
+        fixture.0.join("local/docs/decisions/0001-other.md"),
+        "other",
+    )
+    .unwrap();
+    let output = fixture.run("ADR-0001", &["--output-format", "sarif"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let sarif: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let finding = &sarif["runs"][0]["results"][0]["properties"]["finding"];
+    assert_eq!(finding["finding_code"], "ambiguous");
+    assert_eq!(finding["reference_type"], "adr");
+}
+
+#[test]
 fn an_identifier_keeps_its_whole_match() {
     let source = "See platform:ADR-0009.";
     let index = ReferenceIndex::new(inventory()).unwrap();
@@ -1879,5 +1934,150 @@ fn a_rustdoc_shortcut_fails_at_its_position() {
             text.contains("documentation shortcuts require a language-aware resolver"),
             "{text}"
         );
+    }
+}
+
+#[test]
+fn published_routes_use_the_longest_mount_and_require_unique_pages() {
+    use omnicaliber_core::references::SiteRoute;
+    let mut data = inventory();
+    let route = |prefix: &str, source: &str| SiteRoute {
+        prefix: prefix.into(),
+        source: source.into(),
+    };
+    data.projects[0].site_routes = vec![route("/site/", "pages"), route("/site/api/", "api")];
+    for path in [
+        "pages/index.md",
+        "pages/start.md",
+        "pages/help/index.md",
+        "pages/api/start.md",
+        "api/start.md",
+        "pages/both.md",
+        "pages/both/index.md",
+        "pages/empty/other.md",
+        "site/empty/other.md",
+        "site/file.md",
+        "site-old/start",
+    ] {
+        data.targets.push(target("local", path));
+    }
+    let from = target("local", "README.md");
+    let resolve = |index: &ReferenceIndex, path: &str| {
+        index.resolve(&ReferenceKind::File(path.into()), &from)
+    };
+    let index = ReferenceIndex::new(data.clone()).unwrap();
+    for (path, source) in [
+        ("/site", "pages/index.md"),
+        ("/site/", "pages/index.md"),
+        ("/site/%73tart/?v=1", "pages/start.md"),
+        ("/site/help", "pages/help/index.md"),
+        ("/site/api/start/", "api/start.md"),
+        ("/site/file.md", "site/file.md"),
+        ("/site-old/start", "site-old/start"),
+    ] {
+        assert_eq!(
+            resolve(&index, path),
+            Resolution::Resolved(target("local", source))
+        );
+    }
+    for path in [
+        "/site/empty/",
+        "site/start",
+        "/site/../start",
+        "/site/%2e%2e/start",
+    ] {
+        assert!(
+            matches!(resolve(&index, path), Resolution::Missing(_)),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        resolve(&index, "/site/both#heading"),
+        Resolution::Ambiguous(vec![
+            target("local", "pages/both.md"),
+            target("local", "pages/both/index.md")
+        ])
+    );
+    data.projects[0].complete = false;
+    let incomplete = ReferenceIndex::new(data.clone()).unwrap();
+    for path in ["/site/both", "/site/start", "/site/absent"] {
+        assert!(matches!(
+            resolve(&incomplete, path),
+            Resolution::Unavailable(_)
+        ));
+    }
+    for invalid in [
+        route("/site/", "elsewhere"),
+        route("site/", "."),
+        route("/bad/../", "."),
+        route("/ok/", "../outside"),
+    ] {
+        let mut bad = data.clone();
+        bad.projects[0].site_routes.push(invalid);
+        assert!(ReferenceIndex::new(bad).is_err());
+    }
+}
+
+#[test]
+fn published_links_report_missing_pages_and_headings_at_the_link() {
+    let options = r#""heading_anchors":"gfm","site_routes":[{"prefix":"/docs/","source":"."}]"#;
+    let output = run_with_options(
+        "site-routes",
+        options,
+        "[good](/docs/target/#existing-heading) [file](target.md)\n\nSee [bad](/docs/target#absent)\n\n[broken](/docs/missing/)\n",
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert_eq!(
+        text.matches("error: omnicaliber/references-exist").count(),
+        2,
+        "{text}"
+    );
+    assert!(
+        text.contains("README.md:3:5:") && text.contains("target.md has no heading or anchor"),
+        "{text}"
+    );
+    assert!(
+        text.contains("README.md:5:1:") && text.contains("local:/docs/missing/"),
+        "{text}"
+    );
+}
+
+#[test]
+fn unavailable_page_still_records_both_route_dependencies() {
+    use omnicaliber_core::references::{SiteRoute, TargetSource};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Reads(Arc<Mutex<Vec<String>>>);
+    impl TargetSource for Reads {
+        fn looked_up(&self, _: &str, path: &str) {
+            self.0.lock().unwrap().push(path.into());
+        }
+
+        fn read(&self, _: &ArtifactRef) -> Result<String, String> {
+            Err("no content".into())
+        }
+    }
+
+    let mut data = inventory();
+    data.projects[0].site_routes.push(SiteRoute {
+        prefix: "/".into(),
+        source: "pages".into(),
+    });
+    data.symlinks.push(unfollowed("pages/guide.md", false));
+    data.targets.push(target("local", "pages/guide/index.md"));
+    let reads = Reads::default();
+    let index = ReferenceIndex::new(data)
+        .unwrap()
+        .with_source(Box::new(reads.clone()));
+    let result = index.resolve(
+        &ReferenceKind::File("/guide/".into()),
+        &target("local", "README.md"),
+    );
+    assert!(matches!(result, Resolution::Unavailable(_)));
+    let paths = reads.0.lock().unwrap();
+    for path in ["pages/guide.md", "pages/guide/index.md"] {
+        assert!(paths.iter().any(|seen| seen == path), "{paths:?}");
     }
 }

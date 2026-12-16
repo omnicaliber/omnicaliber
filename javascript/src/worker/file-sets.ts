@@ -3,6 +3,8 @@ import type {
   CollectRequest,
   Compared,
   CompareRequest,
+  FileReferences,
+  ReferenceMatch,
   Fact as WireFact,
   CollectedSet as WireSet,
   SetFinding as WireSetFinding,
@@ -38,6 +40,8 @@ export class Fact {
 One file of a set, while the rule collects its facts.
 */
 export class Member extends Document {
+  readonly #references: FileReferences | undefined;
+
   /**
   The set's name in the manifest.
   */
@@ -46,6 +50,24 @@ export class Member extends Document {
   constructor(request: CollectRequest) {
     super(request);
     this.set = request.set;
+    this.#references = request.references;
+  }
+
+  /**
+  The origin and configured matches, with spans in UTF-8 bytes.
+  */
+  get references(): FileReferences {
+    if (!this.#references) {
+      throw new TypeError('The manifest must require references');
+    }
+    return this.#references;
+  }
+
+  /**
+  Collect a fact at a match's original byte span.
+  */
+  referenceFact(match: ReferenceMatch, value: unknown): Fact {
+    return new Fact({ value, location: { kind: 'source', span: match.span } });
   }
 
   /**
@@ -101,6 +123,10 @@ export class SetFinding {
 
   constructor(wire: WireSetFinding) {
     this.wire = Object.freeze(wire);
+  }
+
+  withCode(code: string): SetFinding {
+    return new SetFinding({ ...this.wire, code });
   }
 }
 

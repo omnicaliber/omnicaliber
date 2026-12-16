@@ -142,6 +142,9 @@ pub struct Diagnostic {
     pub rule_id: RuleId,
     /// Stable code for the kind of finding within the rule, when supplied.
     pub finding_code: Option<String>,
+    /// Configured reference type that matched this occurrence, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_type: Option<String>,
     /// Effective policy severity, defaulting to error for worker checks.
     severity: crate::severity::Severity,
     /// Producer confidence; absent for deterministic checks.
@@ -220,6 +223,7 @@ impl Diagnostic {
             producer,
             rule_id,
             finding_code: None,
+            reference_type: None,
             whole_file: false,
             identifying: None,
             severity: crate::severity::Severity::Error,
@@ -745,13 +749,17 @@ impl RunReport {
         });
     }
 
-    /// How the command ended, or nothing when no command made the report.
+    /// Returns the command outcome and notifications when the CLI recorded them.
+    /// SDK and watch reports can return `None`. A clean gate alone cannot
+    /// tell you whether the command succeeded.
     #[must_use]
     pub fn command(&self) -> Option<&CommandReport> {
         self.command.as_ref()
     }
 
-    /// Whether a command made the report and failed.
+    /// Returns true only for a recorded command failure. Blocking findings
+    /// alone return false, as does a report without a command. Use
+    /// [`Self::command`] to distinguish success from absence.
     #[must_use]
     pub fn command_failed(&self) -> bool {
         self.command

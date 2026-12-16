@@ -3,7 +3,7 @@
 //! A rule may issue a non-deterministic, paid model decision; testing it against
 //! the live provider would be flaky, slow, offline-broken, and billed every run.
 //! A cassette records each decision response keyed on the full request and
-//! replays it thereafter. It reuses the `decision-cache-v1` key the persistent
+//! replays it thereafter. It reuses the `decision-cache-v2` key the persistent
 //! [`crate::decision_cache`] uses, so a recording made by the host replays
 //! identically and survives a future move to a host-mediated provider callback.
 //!
@@ -119,8 +119,7 @@ pub struct Cassette {
 }
 
 impl Cassette {
-    /// Open a cassette for replay only. Keying matches the recording client's
-    /// credential scope, endpoint, model namespace, and request body.
+    /// Open a cassette for replay. Credentials may differ from those used to record it.
     ///
     /// # Errors
     /// Rejects an unreadable or malformed cassette file.
@@ -139,7 +138,7 @@ impl Cassette {
     ///
     /// For a recording to replay against a host that also runs a persistent
     /// cache, pass the same `namespace` that cache was opened with (the model
-    /// alias); the endpoint and credential scope must match too (ADR 0006, 0013).
+    /// alias). The endpoint must match too (ADR 0072).
     ///
     /// # Errors
     /// Rejects a blank namespace, a malformed file, or a namespace mismatch.
@@ -182,8 +181,8 @@ impl Cassette {
         self.mode
     }
 
-    pub(crate) fn key(&self, endpoint: &str, scope: &str, body: &serde_json::Value) -> String {
-        decision_key(&self.namespace, endpoint, scope, body)
+    pub(crate) fn key(&self, endpoint: &str, body: &serde_json::Value) -> String {
+        decision_key(&self.namespace, endpoint, body)
     }
 
     pub(crate) fn lookup(&self, key: &str) -> Option<Grounded> {

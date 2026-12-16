@@ -55,6 +55,7 @@ pub(crate) fn lint(
                     "omnicaliber/heading-increment",
                 ),
                 finding_code: None,
+                reference_type: None,
                 structured: None,
                 message: format!(
                     "Heading level increases from {} to {}; increase by at most one.",

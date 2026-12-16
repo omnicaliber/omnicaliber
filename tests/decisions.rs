@@ -938,7 +938,7 @@ impl Drop for CacheDirectory {
 }
 
 #[tokio::test]
-async fn cache_persists_negative_answers_and_hits_need_no_budget() {
+async fn cache_reuses_negative_answers_after_key_rotation_without_budget() {
     let directory = CacheDirectory::new();
     let (url, requests, worker) = server(vec![(
         200,
@@ -958,7 +958,7 @@ async fn cache_persists_negative_answers_and_hits_need_no_budget() {
     drop(first);
     // The server has stopped, and this fresh client cannot spend any money.
     let ledger = account(0.0, false);
-    let second = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url)
+    let second = OpenRouter::with_endpoint("rotated-test-key", OpenRouterConfig::default(), &url)
         .unwrap()
         .with_cache(directory.open("test").await)
         .with_account(ledger.clone())
@@ -1002,6 +1002,52 @@ async fn cache_coalesces_concurrent_identical_requests() {
     assert_eq!(ledger.report().unwrap().entries.len(), 1);
     assert_eq!(ledger.report().unwrap().cached_decisions, 11);
     worker.join().unwrap();
+}
+
+#[tokio::test]
+async fn host_cache_identity_separates_deployments() {
+    use omnicaliber_core::decisions::transport::{
+        DecisionResponse, DecisionTransport, TransportFuture,
+    };
+
+    struct Host(f64);
+    impl DecisionTransport for Host {
+        fn post(&self, _: Value) -> TransportFuture<'_> {
+            let answer = json!({"answers":{"test":{"type":"noul","noul":self.0}}});
+            Box::pin(async move {
+                Ok(DecisionResponse {
+                    status: 200,
+                    retry_after: None,
+                    body: Box::pin(async move { Some(answer.to_string().into_bytes()) }),
+                })
+            })
+        }
+    }
+
+    let directory = CacheDirectory::new();
+    let cache = directory.open("test").await;
+    let ledger = account(2.0, false);
+    for (deployment, live, expected) in [("a", 0.1, 0.1), ("b", 0.9, 0.9), ("a", 0.5, 0.1)] {
+        let client = OpenRouter::with_transport(
+            OpenRouterConfig::default(),
+            Arc::new(Host(live)),
+            deployment,
+        )
+        .unwrap()
+        .with_cache(cache.clone())
+        .with_account(ledger.clone())
+        .unwrap();
+        let answers = evaluated(
+            client
+                .decide(json!({"sentence":"Same."}), &questions())
+                .await
+                .unwrap(),
+        );
+        assert_eq!(answers.get("test"), Some(&expected));
+    }
+    let report = ledger.report().unwrap();
+    assert_eq!(report.entries.len(), 2);
+    assert_eq!(report.cached_decisions, 1);
 }
 
 #[tokio::test]
@@ -1148,7 +1194,7 @@ async fn cached_sentence_judgments_survive_edits_with_current_locations() {
 }
 
 #[tokio::test]
-async fn cache_canonicalizes_objects_but_preserves_arrays_and_credential_scope() {
+async fn cache_ignores_object_order_and_credentials_but_preserves_arrays_and_text() {
     let directory = CacheDirectory::new();
     let (url, requests, worker) = server(vec![(200, "", json!("echo"))]);
     let cache = directory.open("test").await;
@@ -1182,15 +1228,9 @@ async fn cache_canonicalizes_objects_but_preserves_arrays_and_credential_scope()
         .with_cache(cache)
         .with_account(ledger.clone())
         .unwrap();
-    assert!(
-        rotated
-            .decide(state, &questions())
-            .await
-            .unwrap_err()
-            .contains("budget exhausted")
-    );
-    assert_eq!(ledger.report().unwrap().cached_decisions, 1);
-    assert_eq!(ledger.report().unwrap().budget_skipped, 3);
+    evaluated(rotated.decide(state, &questions()).await.unwrap());
+    assert_eq!(ledger.report().unwrap().cached_decisions, 2);
+    assert_eq!(ledger.report().unwrap().budget_skipped, 2);
 }
 
 #[tokio::test]
@@ -1993,7 +2033,7 @@ fn cassette_path() -> std::path::PathBuf {
 }
 
 #[tokio::test]
-async fn cassette_records_a_live_decision_then_replays_it_offline() {
+async fn cassette_replays_offline_after_credential_rotation() {
     let (url, requests, worker) = server(vec![(200, "", json!("echo"))]);
     let path = cassette_path();
     let questions = questions();
@@ -2015,7 +2055,7 @@ async fn cassette_records_a_live_decision_then_replays_it_offline() {
     assert!(path.exists());
 
     // Replay: the same request is served from the cassette with no server up.
-    let reader = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url)
+    let reader = OpenRouter::with_endpoint("rotated-test-key", OpenRouterConfig::default(), &url)
         .unwrap()
         .with_cassette(Cassette::replay(&path).unwrap());
     let DecisionOutcome::Evaluated(replayed) = reader

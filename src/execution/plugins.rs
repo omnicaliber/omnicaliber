@@ -173,6 +173,7 @@ impl Host {
         settings: &crate::config::RuleConfig,
         (path, source): (&Path, Option<&str>),
         facts: &mut crate::plugins::FactCache,
+        artifact: &mut ArtifactAccumulator,
         cancellation: &Cancellation,
     ) -> RuleFindings {
         if cancellation.cancelled() {
@@ -186,7 +187,14 @@ impl Host {
                 fact_diagnostic(id, finding, self.rule_producer(id)?)
             })
             .await?;
-        facts.outcomes.extend(outcomes);
+        for outcome in outcomes {
+            let message = format!("{}: {}: {}", outcome.target, outcome.status, outcome.reason);
+            artifact.fail(Failure {
+                status: outcome.status,
+                ..Failure::rule(outcome.rule.clone(), message)
+            });
+            facts.outcomes.push(outcome);
+        }
         Ok(findings)
     }
 
@@ -236,6 +244,7 @@ impl Host {
             finding.message,
             fragments,
         )?;
+        diagnostic.finding_code = finding.code;
         diagnostic.fix = fix;
         diagnostic.whole_file = whole_file;
         Ok(diagnostic)
@@ -261,8 +270,8 @@ pub(super) fn source_span(
     source: &str,
     inputs: DocumentInputs,
 ) -> Result<Range<usize>, String> {
-    if !inputs.source && !inputs.front_matter && !inputs.data {
-        return Err("a source location requires the source, front_matter or data input".into());
+    if !inputs.source && !inputs.front_matter && !inputs.data && !inputs.references {
+        return Err("a source location requires source, front_matter, data or references".into());
     }
     let span = offsets(&location.span)?;
     if span.is_empty() || source.get(span.clone()).is_none() {
@@ -379,12 +388,14 @@ pub(super) fn fact_diagnostic(
             })
         })
         .collect::<Result<_, String>>()?;
-    Diagnostic::new(
+    let mut diagnostic = Diagnostic::new(
         producer,
         crate::rule_id::RuleId::new(id)?,
         finding.message,
         fragments,
-    )
+    )?;
+    diagnostic.finding_code = finding.code;
+    Ok(diagnostic)
 }
 
 fn record_primary(
@@ -536,6 +547,7 @@ mod tests {
         let finding = crate::execution::Finding {
             rule_id: crate::rule_id::RuleId::from_static("omnicaliber/test-visual-policy"),
             finding_code: None,
+            reference_type: None,
             structured: None,
             message: "overlap".into(),
             span: 0..1,

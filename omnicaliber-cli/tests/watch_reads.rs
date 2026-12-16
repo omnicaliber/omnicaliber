@@ -186,6 +186,26 @@ fn references(rule: &str, readme: &str, files: &[(&str, &str)]) -> Project {
 }
 
 #[test]
+fn published_routes_watch_both_sources_for_collisions() {
+    let project = references(
+        "omnicaliber/references-exist",
+        "[x](/guide/#title)\n",
+        &[("pages/guide.md", "# Title\n")],
+    );
+    let mut config: Value = serde_json::from_str(&inputs(".")).unwrap();
+    config["projects"][0]["site_routes"] = json!([{"prefix": "/", "source": "pages"}]);
+    project.write("project.json", &config.to_string());
+    let session = Session::start(&project, NEVER);
+    session.matches_fresh_run(0);
+    project.write("pages/guide/index.md", "# Other\n");
+    session.matches_fresh_run(1);
+    project.remove("pages/guide.md");
+    session.matches_fresh_run(1);
+    project.write("pages/guide/index.md", "# Title\n");
+    session.matches_fresh_run(0);
+}
+
+#[test]
 fn references_exist_follows_link_targets_and_the_project_file() {
     let readme = "[x](docs/target.md#title) and [y](later/new.md)\n";
     let files = [("docs/target.md", "# Title\n"), ("later/new.md", "x\n")];

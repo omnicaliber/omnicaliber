@@ -36,8 +36,13 @@ omissions and failures remain visible alongside completed findings. Original
 coordinates are never inferred from flattened DOCX text. Extracted text is literal
 prose; Markdown syntax and suppression-looking comments do not exclude it.
 
-Native walkthroughs remain available below each example. Choose an example to
-load its content and check presets. Uploading files preserves the current checks.
+Open **Native workflow reference** below the editor to browse CLI examples
+without changing your files or results. Try checking skill names in `AGENTS.md`,
+resolving published links against Markdown pages, or testing a plugin with two
+workflow files.
+
+Choose a browser example to load its content and check presets. Uploading files
+preserves the current checks.
 Cancel a run before changing examples.
 Sample data and policies come from repository fixtures. The short audio sample is
 synthetic speech of the repeated-prose example, generated with macOS `say` and
@@ -91,6 +96,10 @@ rules. `omnicaliber/front-matter-schema` checks its metadata,
 addresses. These three read only Markdown and MDX. `omnicaliber/max-lines` limits the
 number of lines in any text file, including code, records, TOML, and `.txt`. A file that
 doesn't parse still gets its line count.
+
+Select the finding for `ownre` to highlight just the misspelled key. Rename it
+to `owner` and run the checks again. The schema still flags `in review` because
+the status must be `draft` or `approved`.
 
 ## MDX and suppression mistakes
 

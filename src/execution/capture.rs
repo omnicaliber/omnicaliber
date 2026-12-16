@@ -182,6 +182,9 @@ pub(super) fn diagnostic_from(
     )?
     .with_severity(severity);
     diagnostic.finding_code = finding.finding_code.map(str::to_owned);
+    diagnostic
+        .reference_type
+        .clone_from(&finding.reference_type);
     diagnostic.confidence = finding.confidence;
     diagnostic.related.clone_from(&finding.related);
     diagnostic.frequency =

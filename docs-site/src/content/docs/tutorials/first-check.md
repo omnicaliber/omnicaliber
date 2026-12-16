@@ -12,7 +12,7 @@ repository access is necessary.
 
 ## Check the example
 
-1. Open the [browser playground](/omnicaliber/playground/) in a new tab.
+1. Open the [browser playground](/omnicaliber/playground/) in a new tab. <!-- omnicaliber-disable-line omnicaliber/references-exist: Pages copies the playground from a separate build. -->
 2. In "Example", select "Explore the overlay".
 3. Select "Reset example".
 4. Select "Findings".

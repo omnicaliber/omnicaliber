@@ -181,10 +181,10 @@ This wording — is intentional.
 
 This wording — was meant to be checked.
 `;
-// One finding for each rule in `documentPolicyOptions`.
 const documentPolicySample = `---
 title: On-call guide
 status: in review
+ownre: Platform
 ---
 
 # On-call guide

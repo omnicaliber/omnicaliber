@@ -27,6 +27,7 @@ from .file_sets import (
     Member,
     SetFinding,
 )
+from .prose import LocatedText
 
 __all__ = [
     "CAPABILITY",
@@ -58,6 +59,7 @@ __all__ = [
     "InputRule",
     "Invocation",
     "LeadingComment",
+    "LocatedText",
     "Member",
     "Outcome",
     "ProseSegment",
@@ -475,8 +477,10 @@ class Invocation:
             raise ValueError("expected scalar field")
         return field
 
-    def finding(self, message: str, *evidence: Field | Evidence) -> Finding:
-        return Finding(message, evidence)
+    def finding(
+        self, message: str, *evidence: Field | Evidence, code: str | None = None
+    ) -> Finding:
+        return Finding(message, evidence, code)
 
     def outcome(
         self, input_name: str, target: str, reason: str, status: str = "inconclusive"
@@ -503,6 +507,7 @@ class Invocation:
                 raise ValueError("evidence belongs to another invocation")
         return {
             "message": finding.message,
+            **({"code": finding.code} if finding.code is not None else {}),
             "facts": [
                 {"input": item.input, "identity": item.identity, "fact": item.alias}
                 for item in finding.evidence
@@ -632,6 +637,7 @@ class Field:
 class Finding:
     message: str
     evidence: tuple[Field | Evidence, ...]
+    code: str | None = None
 
 
 class Facts(Invocation):

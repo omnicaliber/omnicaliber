@@ -130,6 +130,37 @@ Concurrent requests through the same service share a fetch; a cancelled waiter
 leaves the active request running. If the active caller cancels, a waiter retries.
 Capacity eviction can cause a fetch before the TTL expires.
 
+## Progress counts
+
+Each document contributes one check per distinct URL left after exclusions and
+suppressions. Two documents that link to the same URL contribute two checks.
+The evaluator registers the whole batch before it starts fetching, so pending
+includes URLs waiting for a concurrency slot. Later documents can add work.
+The counts cover only documents that have reached this rule.
+
+A cache hit or a shared response completes each waiting check once. Redirects,
+method fallback and retries leave the check pending until the final outcome.
+A transport failure counts as completed even when strict mode fails the run.
+Dropping a batch removes its outstanding checks without crediting them as
+completed. The [CLI progress display](cli.md#url-check-progress) reports these
+counts separately from findings.
+
+### Comparison with other tools and research
+
+[Azure AzCopy](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azcopy-configure)
+distinguishes transient errors during retries from final transfer failures.
+We use the same distinction so a retry cannot inflate the completed count.
+[Bazel's cache summary](https://docs.bazel.build/versions/3.0.0/remote-execution-caching-debug.html)
+separates remote cache hits from executed actions. That split helps diagnose
+cache performance. Here a cached answer resolves the same question as a fresh
+one, so both advance a single count.
+
+[Harrison and colleagues](https://doi.org/10.1145/1294211.1294231)
+studied how a progress bar's movement affects perceived duration. Their
+experiment concerned graphical displays. It gives no update interval for CI
+logs. We repeat unchanged counts while a request stalls and omit estimates.
+One remaining URL can take several timeouts, and later files can add more URLs.
+
 ## Execution contract
 
 - The rule requires an async runner and a host-provided retrieval service; it does not

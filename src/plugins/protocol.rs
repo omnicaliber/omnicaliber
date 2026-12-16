@@ -242,6 +242,118 @@ impl ::std::convert::From<&Adapted> for Adapted {
         value.clone()
     }
 }
+#[doc = "`AmbiguousReference`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"candidates\","]
+#[doc = "    \"kind\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"candidates\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/ReferenceTarget\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"kind\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"ambiguous\""]
+#[doc = "      ]"]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AmbiguousReference {
+    pub candidates: ::std::vec::Vec<ReferenceTarget>,
+    pub kind: AmbiguousReferenceKind,
+}
+impl ::std::convert::From<&AmbiguousReference> for AmbiguousReference {
+    fn from(value: &AmbiguousReference) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`AmbiguousReferenceKind`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"ambiguous\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum AmbiguousReferenceKind {
+    #[serde(rename = "ambiguous")]
+    Ambiguous,
+}
+impl ::std::convert::From<&Self> for AmbiguousReferenceKind {
+    fn from(value: &AmbiguousReferenceKind) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for AmbiguousReferenceKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Ambiguous => f.write_str("ambiguous"),
+        }
+    }
+}
+impl ::std::str::FromStr for AmbiguousReferenceKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "ambiguous" => Ok(Self::Ambiguous),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for AmbiguousReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for AmbiguousReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for AmbiguousReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 #[doc = "`AvailableSource`"]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
@@ -822,6 +934,10 @@ impl ::std::convert::From<&CodeDiagnostics> for CodeDiagnostics {
 #[doc = "      \"description\": \"Present when the set requires `prose`.\","]
 #[doc = "      \"$ref\": \"#/$defs/Prose\""]
 #[doc = "    },"]
+#[doc = "    \"references\": {"]
+#[doc = "      \"description\": \"Configured matches in this snapshot, present only for sets requiring references.\","]
+#[doc = "      \"$ref\": \"#/$defs/FileReferences\""]
+#[doc = "    },"]
 #[doc = "    \"root\": {"]
 #[doc = "      \"description\": \"Absolute path of the configuration's directory.\","]
 #[doc = "      \"type\": \"string\""]
@@ -860,6 +976,9 @@ pub struct CollectRequest {
     pub prose: ::std::option::Option<Prose>,
     #[doc = "Protocol version; always 2 for this schema."]
     pub protocol: i64,
+    #[doc = "Configured matches in this snapshot, present only for sets requiring references."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub references: ::std::option::Option<FileReferences>,
     #[doc = "Numbers this process's requests from 1. Every response repeats it."]
     pub request: ::std::num::NonZeroU64,
     #[doc = "Absolute path of the configuration's directory."]
@@ -2392,6 +2511,120 @@ pub struct DiagnosticFact {
 impl ::std::convert::From<&DiagnosticFact> for DiagnosticFact {
     fn from(value: &DiagnosticFact) -> Self {
         value.clone()
+    }
+}
+#[doc = "`DirectoryReference`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"kind\","]
+#[doc = "    \"path\","]
+#[doc = "    \"project\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"kind\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"directory\""]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"path\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"project\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DirectoryReference {
+    pub kind: DirectoryReferenceKind,
+    pub path: ::std::string::String,
+    pub project: ::std::string::String,
+}
+impl ::std::convert::From<&DirectoryReference> for DirectoryReference {
+    fn from(value: &DirectoryReference) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`DirectoryReferenceKind`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"directory\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum DirectoryReferenceKind {
+    #[serde(rename = "directory")]
+    Directory,
+}
+impl ::std::convert::From<&Self> for DirectoryReferenceKind {
+    fn from(value: &DirectoryReferenceKind) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for DirectoryReferenceKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Directory => f.write_str("directory"),
+        }
+    }
+}
+impl ::std::str::FromStr for DirectoryReferenceKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "directory" => Ok(Self::Directory),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for DirectoryReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for DirectoryReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for DirectoryReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
     }
 }
 #[doc = "One machine-applicable edit: replace the text in `span` with `replacement`.\n`span` addresses the decoded prose when the finding's location is `prose`, and\nthe source otherwise. The host maps prose edits to source bytes. An empty\n`replacement` is a deletion; a zero-width span is an insertion."]
@@ -4305,6 +4538,43 @@ impl ::std::convert::TryFrom<::std::string::String> for FileReferenceKind {
         value.parse()
     }
 }
+#[doc = "`FileReferences`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"matches\","]
+#[doc = "    \"origin\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"matches\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/ReferenceMatch\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"origin\": {"]
+#[doc = "      \"$ref\": \"#/$defs/ReferenceTarget\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FileReferences {
+    pub matches: ::std::vec::Vec<ReferenceMatch>,
+    pub origin: ReferenceTarget,
+}
+impl ::std::convert::From<&FileReferences> for FileReferences {
+    fn from(value: &FileReferences) -> Self {
+        value.clone()
+    }
+}
 #[doc = "One rule finding. The location is required, so a lost span can't pass as a whole-file finding."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
@@ -4318,6 +4588,10 @@ impl ::std::convert::TryFrom<::std::string::String> for FileReferenceKind {
 #[doc = "    \"message\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"code\": {"]
+#[doc = "      \"description\": \"Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
 #[doc = "    \"fix\": {"]
 #[doc = "      \"description\": \"Optional machine-applicable remedy; absent when the rule only diagnoses.\","]
 #[doc = "      \"$ref\": \"#/$defs/Fix\""]
@@ -4346,6 +4620,9 @@ impl ::std::convert::TryFrom<::std::string::String> for FileReferenceKind {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Finding {
+    #[doc = "Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub code: ::std::option::Option<::std::string::String>,
     #[doc = "Optional machine-applicable remedy; absent when the rule only diagnoses."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub fix: ::std::option::Option<Fix>,
@@ -5034,6 +5311,10 @@ impl ::std::convert::From<&InputCheckResponse> for InputCheckResponse {
 #[doc = "    \"message\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"code\": {"]
+#[doc = "      \"description\": \"Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
 #[doc = "    \"facts\": {"]
 #[doc = "      \"type\": \"array\","]
 #[doc = "      \"items\": {"]
@@ -5052,6 +5333,9 @@ impl ::std::convert::From<&InputCheckResponse> for InputCheckResponse {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct InputFinding {
+    #[doc = "Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub code: ::std::option::Option<::std::string::String>,
     pub facts: ::std::vec::Vec<InputReference>,
     pub message: ::std::string::String,
 }
@@ -5727,6 +6011,115 @@ pub struct MappedText {
 impl ::std::convert::From<&MappedText> for MappedText {
     fn from(value: &MappedText) -> Self {
         value.clone()
+    }
+}
+#[doc = "`MissingReference`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"kind\","]
+#[doc = "    \"reason\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"kind\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"missing\""]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"reason\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MissingReference {
+    pub kind: MissingReferenceKind,
+    pub reason: ::std::string::String,
+}
+impl ::std::convert::From<&MissingReference> for MissingReference {
+    fn from(value: &MissingReference) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`MissingReferenceKind`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"missing\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum MissingReferenceKind {
+    #[serde(rename = "missing")]
+    Missing,
+}
+impl ::std::convert::From<&Self> for MissingReferenceKind {
+    fn from(value: &MissingReferenceKind) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for MissingReferenceKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Missing => f.write_str("missing"),
+        }
+    }
+}
+impl ::std::str::FromStr for MissingReferenceKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "missing" => Ok(Self::Missing),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for MissingReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for MissingReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for MissingReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
     }
 }
 #[doc = "`MissingValue`"]
@@ -6576,6 +6969,172 @@ impl ::std::convert::From<::serde_json::Map<::std::string::String, ::serde_json:
         Self(value)
     }
 }
+#[doc = "`ReferenceMatch`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"reference_type\","]
+#[doc = "    \"resolution\","]
+#[doc = "    \"span\","]
+#[doc = "    \"spelling\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"reference_type\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"resolution\": {"]
+#[doc = "      \"anyOf\": ["]
+#[doc = "        {"]
+#[doc = "          \"$ref\": \"#/$defs/ResolvedReference\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"$ref\": \"#/$defs/DirectoryReference\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"$ref\": \"#/$defs/MissingReference\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"$ref\": \"#/$defs/AmbiguousReference\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"$ref\": \"#/$defs/UnavailableReference\""]
+#[doc = "        }"]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"span\": {"]
+#[doc = "      \"$ref\": \"#/$defs/Span\""]
+#[doc = "    },"]
+#[doc = "    \"spelling\": {"]
+#[doc = "      \"description\": \"Exact source bytes of the full regex match, including text outside id.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReferenceMatch {
+    pub reference_type: ::std::string::String,
+    pub resolution: ReferenceMatchResolution,
+    pub span: Span,
+    #[doc = "Exact source bytes of the full regex match, including text outside id."]
+    pub spelling: ::std::string::String,
+}
+impl ::std::convert::From<&ReferenceMatch> for ReferenceMatch {
+    fn from(value: &ReferenceMatch) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`ReferenceMatchResolution`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"anyOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/ResolvedReference\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/DirectoryReference\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/MissingReference\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/AmbiguousReference\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/UnavailableReference\""]
+#[doc = "    }"]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum ReferenceMatchResolution {
+    ResolvedReference(ResolvedReference),
+    DirectoryReference(DirectoryReference),
+    MissingReference(MissingReference),
+    AmbiguousReference(AmbiguousReference),
+    UnavailableReference(UnavailableReference),
+}
+impl ::std::convert::From<&Self> for ReferenceMatchResolution {
+    fn from(value: &ReferenceMatchResolution) -> Self {
+        value.clone()
+    }
+}
+impl ::std::convert::From<ResolvedReference> for ReferenceMatchResolution {
+    fn from(value: ResolvedReference) -> Self {
+        Self::ResolvedReference(value)
+    }
+}
+impl ::std::convert::From<DirectoryReference> for ReferenceMatchResolution {
+    fn from(value: DirectoryReference) -> Self {
+        Self::DirectoryReference(value)
+    }
+}
+impl ::std::convert::From<MissingReference> for ReferenceMatchResolution {
+    fn from(value: MissingReference) -> Self {
+        Self::MissingReference(value)
+    }
+}
+impl ::std::convert::From<AmbiguousReference> for ReferenceMatchResolution {
+    fn from(value: AmbiguousReference) -> Self {
+        Self::AmbiguousReference(value)
+    }
+}
+impl ::std::convert::From<UnavailableReference> for ReferenceMatchResolution {
+    fn from(value: UnavailableReference) -> Self {
+        Self::UnavailableReference(value)
+    }
+}
+#[doc = "`ReferenceTarget`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"path\","]
+#[doc = "    \"project\","]
+#[doc = "    \"revision\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"path\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"project\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"revision\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReferenceTarget {
+    pub path: ::std::string::String,
+    pub project: ::std::string::String,
+    pub revision: ::std::string::String,
+}
+impl ::std::convert::From<&ReferenceTarget> for ReferenceTarget {
+    fn from(value: &ReferenceTarget) -> Self {
+        value.clone()
+    }
+}
 #[doc = "`RelationshipDeclaration`"]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
@@ -7048,6 +7607,115 @@ impl ::std::convert::From<&Request> for Request {
         value.clone()
     }
 }
+#[doc = "`ResolvedReference`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"kind\","]
+#[doc = "    \"target\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"kind\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"resolved\""]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"target\": {"]
+#[doc = "      \"$ref\": \"#/$defs/ReferenceTarget\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedReference {
+    pub kind: ResolvedReferenceKind,
+    pub target: ReferenceTarget,
+}
+impl ::std::convert::From<&ResolvedReference> for ResolvedReference {
+    fn from(value: &ResolvedReference) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`ResolvedReferenceKind`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"resolved\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum ResolvedReferenceKind {
+    #[serde(rename = "resolved")]
+    Resolved,
+}
+impl ::std::convert::From<&Self> for ResolvedReferenceKind {
+    fn from(value: &ResolvedReferenceKind) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for ResolvedReferenceKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Resolved => f.write_str("resolved"),
+        }
+    }
+}
+impl ::std::str::FromStr for ResolvedReferenceKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "resolved" => Ok(Self::Resolved),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for ResolvedReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for ResolvedReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ResolvedReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 #[doc = "Common response envelope. `id` and `version` must match the worker manifest.\nA response carries either a `result` or an `error`."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
@@ -7278,6 +7946,10 @@ impl ::std::convert::From<MissingValue> for ScalarFieldValue {
 #[doc = "    \"primary\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"code\": {"]
+#[doc = "      \"description\": \"Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
 #[doc = "    \"message\": {"]
 #[doc = "      \"type\": \"string\""]
 #[doc = "    },"]
@@ -7320,6 +7992,9 @@ impl ::std::convert::From<MissingValue> for ScalarFieldValue {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SetFinding {
+    #[doc = "Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub code: ::std::option::Option<::std::string::String>,
     pub message: ::std::string::String,
     pub primary: SetFindingPrimary,
     #[doc = "Other facts and files that explain the finding."]
@@ -7556,13 +8231,13 @@ impl ::std::convert::From<&SourceIdentity> for SourceIdentity {
         value.clone()
     }
 }
-#[doc = "A nonempty range of the file's source. The rule must require `source`,\n`front_matter` or `data`."]
+#[doc = "A nonempty range of the file's source. The rule must require `source`,\n`front_matter` or `data`. A file-set fact can also use `references`."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
 #[doc = r""]
 #[doc = r" ```json"]
 #[doc = "{"]
-#[doc = "  \"description\": \"A nonempty range of the file's source. The rule must require `source`,\\n`front_matter` or `data`.\","]
+#[doc = "  \"description\": \"A nonempty range of the file's source. The rule must require `source`,\\n`front_matter` or `data`. A file-set fact can also use `references`.\","]
 #[doc = "  \"type\": \"object\","]
 #[doc = "  \"required\": ["]
 #[doc = "    \"kind\","]
@@ -8018,6 +8693,115 @@ impl ::std::convert::TryFrom<&::std::string::String> for TargetOutcomeStatus {
     }
 }
 impl ::std::convert::TryFrom<::std::string::String> for TargetOutcomeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "`UnavailableReference`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"kind\","]
+#[doc = "    \"reason\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"kind\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"unavailable\""]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"reason\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct UnavailableReference {
+    pub kind: UnavailableReferenceKind,
+    pub reason: ::std::string::String,
+}
+impl ::std::convert::From<&UnavailableReference> for UnavailableReference {
+    fn from(value: &UnavailableReference) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`UnavailableReferenceKind`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"unavailable\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum UnavailableReferenceKind {
+    #[serde(rename = "unavailable")]
+    Unavailable,
+}
+impl ::std::convert::From<&Self> for UnavailableReferenceKind {
+    fn from(value: &UnavailableReferenceKind) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for UnavailableReferenceKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Unavailable => f.write_str("unavailable"),
+        }
+    }
+}
+impl ::std::str::FromStr for UnavailableReferenceKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "unavailable" => Ok(Self::Unavailable),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for UnavailableReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for UnavailableReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for UnavailableReferenceKind {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,

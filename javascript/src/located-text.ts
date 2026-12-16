@@ -1,7 +1,7 @@
 import type { Span } from '../../schemas/worker-protocol/typescript/worker-protocol.ts';
 
 /**
-Native string ranges in document text; source mapping stays in the host.
+Index the exact string searched once for all matches.
 */
 export class LocatedText {
   readonly #length: number;
@@ -41,13 +41,15 @@ export class LocatedText {
     if (start === end) {
       throw new RangeError('Expected a nonempty range within decoded text');
     }
-    return this.editSpan(start, end);
+    return this.byteSpan(start, end);
   }
 
   /**
-  Convert a UTF-16 range that may be empty, for an insertion.
+  Return UTF-8 byte offsets for the UTF-16 range [start, end).
+  Empty matches are valid, including at the end of the string.
+  Invalid indexes and boundaries inside surrogate pairs throw RangeError.
   */
-  editSpan(start: number, end: number): Span {
+  byteSpan(start: number, end: number): Span {
     if (
       !Number.isSafeInteger(start) ||
       !Number.isSafeInteger(end) ||
@@ -55,7 +57,9 @@ export class LocatedText {
       start > end ||
       end > this.#length
     ) {
-      throw new RangeError('Expected a range within the text');
+      throw new RangeError(
+        'Expected integer indexes with 0 <= start <= end <= text length',
+      );
     }
     if (!this.#offsets) {
       return { start, end };

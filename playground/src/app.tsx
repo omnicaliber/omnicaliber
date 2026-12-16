@@ -186,6 +186,7 @@ function App() {
           <details class="native-examples">
             <summary>Native workflow reference</summary>
             <CapabilityWalkthrough
+              key={`${model.example}:${kind}`}
               selected={exampleWalkthroughs[model.example] ?? kind}
             />
           </details>

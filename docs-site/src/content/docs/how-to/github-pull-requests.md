@@ -44,7 +44,7 @@ for GitHub Actions, because the action does not install it.
              persist-credentials: false
          - name: Install the CLI
            env:
-             VERSION: "0.5.0"
+             VERSION: "0.6.0"
            run: |
              cd "$RUNNER_TEMP"
              name="omnicaliber-$VERSION-x86_64-unknown-linux-gnu"
@@ -132,12 +132,11 @@ findings that are in your files at this time, use a baseline:
 
 ## Require a complete file search
 
-With a [CLI built from main](/omnicaliber/how-to/build-cli/), a directory search can fail after the CLI finds some files.
+A directory search can fail after the CLI finds some files.
 The CLI reports findings for those files and exits with code 2.
 Correct the search error before you make a baseline.
 
 If your job must fail for every skipped symbolic link, add `--error-on-skipped-symlinks` to the check command.
-Version 0.5.0 in the example does not have this option.
 To check a linked file, give its path directly to the CLI.
 
 ## Check pull requests from forks

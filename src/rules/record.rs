@@ -27,6 +27,7 @@ pub fn finding(
     Finding {
         rule_id: id,
         finding_code: None,
+        reference_type: None,
         structured: Some(primary.address().clone()),
         message: message.into(),
         span: primary.span(),

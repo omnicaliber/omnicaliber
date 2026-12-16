@@ -35,6 +35,10 @@ export class DocumentFinding {
   constructor(wire: WireFinding) {
     this.wire = Object.freeze(wire);
   }
+
+  withCode(code: string): DocumentFinding {
+    return new DocumentFinding({ ...this.wire, code });
+  }
 }
 
 export type DocumentOutput =
@@ -112,7 +116,7 @@ export class Document {
         fix: {
           safety: fix.safety,
           edits: fix.edits.map(({ start, end, replacement }) => ({
-            span: this.#text(text).editSpan(start, end),
+            span: this.#text(text).byteSpan(start, end),
             replacement,
           })),
         },

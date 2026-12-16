@@ -8,7 +8,7 @@ choice of Starlight.
 ## Write content
 
 Follow the documentation specification
-and [author guide](WRITING.md). The site uses Diátaxis and ASD-STE100 Issue 9.
+and author guide. The site uses Diátaxis and ASD-STE100 Issue 9.
 The specification records the project-specific exceptions.
 
 ## Develop

@@ -37,6 +37,7 @@ fn check(max: usize, file: &dyn TextSource) -> CheckResult {
         findings: vec![Finding {
             rule_id: RuleId::from_static(RULE),
             finding_code: None,
+            reference_type: None,
             structured: None,
             message: format!(
                 "The file's line count is {}, above the configured limit of {max}.",
