@@ -129,6 +129,16 @@ impl Host {
         decisions: Option<&Decisions>,
         cancellation: &Cancellation,
     ) -> Vec<Result<Value, String>> {
+        if worker.manifest.component_digest.is_some() {
+            request.number(NonZeroU64::MIN);
+            let message = serde_json::to_value(&request).map_err(|e| e.to_string());
+            let mut answers = Vec::new();
+            for export in exports {
+                let answer = self.component_call(worker, &message, export).await;
+                answers.push(answer);
+            }
+            return answers;
+        }
         let mut answers = Vec::with_capacity(exports.len());
         let mut fresh = false;
         while answers.len() < exports.len() {
@@ -253,7 +263,7 @@ impl Host {
 
 /// The outer error means that the process can't be trusted any more. The inner
 /// one is the export's own failure.
-fn result(
+pub(super) fn result(
     worker: &Worker,
     request: u64,
     export: &str,

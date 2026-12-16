@@ -5,7 +5,7 @@ description: Find links, decision record references, and file paths that have no
 ---
 
 The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to put
+[Install the CLI](/omnicaliber/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`.
 
 Two rules compare the references in a file with the files in your project:
@@ -516,7 +516,7 @@ rules in CI:
   gives its status only in its text, the rule does not give a finding. This also
   occurs if the record uses a different field name. The CLI does not tell you that
   the field is absent. To read the status from the text,
-  [add a project rule](/omnicaliber/docs/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text).
+  [add a project rule](/omnicaliber/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text).
 - **Ignored files.** A directory in the command does not give files that Git
   ignores, `.txt` files, or files of an unknown type. The CLI does not tell you
   about these files.
@@ -526,16 +526,16 @@ correct, but the check is not complete.
 
 ## Use the rules in CI
 
-1. Install an exact version of the CLI. [Select a version](/omnicaliber/docs/how-to/install/#select-a-version)
+1. Install an exact version of the CLI. [Select a version](/omnicaliber/how-to/install/#select-a-version)
    explains the version numbers.
 
 2. Run `omnicaliber .` from the directory that contains `omnicaliber.json`.
 
 3. Make the job fail if the exit code is not 0.
-   [Exit codes](/omnicaliber/docs/reference/command-line/#exit-codes)
+   [Exit codes](/omnicaliber/reference/command-line/#exit-codes)
    gives the meaning of each code.
 
 The rules reference gives more limits for
-[`omnicaliber/references-exist`](/omnicaliber/docs/reference/rules/#omnicaliberreferences-exist)
+[`omnicaliber/references-exist`](/omnicaliber/reference/rules/#omnicaliberreferences-exist)
 and
-[`omnicaliber/stale-adr-reference`](/omnicaliber/docs/reference/rules/#omnicaliberstale-adr-reference).
+[`omnicaliber/stale-adr-reference`](/omnicaliber/reference/rules/#omnicaliberstale-adr-reference).

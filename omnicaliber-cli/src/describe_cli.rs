@@ -65,11 +65,17 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
     }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let crate::Loaded {
-        config,
+        mut config,
         root,
         notice,
         ..
     } = crate::read_config_from(explicit.as_deref(), &cwd)?;
+    if crate::sandbox::external_only()? {
+        config.sandbox_only()?;
+    }
+    if let Some(installation) = crate::sandbox::resolve(None, None).map_err(|e| format!("{e:#}"))? {
+        installation.configure(&mut config)?;
+    }
     let config = config.compile(&crate::composition::registry()?, &root)?;
     if let Some(notice) = notice {
         eprintln!("{notice}");
@@ -81,6 +87,7 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
     .with_format(format.as_deref());
     // No paths means the repository default set: base rules, no path overrides.
     // It depends on no input, so it needs no plan.
+    let mut status = 0;
     let document = if requested.is_empty() {
         let files = vec![FileDescription {
             path: None,
@@ -92,23 +99,29 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
         // Given paths are expanded like `check`'s inputs so overrides resolve per
         // concrete file; a literal path passes through even if it does not exist
         // yet, which serves the "read the rules before writing the file" case.
-        let inputs = crate::discovery::resolve(
+        let crate::discovery::Discovery { inputs, errors, .. } = crate::discovery::resolve(
             &requested,
             &crate::discovery::Filters {
                 respect_ignore: !no_ignore,
                 accepts: &crate::discovery::lintable(config.format_extensions()),
                 exclusions: config.exclusions(),
+                literal_only: false,
                 force_exclude: false,
                 baselines: &[],
                 reaches_set: &|_| Ok(false),
             },
             &cwd,
         )?;
-        let unmatched = if crate::unmatched_overrides::covers_project(&requested, &root) {
-            crate::unmatched_overrides::find(&config, &inputs, &host.file_sets(&selected)?)
-        } else {
-            Vec::new()
-        };
+        for error in &errors {
+            eprintln!("{error}");
+            status = 2;
+        }
+        let unmatched =
+            if errors.is_empty() && crate::unmatched_overrides::covers_project(&requested, &root) {
+                crate::unmatched_overrides::find(&config, &inputs, &host.file_sets(&selected)?)
+            } else {
+                Vec::new()
+            };
         let mut plan = RunPlan::new(
             host,
             PlanRequest {
@@ -138,7 +151,7 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
     };
     let mut out = io::stdout().lock();
     writeln!(out, "{rendered}").map_err(|error| error.to_string())?;
-    Ok(0)
+    Ok(status)
 }
 
 /// A path label for display; the repository default set has no path.
@@ -171,6 +184,16 @@ fn supplier(rule: &RuleDescription) -> String {
     }
 }
 
+fn origin(rule: &RuleDescription) -> Option<String> {
+    let source = rule.source.as_ref()?;
+    let mut label = format!("Enabled by {}", source.origin);
+    if !source.configured_by.is_empty() && source.configured_by != [source.origin.as_str()] {
+        label.push_str(", configured by ");
+        label.push_str(&source.configured_by.join(", "));
+    }
+    Some(label)
+}
+
 fn render_text(document: &Description) -> String {
     let mut lines = Vec::new();
     for file in &document.files {
@@ -185,6 +208,9 @@ fn render_text(document: &Description) -> String {
                 enforcement(rule),
                 supplier(rule)
             ));
+            if let Some(label) = origin(rule) {
+                lines.push(format!("    {label}"));
+            }
             if rule
                 .options
                 .as_object()
@@ -270,6 +296,9 @@ fn render_markdown(document: &Description) -> String {
                 "- **`{}`** ({}, {gate}). {guidance}",
                 rule.id, rule.severity
             ));
+            if let Some(label) = origin(rule) {
+                lines.push(format!("  - {label}."));
+            }
             if !rule.allow_inline_suppression {
                 lines.push("  - Comments cannot suppress this rule.".into());
             }

@@ -173,6 +173,7 @@ what runs without one.
 - `describe` shall return a `version` (the integer document-schema version, a
   public contract) and a `files` array, one entry per requested path (or a single
   entry with a null path for the default set). Each rule entry shall carry `id`,
+  [`origin` and `configured_by`](cli.md#why-a-rule-is-on) as in the CLI,
   the effective `severity`, `blocks` (true exactly when that severity is
   `error`), `allow_inline_suppression`, `analysis`, `locality`,
   [`services`](rules.md#services-that-rules-need) (an empty list when the rule

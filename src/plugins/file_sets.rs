@@ -1,7 +1,7 @@
 //! Finds the files in the sets of worker rules that compare files (ADR 0064).
 //!
-//! The result depends only on the configuration and the files on disk. A place that the
-//! host couldn't look at is recorded, so that a rule never takes it for an empty one.
+//! Rule tests can provide the whole tree in memory. On disk, the host records
+//! directories it couldn't list so a rule never takes one for an empty directory.
 use super::Host;
 use crate::config::{CompiledSet, SetPattern, VERSION_CONTROL, compile_pattern};
 use crate::rule_id::RuleId;
@@ -26,7 +26,8 @@ pub struct FileSetRule {
     pub(crate) problem: Option<String>,
     /// The configuration's directory, with symlinks resolved.
     root: PathBuf,
-    /// The [`identities`] of every member.
+    inline: bool,
+    /// Inline members keep their names even if two paths lead to one file on disk.
     known: HashSet<PathBuf>,
 }
 
@@ -146,7 +147,11 @@ impl FileSetRule {
     /// Whether this file is a member.
     #[must_use]
     pub fn holds(&self, path: &Path) -> bool {
-        identities(path).any(|path| self.known.contains(&path))
+        if self.inline {
+            self.known.contains(path)
+        } else {
+            identities(path).any(|path| self.known.contains(&path))
+        }
     }
 
     /// Whether a pattern matches `path`, so that a new file there can be a member.
@@ -242,6 +247,8 @@ impl Host {
     /// # Errors
     /// Rejects an invalid rule identity.
     pub fn file_sets(&self, selected: &[String]) -> Result<Vec<FileSetRule>, String> {
+        let texts = self.texts();
+        let inline = texts.is_inline().then(|| texts.paths());
         self.config
             .file_set_rules(selected)
             .map(|(id, sets)| {
@@ -253,11 +260,12 @@ impl Host {
                         .root
                         .canonicalize()
                         .unwrap_or_else(|_| self.root.clone()),
+                    inline: inline.is_some(),
                     known: HashSet::new(),
                 };
                 let mut remaining = MAX_MEMBERS;
                 for (name, set) in sets {
-                    let Ok(listed) = list(&self.root, set, remaining) else {
+                    let Ok(listed) = list(&self.root, set, remaining, inline.as_deref()) else {
                         rule.problem = Some(format!(
                             "the rule's sets have more than {MAX_MEMBERS} files; narrow `files` or add `exclude`"
                         ));
@@ -275,7 +283,11 @@ impl Host {
                     }
                     rule.sets.insert(name.clone(), listed.set);
                 }
-                rule.known = rule.members().flat_map(identities).collect();
+                rule.known = if rule.inline {
+                    rule.members().map(Path::to_owned).collect()
+                } else {
+                    rule.members().flat_map(identities).collect()
+                };
                 Ok(rule)
             })
             .collect()
@@ -292,11 +304,17 @@ struct Listed {
 }
 
 /// Find the members of one set below `root`.
-fn list(root: &Path, set: &CompiledSet, limit: usize) -> Result<Listed, Full> {
+fn list(
+    root: &Path,
+    set: &CompiledSet,
+    limit: usize,
+    inline: Option<&[PathBuf]>,
+) -> Result<Listed, Full> {
     let resolved = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut walk = Walk {
         root,
         resolved: &resolved,
+        inline: inline.is_some(),
         set,
         globs: set
             .patterns
@@ -308,14 +326,24 @@ fn list(root: &Path, set: &CompiledSet, limit: usize) -> Result<Listed, Full> {
         gaps: Vec::new(),
         limit,
     };
-    for pattern in set.patterns.iter().filter(|pattern| pattern.literal()) {
-        walk.literal(Path::new(&pattern.text))?;
-    }
-    if !walk.globs.is_empty() {
-        for directory in above_in_work_tree(&resolved) {
-            walk.read_ignore_file(&directory, &directory.join(".gitignore"));
+    if let Some(paths) = inline {
+        for path in paths {
+            if let Ok(relative) = path.strip_prefix(root)
+                && set.patterns.iter().any(|pattern| pattern.matches(relative))
+            {
+                walk.file(relative)?;
+            }
         }
-        walk.directory(Path::new(""))?;
+    } else {
+        for pattern in set.patterns.iter().filter(|pattern| pattern.literal()) {
+            walk.literal(Path::new(&pattern.text))?;
+        }
+        if !walk.globs.is_empty() {
+            for directory in above_in_work_tree(&resolved) {
+                walk.read_ignore_file(&directory, &directory.join(".gitignore"));
+            }
+            walk.directory(Path::new(""))?;
+        }
     }
     let Walk { found, gaps, .. } = walk;
     let unmatched = set
@@ -326,7 +354,7 @@ fn list(root: &Path, set: &CompiledSet, limit: usize) -> Result<Listed, Full> {
     // A symlink to another member would put one file in the set twice.
     let files: HashSet<_> = found
         .values()
-        .filter(|found| !found.symlink)
+        .filter(|found| inline.is_none() && !found.symlink)
         .filter_map(|found| found.member.absolute.canonicalize().ok())
         .collect();
     let mut members: Vec<_> = found
@@ -378,6 +406,7 @@ struct Walk<'a> {
     /// The configuration's directory as it was named, which every reported path starts with.
     root: &'a Path,
     resolved: &'a Path,
+    inline: bool,
     set: &'a CompiledSet,
     globs: Vec<&'a SetPattern>,
     /// The ignore files that apply to the current directory, outermost first.
@@ -560,8 +589,12 @@ impl Walk<'_> {
         if self.found.len() == self.limit {
             return Err(Full);
         }
-        let symlink = absolute.is_symlink();
-        let problem = self.unreadable(relative, &absolute, symlink);
+        let (symlink, problem) = if self.inline {
+            (false, None)
+        } else {
+            let symlink = absolute.is_symlink();
+            (symlink, self.unreadable(relative, &absolute, symlink))
+        };
         self.found.insert(
             relative.to_path_buf(),
             Found {
@@ -629,7 +662,7 @@ mod tests {
         fn list(&self, below: &str, set: serde_json::Value, limit: usize) -> Result<Listed, Full> {
             let root = self.0.path().join(below);
             let set = serde_json::from_value(set).unwrap();
-            list(&root, &CompiledSet::new(&set, &root).unwrap(), limit)
+            list(&root, &CompiledSet::new(&set, &root).unwrap(), limit, None)
         }
 
         fn members(&self, set: serde_json::Value) -> Vec<String> {

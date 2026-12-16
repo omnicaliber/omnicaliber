@@ -46,7 +46,10 @@ The project policy defines `.md` links in documentation comments as references
 relative to the source file, resolved against the current checkout. Rustdoc symbol
 links use the compiler's symbol table, generated with private items and
 warnings denied and broken intra-doc links forbidden on pinned
-`nightly-2026-01-22`. Source lint allowances cannot bypass that check. The project runner verifies source
+`nightly-2026-01-22`. The inventory builds the CLI without its default Wasmtime
+feature because that engine needs Rust 1.97. The ordinary CLI build and tests
+include the engine. Source lint allowances cannot bypass the check.
+The project runner verifies source
 SHA-256 digests before using the inventory. The Rust grammar associates outer comments
 with their following declaration, skipping attributes, and inner comments with
 their enclosing module. The compiler declaration span must match that owner.

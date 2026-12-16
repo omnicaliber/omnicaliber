@@ -156,7 +156,7 @@ impl Host {
             results.push((id.clone(), result));
         }
         Self::localize(path, &mut results);
-        let suppressed = match self
+        let mut directives = match self
             .suppress(
                 path,
                 format,
@@ -170,10 +170,10 @@ impl Host {
             )
             .await
         {
-            Ok(suppressed) => suppressed,
+            Ok(stage) => stage,
             Err(error) => {
                 artifact.fail(Failure::stage(FailureSubject::Comments, error));
-                Vec::new()
+                OtherStage::default()
             }
         };
         if let (Some(source), Some(Ok((view, _)))) = (source, &prose) {
@@ -182,7 +182,7 @@ impl Host {
         collect_results(&mut artifact, results);
         let after = self.implementation_revisions(path, &config, cancel);
         let report = finish_artifact(artifact, facts, &before, &after);
-        let (completed, failed) = config.rules.keys().cloned().partition(|id| {
+        (directives.completed, directives.failed) = config.rules.keys().cloned().partition(|id| {
             report
                 .completed()
                 .iter()
@@ -190,11 +190,7 @@ impl Host {
         });
         Ok(StageResult {
             report: RunReport::new(vec![report], false),
-            directives: OtherStage {
-                completed,
-                failed,
-                suppressed,
-            },
+            directives,
         })
     }
 
@@ -270,7 +266,7 @@ impl Host {
         views: ViewDirectives,
         facts: &mut FactCache,
         cancel: &Cancellation,
-    ) -> Result<Vec<(String, usize)>, String> {
+    ) -> Result<OtherStage, String> {
         let found = results
             .iter()
             .any(|(_, result)| result.as_ref().is_ok_and(|found| !found.is_empty()));
@@ -285,11 +281,11 @@ impl Host {
                 || views == ViewDirectives::Unread
                 || (protected.peek().is_some() && text.contains("omnicaliber-disable"))
         }) else {
-            return Ok(Vec::new());
+            return Ok(OtherStage::default());
         };
         let Some(mut directives) = self.directives(path, format, source, facts, cancel).await?
         else {
-            return Ok(Vec::new());
+            return Ok(OtherStage::default());
         };
         directives.suppressions = directives.suppressions.protect(protected);
         let mut sink = super::capture::CheckSink::new(&directives.text, artifact);
@@ -324,7 +320,11 @@ impl Host {
                 hidden.is_none()
             });
         }
-        Ok(suppressed)
+        Ok(OtherStage {
+            protected: directives.suppressions.into_protected(),
+            suppressed,
+            ..OtherStage::default()
+        })
     }
 
     async fn directives<'a>(

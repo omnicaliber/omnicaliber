@@ -241,6 +241,7 @@ fn finish(
         .with_finding_policy(capture::rule_policy(rules))
         .with_identities(super::evaluation_identities(rules));
     let mut hidden = Vec::new();
+    let mut protected = std::collections::BTreeSet::new();
     let read = comments
         .as_ref()
         .and_then(|comments| comments.as_ref().ok());
@@ -261,6 +262,7 @@ fn finish(
                     sink.error(error);
                 }
             }
+            protected = suppressions.into_protected();
         }
         Some(Err(error)) => artifact.fail(Failure::stage(FailureSubject::Comments, error)),
         None => {}
@@ -273,6 +275,7 @@ fn finish(
         report: capture::finish(artifact, planning),
         directives: linked_source::directives(
             format,
+            protected,
             rules.iter().map(|rule| rule.id().to_owned()).collect(),
             Vec::new(),
             hidden,

@@ -65,13 +65,13 @@ jobs:
       - run: npm --prefix obsidian test
       - name: Assemble documentation, playground, and configuration schema
         run: |
-          cp -R docs-site/dist playground/dist/docs
-          mkdir playground/dist/schemas
-          cp schemas/omnicaliber.schema.json playground/dist/schemas/
+          cp -R playground/dist docs-site/dist/playground
+          mkdir docs-site/dist/schemas
+          cp schemas/omnicaliber.schema.json docs-site/dist/schemas/
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
-          path: playground/dist
+          path: docs-site/dist
 
   # The public repository is the only Pages host: the site is built from the
   # exported tree that passed the publication checks. Forks and the repository
@@ -107,11 +107,11 @@ jobs:
       - name: Smoke-test deployed Wasm
         run: cd playground && npx playwright test tests/demo.spec.js -g 'runs the actual Wasm rule'
         env:
-          DEMO_URL: ${{ steps.deployment.outputs.page_url }}
+          DEMO_URL: ${{ steps.deployment.outputs.page_url }}playground/
       - name: Smoke-test deployed documentation
         run: npm --prefix playground run test:docs
         env:
-          DOCS_URL: ${{ steps.deployment.outputs.page_url }}docs/
+          DOCS_URL: ${{ steps.deployment.outputs.page_url }}
       - name: Smoke-test deployed configuration schema
         run: curl --fail --silent --show-error --retry 3 "${PAGE_URL}schemas/omnicaliber.schema.json" | jq --exit-status .properties.rules
         env:

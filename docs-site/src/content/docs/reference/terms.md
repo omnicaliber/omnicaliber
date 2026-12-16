@@ -5,7 +5,7 @@ description: Technical terms used in this documentation.
 ---
 
 This list gives the meaning of each technical noun in this documentation.
-[Terms in other tools](/omnicaliber/docs/explanation/terms-in-other-tools/)
+[Terms in other tools](/omnicaliber/explanation/terms-in-other-tools/)
 compares these terms with the terms of other linters.
 
 ## Rules and checks
@@ -58,7 +58,11 @@ compares these terms with the terms of other linters.
 
 - **plugin**: A package of project rules or adapters. A manifest describes it.
 - **worker**: The program that runs the rules or adapters of a plugin. It runs in a separate process that can check many documents.
-- **manifest**: The file that gives the ID, the version, the command, and the rules of a plugin.
+- **manifest**: A file that identifies a plugin and its functions. A worker manifest gives the command to run. A WebAssembly manifest gives the component digest and resource limits.
+- **sandbox**: An environment that limits the data and services a plugin can use.
+- **export**: A plugin function that the host can select by name.
+- **digest**: A value calculated from the contents of a file. The CLI uses SHA-256 to detect changes.
+- **attestation**: A signed record that identifies the workflow that produced a release file.
 - **adapter**: A worker that gets text or other data from a file format.
 - **extractor**: A tool that produces one type of content from a different type, for example text from a PDF.
 - **Plugin Communication Protocol**: The format of the messages between OmniCaliber and a worker.

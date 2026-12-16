@@ -100,6 +100,9 @@ def main() -> None:
                 "--locked",
                 "-p",
                 package,
+                # Wasmtime requires Rust 1.97. Keep CLI declarations available
+                # to the inventory compiler without linking the execution engine.
+                *(["--no-default-features"] if package == "omnicaliber-cli" else []),
                 *selector,
                 "--",
                 "-Z",

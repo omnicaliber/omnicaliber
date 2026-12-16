@@ -34,6 +34,7 @@ mod model_services;
 mod output_args;
 mod output_format;
 mod plugin_cli;
+mod sandbox;
 mod server_context;
 mod signals;
 mod suggest;
@@ -92,6 +93,16 @@ Exit codes: 0 no error-severity findings, 1 error-severity findings, 2 input/con
 struct Arguments {
     #[command(subcommand)]
     command: Option<plugin_cli::Command>,
+    /// Reject command plugins, auxiliary sources and configured executable paths.
+    #[arg(long)]
+    sandbox_only: bool,
+    /// Substitute one unsigned build for this invocation only.
+    #[arg(long, value_name = "ID=manifest.json")]
+    plugin_override: Option<String>,
+    #[arg(skip)]
+    installation: Option<sandbox::Installation>,
+    #[arg(skip)]
+    local_test: bool,
     /// Read rule configuration from a JSON or JSON5 file.
     #[arg(long, value_name = "FILE.json")]
     config: Option<PathBuf>,
@@ -161,7 +172,7 @@ struct Arguments {
     #[arg(long, value_enum)]
     output_format: Option<OutputFormat>,
     /// Show which runner produced each finding, and its full evidence as JSON,
-    /// and list every skipped rule in text output.
+    /// and list every skipped rule and symlink in text output.
     #[arg(long)]
     verbose: bool,
     /// When expanding directory and glob inputs, do not read .gitignore or
@@ -172,6 +183,10 @@ struct Arguments {
     /// in hooks that pass changed files by name.
     #[arg(long)]
     force_exclude: bool,
+    /// Exit with status 2 for any symlink skipped during directory or glob
+    /// discovery, even if another path reaches its target.
+    #[arg(long)]
+    error_on_skipped_symlinks: bool,
     /// Exit with status 2 when an override's `files` pattern matches no checked
     /// file, instead of only warning. Requires a directory input that contains
     /// the configuration's directory.
@@ -182,8 +197,14 @@ struct Arguments {
     jobs: Option<u16>,
     #[command(flatten)]
     watch: WatchArguments,
+    /// Read literal file paths, one per line, from FILE or - for stdin.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["files", "enabled", "list_rules", "explain"])]
+    files_from: Option<PathBuf>,
+    /// Separate paths in --files-from with NUL bytes instead of newlines.
+    #[arg(long, requires = "files_from", conflicts_with_all = ["files", "enabled", "list_rules", "explain"])]
+    null: bool,
     /// Markdown, MDX, JSON, JSONL, CSV, YAML, HTML, SVG, EML, PDF, DOCX, PNG, JPEG, or audio (WAV, MP3, M4A, FLAC, OGG) files; use - to read stdin once.
-    #[arg(value_name = "FILE", required_unless_present_any = ["list_rules", "explain"])]
+    #[arg(value_name = "FILE", required_unless_present_any = ["list_rules", "explain", "files_from"])]
     files: Vec<PathBuf>,
 }
 
@@ -312,6 +333,8 @@ fn rule_query(args: &Arguments) -> Option<Result<u8, String>> {
 
 async fn run_subcommand(command: plugin_cli::Command, args: &Arguments) -> Result<u8, String> {
     match command {
+        plugin_cli::Command::Plugin(options) => sandbox::run(options).await,
+        plugin_cli::Command::ComponentHost => sandbox::serve().await,
         plugin_cli::Command::BaselineDiff(options) => baseline_diff::run(&options),
         plugin_cli::Command::Plugins(options) => {
             Box::pin(plugin_cli::run(options, network(args)?)).await
@@ -333,31 +356,64 @@ impl Arguments {
 }
 
 async fn run(mut args: Arguments) -> Result<u8, String> {
-    if let Some(command) = args.command.take() {
-        return Box::pin(run_subcommand(command, &args)).await;
+    let test = match args.command.take() {
+        Some(plugin_cli::Command::Plugin(sandbox::Command::Test {
+            manifest,
+            files,
+            output_format,
+        })) => {
+            if files.iter().any(|file| !file.is_file()) {
+                return Err("plugin test requires named fixture files".into());
+            }
+            args.files = files;
+            args.output_format = output_format;
+            args.local_test = true;
+            args.no_env_file = true;
+            Some(manifest)
+        }
+        Some(command) => {
+            if !matches!(
+                command,
+                plugin_cli::Command::Plugin(_) | plugin_cli::Command::Describe(_)
+            ) && sandbox::external_only()?
+            {
+                return Err("subcommand unavailable under sandbox-only policy".into());
+            }
+            return Box::pin(run_subcommand(command, &args)).await;
+        }
+        None => None,
+    };
+    args.sandbox_only |=
+        sandbox::external_only()? || args.local_test || args.plugin_override.is_some();
+    args.installation = sandbox::resolve(test.as_deref(), args.plugin_override.as_deref())
+        .map_err(|e| format!("{e:#}"))?;
+    if args.installation.is_some() && args.watch.enabled {
+        return Err("restart the CLI to reload a sandboxed component".into());
     }
+    if let Some(source) = &args.files_from {
+        args.files = discovery::read_list(source, args.null)?;
+    }
+    Box::pin(lint(args)).await
+}
+
+async fn lint(args: Arguments) -> Result<u8, String> {
     let network = network(&args)?;
     if let Some(result) = rule_query(&args) {
         return result;
     }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+    let selected = prepare_inputs(&args, &cwd)?;
+    validate_fix(&args, &selected.inputs)?;
+    if args.watch.enabled {
+        return Box::pin(watch::run(args, selected, cwd, network)).await;
+    }
     let PreparedInputs {
         inputs,
         named,
         loaded,
         whole_project,
-    } = prepare_inputs(&args, &cwd)?;
-    validate_fix(&args, &inputs)?;
-    if let Some(notice) = config_file::find(args.config.as_deref(), &cwd)?.notice {
-        eprintln!("{notice}");
-    }
-    if args.watch.enabled {
-        return if can_watch(&args, &inputs, loaded.as_ref())? {
-            watch::run(args, inputs, named, cwd, network).await
-        } else {
-            Ok(0)
-        };
-    }
+        discovery_notes,
+    } = selected;
     let git_baseline = args.resolve_git_baseline()?;
     let account = read_account(&args)?;
     let prepared = prepare_run(
@@ -374,7 +430,6 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
         file_sets::require_baseline_paths(plan.file_sets(), &cwd)?;
     }
     let baseline = args.baseline.as_deref().map(baseline::read).transpose()?;
-    validate_baseline_output(&args, &inputs, &cwd)?;
     let unpriced = unpriced_rules(&args, plan)?;
     let cancel = Cancellation::default();
     let presentation = Presentation::new(&args);
@@ -407,11 +462,15 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
     skips.record(&mut report);
     // Checks without a cancellation point can finish after Ctrl-C.
     let interrupted = cancel.cancelled();
-    let notifications =
-        command_notifications(unmatched, args.error_on_unmatched_overrides, interrupted);
-    let finalized = finalize(report, presentation.generates_baseline, notifications)?;
-    let reporter_failed =
-        !args.plan && !write_aggregate(&presentation, Some(&host), &finalized.report).await?;
+    let finalized = finalize(&args, report, unmatched, interrupted, discovery_notes)?;
+    let reporter_failed = !args.plan
+        && !write_aggregate(
+            &presentation,
+            Some(&host),
+            &finalized.report,
+            args.installation.as_ref().map(|i| &i.provenance),
+        )
+        .await?;
     write_accounting(
         account.as_ref(),
         args.plan,
@@ -487,12 +546,26 @@ fn command_notifications(
 
 /// Generate the baseline if asked, then record how the command ended.
 fn finalize(
+    args: &Arguments,
     report: RunReport,
-    generate_baseline: bool,
-    mut notifications: Vec<Notification>,
+    unmatched: Vec<unmatched_overrides::StaleOverride>,
+    interrupted: bool,
+    discovery_notes: DiscoveryNotes,
 ) -> Result<omnicaliber_core::execution::sdk::FinalizedRun, String> {
-    let mut finalized =
-        omnicaliber_core::execution::sdk::finish_report(report, None, generate_baseline)?;
+    discovery_notes.print(args, Some(&report));
+    let generate_baseline = args.write_baseline.is_some();
+    let mut notifications =
+        command_notifications(unmatched, args.error_on_unmatched_overrides, interrupted);
+    let incomplete = discovery_notes.failed();
+    notifications.extend(discovery_notes.notifications);
+    let mut finalized = omnicaliber_core::execution::sdk::finish_report(
+        report,
+        None,
+        generate_baseline && !incomplete,
+    )?;
+    if generate_baseline && incomplete {
+        finalized.baseline_error = Some("input discovery was incomplete".into());
+    }
     if let Some(error) = &finalized.baseline_error {
         notifications.push(Notification {
             level: NotificationLevel::Error,
@@ -697,6 +770,7 @@ async fn write_aggregate(
     presentation: &Presentation,
     host: Option<&Host>,
     report: &RunReport,
+    component: Option<&serde_json::Value>,
 ) -> Result<bool, String> {
     if let Some(reporter) = host.filter(|host| presentation.uses_reporter(host)) {
         let filter = presentation.filter();
@@ -734,6 +808,7 @@ async fn write_aggregate(
             &mut io::stdout().lock(),
             report,
             presentation.filter(),
+            component,
         )
         .map_err(|error| error.to_string())?;
     }
@@ -1040,11 +1115,25 @@ async fn prepare_run(
     )?
     .with_format(args.format.as_deref())
     .with_jobs(worker_count(args.jobs));
+    let host = if let Some(installation) = &args.installation {
+        installation.attach(host)?
+    } else {
+        host
+    };
+    let requested = if args.files_from.is_some() {
+        args.files
+            .iter()
+            .cloned()
+            .map(omnicaliber_core::plugins::Requested::File)
+            .collect()
+    } else {
+        file_sets::requested(&args.files)
+    };
     let plan = RunPlan::new(
         host,
         PlanRequest {
             inputs: inputs.to_vec(),
-            arguments: Some(&file_sets::requested(&args.files)),
+            arguments: Some(&requested),
             selected: &args.selected,
             // A planning run previews model spend, so it offers only the services
             // that it can price. A rule that needs another one has nothing to
@@ -1083,8 +1172,103 @@ fn validate_baseline_output(
     Ok(())
 }
 
+#[derive(Default)]
+struct DiscoveryNotes {
+    notifications: Vec<Notification>,
+    links: Vec<PathBuf>,
+}
+
+impl DiscoveryNotes {
+    fn new(errors: Vec<String>, links: Vec<PathBuf>, strict: bool) -> Self {
+        let mut notifications = Vec::new();
+        for message in errors {
+            eprintln!("{message}");
+            notifications.push(Notification {
+                level: NotificationLevel::Error,
+                message,
+                condition: Condition::DiscoveryError,
+            });
+        }
+        for link in &links {
+            let path = link.display().to_string();
+            let reason = "discovery does not follow symlinks";
+            notifications.push(Notification {
+                level: if strict {
+                    NotificationLevel::Error
+                } else {
+                    NotificationLevel::Warning
+                },
+                message: format!(
+                    "{}: {reason}",
+                    omnicaliber_core::reporting::escape_line(&path)
+                ),
+                condition: Condition::SkippedSymlink {
+                    path,
+                    reason: reason.into(),
+                },
+            });
+        }
+        Self {
+            notifications,
+            links,
+        }
+    }
+
+    fn traversal_failed(&self) -> bool {
+        self.notifications
+            .iter()
+            .any(|note| matches!(note.condition, Condition::DiscoveryError))
+    }
+
+    fn failed(&self) -> bool {
+        self.notifications
+            .iter()
+            .any(|note| note.level == NotificationLevel::Error)
+    }
+
+    fn print(&self, args: &Arguments, report: Option<&RunReport>) {
+        if self.links.is_empty()
+            || (!args.watch.enabled
+                && !args.plan
+                && args.output_format.is_some_and(OutputFormat::is_aggregate))
+        {
+            return;
+        }
+        if args.verbose || args.error_on_skipped_symlinks {
+            for note in &self.notifications {
+                if matches!(note.condition, Condition::SkippedSymlink { .. }) {
+                    eprintln!("{}", note.message);
+                }
+            }
+            return;
+        }
+        let targets: HashSet<_> = report
+            .into_iter()
+            .flat_map(RunReport::artifacts)
+            .filter(|artifact| artifact.failures().is_empty())
+            .filter_map(|artifact| PathBuf::from(artifact.path()).canonicalize().ok())
+            .collect();
+        let count = self
+            .links
+            .iter()
+            .filter(|link| {
+                !link
+                    .canonicalize()
+                    .is_ok_and(|target| targets.contains(&target))
+            })
+            .count();
+        if count > 0 {
+            let noun = if count == 1 { "symlink" } else { "symlinks" };
+            eprintln!(
+                "Skipped {count} {noun} with unchecked targets. Use --verbose to list all skipped symlinks."
+            );
+        }
+    }
+}
+
 /// What the command's arguments select.
 struct PreparedInputs {
+    discovery_notes: DiscoveryNotes,
     inputs: Vec<RunInput>,
     named: HashSet<String>,
     /// The configuration, when discovery read it.
@@ -1102,13 +1286,21 @@ struct PreparedInputs {
 /// cycle.
 fn prepare_inputs(args: &Arguments, cwd: &std::path::Path) -> Result<PreparedInputs, String> {
     let mut loaded = None;
+    if !args.local_test
+        && let Some(notice) = config_file::find(args.config.as_deref(), cwd)?.notice
+    {
+        eprintln!("{notice}");
+    }
     let mut whole_project = false;
-    let mut inputs = if args.force_exclude || discovery::traverses(&args.files) {
+    let mut discovery_notes = DiscoveryNotes::default();
+    let literal_only = args.files_from.is_some();
+    let mut inputs = if args.force_exclude || (!literal_only && discovery::traverses(&args.files)) {
         let (config, root) = read_config(args)?;
-        whole_project = unmatched_overrides::covers_project(&args.files, &root);
-        let inputs = discovery::resolve(
+        whole_project = !literal_only && unmatched_overrides::covers_project(&args.files, &root);
+        let discovered = discovery::resolve(
             &args.files,
             &discovery::Filters {
+                literal_only,
                 respect_ignore: !args.no_ignore,
                 accepts: &discovery::lintable(config.format_extensions()),
                 exclusions: &config.exclusions(&root)?,
@@ -1126,7 +1318,12 @@ fn prepare_inputs(args: &Arguments, cwd: &std::path::Path) -> Result<PreparedInp
             cwd,
         )?;
         loaded = Some((config, root));
-        inputs
+        discovery_notes = DiscoveryNotes::new(
+            discovered.errors,
+            discovered.links,
+            args.error_on_skipped_symlinks,
+        );
+        discovered.inputs
     } else {
         let arguments = args.files.iter();
         arguments
@@ -1157,11 +1354,15 @@ fn prepare_inputs(args: &Arguments, cwd: &std::path::Path) -> Result<PreparedInp
         .collect();
     let mut seen = HashSet::new();
     inputs.retain(|input| seen.insert(input.key().to_owned()));
+    if !discovery_notes.failed() {
+        validate_baseline_output(args, &inputs, cwd)?;
+    }
     Ok(PreparedInputs {
+        whole_project: whole_project && !discovery_notes.traversal_failed(),
+        discovery_notes,
         inputs,
         named,
         loaded,
-        whole_project,
     })
 }
 
@@ -1343,7 +1544,18 @@ fn env_api_key_at(
 
 fn read_config(args: &Arguments) -> Result<(Config, PathBuf), String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let Loaded { config, root, .. } = read_config_from(args.config.as_deref(), &cwd)?;
+    let (mut config, root) = if args.local_test {
+        (Config::default(), cwd)
+    } else {
+        let Loaded { config, root, .. } = read_config_from(args.config.as_deref(), &cwd)?;
+        (config, root)
+    };
+    if args.sandbox_only {
+        config.sandbox_only()?;
+    }
+    if let Some(installation) = &args.installation {
+        installation.configure(&mut config)?;
+    }
     Ok((config, root))
 }
 
@@ -1597,7 +1809,7 @@ mod tests {
         let report = RunReport::new(vec![artifact.finish()], false);
         for format in [OutputFormat::Json, OutputFormat::Sarif] {
             let mut bytes = Vec::new();
-            output_format::write_run(format, &mut bytes, &report, FindingFilter::default())
+            output_format::write_run(format, &mut bytes, &report, FindingFilter::default(), None)
                 .map_err(|error| error.to_string())?;
             let rendered = String::from_utf8(bytes).map_err(|error| error.to_string())?;
             assert!(rendered.contains("images/alt-0.png"));

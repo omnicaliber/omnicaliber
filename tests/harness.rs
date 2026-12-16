@@ -33,6 +33,12 @@ async fn python_suite_passes_every_case() {
 }
 
 #[tokio::test]
+async fn both_file_set_examples_pass_in_one_suite() {
+    let outcome = run_suite("../file-sets/rules.cases.json").await;
+    assert!(outcome.passed(), "{:?}", outcome.cases);
+}
+
+#[tokio::test]
 async fn python_fix_suite_applies_safe_fixes() {
     // Exercises the full fix path (ADR 0018): the worker declares a safe fix, the
     // protocol carries it, the host remaps edits to source spans, and the engine
@@ -72,11 +78,10 @@ async fn javascript_and_typescript_suites_pass_every_case() {
 async fn wrong_substring_fails_its_case_and_leaves_negatives_passing() {
     let suite = Scratch::new(&json!({
         "config": examples().join("policy.json"),
-        "rule": "phrases/avoid",
         "cases": [
-            { "name": "wrong substring", "fixture": examples().join("sample.md"),
+            { "rule": "phrases/avoid", "name": "wrong substring", "fixture": examples().join("sample.md"),
               "expect": [{ "finding": "phrases/avoid", "substring": "Zebra" }] },
-            { "name": "silent", "fixture": examples().join("clean.md"), "expect": [] }
+            { "rule": "phrases/avoid", "name": "silent", "fixture": examples().join("clean.md"), "expect": [] }
         ]
     }));
     let outcome = Suite::load(&suite.path)
@@ -90,12 +95,27 @@ async fn wrong_substring_fails_its_case_and_leaves_negatives_passing() {
 }
 
 #[test]
+fn load_reports_unknown_expectation_fields_at_their_source() {
+    let suite = Scratch::new(&json!({
+        "config": examples().join("policy.json"),
+        "cases": [
+            { "rule": "phrases/avoid", "name": "hit", "text": "Café", "format": "md",
+              "expect": [{ "finding": "phrases/avoid", "substring": "Café", "message": "wrong" }] },
+            { "rule": "phrases/avoid", "name": "quiet", "text": "tea", "format": "md", "expect": [] }
+        ]
+    }));
+    let error = Suite::load(&suite.path).unwrap_err();
+    assert!(error.contains(&suite.path.display().to_string()), "{error}");
+    assert!(error.contains("unknown field `message`"), "{error}");
+    assert!(error.contains("line 1 column"), "{error}");
+}
+
+#[test]
 fn load_rejects_a_suite_with_no_negative_case() {
     let suite = Scratch::new(&json!({
         "config": examples().join("policy.json"),
-        "rule": "phrases/avoid",
         "cases": [
-            { "name": "only positive", "fixture": examples().join("sample.md"),
+            { "rule": "phrases/avoid", "name": "only positive", "fixture": examples().join("sample.md"),
               "expect": [{ "finding": "phrases/avoid", "substring": "Café" }] }
         ]
     }));
@@ -107,9 +127,8 @@ fn load_rejects_a_suite_with_no_negative_case() {
 fn load_rejects_a_case_that_sets_both_fixture_and_text() {
     let suite = Scratch::new(&json!({
         "config": examples().join("policy.json"),
-        "rule": "phrases/avoid",
         "cases": [
-            { "name": "ambiguous", "fixture": examples().join("sample.md"),
+            { "rule": "phrases/avoid", "name": "ambiguous", "fixture": examples().join("sample.md"),
               "text": "x", "format": "md", "expect": [] }
         ]
     }));
@@ -121,8 +140,7 @@ fn load_rejects_a_case_that_sets_both_fixture_and_text() {
 fn load_rejects_a_format_beside_a_fixture_without_a_path() {
     let suite = Scratch::new(&json!({
         "config": examples().join("policy.json"),
-        "rule": "phrases/avoid",
-        "cases": [{"name": "named", "fixture": examples().join("clean.md"), "format": "md",
+        "cases": [{"rule": "phrases/avoid", "name": "named", "fixture": examples().join("clean.md"), "format": "md",
                    "expect": []}]
     }));
     let error = Suite::load(&suite.path).unwrap_err();
@@ -133,9 +151,8 @@ fn load_rejects_a_format_beside_a_fixture_without_a_path() {
 fn load_rejects_an_inline_format_that_is_not_a_bare_suffix() {
     let suite = Scratch::new(&json!({
         "config": examples().join("policy.json"),
-        "rule": "phrases/avoid",
         "cases": [
-            { "name": "traversal", "text": "x", "format": "../escape", "expect": [] }
+            { "rule": "phrases/avoid", "name": "traversal", "text": "x", "format": "../escape", "expect": [] }
         ]
     }));
     let error = Suite::load(&suite.path).unwrap_err();
@@ -203,7 +220,7 @@ impl Skills {
     /// Why each case failed, if it did.
     async fn run(&self, cases: serde_json::Value) -> Vec<Option<String>> {
         let suite = json!({
-            "config": "../omnicaliber.json", "rule": "skills/name", "cases": cases,
+            "config": "../omnicaliber.json", "cases": cases,
         });
         self.write("tests/suite.cases.json", &suite.to_string());
         Suite::load(&self.0.path().join("tests/suite.cases.json"))
@@ -225,16 +242,16 @@ async fn a_case_path_selects_overrides_and_reaches_the_rule() {
     let wrong = |name: &str| json!([{"finding": "skills/name", "substring": name}]);
     let failures = project
         .run(json!([
-            {"name": "in memory", "path": "skills/a/SKILL.md", "text": "name: a\n", "expect": []},
-            {"name": "no such file", "path": "./skills/b/SKILL.md", "text": "name: a\n",
+            {"rule": "skills/name", "name": "in memory", "path": "skills/a/SKILL.md", "text": "name: a\n", "expect": []},
+            {"rule": "skills/name", "name": "no such file", "path": "./skills/b/SKILL.md", "text": "name: a\n",
              "expect": wrong("a")},
-            {"name": "reads a neighbor", "path": "skills/admin/SKILL.md", "text": "name: admin\n",
+            {"rule": "skills/name", "name": "reads a neighbor", "path": "skills/admin/SKILL.md", "text": "name: admin\n",
              "expect": wrong("admin")},
-            {"name": "fixture", "path": "skills/a/SKILL.md", "fixture": "broken.md",
+            {"rule": "skills/name", "name": "fixture", "path": "skills/a/SKILL.md", "fixture": "broken.md",
              "expect": wrong("b")},
-            {"name": "named format", "path": "skills/a/SKILL.rst", "format": "md", "text": "name: a\n",
+            {"rule": "skills/name", "name": "named format", "path": "skills/a/SKILL.rst", "format": "md", "text": "name: a\n",
              "expect": []},
-            {"name": "fixture in a named format", "path": "skills/b/SKILL.rst", "format": "md",
+            {"rule": "skills/name", "name": "fixture in a named format", "path": "skills/b/SKILL.rst", "format": "md",
              "fixture": "broken.md", "expect": []},
         ]))
         .await;
@@ -248,10 +265,10 @@ async fn a_case_path_selects_overrides_and_reaches_the_rule() {
 async fn a_case_fails_when_its_path_leaves_the_rule_off() {
     let failures = Skills::new()
         .run(json!([
-            {"name": "override", "path": "skills/draft/SKILL.md", "text": "name: x\n", "expect": []},
-            {"name": "base", "path": "docs/a.md", "text": "name: x\n", "expect": []},
-            {"name": "no path", "format": "md", "text": "name: x\n", "expect": []},
-            {"name": "no extension", "path": "skills/a/SKILL", "text": "name: a\n", "expect": []},
+            {"rule": "skills/name", "name": "override", "path": "skills/draft/SKILL.md", "text": "name: x\n", "expect": []},
+            {"rule": "skills/name", "name": "base", "path": "docs/a.md", "text": "name: x\n", "expect": []},
+            {"rule": "skills/name", "name": "no path", "format": "md", "text": "name: x\n", "expect": []},
+            {"rule": "skills/name", "name": "no extension", "path": "skills/a/SKILL", "text": "name: a\n", "expect": []},
         ]))
         .await;
     for (failure, reason) in
@@ -278,8 +295,8 @@ async fn a_case_fails_when_its_path_gives_a_type_that_the_rule_skips() {
     project.write("omnicaliber.json", &config.to_string());
     let failures = project
         .run(json!([
-            {"name": "skill", "path": "skills/a/SKILL.md", "text": "name: a\n", "expect": []},
-            {"name": "guide", "path": "guides/a/SKILL.md", "text": "name: a\n", "expect": []},
+            {"rule": "skills/name", "name": "skill", "path": "skills/a/SKILL.md", "text": "name: a\n", "expect": []},
+            {"rule": "skills/name", "name": "guide", "path": "guides/a/SKILL.md", "text": "name: a\n", "expect": []},
         ]))
         .await;
     assert_eq!(failures[0], None);
@@ -292,9 +309,9 @@ async fn a_fixed_case_uses_its_path_for_every_pass() {
     let project = Skills::new();
     let failures = project
         .run(json!([
-            {"name": "fixed", "path": "skills/b/SKILL.md", "text": "name: a\n",
+            {"rule": "skills/name", "name": "fixed", "path": "skills/b/SKILL.md", "text": "name: a\n",
              "expect": [{"finding": "skills/name", "substring": "a"}], "fixed": "name: b\n"},
-            {"name": "silent", "path": "skills/b/SKILL.md", "text": "name: b\n", "expect": []},
+            {"rule": "skills/name", "name": "silent", "path": "skills/b/SKILL.md", "text": "name: b\n", "expect": []},
         ]))
         .await;
     assert_eq!(failures, vec![None; 2]);
@@ -314,8 +331,7 @@ fn load_rejects_a_path_that_names_no_file_in_the_project() {
     ] {
         let suite = Scratch::new(&json!({
             "config": examples().join("policy.json"),
-            "rule": "phrases/avoid",
-            "cases": [{"name": "outside", "text": "x", "path": path, "expect": []}]
+            "cases": [{"rule": "phrases/avoid", "name": "outside", "text": "x", "path": path, "expect": []}]
         }));
         let error = Suite::load(&suite.path).unwrap_err();
         assert!(error.contains("invalid path"), "{path}: {error}");
@@ -326,8 +342,7 @@ fn load_rejects_a_path_that_names_no_file_in_the_project() {
 fn load_rejects_inline_text_with_neither_a_path_nor_a_format() {
     let suite = Scratch::new(&json!({
         "config": examples().join("policy.json"),
-        "rule": "phrases/avoid",
-        "cases": [{"name": "untyped", "text": "x", "expect": []}]
+        "cases": [{"rule": "phrases/avoid", "name": "untyped", "text": "x", "expect": []}]
     }));
     let error = Suite::load(&suite.path).unwrap_err();
     assert!(error.contains("requires a path or a format"), "{error}");
@@ -377,10 +392,10 @@ async fn a_case_reads_the_projects_that_the_configuration_names() {
         json!({"project": "references.json", "rules": {rule: {}}}).to_string(),
     );
     let missing = "See [the guide](missing.md).\n";
-    let suite = json!({"config": "omnicaliber.json", "rule": rule, "cases": [
-        {"name": "present", "path": "docs/new.md", "text": "See [the guide](guide.md).\n",
+    let suite = json!({"config": "omnicaliber.json", "cases": [
+        {"rule": rule, "name": "present", "path": "docs/new.md", "text": "See [the guide](guide.md).\n",
          "expect": []},
-        {"name": "missing", "path": "docs/new.md", "text": missing,
+        {"rule": rule, "name": "missing", "path": "docs/new.md", "text": missing,
          "expect": [{"finding": rule, "substring": "missing.md"}]},
     ]});
     write("suite.json", suite.to_string());
@@ -390,4 +405,45 @@ async fn a_case_reads_the_projects_that_the_configuration_names() {
         .await
         .unwrap();
     assert!(outcome.passed(), "{:?}", outcome.cases);
+}
+
+#[test]
+fn silence_is_required_for_each_rule() {
+    let suite = Scratch::new(&json!({
+        "config": "policy.json",
+        "cases": [
+            {"rule": "a/first", "name": "quiet", "text": "", "format": "md", "expect": []},
+            {"rule": "a/second", "name": "loud", "text": "x", "format": "md",
+             "expect": [{"finding": "a/second", "substring": "x"}]}
+        ]
+    }));
+    let error = Suite::load(&suite.path).unwrap_err();
+    assert!(
+        error.contains("a/second") && error.contains("silent"),
+        "{error}"
+    );
+}
+
+#[test]
+fn inline_files_need_distinct_paths_and_unambiguous_expectations() {
+    let file = json!({"path": "a.md", "text": "x"});
+    for mut case in [
+        json!({"files": []}),
+        json!({"files": [file], "fixture": "b.md"}),
+        json!({"files": [file], "fixed": ""}),
+        json!({"files": [file, {"path": "./a.md", "text": ""}]}),
+        json!({"files": [{"path": "../a.md", "text": ""}]}),
+        json!({"files": [file], "expect": [{"finding": "a/b", "substring": "x"}]}),
+        json!({"files": [file], "expect": [{"finding": "a/b", "path": "b.md", "substring": "x"}]}),
+    ] {
+        case["name"] = json!("invalid");
+        case["rule"] = json!("a/b");
+        let suite = Scratch::new(&json!({"config": "policy.json", "cases": [
+            {"rule": "a/b", "name": "silent", "files": [file], "expect": []}, case
+        ]}));
+        assert!(
+            Suite::load(&suite.path).unwrap_err().contains("invalid"),
+            "{case}"
+        );
+    }
 }

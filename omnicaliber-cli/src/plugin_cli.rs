@@ -5,6 +5,11 @@ use std::{io::Write, path::PathBuf};
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
+    /// Install, inspect and test sandboxed components.
+    #[command(subcommand)]
+    Plugin(crate::sandbox::Command),
+    #[command(hide = true)]
+    ComponentHost,
     /// Generate budgeted model suggestions for review without changing source files.
     Suggest(crate::suggest::Options),
     /// Review additions and removals between two baseline files.
@@ -78,7 +83,7 @@ async fn run_tests(files: &[PathBuf], network: Network) -> Result<u8, String> {
             .await?;
         for case in &outcome.cases {
             let status = if case.failure.is_none() { "ok" } else { "FAIL" };
-            writeln!(output, "{status} {} :: {}", outcome.rule, case.name)
+            writeln!(output, "{status} {} :: {}", case.rule, case.name)
                 .map_err(|e| e.to_string())?;
             if let Some(reason) = &case.failure {
                 writeln!(

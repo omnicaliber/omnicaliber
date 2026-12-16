@@ -19,6 +19,7 @@ use std::sync::{
 };
 
 use crate::artifacts::text::{ProseArtifact, SourceComment, TextSource};
+use crate::execution::fix::{Edit, Fix, FixSafety};
 use crate::rule_id::{KnownRules, RuleId};
 
 pub(crate) const FORBIDDEN: &str = "omnicaliber/forbidden-suppression";
@@ -67,6 +68,13 @@ pub struct DirectiveError {
     pub span: Range<usize>,
     /// What is wrong and how to correct it.
     pub message: String,
+}
+
+pub(crate) struct ForbiddenSuppression<'a> {
+    pub rule: &'a str,
+    pub words: Range<usize>,
+    pub deletion: Option<Range<usize>>,
+    pub unconfirmed: Vec<String>,
 }
 
 /// Parsed suppression directives. Code spans and code blocks never contain directives.
@@ -218,15 +226,38 @@ impl Suppressions {
         self
     }
 
-    pub(crate) fn forbidden(&self) -> impl Iterator<Item = (&str, Range<usize>)> {
+    pub(crate) fn into_protected(self) -> BTreeSet<String> {
+        self.protected
+    }
+
+    pub(crate) fn forbidden(&self) -> impl Iterator<Item = ForbiddenSuppression<'_>> {
         self.directives
             .iter()
             .filter(|directive| !matches!(directive.action, Action::Enable))
-            .flat_map(|directive| {
+            .flat_map(move |directive| {
                 self.protected
                     .iter()
                     .filter(move |id| directive.rules.is_empty() || directive.rules.contains(id))
-                    .map(move |id| (id.as_str(), directive.words.clone()))
+                    .map(move |id| {
+                        // Only the first named rule owns the edit, even when
+                        // several stages report this directive.
+                        let owner = directive.rules.first() == Some(id);
+                        ForbiddenSuppression {
+                            rule: id,
+                            words: directive.words.clone(),
+                            deletion: owner.then(|| directive.span.clone()),
+                            unconfirmed: if owner {
+                                directive
+                                    .rules
+                                    .iter()
+                                    .filter(|name| !self.protected.contains(*name))
+                                    .cloned()
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            },
+                        }
+                    })
             })
     }
 
@@ -434,7 +465,7 @@ impl Suppressions {
                 Action::Disable | Action::Line | Action::NextLine => {}
             }
             if directive.rules.is_empty() {
-                if !directive.hit_any.load(Ordering::Relaxed) {
+                if self.protected.is_empty() && !directive.hit_any.load(Ordering::Relaxed) {
                     result.push(UnusedSuppression {
                         span: directive.span.clone(),
                         dead_rules: Vec::new(),
@@ -443,24 +474,18 @@ impl Suppressions {
                 }
                 continue;
             }
-            // Count only this directive's rules that actually ran; a rule absent
-            // from the run is left unjudged (neither used nor reported dead).
-            let mut judged = 0usize;
             let mut dead = Vec::new();
             for (id, hit) in directive.rules.iter().zip(&directive.hit_rules) {
-                if !active.contains(id.as_str()) {
+                if self.protected.contains(id) || !active.contains(id.as_str()) {
                     continue;
                 }
-                judged += 1;
                 if !hit.load(Ordering::Relaxed) {
                     dead.push(id.clone());
                 }
             }
-            if judged == 0 || dead.is_empty() {
+            if dead.is_empty() {
                 continue;
             }
-            // Whole only when every rule the directive names is dead, so an
-            // unjudged (not-run) rule keeps the directive partial and fix-less.
             let whole = dead.len() == directive.rules.len();
             result.push(UnusedSuppression {
                 span: directive.span.clone(),
@@ -650,4 +675,48 @@ fn comment_span(source: &str, start: usize) -> Range<usize> {
         return before.len()..source.len() - after.len();
     }
     start..end
+}
+
+pub(crate) fn deletion_fix(source: &str, span: Range<usize>) -> Option<Fix> {
+    deletion_edit(source, span).map(|edit| Fix {
+        safety: FixSafety::Safe,
+        edits: vec![edit],
+    })
+}
+
+/// A safe edit that removes a directive comment: the full line when
+/// the comment sits alone on it, otherwise the comment and one leading space.
+/// Returns `None` for a comment spanning lines (container-prefixed or wrapped),
+/// where a byte-range delete cannot stay clean; the finding then carries no fix.
+fn deletion_edit(source: &str, span: Range<usize>) -> Option<Edit> {
+    let text = source.get(span.clone())?;
+    if text.contains('\n') || text.contains('\r') {
+        return None;
+    }
+    let line_start = source[..span.start]
+        .rfind(['\n', '\r'])
+        .map_or(0, |index| index + 1);
+    let line_end = source[span.end..]
+        .find(['\n', '\r'])
+        .map_or(source.len(), |index| span.end + index);
+    let before = &source[line_start..span.start];
+    let after = &source[span.end..line_end];
+    if before.trim().is_empty() && after.trim().is_empty() {
+        let rest = &source[line_end..];
+        let break_len = if rest.starts_with("\r\n") {
+            2
+        } else {
+            usize::from(rest.starts_with(['\n', '\r']))
+        };
+        Some(Edit {
+            span: line_start..line_end + break_len,
+            replacement: String::new(),
+        })
+    } else {
+        let start = span.start - usize::from(before.ends_with(' '));
+        Some(Edit {
+            span: start..span.end,
+            replacement: String::new(),
+        })
+    }
 }

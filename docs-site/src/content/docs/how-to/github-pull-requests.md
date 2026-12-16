@@ -10,7 +10,7 @@ pull request adds.
 
 You must have permission to add workflows to a GitHub repository. The CLI is also
 necessary on your computer.
-[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to put the
+[Install the CLI](/omnicaliber/how-to/install/) shows how to put the
 `omnicaliber` program on your `PATH`. The workflow in this guide downloads the CLI
 for GitHub Actions, because the action does not install it.
 
@@ -44,7 +44,7 @@ for GitHub Actions, because the action does not install it.
              persist-credentials: false
          - name: Install the CLI
            env:
-             VERSION: "0.4.0"
+             VERSION: "0.5.0"
            run: |
              cd "$RUNNER_TEMP"
              name="omnicaliber-$VERSION-x86_64-unknown-linux-gnu"
@@ -94,7 +94,7 @@ for GitHub Actions, because the action does not install it.
 
 The workflow uses the configuration file in the root directory. Without one, the CLI
 uses only its default rules.
-[Select rules for a file](/omnicaliber/docs/how-to/configure-rules/) shows
+[Select rules for a file](/omnicaliber/how-to/configure-rules/) shows
 how to make a configuration file.
 
 The `Check the files` step always passes, because it keeps the exit code for the
@@ -129,6 +129,16 @@ findings that are in your files at this time, use a baseline:
 2. Add `--baseline baseline.json` to the `omnicaliber` command in the workflow.
 
 3. Commit `baseline.json` and the workflow file.
+
+## Require a complete file search
+
+With a [CLI built from main](/omnicaliber/how-to/build-cli/), a directory search can fail after the CLI finds some files.
+The CLI reports findings for those files and exits with code 2.
+Correct the search error before you make a baseline.
+
+If your job must fail for every skipped symbolic link, add `--error-on-skipped-symlinks` to the check command.
+Version 0.5.0 in the example does not have this option.
+To check a linked file, give its path directly to the CLI.
 
 ## Check pull requests from forks
 

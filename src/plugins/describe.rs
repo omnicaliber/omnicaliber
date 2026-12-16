@@ -21,7 +21,11 @@ impl Host {
         path: Option<&Path>,
         selected: &[String],
     ) -> Result<Vec<RuleDescription>, String> {
-        let mut rules = self.config.describe(path, selected)?;
+        let (config, mut sources) = self.config.describe_config(path)?;
+        let policy = config.finding_policy(self.config.registry());
+        let mut rules = self
+            .config
+            .describe_builtins(path, selected, &policy, &mut sources)?;
         if let Some(path) = path
             && let Ok(Format::Configured(format)) =
                 self.config.format(self.named_format.as_deref(), Some(path))
@@ -31,8 +35,6 @@ impl Host {
                 rule.unavailable = Some(reason.clone());
             }
         }
-        let config = self.config.effective(path)?;
-        let policy = self.config.finding_policy(path)?;
         for worker in self.config.select(path, selected)?.plugin_rules() {
             let id = worker.id().as_str();
             let settings = config
@@ -43,6 +45,7 @@ impl Host {
             let severity = policy.severity(id);
             rules.push(RuleDescription {
                 id: id.to_owned(),
+                source: sources.remove(id),
                 severity: severity.id().to_owned(),
                 blocks: severity == Severity::Error,
                 allow_inline_suppression: settings.allow_inline_suppression,

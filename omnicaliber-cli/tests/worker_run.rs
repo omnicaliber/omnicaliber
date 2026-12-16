@@ -700,6 +700,7 @@ fn describe_reports_worker_rules_and_run_settings_without_starting_them() {
     let rules = report["files"][0]["rules"].as_array().unwrap();
     let rule = |id: &str| rules.iter().find(|rule| rule["id"] == id).unwrap();
     let check = rule("team/check");
+    assert_eq!(check["origin"], "rules");
     assert_eq!(check["plugin"], json!({"id": "team", "version": "1.0.0"}));
     assert_eq!(
         (&check["severity"], &check["blocks"]),
@@ -1136,4 +1137,30 @@ fn protected_worker_keeps_findings_and_honors_path_exceptions() {
         run.rules(),
         ["omnicaliber/forbidden-suppression", "team/check"]
     );
+}
+
+#[tokio::test]
+async fn fix_removes_a_directive_prohibited_by_both_source_and_worker_rules() {
+    let project = Project::new(
+        &json!({"rules": {
+            "team/check": {"allow_inline_suppression": false},
+            "omnicaliber/max-lines": {"allow_inline_suppression": false, "options": {"max": 1}}
+        }}),
+        FLAG_BAD,
+    );
+    project.write(
+        "a.md",
+        "<!-- omnicaliber-disable omnicaliber/max-lines team/check: fixture -->\nText.\n",
+    );
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    command
+        .current_dir(project.path())
+        .args(["--fix", "a.md"])
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(30), command.output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(project.read("a.md"), "Text.\n");
 }

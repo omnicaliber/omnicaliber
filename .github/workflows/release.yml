@@ -91,7 +91,7 @@ jobs:
           TODO before publishing: describe the changes, with breaking changes first.
 
           To install the CLI, see
-          [Install the CLI](https://omnicaliber.github.io/omnicaliber/docs/how-to/install/).
+          [Install the CLI](https://omnicaliber.github.io/omnicaliber/how-to/install/).
           NOTES
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --draft --prerelease \
             --title "OmniCaliber $VERSION" --notes-file "$RUNNER_TEMP/notes.md"

@@ -258,6 +258,9 @@ A region stays in effect across separate comments until you end it.
 
 In YAML and TOML, put either form on its own `#` line outside a value.
 
+In Markdown, put the directive in the body of the document.
+The CLI ignores directives in YAML comments and strings inside the frontmatter.
+
 ### Protect a rule from suppression
 
 Set `allow_inline_suppression` to `false` on a built-in, worker or model rule.
@@ -283,6 +286,11 @@ can still hide findings from other rules.
 
 To make an exception, set `allow_inline_suppression` to `true` for that rule
 in a path override. A reason in the comment does not grant permission.
+
+On `main`, a protected rule does not also cause an `omnicaliber/unused-suppression` finding.
+If a directive names only protected rules, `--fix` can remove the single-line comment.
+If it names both protected and unprotected rules, the CLI keeps the comment.
+Only unprotected rules that ran and hid nothing can cause an unused suppression finding in that comment.
 
 ### Give a reason
 
@@ -330,8 +338,8 @@ gives the conditions.
 These rules run locally. No model provider or API key is necessary.
 This table gives information about only the two em dash rules.
 
-[Select rules for a file](/omnicaliber/docs/how-to/configure-rules/) gives the
-procedure. [Rules](/omnicaliber/docs/reference/rules/) gives the list of all
+[Select rules for a file](/omnicaliber/how-to/configure-rules/) gives the
+procedure. [Rules](/omnicaliber/reference/rules/) gives the list of all
 first-party rules. The
 [rule specification](https://github.com/omnicaliber/omnicaliber/blob/main/docs/requirements/rules.md)
 gives the full contract.

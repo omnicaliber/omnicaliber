@@ -6,7 +6,7 @@ description: Which OmniCaliber terms agree with other linters, which terms diffe
 
 This page compares OmniCaliber terms with the terms of other linters and formats.
 We compared the documentation of each tool on 2026-12-11.
-[Terms](/omnicaliber/docs/reference/terms/) gives our definitions.
+[Terms](/omnicaliber/reference/terms/) gives our definitions.
 
 We use the common term when its meaning agrees with ours.
 We use a different term when the common term would hide a difference that affects a result.
@@ -42,7 +42,7 @@ These terms can cause errors when you move from another tool.
 - **baseline**: In [Semgrep](https://docs.semgrep.dev/semgrep-ci/findings-ci), a baseline is a commit. The scan shows findings that are new after that commit. Our baseline is a file.
 - **accepted**: In [SonarQube](https://docs.sonarsource.com/sonarqube-server/user-guide/issues/managing), a person gives this status to one issue. Our baseline records many accepted findings in one operation.
 - **extractor**: In [CodeQL](https://codeql.github.com/docs/codeql-overview/codeql-glossary/), an extractor makes relational data from source files. Our extractor gets text or images from a file, for example from a PDF.
-- **plugin**: In [ESLint](https://eslint.org/docs/latest/use/core-concepts/glossary), a plugin contains rules, configurations, and processors. ESLint loads it in its own process. Our plugin runs in a separate process.
+- **plugin**: In [ESLint](https://eslint.org/docs/latest/use/core-concepts/glossary), a plugin contains rules, configurations, and processors. ESLint loads it in its own process. OmniCaliber runs a worker in a separate process. It can also run a WebAssembly plugin in a sandbox.
 
 CodeQL also has a term near our "confidence".
 Its [precision](https://codeql.github.com/docs/writing-codeql-queries/metadata-for-codeql-queries/) applies to all the results of a query.

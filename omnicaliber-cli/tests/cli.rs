@@ -2903,8 +2903,23 @@ fn directory_inputs_accept_a_piped_configuration() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
 }
 
-/// An unreadable directory warns when the walk enters it, so silence shows that
-/// the walk skipped it.
+fn discovery_output(root: &std::path::Path, args: &[&str], status: i32) -> Output {
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    command.current_dir(root).args(args).kill_on_drop(true);
+    let output = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(15), command.output())
+                .await
+                .unwrap_or_else(|_| panic!("discovery timed out for {args:?}"))
+                .unwrap()
+        });
+    assert_eq!(output.status.code(), Some(status), "{output:?}");
+    output
+}
+
 #[cfg(unix)]
 #[test]
 fn discovery_does_not_enter_excluded_directories() {
@@ -2913,30 +2928,280 @@ fn discovery_does_not_enter_excluded_directories() {
     let root = directory.path();
     let locked = root.join("vendor/locked");
     std::fs::create_dir_all(&locked).unwrap();
-    std::fs::write(root.join("a.md"), "clean").unwrap();
+    std::fs::write(root.join("a.md"), "a—b").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
     if std::fs::read_dir(&locked).is_ok() {
         return; // Root ignores permissions, so there is nothing to observe.
     }
-    let stderr = |exclude: &str| {
+    for args in [&["."][..], &["**/*.md"], &["describe", "."]] {
+        let output = discovery_output(root, args, 2);
+        assert!(String::from_utf8_lossy(&output.stderr).contains("vendor/locked"));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("a.md"));
+    }
+    for exclude in ["vendor", "vendor/", "vendor/**", "vendor/locked/**"] {
         std::fs::write(
             root.join("omnicaliber.json5"),
-            format!("{{exclude: [{exclude}], rules: {{}}}}"),
+            format!("{{exclude: ['{exclude}'], rules: {{}}}}"),
         )
         .unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-            .current_dir(root)
-            .args(["--no-env-file", "."])
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        String::from_utf8(output.stderr).unwrap()
-    };
-    assert!(stderr("").contains("vendor/locked"));
-    for exclude in ["'vendor'", "'vendor/'", "'vendor/**'", "'vendor/locked/**'"] {
-        assert_eq!(stderr(exclude), "", "{exclude}");
+        let output = discovery_output(root, &["--no-env-file", "."], 0);
+        assert!(output.stderr.is_empty(), "{exclude}: {output:?}");
     }
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn discovery_reports_skipped_symlinks_without_checking_their_contents() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::create_dir(root.join("bundle")).unwrap();
+    std::fs::write(
+        root.join("omnicaliber.json5"),
+        "{rules: {'omnicaliber/max-lines': {severity: 'error', options: {max: 1}}}}",
+    )
+    .unwrap();
+    std::fs::write(root.join("source"), "first\nsecond\n").unwrap();
+    std::fs::write(root.join("bundle/ok.md"), "ok\n").unwrap();
+    std::os::unix::fs::symlink("../source", root.join("bundle/link.md")).unwrap();
+    let strict = "--error-on-skipped-symlinks";
+    let parse = |args: &[&str], status| {
+        let output = discovery_output(root, args, status);
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let json = parse(&["--output-format", "json", "bundle", "bundle/*.md"], 0);
+    assert_eq!(json["artifacts"].as_array().unwrap().len(), 1);
+    assert_eq!(json["artifacts"][0]["path"], "bundle/ok.md");
+    let notes = json["command"]["notifications"].as_array().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["kind"], "skipped_symlink");
+    assert_eq!(notes[0]["path"], "bundle/link.md");
+    assert_eq!(notes[0]["level"], "warning");
+    assert!(notes[0]["reason"].as_str().unwrap().contains("symlinks"));
+    let sarif = parse(&[strict, "--output-format", "sarif", "bundle/*.md"], 2);
+    let invocation = &sarif["runs"][0]["invocations"][0];
+    assert_eq!(invocation["executionSuccessful"], false);
+    let note = &invocation["toolExecutionNotifications"][0];
+    assert_eq!(note["descriptor"]["id"], "skipped_symlink");
+    assert_eq!(note["level"], "error");
+    assert_eq!(note["properties"]["path"], notes[0]["path"]);
+    assert_eq!(note["properties"]["reason"], notes[0]["reason"]);
+    let only = parse(&[strict, "--output-format", "json", "bundle/l*.md"], 2);
+    assert!(
+        only["command"]["notifications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["path"] == "bundle/link.md")
+    );
+    let baseline = root.join("baseline.json");
+    std::fs::write(&baseline, "original").unwrap();
+    discovery_output(
+        root,
+        &[strict, "--write-baseline", "baseline.json", "bundle"],
+        2,
+    );
+    assert_eq!(std::fs::read_to_string(baseline).unwrap(), "original");
+    let watch = discovery_output(
+        root,
+        &[strict, "--watch", "--output-format", "json", "bundle"],
+        2,
+    );
+    assert!(String::from_utf8_lossy(&watch.stderr).contains("link.md"));
+    discovery_output(root, &["bundle/link.md"], 1);
+    discovery_output(root, &[strict, "bundle", "bundle/link.md"], 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn discovery_counts_only_unchecked_targets_but_strict_checks_every_link_path() {
+    use std::os::unix::fs::symlink;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("AGENTS.md"), "ok").unwrap();
+    std::fs::write(
+        root.join("omnicaliber.json5"),
+        "{exclude: ['excluded.md'], rules: {}}",
+    )
+    .unwrap();
+    symlink("AGENTS.md", root.join("CLAUDE.md")).unwrap();
+    let stderr = |args: &[&str], status| {
+        String::from_utf8(discovery_output(root, args, status).stderr).unwrap()
+    };
+    assert_eq!(stderr(&["--no-env-file", "."], 0), "");
+    assert!(stderr(&["--error-on-skipped-symlinks", "."], 2).contains("CLAUDE.md"));
+    std::fs::write(root.join(".ignore"), "ignored.md\n").unwrap();
+    std::fs::write(root.join("other.unknown"), "ok").unwrap();
+    symlink(".", root.join("folder")).unwrap();
+    for name in ["broken", "ignored.md", "excluded.md"] {
+        symlink("missing", root.join(name)).unwrap();
+    }
+    let summary = stderr(&["--no-env-file", "."], 0);
+    assert_eq!(summary.lines().count(), 1, "{summary}");
+    assert!(summary.contains("Skipped 2 symlinks"), "{summary}");
+    let verbose = stderr(&["--verbose", "."], 0);
+    for name in ["CLAUDE.md", "broken", "folder"] {
+        assert!(verbose.contains(name), "{verbose}");
+    }
+    assert!(!verbose.contains("ignored.md"));
+    assert!(!verbose.contains("excluded.md"));
+    let glob = stderr(&["--no-ignore", "--verbose", "*.md"], 0);
+    assert!(glob.contains("ignored.md"));
+    assert!(!glob.contains("excluded.md"));
+    assert!(!glob.contains("folder"));
+}
+
+#[cfg(unix)]
+#[test]
+fn discovery_strict_symlinks_preserve_unmatched_overrides() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(
+        root.join("omnicaliber.json5"),
+        "{rules: {}, overrides: [{files: ['gone/**'], rules: {}}]}",
+    )
+    .unwrap();
+    std::fs::write(root.join("ok.md"), "ok").unwrap();
+    std::os::unix::fs::symlink("ok.md", root.join("alias.md")).unwrap();
+    let output = discovery_output(
+        root,
+        &[
+            "--error-on-skipped-symlinks",
+            "--error-on-unmatched-overrides",
+            "--output-format",
+            "json",
+            ".",
+        ],
+        2,
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let notes = report["command"]["notifications"].as_array().unwrap();
+    for kind in ["unmatched_override", "skipped_symlink"] {
+        assert!(
+            notes
+                .iter()
+                .any(|n| n["kind"] == kind && n["level"] == "error"),
+            "{notes:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn discovery_watch_counts_links_to_failed_inputs() {
+    use tokio::io::AsyncBufReadExt;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("bad.md"), [0xff]).unwrap();
+    std::os::unix::fs::symlink("bad.md", root.join("alias.md")).unwrap();
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .current_dir(root)
+        .args(["--watch", "."])
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
+    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if line.contains("Skipped 1 symlink") {
+                child.kill().await.unwrap();
+                return;
+            }
+        }
+        panic!("watch exited without reporting the skipped link");
+    })
+    .await
+    .unwrap_or_else(|_| panic!("watch did not count a link to an unreadable input"));
+}
+
+#[test]
+fn discovery_reports_failed_glob_roots_alongside_findings() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("a.md"), "a—b").unwrap();
+    let report = |format| {
+        let output = discovery_output(
+            root,
+            &[
+                "--output-format",
+                format,
+                "missing/*.md",
+                "a.md",
+                "other/*.md",
+            ],
+            2,
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let json = report("json");
+    assert_eq!(json["command"]["outcome"], "failed");
+    assert_eq!(
+        json["artifacts"][0]["findings"][0]["rule_id"],
+        "omnicaliber/no-em-dash"
+    );
+    let sarif = report("sarif");
+    let run = &sarif["runs"][0];
+    assert_eq!(run["results"][0]["ruleId"], "omnicaliber/no-em-dash");
+    let invocation = &run["invocations"][0];
+    assert_eq!(invocation["executionSuccessful"], false);
+    for (index, path) in ["missing", "other"].iter().enumerate() {
+        let error = &json["command"]["notifications"][index];
+        assert_eq!(error["kind"], "discovery_error");
+        assert_eq!(error["level"], "error");
+        assert!(error["message"].as_str().unwrap().contains(path));
+        let sarif_error = &invocation["toolExecutionNotifications"][index];
+        assert_eq!(sarif_error["descriptor"]["id"], "discovery_error");
+        assert_eq!(sarif_error["message"]["text"], error["message"]);
+    }
+}
+
+#[test]
+fn discovery_keeps_traversal_errors_and_empty_matches_in_either_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("a.md"), "a—b").unwrap();
+    for (first, last) in [("missing/*.md", "*.rst"), ("*.rst", "missing/*.md")] {
+        let output = discovery_output(root, &["--output-format", "json", first, "a.md", last], 2);
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let errors = report["command"]["notifications"].as_array().unwrap();
+        assert_eq!(errors.len(), 2);
+        for path in ["missing", "*.rst"] {
+            assert!(
+                errors
+                    .iter()
+                    .any(|error| error["message"].as_str().unwrap().contains(path))
+            );
+        }
+        assert_eq!(
+            report["artifacts"][0]["findings"][0]["rule_id"],
+            "omnicaliber/no-em-dash"
+        );
+    }
+}
+
+#[test]
+fn discovery_failure_preserves_the_baseline_even_without_inputs() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let baseline = root.join("baseline.json");
+    std::fs::write(&baseline, "original").unwrap();
+    let output = discovery_output(
+        root,
+        &[
+            "--write-baseline",
+            "baseline.json",
+            "--output-format",
+            "json",
+            "missing/*.md",
+        ],
+        2,
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let errors = &report["command"]["notifications"];
+    assert_eq!(errors[0]["kind"], "discovery_error");
+    assert_eq!(errors[1]["kind"], "baseline_not_generated");
+    assert_eq!(std::fs::read_to_string(baseline).unwrap(), "original");
 }
 
 /// Wire `--fix` into the built-in `check` command (ADR 0019, internal/147). The
@@ -4115,6 +4380,93 @@ fn rules_that_cannot_check_a_file_are_skipped_and_reported() {
     let output = invoke(&[rule[0], rule[1], "package.json", "tsconfig.json"]);
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("can't check any input"));
+}
+
+#[test]
+fn describe_distinguishes_activation_from_configuration() {
+    use serde_json::json;
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let describe = |config: serde_json::Value, args: &[&str]| {
+        std::fs::write(directory.path().join("old.json"), config.to_string()).unwrap();
+        let output = runtime.block_on(async {
+            let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+            command
+                .current_dir(directory.path())
+                .args(["describe", "--config", "old.json", "prose.md"])
+                .args(args)
+                .kill_on_drop(true);
+            tokio::time::timeout(std::time::Duration::from_secs(15), command.output())
+                .await
+                .unwrap_or_else(|_| panic!("describe timed out for {args:?}"))
+                .unwrap()
+        });
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let config =
+        json!({"rules":{"omnicaliber/max-lines":{"severity":"error","options":{"max":1}}}});
+    let report: serde_json::Value = serde_json::from_str(&describe(config, &[])).unwrap();
+    let rules = report["files"][0]["rules"].as_array().unwrap();
+    let rule = |id: &str| rules.iter().find(|rule| rule["id"] == id).unwrap();
+    assert_eq!(rule("omnicaliber/no-em-dash")["origin"], "default");
+    assert_eq!(rule("omnicaliber/no-em-dash")["configured_by"], json!([]));
+    assert_eq!(rule("omnicaliber/max-lines")["origin"], "rules");
+
+    let config = json!({
+        "rules": {
+            "omnicaliber/no-em-dash":{"severity":"info"},
+            "omnicaliber/max-lines":{"enabled":false,"options":{"max":1}}
+        },
+        "overrides":[
+            {"files":["*.txt"],"rules":{"omnicaliber/no-em-dash":{"enabled":false}}},
+            {"files":["*.md"],"rules":{
+                "omnicaliber/max-lines":{"enabled":true},
+                "omnicaliber/repeated-sentence":{},
+                "omnicaliber/unused-suppression":{"enabled":false}
+            }},
+            {"files":["*.md"],"rules":{"omnicaliber/max-lines":{"severity":"warning"}}}
+        ]
+    });
+    let report: serde_json::Value = serde_json::from_str(&describe(config.clone(), &[])).unwrap();
+    let rules = report["files"][0]["rules"].as_array().unwrap();
+    let rule = |id: &str| rules.iter().find(|rule| rule["id"] == id).unwrap();
+    assert_eq!(
+        rule("omnicaliber/repeated-sentence")["origin"],
+        "overrides[1]"
+    );
+    assert!(
+        rules
+            .iter()
+            .all(|rule| rule["id"] != "omnicaliber/unused-suppression")
+    );
+    let dash = rule("omnicaliber/no-em-dash");
+    assert_eq!(dash["origin"], "default");
+    assert_eq!(dash["configured_by"], json!(["rules"]));
+    assert_eq!(dash["severity"], "info");
+    let lines = rule("omnicaliber/max-lines");
+    assert_eq!(lines["origin"], "overrides[1]");
+    assert_eq!(
+        lines["configured_by"],
+        json!(["rules", "overrides[1]", "overrides[2]"])
+    );
+    assert_eq!(lines["severity"], "warning");
+    for format in ["text", "markdown"] {
+        let rendered = describe(
+            config.clone(),
+            &["--output-format", format, "--rule", "omnicaliber/max-lines"],
+        );
+        assert!(
+            rendered.contains(
+                "Enabled by overrides[1], configured by rules, overrides[1], overrides[2]"
+            ),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("no-em-dash"));
+    }
 }
 
 #[test]

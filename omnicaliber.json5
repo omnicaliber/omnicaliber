@@ -427,6 +427,33 @@
     },
     {
       "files": [
+        "docs-site/src/content/docs/how-to/sandboxed-plugin.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Select the plugin functions",
+                "results": "Check the installation"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
         "docs-site/src/content/docs/how-to/project-links.md"
       ],
       "rules": {

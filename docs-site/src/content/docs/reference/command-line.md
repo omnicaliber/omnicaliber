@@ -7,6 +7,31 @@ description: The exit codes, text output, and report status of the omnicaliber c
 This page gives the exit codes and output of `omnicaliber` for file checks.
 For all options, use `omnicaliber --help`.
 
+## Check files from a list
+
+This option requires a [CLI built from main](/omnicaliber/how-to/build-cli/). Version 0.5.0 does not have this option.
+
+Use `--files-from FILE` when the names might exceed the command-line length
+limit. The CLI checks the files in one run, so rules that compare files can
+run once across the set. Use `--files-from -` to read the list from stdin.
+
+```sh
+omnicaliber --format text --files-from paths.txt
+find copy -type f -print0 | omnicaliber --format text --files-from - --null
+```
+
+Write one UTF-8 path per line (LF or CRLF). Use `--null` for NUL-separated
+paths when a filename can contain a newline. The final separator is optional.
+
+Resolve relative paths from the working directory. Keep spaces and quotes exactly
+as they appear in the name. The CLI checks hidden files and treats glob
+characters literally. Use `--force-exclude` to apply configuration exclusions.
+
+An empty list, blank entry, missing file or directory gives exit code 2.
+Use `./-` for a file named `-`. The list replaces all path arguments,
+including `-` for a document on stdin. This option works only for a single
+check and cannot be combined with `--watch` or a subcommand.
+
 ## Exit codes
 
 | Exit code | Meaning                                                                                           |
@@ -44,11 +69,26 @@ These conditions also apply:
 - **Overrides that match no file.** With `--error-on-unmatched-overrides`, a pattern
   in `overrides` that matches no checked file causes exit code 2.
 - **Incorrect suppression comments.** A misspelled directive or an unknown rule ID in a
-  [suppression comment](/omnicaliber/docs/reference/configuration/#suppression-comments)
+  [suppression comment](/omnicaliber/reference/configuration/#suppression-comments)
   can cause exit code 2.
 
-[Check results and their limits](/omnicaliber/docs/explanation/check-results/)
+[Check results and their limits](/omnicaliber/explanation/check-results/)
 explains the difference between a finding and a check that does not complete.
+
+## Rule selection
+
+`omnicaliber describe document.md` shows the rules for a file without running the checks.
+Use `--output-format text` to read the list.
+On `main`, the default JSON output includes two fields that version 0.5.0 omits.
+
+- `origin` identifies what last enabled the rule. Its value is `default`, `rules` or `overrides[N]`.
+  The first override has index 0.
+- `configured_by` lists the configuration entries that name the rule, in application order.
+  The list is empty if no entry names the default rule.
+
+For example, if you change only the severity of a default rule in `rules`,
+`origin` stays `default` and `configured_by` is `["rules"]`.
+See [Select rules for a file](/omnicaliber/how-to/configure-rules/#check-why-a-rule-runs).
 
 ## Watch mode
 
@@ -73,6 +113,9 @@ The CLI shows the report for a timed check only if the report changes.
 If you use `--no-cache` or a cache entry expires, the CLI can repeat a paid
 model request even when the report stays the same.
 
+On `main`, an incomplete directory or glob search prevents watch mode from starting.
+It also prevents the CLI from writing a baseline. Correct the search error and start the command again.
+
 An error in a file does not stop watch mode. After you correct the file, the CLI
 checks it again. Ctrl+C stops watch mode with exit code 0.
 
@@ -85,6 +128,10 @@ of each model and the source of that price:
 ```sh
 omnicaliber --plan --budget budget.json5 .
 ```
+
+The optional `budget_usd` field in the file sets a spending limit for one run.
+The CLI uses estimates to decide whether to send each request. Actual
+charges can exceed the limit.
 
 The repository has an
 [example of a budget file](https://github.com/omnicaliber/omnicaliber/blob/main/examples/budget.json5).
@@ -121,6 +168,13 @@ The value of `command.outcome` is `failed` or `succeeded`. Error findings alone 
 not change it to `failed`. Each notification has a `kind`:
 
 - `unmatched_override`: A pattern in `overrides` matches no checked file.
+- `skipped_symlink` (on `main` after 0.5.0) gives the `path` and `reason` for each link skipped during
+  directory or glob discovery. Text counts links with unchecked targets.
+  Use `--verbose` to list all skipped links or `--error-on-skipped-symlinks`
+  to exit 2 even when another path reached the same file. To check a linked
+  file, pass its path directly.
+- `discovery_error` (on `main` after 0.5.0) names a path the CLI could not read during a directory or glob
+  search. The report still includes findings from readable files. The CLI exits 2.
 - `interrupted`: Ctrl+C stopped the command.
 - `baseline_not_generated`: The CLI could not make the baseline.
 

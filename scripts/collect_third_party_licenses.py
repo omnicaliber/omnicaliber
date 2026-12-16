@@ -76,6 +76,16 @@ SUPPLIED_TEXTS = {
     "oxc_syntax": "oxc.txt",
     "uuid-simd": "simd.txt",
     "vsimd": "simd.txt",
+    # bytecodealliance/wasmtime has identical LICENSE files at
+    # 32656dc4873fcec5c8662aa937bd01acda3b2e85 and
+    # af889753ac9218cb98eb0ed3ffd5e26ee8650c3e.
+    "cranelift-assembler-x64": "wasmtime.txt",
+    "cranelift-bitset": "wasmtime.txt",
+    "pulley-interpreter": "wasmtime.txt",
+    "wasmtime-internal-component-util": "wasmtime.txt",
+    "wasmtime-internal-core": "wasmtime.txt",
+    "wasmtime-internal-jit-icache-coherence": "wasmtime.txt",
+    "wasmtime-wasi-io": "wasmtime.txt",
 }
 
 # Notices that appear only in a source file's leading comment, with a phrase that

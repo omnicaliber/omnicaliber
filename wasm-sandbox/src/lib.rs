@@ -12,7 +12,7 @@
 //! * **No environment.** No variables or arguments are inherited.
 //! * **Bounded CPU.** Either a deterministic fuel budget or a wall-clock epoch
 //!   deadline (or both) traps a guest that runs too long.
-//! * **Bounded memory.** [`wasmtime::StoreLimits`] caps the linear memory a
+//! * **Bounded memory.** A store resource limiter caps the linear memory a
 //!   guest may grow.
 //!
 //! The only authority a guest receives is whatever the host adds to the
@@ -40,7 +40,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use wasmtime::component::{Component, Linker, ResourceTable};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, Trap};
+use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 pub mod harness;
@@ -111,7 +111,44 @@ impl Capabilities {
 struct HostState {
     table: ResourceTable,
     wasi: WasiCtx,
-    limits: StoreLimits,
+    limits: Budget,
+}
+
+// A component can instantiate several core modules. Charge their combined
+// growth against one budget, including each memory's initial allocation.
+struct Budget(usize);
+
+impl ResourceLimiter for Budget {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let growth = desired.saturating_sub(current);
+        if maximum.is_some_and(|max| desired > max) || growth > self.0 {
+            return Ok(false);
+        }
+        self.0 -= growth;
+        Ok(true)
+    }
+    fn table_growing(
+        &mut self,
+        _: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        Ok(desired <= 100_000 && maximum.is_none_or(|max| desired <= max))
+    }
+    fn memories(&self) -> usize {
+        8
+    }
+    fn tables(&self) -> usize {
+        16
+    }
+    fn instances(&self) -> usize {
+        128
+    }
 }
 
 impl WasiView for HostState {
@@ -142,6 +179,7 @@ impl Sandbox {
     pub fn new() -> Result<Self> {
         let mut config = Config::new();
         config.wasm_component_model(true);
+        config.cranelift_opt_level(wasmtime::OptLevel::None);
         config.consume_fuel(true);
         config.epoch_interruption(true);
         let engine =
@@ -175,9 +213,23 @@ impl Sandbox {
     /// # Errors
     /// Returns an error if the file cannot be read or compiled.
     pub fn load(&self, wasm_path: &Path) -> Result<LoadedPlugin> {
+        self.compile(&std::fs::read(wasm_path)?)
+    }
+
+    /// Compile the exact portable bytes verified by the caller.
+    ///
+    /// # Errors
+    /// Rejects malformed components and incompatible worker worlds.
+    pub fn compile(&self, bytes: &[u8]) -> Result<LoadedPlugin> {
         let started = Instant::now();
-        let component = Component::from_file(&self.engine, wasm_path)
-            .map_err(|error| anyhow::anyhow!("compiling {}: {error}", wasm_path.display()))?;
+        let component = Component::from_binary(&self.engine, bytes)
+            .map_err(|error| anyhow::anyhow!("compiling component: {error}"))?;
+        let mut linker = Linker::<HostState>::new(&self.engine);
+        wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let pre = linker
+            .instantiate_pre(&component)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        bindings::PluginPre::new(pre).map_err(|e| anyhow::anyhow!("incompatible worker: {e}"))?;
         Ok(LoadedPlugin {
             engine: self.engine.clone(),
             component,
@@ -310,9 +362,7 @@ impl LoadedPlugin {
         // language runtime needs clocks and stdio shims), but every capability
         // behind those imports is unprovisioned, so an attempt to use one fails.
         let wasi = WasiCtxBuilder::new().build();
-        let limits = StoreLimitsBuilder::new()
-            .memory_size(caps.max_memory_bytes)
-            .build();
+        let limits = Budget(caps.max_memory_bytes);
         let state = HostState {
             table: ResourceTable::new(),
             wasi,

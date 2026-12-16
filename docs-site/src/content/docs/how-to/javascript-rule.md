@@ -5,7 +5,7 @@ description: Write a project rule as a JavaScript worker and run it with the CLI
 ---
 
 The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
-[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to
+[Install the CLI](/omnicaliber/how-to/install/) shows how to
 install it.
 Rust and Node 24.12 or later are also necessary.
 
@@ -117,7 +117,7 @@ package reads the requests and writes the findings. This example rule finds each
 
 2. Run the rule on your files. Give the path of a file or a directory. In a
    directory, the CLI finds the documents and code files that Git does not ignore. It
-   also obeys the [`exclude` array](/omnicaliber/docs/reference/configuration/#excluded-files).
+   also obeys the [`exclude` array](/omnicaliber/reference/configuration/#excluded-files).
    If the rule cannot check a type of file, the CLI reports the skip.
 
    ```sh
@@ -348,21 +348,25 @@ The data does not stay in memory for the next run:
 `omnicaliber plugins test` runs a rule on example documents and compares the findings
 with the findings that you expect.
 
-1. Write the test cases in `no-todo.cases.json`. Each suite must have a minimum of
-   one case that expects no findings:
+Use a [CLI built from main](/omnicaliber/how-to/build-cli/) for this example.
+Each case selects its own `rule`. Version 0.5.0 requires one `rule` for the full suite.
+
+1. Write the test cases in `no-todo.cases.json`. Give each rule at least
+   one case that expects no findings.
 
    ```json
    {
      "config": "policy.json",
-     "rule": "project/no-todo",
      "cases": [
        {
+         "rule": "project/no-todo",
          "name": "no TODO",
          "path": "docs/release.md",
          "text": "The release date is 1 May.\n",
          "expect": []
        },
        {
+         "rule": "project/no-todo",
          "name": "one TODO",
          "path": "docs/release.md",
          "text": "TODO: add the release date.\n",
@@ -385,6 +389,11 @@ with the findings that you expect.
 
 The exit code is 1 when a case fails. A case also fails when the configuration does not
 enable the rule for its path.
+
+An unknown field such as `message` in `expect` gives exit code 2.
+For a rule that compares files, supply a `files` array of objects with `path` and `text`.
+Include the primary file's `path` in each expected finding.
+See the [example with two rules](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/rules.cases.json).
 
 The [test reference](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/README.md#test-a-rule)
 shows how to use files as examples and how to test fixes.

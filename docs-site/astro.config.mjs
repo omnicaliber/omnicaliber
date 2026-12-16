@@ -3,7 +3,7 @@ import { defineConfig } from 'astro/config';
 
 export default defineConfig({
   site: 'https://omnicaliber.github.io',
-  base: '/omnicaliber/docs',
+  base: '/omnicaliber',
   trailingSlash: 'always',
   integrations: [
     starlight({
@@ -66,6 +66,10 @@ export default defineConfig({
               label: 'Check pull requests in GitHub Actions',
               slug: 'how-to/github-pull-requests',
             },
+            {
+              label: 'Install a sandboxed plugin',
+              slug: 'how-to/sandboxed-plugin',
+            },
             { label: 'Write a rule in Python', slug: 'how-to/python-rule' },
             {
               label: 'Write a rule in JavaScript',
@@ -107,7 +111,7 @@ export default defineConfig({
         },
         {
           label: 'Browser playground',
-          link: 'https://omnicaliber.github.io/omnicaliber/',
+          link: '/playground/',
         },
       ],
     }),

@@ -47,7 +47,13 @@ impl Host {
     ) -> Result<Option<String>, String> {
         let path = path.unwrap_or(super::no_path());
         let id = rule.as_str();
-        if self.plugins.rule_worker(id)?.manifest.command.is_empty() {
+        if self
+            .plugins
+            .rule_worker(id)?
+            .manifest
+            .browser_module
+            .is_some()
+        {
             return Ok(Some("needs a live page".into()));
         }
         let rule = self.rule_definition(id)?;

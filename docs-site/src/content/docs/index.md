@@ -1,56 +1,124 @@
 ---
 documentation-type: navigation
 title: OmniCaliber
-description: Check documents with deterministic checks and model checks.
+description: Let AI agents turn recurring review comments into lint rules that use models when a check requires judgment.
 ---
 
-OmniCaliber checks documents against rules. It gives findings with locations
-in the source. A finding is a problem that a rule identifies.
+**Let AI reviewers write the checks they keep repeating.**
 
-OmniCaliber is alpha software. Some features are not hardened yet, and
-commands, configuration, APIs, and plugin protocols can change in breaking ways
-between revisions.
+AI agents can review every revision of a pull request before you merge it.
+When they have to trace the same dependencies across files and recheck
+routine details, they can miss subtle changes in behavior.
 
-These instructions are for the `main` branch. See the
-[changelog on GitHub Releases](https://github.com/omnicaliber/omnicaliber/releases).
+Ask your agent to turn recurring review comments into lint rules.
+With OmniCaliber, your coding agent can run those rules after each edit,
+fix problems, and check again. Your AI reviewer can then look for risks
+that no rule covers yet.
+
+[Try OmniCaliber in your browser](/omnicaliber/tutorials/first-check/)
+or [check pull requests in GitHub Actions](/omnicaliber/how-to/github-pull-requests/).
+
+## Why a new linter?
+
+A focused check can be much faster and cheaper than a full AI review.
+That makes it practical to give an agent feedback while it works.
+
+OmniCaliber rules can compare code, configuration, documentation, and images.
+A rule can check exact values locally and ask a small decision model
+a specific question when the answer requires judgment.
+
+### Keep related files in sync
+
+A rule can compare values across files, even when the files use different
+formats. For example, [link a Python constant to a deployment setting](/omnicaliber/how-to/sync-values/).
+If the code specifies a timeout of 30 seconds and the deployment file
+specifies 60, OmniCaliber reports the mismatch.
+
+Even if the timeouts agree, could a retry after a timeout charge a customer
+twice? That is a question for the reviewer.
+
+### Check meaning across text and images
+
+Multimodal rules can ask a decision model whether text agrees with an image
+in context. For example, the
+[alt text rule](/omnicaliber/reference/rules/#omnicaliberimage-alt-jev)
+can flag a description of expenses when the chart on a captured web page
+shows revenue.
+
+For prose, the Rust library can ask a large language model (LLM)
+to suggest a correction for you to review.
+
+### Control the time and cost of model checks
+
+The command-line interface (CLI) sends requests asynchronously so other checks
+can continue. It caches decisions to avoid repeat requests.
+
+[Estimate costs and set a budget](/omnicaliber/reference/command-line/#cost-estimate)
+before you send a request. The limit depends on estimates. Actual charges
+can exceed it. The report identifies checks that could not finish within
+the budget.
+
+### Give your agent examples to test
+
+Give your agent a review comment, a failing example, and the correction.
+Ask it to write a rule and tests in
+[Python](/omnicaliber/how-to/python-rule/) or
+[JavaScript](/omnicaliber/how-to/javascript-rule/).
+The agent can use your existing libraries. You can review and test the
+rule with your usual tools without learning a special rule language.
+
+### Limit what third-party rules can access
+
+A worker runs with your permissions. Use only workers you trust.
+On `main`, you can [install a sandboxed WebAssembly plugin](/omnicaliber/how-to/sandboxed-plugin/).
+The plugin receives the inputs you permit. It has no direct access to files,
+the network or environment variables.
 
 ## Tutorials
 
-[Check your first document](/omnicaliber/docs/tutorials/first-check/) in the
-browser. No installation or API key is necessary for this lesson.
+[Check your first document in the browser](/omnicaliber/tutorials/first-check/).
+No installation or API key is necessary.
 
 ## How-to guides
 
-- [Install the CLI](/omnicaliber/docs/how-to/install/)
-- [Build the CLI from source](/omnicaliber/docs/how-to/build-cli/)
-- [Check a local file](/omnicaliber/docs/how-to/check-local-files/)
-- [Select rules for a file](/omnicaliber/docs/how-to/configure-rules/)
-- [Check the links in a project](/omnicaliber/docs/how-to/project-links/)
-- [Configure OmniCaliber for spec-driven development](/omnicaliber/docs/how-to/spec-driven-development/)
-- [Keep a value the same in two files](/omnicaliber/docs/how-to/sync-values/)
-- [Find TODO comments that you can do now](/omnicaliber/docs/how-to/todo-conditions/)
-- [Use OmniCaliber in a Python or JavaScript project](/omnicaliber/docs/how-to/python-javascript-projects/)
-- [Check files before each commit](/omnicaliber/docs/how-to/pre-commit/)
-- [Check pull requests in GitHub Actions](/omnicaliber/docs/how-to/github-pull-requests/)
-- [Write a rule in Python](/omnicaliber/docs/how-to/python-rule/)
-- [Write a rule in JavaScript](/omnicaliber/docs/how-to/javascript-rule/)
-- [Run OmniCaliber from Python or JavaScript](/omnicaliber/docs/how-to/run-from-code/)
+- [Install the CLI](/omnicaliber/how-to/install/)
+- [Build the CLI from source](/omnicaliber/how-to/build-cli/)
+- [Check a local file](/omnicaliber/how-to/check-local-files/)
+- [Select rules for a file](/omnicaliber/how-to/configure-rules/)
+- [Check the links in a project](/omnicaliber/how-to/project-links/)
+- [Configure OmniCaliber for spec-driven development](/omnicaliber/how-to/spec-driven-development/)
+- [Keep a value the same in two files](/omnicaliber/how-to/sync-values/)
+- [Find TODO comments that you can do now](/omnicaliber/how-to/todo-conditions/)
+- [Use OmniCaliber in a Python or JavaScript project](/omnicaliber/how-to/python-javascript-projects/)
+- [Check files before each commit](/omnicaliber/how-to/pre-commit/)
+- [Check pull requests in GitHub Actions](/omnicaliber/how-to/github-pull-requests/)
+- [Write a rule in Python](/omnicaliber/how-to/python-rule/)
+- [Write a rule in JavaScript](/omnicaliber/how-to/javascript-rule/)
+- [Run OmniCaliber from Python or JavaScript](/omnicaliber/how-to/run-from-code/)
 
 ## Reference
 
-- [Command line](/omnicaliber/docs/reference/command-line/)
-- [Configuration](/omnicaliber/docs/reference/configuration/)
-- [Integrations](/omnicaliber/docs/reference/integrations/)
-- [Terms](/omnicaliber/docs/reference/terms/)
-- [Project documents](/omnicaliber/docs/reference/project-documents/)
+- [Command line](/omnicaliber/reference/command-line/)
+- [Configuration](/omnicaliber/reference/configuration/)
+- [Integrations](/omnicaliber/reference/integrations/)
+- [Terms](/omnicaliber/reference/terms/)
+- [Project documents](/omnicaliber/reference/project-documents/)
 
 ## Explanation
 
-[Design choices and prior art](/omnicaliber/docs/explanation/design-choices/)
+[Design choices and prior art](/omnicaliber/explanation/design-choices/)
 explains architectural choices, alternatives, and lessons from other tools.
 
-[Check results and their limits](/omnicaliber/docs/explanation/check-results/)
+[Check results and their limits](/omnicaliber/explanation/check-results/)
 explains the difference between a finding, a failed check, and an incomplete check.
 
-[Terms in other tools](/omnicaliber/docs/explanation/terms-in-other-tools/)
+[Terms in other tools](/omnicaliber/explanation/terms-in-other-tools/)
 compares our terms with the terms of other linters.
+
+## Project status
+
+OmniCaliber is alpha software. Changes to commands, configuration, APIs,
+or plugin protocols can break existing integrations.
+
+These instructions are for the `main` branch. See the
+[changelog on GitHub Releases](https://github.com/omnicaliber/omnicaliber/releases).

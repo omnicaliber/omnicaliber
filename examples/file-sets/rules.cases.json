@@ -1,0 +1,37 @@
+{
+  "config": "omnicaliber.json",
+  "cases": [
+    {
+      "rule": "project/one-action-version",
+      "name": "one version",
+      "files": [
+        { "path": "workflows/a.yml", "text": "jobs: {build: {uses: checkout@v5}}" }
+      ],
+      "expect": []
+    },
+    {
+      "rule": "project/one-action-version",
+      "name": "the second workflow uses an older version",
+      "files": [
+        { "path": "workflows/a.yml", "text": "jobs: {build: {uses: checkout@v5}}" },
+        { "path": "workflows/b.yml", "text": "jobs: {build: {uses: checkout@v4}}" }
+      ],
+      "expect": [
+        {
+          "finding": "project/one-action-version",
+          "path": "workflows/b.yml",
+          "substring": "checkout@v4"
+        }
+      ]
+    },
+    {
+      "rule": "project/flag-has-entry",
+      "name": "the registry lists the flag",
+      "files": [
+        { "path": "flags.json", "text": "{\"beta\": true}" },
+        { "path": "src/app.ts", "text": "isEnabled('beta')" }
+      ],
+      "expect": []
+    }
+  ]
+}

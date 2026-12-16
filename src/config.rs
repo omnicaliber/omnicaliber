@@ -193,6 +193,8 @@ pub struct Config {
     /// pinned plugin enables no rule.
     #[serde(default)]
     pub(crate) plugins: Vec<Pin>,
+    #[serde(skip)]
+    pub(crate) component: Option<plugins::Manifest>,
     /// Adapter exports that read other file extensions, keyed by extension.
     #[serde(default, deserialize_with = "unique_map")]
     pub(crate) formats: BTreeMap<String, Selection>,
@@ -236,6 +238,7 @@ impl Default for Config {
             project: None,
             extractors: crate::extractors::ExtractorConfig::default(),
             plugins: Vec::new(),
+            component: None,
             formats: BTreeMap::new(),
             adapters: BTreeMap::new(),
             sources: BTreeMap::new(),
@@ -1271,12 +1274,21 @@ impl ScopedConfig {
     }
 
     pub(crate) fn effective(&self, path: Option<&Path>) -> Result<Config, String> {
+        self.resolve(path, |_, _, _| {})
+    }
+
+    fn resolve(
+        &self,
+        path: Option<&Path>,
+        mut before_patch: impl FnMut(usize, &Config, &CompiledOverride),
+    ) -> Result<Config, String> {
         let mut config = self.base.clone();
         if let Some(path) = path {
             let path = normalized(path)?;
             if let Some(relative) = self.relative(&path) {
-                for entry in &self.overrides {
+                for (index, entry) in self.overrides.iter().enumerate() {
                     if entry.include.is_match(&relative) && !entry.exclude.excludes_file(&path) {
+                        before_patch(index, &config, entry);
                         apply(&mut config.rules, &entry.rules);
                         if let Some(selection) = &entry.structured {
                             config.structured = selection.clone();
@@ -1286,6 +1298,45 @@ impl ScopedConfig {
             }
         }
         Ok(config)
+    }
+
+    pub(crate) fn describe_config(
+        &self,
+        path: Option<&Path>,
+    ) -> Result<(Config, BTreeMap<String, crate::describe::RuleOrigin>), String> {
+        use crate::describe::RuleOrigin;
+        let mut sources = BTreeMap::new();
+        for (id, rule) in &self.base.rules {
+            let default = self
+                .registry
+                .get(id)
+                .is_some_and(|d| d.metadata().on_by_default);
+            sources.insert(
+                id.clone(),
+                RuleOrigin {
+                    origin: if default { "default" } else { "rules" }.into(),
+                    configured_by: if rule.unrequested {
+                        Vec::new()
+                    } else {
+                        vec!["rules".into()]
+                    },
+                },
+            );
+        }
+        let config = self.resolve(path, |index, config, entry| {
+            let label = format!("overrides[{index}]");
+            for id in entry.rules.keys() {
+                let source = sources.entry(id.clone()).or_insert_with(|| RuleOrigin {
+                    origin: label.clone(),
+                    configured_by: Vec::new(),
+                });
+                if !config.enables(id) {
+                    source.origin.clone_from(&label);
+                }
+                source.configured_by.push(label.clone());
+            }
+        })?;
+        Ok((config, sources))
     }
 
     /// Resolve and compile structured selection after path overrides.
@@ -1345,13 +1396,25 @@ impl ScopedConfig {
         path: Option<&Path>,
         selected: &[String],
     ) -> Result<Vec<crate::describe::RuleDescription>, String> {
+        let (config, mut sources) = self.describe_config(path)?;
+        let policy = config.finding_policy(&self.registry);
+        self.describe_builtins(path, selected, &policy, &mut sources)
+    }
+
+    pub(crate) fn describe_builtins(
+        &self,
+        path: Option<&Path>,
+        selected: &[String],
+        policy: &crate::finding_management::FindingPolicy,
+        sources: &mut BTreeMap<String, crate::describe::RuleOrigin>,
+    ) -> Result<Vec<crate::describe::RuleDescription>, String> {
         let rules = self.select(path, selected)?.builtin;
-        let policy = self.finding_policy(path)?;
         let plan = self.facet_plan(path)?;
         Ok(rules
             .iter()
             .map(|rule| {
-                let mut description = crate::describe::RuleDescription::new(rule, &policy);
+                let mut description = crate::describe::RuleDescription::new(rule, policy);
+                description.source = sources.remove(rule.id());
                 if let Some(required) = plan.requires().get(rule.id()) {
                     description.requires = Some(required.to_string());
                 }

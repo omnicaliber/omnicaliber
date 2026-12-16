@@ -25,3 +25,21 @@ fi
 
 echo "Built $guest_dir/guest.wasm ($(wc -c < guest.wasm) bytes)"
 echo "Checksum $(cat guest.sha256)"
+
+mkdir -p dist
+cp guest.wasm dist/
+cat > dist/manifest.json <<JSON
+{
+  "id": "notes-phrases",
+  "version": "1.0.0",
+  "world": "omnicaliber:plugin/worker@1.0.0",
+  "protocol": 2,
+  "sha256": "$(cat guest.sha256)",
+  "limits": {"memory_mib": 256, "fuel": 50000000, "deadline_ms": 5000},
+  "exports": [
+    {"name": "avoid", "role": "prose-rule", "options": {"phrase": "tea", "replacement": "coffee"}},
+    {"name": "text", "role": "mapped-prose@1", "extension": "notes"},
+    {"name": "glyph", "role": "image-ocr@1"}
+  ]
+}
+JSON

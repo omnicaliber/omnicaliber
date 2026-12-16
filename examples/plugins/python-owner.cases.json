@@ -1,8 +1,8 @@
 {
   "config": "python-owner-policy.json",
-  "rule": "python-owner/check",
   "cases": [
     {
+      "rule": "python-owner/check",
       "name": "report the YAML key",
       "format": "yaml",
       "text": "owner: Platform\n",
@@ -14,6 +14,7 @@
       ]
     },
     {
+      "rule": "python-owner/check",
       "name": "report the JSON key and empty string",
       "format": "json",
       "text": "{\"owner\": \"\"}",
@@ -29,6 +30,7 @@
       ]
     },
     {
+      "rule": "python-owner/check",
       "name": "ignore a key inside a string",
       "format": "yaml",
       "text": "run: |\n  owner: Platform\n",

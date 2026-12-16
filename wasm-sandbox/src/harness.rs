@@ -3,7 +3,11 @@
 //! the supply-chain checksum enforcement from ADR 0010.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::Stdio;
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::Command;
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -108,32 +112,76 @@ pub fn stress_request(stress: &str) -> String {
 /// tier is measured and compared against.
 ///
 /// # Errors
-/// Returns an error if the worker cannot be spawned or exits non-zero.
-pub fn run_process_worker(script: &str, request: &str) -> Result<String> {
-    use std::io::Write;
+/// Returns an error on a timeout, process failure, I/O error or invalid JSON response.
+pub async fn run_process_worker(script: &str, request: &str) -> Result<String> {
+    let mut command = Command::new("python3");
+    command.arg(repo_root().join("examples/plugins").join(script));
+    run_worker(&mut command, script, request, Duration::from_secs(10)).await
+}
 
-    let script_path = repo_root().join("examples/plugins").join(script);
-    let mut child = Command::new("python3")
-        .arg(&script_path)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+async fn run_worker(
+    command: &mut Command,
+    script: &str,
+    request: &str,
+    deadline: Duration,
+) -> Result<String> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
         .spawn()
-        .with_context(|| format!("spawning {}", script_path.display()))?;
-    child
-        .stdin
-        .take()
-        .context("worker stdin")?
-        .write_all(request.as_bytes())?;
-    let output = child.wait_with_output()?;
-    if !output.status.success() {
+        .with_context(|| format!("spawning {script}"))?;
+    let mut stdin = child.stdin.take().context("worker stdin")?;
+    let mut stdout = child.stdout.take().context("worker stdout")?;
+    let mut stderr = child.stderr.take().context("worker stderr")?;
+    let mut response = Vec::new();
+    let mut errors = Vec::new();
+    let exchange = async {
+        let send = async move {
+            let result = stdin.write_all(request.as_bytes()).await;
+            drop(stdin);
+            result
+        };
+        tokio::try_join!(
+            send,
+            stdout.read_to_end(&mut response),
+            stderr.read_to_end(&mut errors),
+            child.wait()
+        )
+    };
+    let Ok(result) = tokio::time::timeout(deadline, exchange).await else {
+        child
+            .kill()
+            .await
+            .with_context(|| format!("stopping {script} after timeout"))?;
+        bail!("{script} exceeded its {deadline:?} deadline");
+    };
+    let ((), _, _, status) = result.with_context(|| format!("running {script}"))?;
+    if !status.success() {
         bail!(
             "{script} exited {:?}: {}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stderr)
+            status.code(),
+            String::from_utf8_lossy(&errors)
         );
     }
-    String::from_utf8(output.stdout).context("worker stdout was not UTF-8")
+    normalize_response(script, &response)
+}
+
+// The two process workers have separate IDs. The component exports both.
+fn normalize_response(script: &str, response: &[u8]) -> Result<String> {
+    let expected = match script {
+        "rule.py" => "phrases",
+        "adapter.py" => "notes",
+        _ => bail!("unknown reference worker {script}"),
+    };
+    let mut answer: serde_json::Value = serde_json::from_slice(response)?;
+    let id = answer.get_mut("id").context("missing worker response ID")?;
+    if id.as_str() != Some(expected) {
+        bail!("{script} returned ID {id}, expected {expected}");
+    }
+    *id = serde_json::json!("notes-phrases");
+    Ok(answer.to_string())
 }
 
 /// Whether two protocol-2 JSON responses are semantically equal (field order
@@ -251,4 +299,27 @@ pub fn verify_supply_chain(manifest: &Manifest) -> Result<PathBuf> {
         );
     }
     Ok(component)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parity_rejects_invalid_worker_ids() {
+        for response in ["{}", r#"{"id":null}"#, r#"{"id":"notes"}"#] {
+            assert!(normalize_response("rule.py", response.as_bytes()).is_err());
+        }
+        assert!(normalize_response("adapter.py", br#"{"id":"phrases"}"#).is_err());
+    }
+
+    #[tokio::test]
+    async fn stalled_worker_fails_by_name() {
+        let mut command = Command::new("python3");
+        command.args(["-c", "import time; time.sleep(30)"]);
+        let error = run_worker(&mut command, "slow.py", "", Duration::from_millis(100))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("slow.py exceeded"));
+    }
 }

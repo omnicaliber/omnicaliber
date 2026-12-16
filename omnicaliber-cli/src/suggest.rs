@@ -180,12 +180,17 @@ pub(crate) async fn run(options: Options) -> Result<u8, String> {
         eprintln!("{notice}");
     }
     let config = config.compile(&crate::composition::registry()?, &root)?;
-    let inputs = crate::discovery::resolve(
+    let crate::discovery::Discovery {
+        inputs,
+        errors: mut setup_errors,
+        ..
+    } = crate::discovery::resolve(
         &options.files,
         &crate::discovery::Filters {
             respect_ignore: !options.no_ignore,
             accepts: &|path| syntax(path).is_some(),
             exclusions: config.exclusions(),
+            literal_only: false,
             force_exclude: false,
             baselines: &[],
             reaches_set: &|_| Ok(false),
@@ -194,7 +199,7 @@ pub(crate) async fn run(options: Options) -> Result<u8, String> {
     )?;
     validate_cache(&options, &inputs)?;
     let client = client(&options, &generation, account.clone()).await;
-    let setup_errors: Vec<_> = client.as_ref().err().cloned().into_iter().collect();
+    setup_errors.extend(client.as_ref().err().cloned());
     let cancel = Cancellation::default();
     let mut remaining = options.max_candidates;
     let mut reports = Vec::new();

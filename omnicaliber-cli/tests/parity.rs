@@ -203,10 +203,10 @@ fn rule_tests(root: &Path, path: &str, said: &Said) {
         let reason = skipped
             .map(|(_, _, reason)| reason.clone())
             .or_else(|| Some(said.failures.first()?.rsplit_once(": ")?.1.to_owned()));
-        let suite = json!({"config": "omnicaliber.json", "rule": rule, "cases": [
-            {"name": path, "path": path, "text": content, "expect": expect},
+        let suite = json!({"config": "omnicaliber.json", "cases": [
+            {"rule": rule, "name": path, "path": path, "text": content, "expect": expect},
             // Every suite needs a silent case. Its result doesn't matter here.
-            {"name": "silent", "format": "md", "text": "", "expect": []},
+            {"rule": rule, "name": "silent", "format": "md", "text": "", "expect": []},
         ]});
         fs::write(root.join("cases.json"), suite.to_string()).unwrap();
         let output = omnicaliber(root, &["plugins", "test", "cases.json"])
@@ -357,8 +357,8 @@ fn every_host_reports_a_file_set_rule_that_fails() {
     assert_eq!(watch(root, &["ci/a.yml"]), said);
     let result = server.call("lint", &json!({"paths": ["ci/a.yml"]}));
     assert_eq!(Said::in_result(&result), said);
-    let suite = json!({"config": "omnicaliber.json", "rule": ACTIONS, "cases": [
-        {"name": "a", "path": "ci/a.yml", "text": workflow("v5"), "expect": []}
+    let suite = json!({"config": "omnicaliber.json", "cases": [
+        {"rule": ACTIONS, "name": "a", "path": "ci/a.yml", "text": workflow("v5"), "expect": []}
     ]});
     fs::write(root.join("cases.json"), suite.to_string()).unwrap();
     let tests = omnicaliber(root, &["plugins", "test", "cases.json"])

@@ -178,11 +178,21 @@ several source fragments; it must not become a contiguous replacement.
 `plugins test` runs a rule-test suite: a sidecar JSON case table that drives a
 worker's `check` through the real adapter and asserts its findings
 ([ADR 0012](../../docs/decisions/0012-rule-testing-harness.md)). A suite names a
-`config`, the qualified `rule` under test, and `cases`; each case gives either a
-`fixture` path or inline `text` with a `format` or a `path`, plus the complete `expect`ed
-findings. An empty `expect` asserts silence, and every suite must declare at
-least one such negative case. Each expectation is a stable `finding` id and a
-`substring` the finding must cover; message text is never asserted.
+`config` and lists `cases`. Each case names its qualified `rule` and supplies a
+`fixture` path, inline `text` with a `format` or `path`, or a list of `files`.
+List every finding in `expect` by its `finding` id and a `substring` it covers.
+Give each rule at least one case with an empty `expect` to check for false positives.
+On `main`, an unknown field such as `message` in an expectation causes exit code 2.
+The error gives the field name, file, line and column.
+
+Version 0.5.0 takes one `rule` at the top of the suite.
+Use a CLI built from `main` for the examples with a `rule` in each case.
+
+For a file-set rule, supply the whole set as `files` and include the primary
+`path` in each expectation. The [two-rule suite](../file-sets/rules.cases.json)
+shows how to test workflows and a flag registry under one configuration.
+The [walkthrough](../file-sets/README.md#test-both-rules-in-one-suite) explains
+which workflow gets the finding.
 
 The same case table runs against the Python, Rust, and JavaScript workers,
 because the harness drives the process `check` seam rather than any one
@@ -207,6 +217,7 @@ directory:
 
 ```json
 {
+  "rule": "skills/name",
   "name": "silent when the name matches the directory",
   "path": "skills/a/SKILL.md",
   "text": "---\nname: a\n---\n",

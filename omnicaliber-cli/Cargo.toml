@@ -12,7 +12,16 @@ description = "Command-line interface for OmniCaliber, with the first-party rule
 name = "omnicaliber"
 path = "src/main.rs"
 
+[features]
+# Rustdoc's inventory compiler predates Wasmtime's MSRV.
+default = ["wasmtime"]
+wasmtime = ["dep:omnicaliber-wasm-sandbox"]
+
 [dependencies]
+omnicaliber-wasm-sandbox = { path = "../wasm-sandbox", optional = true }
+anyhow = "1"
+jiff = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rules-standard = { path = "../rules-standard" }
 omnicaliber-core = { path = ".." }
 # First-party compiled-in suite, composed explicitly by the CLI (ADR 0047).

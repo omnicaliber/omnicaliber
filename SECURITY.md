@@ -28,7 +28,12 @@ Examples include:
   without `--allow-config-commands` for that folder.
 - A release archive contains something other than what its tag builds.
 
-Configuration and plugins are trusted, so this behavior is expected:
+A sandboxed component that can read a file, open a socket, inherit credentials
+or run an unapproved export also warrants a private report. Keep the host
+policy, verification roots and cache outside the checkout. Pin the reviewed
+lock digest in CI. Offline checks cannot detect remote revocation.
+
+Command plugins and ordinary configuration require trust:
 
 - When you check files from the command line, OmniCaliber runs the plugins and
   extractor commands that the configuration names, with your permissions and no

@@ -34,3 +34,20 @@ omnicaliber .
 the files. If a file can't be read, OmniCaliber withholds the findings that it could change,
 names the file, and exits 2. The [specification](../../docs/requirements/rules.md#rules-over-file-sets)
 has the details.
+
+## Test both rules in one suite
+
+Run `omnicaliber plugins test rules.cases.json` here. In [the suite](rules.cases.json),
+each case names its own `rule`. The first two cases check workflow versions.
+The third checks a feature flag against its registry. Each rule needs a case
+with an empty `expect`.
+
+The second case gives the rule two workflows. In a tie, the first path in
+alphabetical order sets the version, so the finding belongs to `workflows/b.yml`.
+Change the expected `path` to `workflows/a.yml` to see both the missing finding
+and the unexpected one.
+
+Each `files` entry supplies a path relative to the configuration and its text.
+Only those files can join the sets. The workflows on disk stay out of the test.
+Read the member data the host sends you. Opening a path yourself reads the
+filesystem, where the file may have different content or be missing.

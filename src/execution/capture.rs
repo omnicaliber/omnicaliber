@@ -533,7 +533,9 @@ impl<'a> CheckSink<'a> {
             return false;
         }
         let id = self.artifact.select_suppression_policy();
-        for (rule, span) in violations {
+        for violation in violations {
+            let rule = violation.rule;
+            let span = violation.words;
             let result = self.document.resolve_evidence(span.clone())
                 .and_then(|evidence| self.fragments.with_evidence(span, evidence))
                 .and_then(|fragment| Diagnostic::new(
@@ -546,6 +548,15 @@ impl<'a> CheckSink<'a> {
                 Ok(mut finding) => {
                     // A baseline for one rule must not excuse another at the same comment.
                     finding.finding_code = Some(rule.to_owned());
+                    let deletion = violation.deletion.and_then(|span| {
+                        crate::finding_management::suppressions::deletion_fix(
+                            self.document.source(),
+                            span,
+                        )
+                    });
+                    if let Some(fix) = deletion {
+                        finding.suppression_fix(fix, violation.unconfirmed);
+                    }
                     self.artifact.push_finding(&id, finding);
                 }
                 Err(message) => self

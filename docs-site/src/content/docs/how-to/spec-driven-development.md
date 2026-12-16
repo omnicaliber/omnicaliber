@@ -5,7 +5,7 @@ description: Check the status of specifications and decision records, and the re
 ---
 
 The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to put
+[Install the CLI](/omnicaliber/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`.
 
 In spec-driven development, a project keeps its specifications and architecture
@@ -59,7 +59,7 @@ two JSON files in its root directory.
    ```
 
    In an ADR, the value of `superseded_by` must have quotation marks, for example
-   `"0002"`. The schema in step 2 accepts only a string. [Check references to decision records](/omnicaliber/docs/how-to/project-links/#check-references-to-decision-records)
+   `"0002"`. The schema in step 2 accepts only a string. [Check references to decision records](/omnicaliber/how-to/project-links/#check-references-to-decision-records)
    gives the meaning of each field.
 
 2. Make `omnicaliber.json`. Each item in `overrides` applies to one type of
@@ -260,7 +260,7 @@ These documents contain four errors. If you use your own documents, go to
    The command gives no findings and exit code 0.
 
 Exit code 2 shows that a check did not complete. It is not a pass.
-[Exit codes](/omnicaliber/docs/reference/command-line/#exit-codes) gives
+[Exit codes](/omnicaliber/reference/command-line/#exit-codes) gives
 the meaning of each code.
 
 ## Change the policy
@@ -551,7 +551,7 @@ The rule has these limits. In each condition, the exit code can be 0:
   `[the old format](docs/adr/0001-text-file.md)`.
 - The rule reads the ADRs only when you check a document that is not in `docs/adr`.
 
-[Write a rule in Python](/omnicaliber/docs/how-to/python-rule/) gives more
+[Write a rule in Python](/omnicaliber/how-to/python-rule/) gives more
 information about project rules.
 
 ## Conditions that the configuration does not check
@@ -569,20 +569,20 @@ problem only when a document refers to that number. The run then gives exit code
 or 2.
 
 To check a condition in one document, you can
-[write a rule in Python](/omnicaliber/docs/how-to/python-rule/) or
-[in JavaScript](/omnicaliber/docs/how-to/javascript-rule/).
+[write a rule in Python](/omnicaliber/how-to/python-rule/) or
+[in JavaScript](/omnicaliber/how-to/javascript-rule/).
 
 ## Add related checks
 
 Before you use the reference rules in continuous integration, or CI, read their
-[limits](/omnicaliber/docs/how-to/project-links/#limits).
+[limits](/omnicaliber/how-to/project-links/#limits).
 
 - To find a path to a code file that does not exist,
-  [check file paths in inline code](/omnicaliber/docs/how-to/project-links/#check-file-paths-in-inline-code).
+  [check file paths in inline code](/omnicaliber/how-to/project-links/#check-file-paths-in-inline-code).
 - To make a value in a specification agree with the code,
-  [keep a value the same in two files](/omnicaliber/docs/how-to/sync-values/).
+  [keep a value the same in two files](/omnicaliber/how-to/sync-values/).
 - To find work that a closed issue no longer prevents,
-  [find TODO comments that you can do now](/omnicaliber/docs/how-to/todo-conditions/).
+  [find TODO comments that you can do now](/omnicaliber/how-to/todo-conditions/).
 - To run the checks for each change,
-  [use the rules in CI](/omnicaliber/docs/how-to/project-links/#use-the-rules-in-ci)
-  or [check files before each commit](/omnicaliber/docs/how-to/pre-commit/).
+  [use the rules in CI](/omnicaliber/how-to/project-links/#use-the-rules-in-ci)
+  or [check files before each commit](/omnicaliber/how-to/pre-commit/).

@@ -871,9 +871,16 @@ async fn check(
         }
     }
     artifact.record_inputs(inputs);
+    let hidden = suppressions.hidden();
     StageResult {
         report: super::capture::finish(artifact, unplanned),
-        directives: directives(format, completed, failed, suppressions.hidden()),
+        directives: directives(
+            format,
+            suppressions.into_protected(),
+            completed,
+            failed,
+            hidden,
+        ),
     }
 }
 
@@ -881,12 +888,14 @@ async fn check(
 /// the rule and offset of each occurrence that a directive hid.
 pub(super) fn directives(
     format: Format,
+    protected: std::collections::BTreeSet<String>,
     completed: Vec<String>,
     failed: Vec<String>,
     hidden: Vec<(String, usize)>,
 ) -> OtherStage {
     if view_reads_directives(format) {
         return OtherStage {
+            protected,
             completed,
             failed,
             suppressed: hidden,

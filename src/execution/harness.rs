@@ -13,6 +13,7 @@ use crate::plugins::{Cancellation, Host};
 use crate::rule_services::{RuleService, RuleServices};
 use crate::texts::Texts;
 use serde::Deserialize;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,17 +21,34 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// One expected finding: a stable rule id and a substring its span must cover.
 /// Message text is never asserted; it may contain model-generated prose.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Expectation {
     /// Qualified `plugin-id/rule-name` the finding must carry.
     pub finding: String,
     /// Substring the finding's original source excerpts must contain.
     pub substring: String,
+    /// Primary file for a finding in an inline file set.
+    pub path: Option<PathBuf>,
 }
 
-/// A single case: one fixture and the complete set of findings it must yield.
+/// One member of an inline file set.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InlineFile {
+    /// Name relative to the configuration directory.
+    pub path: PathBuf,
+    /// Complete source for this member.
+    pub text: String,
+}
+
+/// One rule and the complete set of findings it must yield.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Case {
+    /// Qualified rule to run in isolation.
+    pub rule: String,
+    /// Complete input for file-set discovery, excluding disk files.
+    pub files: Option<Vec<InlineFile>>,
     /// Human-readable case name for diagnostics.
     pub name: String,
     /// Fixture artifact path relative to the suite file; excludes `text`.
@@ -57,15 +75,13 @@ pub struct Case {
     pub fixed: Option<String>,
 }
 
-/// A rule's declared cases plus the configuration that enables it.
+/// Cases that share a configuration.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Suite {
-    /// Configuration enabling the rule under test, relative to the suite file.
+    /// Configuration enabling the rules under test, relative to the suite file.
     pub config: PathBuf,
-    /// Qualified `plugin-id/rule-name` under test; restricts the run selection.
-    pub rule: String,
-    /// Declared cases; at least one must be a negative (silent) case.
+    /// Each rule needs at least one silent case.
     pub cases: Vec<Case>,
     /// Directory the suite loaded from; resolves `config` and each `fixture`.
     #[serde(skip)]
@@ -75,6 +91,8 @@ pub struct Suite {
 /// Outcome of one case: `failure` is `None` on success.
 #[derive(Debug)]
 pub struct CaseOutcome {
+    /// The rule under test.
+    pub rule: String,
     /// The case name, echoed from the suite.
     pub name: String,
     /// A human-readable reason when the case failed, otherwise `None`.
@@ -84,8 +102,6 @@ pub struct CaseOutcome {
 /// Outcome of a whole suite, one entry per case in declared order.
 #[derive(Debug)]
 pub struct SuiteOutcome {
-    /// The rule under test.
-    pub rule: String,
     /// Per-case outcomes.
     pub cases: Vec<CaseOutcome>,
 }
@@ -98,14 +114,51 @@ impl SuiteOutcome {
     }
 }
 
+impl Case {
+    fn validate_files(&self, files: &[InlineFile]) -> Result<(), String> {
+        if files.is_empty()
+            || self.text.is_some()
+            || self.fixture.is_some()
+            || self.path.is_some()
+            || self.format.is_some()
+            || self.fixed.is_some()
+        {
+            return Err(format!(
+                "case {:?} needs nonempty files without fixture, text, path, format or fixed",
+                self.name
+            ));
+        }
+        let mut paths = BTreeSet::new();
+        for file in files {
+            if !is_below(&file.path) || !paths.insert(member_path(&file.path)) {
+                return Err(format!(
+                    "case {:?} has an invalid or duplicate path {}",
+                    self.name,
+                    file.path.display()
+                ));
+            }
+        }
+        for want in &self.expect {
+            if !want
+                .path
+                .as_ref()
+                .is_some_and(|path| is_below(path) && paths.contains(member_path(path)))
+            {
+                return Err(format!(
+                    "case {:?} must name a path in files for each expectation",
+                    self.name
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Suite {
     /// Load and validate a case suite from a JSON file.
     ///
     /// # Errors
-    /// Returns an error for unreadable or invalid JSON, a suite with no negative
-    /// (silent) case, a case that sets both or neither of `fixture`/`text`, inline
-    /// `text` without a `path` or `format`, or a `path` outside the
-    /// configuration's directory.
+    /// Rejects invalid inputs, ambiguous expectations and rules without a silent case.
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = fs::read_to_string(path)
             .map_err(|e| format!("cannot read case file {}: {e}", path.display()))?;
@@ -120,19 +173,41 @@ impl Suite {
     }
 
     fn validate(&self) -> Result<(), String> {
-        if self.rule.is_empty() {
-            return Err("case suite must name a rule".into());
-        }
         if self.cases.is_empty() {
             return Err("case suite must declare at least one case".into());
         }
-        if !self.cases.iter().any(|case| case.expect.is_empty()) {
-            return Err(format!(
-                "rule {} must declare at least one negative (silent) case",
-                self.rule
-            ));
-        }
+        let silent: BTreeSet<_> = self
+            .cases
+            .iter()
+            .filter(|case| case.expect.is_empty())
+            .map(|case| &case.rule)
+            .collect();
         for case in &self.cases {
+            if case.rule.trim().is_empty() {
+                return Err(format!("case {:?} must name a rule", case.name));
+            }
+            if !silent.contains(&case.rule) {
+                return Err(format!(
+                    "rule {} must declare at least one negative (silent) case",
+                    case.rule
+                ));
+            }
+            if case.expect.iter().any(|want| want.finding != case.rule) {
+                return Err(format!(
+                    "case {:?} expects a finding from another rule",
+                    case.name
+                ));
+            }
+            if let Some(files) = &case.files {
+                case.validate_files(files)?;
+                continue;
+            }
+            if case.expect.iter().any(|want| want.path.is_some()) {
+                return Err(format!(
+                    "case {:?} requires files to specify an expected path",
+                    case.name
+                ));
+            }
             match (&case.fixture, &case.text) {
                 (Some(_), Some(_)) => {
                     return Err(format!("case {:?} sets both fixture and text", case.name));
@@ -198,28 +273,25 @@ impl Suite {
             .to_path_buf();
         let mut cases = Vec::with_capacity(self.cases.len());
         for case in &self.cases {
-            let prepare = |fixture: &Materialized| {
+            let prepare = |fixtures: &[Materialized]| {
                 let host = Host::load(registry, &config)?;
-                self.prepare(host, case, fixture, network.clone(), cancellation)
+                Self::prepare(host, case, fixtures, network.clone(), cancellation)
             };
             let failure = self.run_case(&root, case, prepare).await.err();
             cases.push(CaseOutcome {
+                rule: case.rule.clone(),
                 name: case.name.clone(),
                 failure,
             });
         }
-        Ok(SuiteOutcome {
-            rule: self.rule.clone(),
-            cases,
-        })
+        Ok(SuiteOutcome { cases })
     }
 
     /// Plan a run on one case, with the case's content instead of any file there.
     fn prepare(
-        &self,
         host: Host,
         case: &Case,
-        fixture: &Materialized,
+        fixtures: &[Materialized],
         network: Option<Network>,
         cancel: &Cancellation,
     ) -> Result<Run, String> {
@@ -228,19 +300,33 @@ impl Suite {
         let host = host.with_format(named);
         let base = host.configuration().root().to_path_buf();
         let project_inputs = host.configuration().project_inputs();
-        let inputs = vec![RunInput::file(&base, &fixture.path)];
+        let inputs: Vec<_> = fixtures
+            .iter()
+            .map(|file| RunInput::file(&base, &file.path))
+            .collect();
+        let sources = fixtures
+            .iter()
+            .map(|file| (base.join(&file.path), file.content.clone()));
+        let texts = if case.files.is_some() {
+            Texts::inline(sources)
+        } else {
+            Texts::new(sources)
+        };
         let arguments = run::named(&inputs);
         let plan = RunPlan::new(
-            host,
+            host.with_texts(texts.clone()),
             PlanRequest {
                 inputs,
                 arguments: Some(&arguments),
-                selected: std::slice::from_ref(&self.rule),
+                selected: std::slice::from_ref(&case.rule),
                 offered: RuleServices::of(&RuleService::ALL),
                 shows_skips: true,
                 reject: Reject::Plan,
             },
         )?;
+        if case.files.is_some() && plan.file_sets().rules.is_empty() {
+            return Err(format!("{}: files requires a file-set rule", case.rule));
+        }
         let services = RunServices {
             network,
             ..RunServices::default()
@@ -249,7 +335,7 @@ impl Suite {
             project_inputs,
             linked_base: None,
             linked_format: None,
-            texts: Texts::new([(base.join(&fixture.path), fixture.content.clone())]),
+            texts,
             reads: ReadLog::default(),
             planning: false,
             reuse: None,
@@ -264,10 +350,21 @@ impl Suite {
         &self,
         root: &Path,
         case: &Case,
-        prepare: impl Fn(&Materialized) -> Result<Run, String>,
+        prepare: impl Fn(&[Materialized]) -> Result<Run, String>,
     ) -> Result<(), String> {
-        let fixture = self.materialize(root, case)?;
-        let outcome = prepare(&fixture)?.check(|_, _| Ok(())).await?;
+        let fixtures = match &case.files {
+            Some(files) => files
+                .iter()
+                .map(|file| Materialized {
+                    path: member_path(&file.path).to_owned(),
+                    content: file.text.as_bytes().to_vec(),
+                    _temp: None,
+                })
+                .collect(),
+            None => vec![self.materialize(root, case)?],
+        };
+        let run = prepare(&fixtures)?;
+        let outcome = run.check(|_, _| Ok(())).await?;
         require_complete(&outcome.report)?;
         // A rule that didn't run finds nothing, which a negative case would accept.
         if let Some(skip) = outcome.skips.groups(&outcome.report).first() {
@@ -278,13 +375,17 @@ impl Suite {
         // still runs, as it does when a command names that path.
         let artifacts = outcome.report.artifacts();
         let mut selected = artifacts.iter().flat_map(ArtifactReport::selected);
-        if outcome.report.file_sets().is_empty() && !selected.any(|rule| rule.as_str() == self.rule)
+        if outcome.report.file_sets().is_empty() && !selected.any(|rule| rule.as_str() == case.rule)
         {
-            return Err(format!("{} didn't run: it's off for this path", self.rule));
+            return Err(format!("{} didn't run: it's off for this path", case.rule));
         }
-        compare(&case.expect, findings(&outcome.report))?;
+        compare(
+            &case.expect,
+            findings(&outcome.report),
+            case.files.is_some(),
+        )?;
         match &case.fixed {
-            Some(expected) => assert_fixed(prepare(&fixture)?, fixture, expected).await,
+            Some(expected) => assert_fixed(prepare(&fixtures)?, &fixtures[0], expected).await,
             None => Ok(()),
         }
     }
@@ -346,9 +447,17 @@ fn require_complete(report: &RunReport) -> Result<(), String> {
     }
 }
 
-fn findings(report: &RunReport) -> Vec<&Diagnostic> {
-    let artifacts = report.artifacts().iter();
-    artifacts.flat_map(ArtifactReport::findings).collect()
+fn findings(report: &RunReport) -> Vec<(&Path, &Diagnostic)> {
+    report
+        .artifacts()
+        .iter()
+        .flat_map(|artifact| {
+            artifact
+                .findings()
+                .iter()
+                .map(move |finding| (Path::new(artifact.path()), finding))
+        })
+        .collect()
 }
 
 /// Keeps what the fixes of a case made of its content, without writing it.
@@ -373,7 +482,7 @@ impl FixHost for CaseFix {
 /// case's `fixed` text, converged, and left no surviving finding (ADR 0012).
 /// Fixes are applied at the unsafe tier so a rule's declared fixes are tested
 /// regardless of their safety label; no file is written.
-async fn assert_fixed(run: Run, fixture: Materialized, expected: &str) -> Result<(), String> {
+async fn assert_fixed(run: Run, fixture: &Materialized, expected: &str) -> Result<(), String> {
     let mut host = CaseFix(None);
     let outcome = run.fix(fix::Tier::Unsafe, &mut host, |_, _| Ok(())).await?;
     require_complete(&outcome.report)?;
@@ -381,7 +490,7 @@ async fn assert_fixed(run: Run, fixture: Materialized, expected: &str) -> Result
         Some(file) => (file.fixed, file.stop),
         // Only a rule that compares files reads this one, and it offers no fix.
         None => (
-            String::from_utf8(fixture.content).map_err(|error| error.to_string())?,
+            String::from_utf8(fixture.content.clone()).map_err(|error| error.to_string())?,
             fix::Stop::Converged,
         ),
     };
@@ -433,17 +542,30 @@ impl Drop for TempDir {
 /// Exact multiset comparison: every expectation matches a distinct finding and
 /// no finding is left over. Findings are canonicalized first so the message is
 /// stable under the concurrent `--jobs` fan-out.
-fn compare(expected: &[Expectation], mut remaining: Vec<&Diagnostic>) -> Result<(), String> {
-    super::order_findings(&mut remaining);
+fn compare(
+    expected: &[Expectation],
+    mut remaining: Vec<(&Path, &Diagnostic)>,
+    inline: bool,
+) -> Result<(), String> {
+    // Each artifact already orders its findings. Preserve that order within a path.
+    remaining.sort_by_key(|(path, _)| *path);
+    let describe = |path: Option<&Path>, rule: &str, text: &str| {
+        let prefix = path.map_or_else(String::new, |p| format!("{}: ", p.display()));
+        format!("{prefix}{rule} ~ {text:?}")
+    };
     let mut missing = Vec::new();
     for want in expected {
-        if let Some(index) = remaining
-            .iter()
-            .position(|finding| finding_matches(finding, want))
-        {
+        if let Some(index) = remaining.iter().position(|(path, finding)| {
+            want.path.as_deref().is_none_or(|p| member_path(p) == *path)
+                && finding_matches(finding, want)
+        }) {
             remaining.remove(index);
         } else {
-            missing.push(format!("{} ~ {:?}", want.finding, want.substring));
+            missing.push(describe(
+                want.path.as_deref(),
+                &want.finding,
+                &want.substring,
+            ));
         }
     }
     if missing.is_empty() && remaining.is_empty() {
@@ -456,12 +578,23 @@ fn compare(expected: &[Expectation], mut remaining: Vec<&Diagnostic>) -> Result<
     if !remaining.is_empty() {
         let extra = remaining
             .iter()
-            .map(|finding| format!("{} ~ {:?}", finding.rule_id, excerpt(finding)))
+            .map(|(path, finding)| {
+                describe(
+                    inline.then_some(*path),
+                    finding.rule_id.as_str(),
+                    &excerpt(finding),
+                )
+            })
             .collect::<Vec<_>>()
             .join(", ");
         parts.push(format!("unexpected [{extra}]"));
     }
     Err(parts.join("; "))
+}
+
+// A leading dot component disappears when the host joins the configuration root.
+fn member_path(path: &Path) -> &Path {
+    path.strip_prefix(".").unwrap_or(path)
 }
 
 fn is_suffix(format: &str) -> bool {
@@ -483,10 +616,10 @@ fn finding_matches(finding: &Diagnostic, want: &Expectation) -> bool {
     finding.rule_id.as_str() == want.finding && excerpt(finding).contains(&want.substring)
 }
 
-/// The finding's original source evidence, joining fragments split across markup.
+/// Only primary spans identify a finding. Related files can quote the same text.
 fn excerpt(finding: &Diagnostic) -> String {
     finding
-        .fragments()
+        .identifying_fragments()
         .iter()
         .map(|fragment| fragment.excerpt.as_str())
         .collect()

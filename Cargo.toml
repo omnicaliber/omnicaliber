@@ -10,14 +10,13 @@ description = "OmniCaliber core: document and artifact analysis, rule execution,
 # The release version of every workspace crate, including the CLI. A release tag
 # must match it.
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 
 [workspace]
 members = ["omnicaliber-cli", "syntax", "rules-unslop", "rules-standard", "bindings/python", "bindings/javascript", "bindings/browser", "tools/rule-codegen"]
 default-members = ["."]
 # The sandboxed Wasm plugin tier is a self-contained crate with its own
-# lockfile (ADR 0010), not yet loaded by the CLI. Excluding it keeps the wasmtime dependency tree out of
-# the core build graph and `cargo test --workspace`, matching ADR 0008's intent
+# lockfile (ADR 0010). Only the native CLI links Wasmtime, matching ADR 0008's intent
 # that the Wasm tier sit alongside the trusted worker tier, not inside it.
 exclude = ["wasm-sandbox"]
 resolver = "3"

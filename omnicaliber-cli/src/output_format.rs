@@ -113,6 +113,7 @@ pub(crate) fn write_run(
     output: &mut dyn std::io::Write,
     report: &omnicaliber_core::execution::run_results::RunReport,
     filter: omnicaliber_core::reporting::FindingFilter,
+    component: Option<&Value>,
 ) -> std::io::Result<()> {
     // Callers render text themselves, with `--verbose`, and pass JSON or SARIF.
     if format == OutputFormat::Text {
@@ -122,53 +123,68 @@ pub(crate) fn write_run(
     ordered.sort_artifacts_by_path();
     let report = &ordered;
     if format == OutputFormat::Json {
-        serde_json::to_writer_pretty(
-            &mut *output,
-            &filter.project(report).map_err(std::io::Error::other)?,
-        )
+        let projected = filter.project(report).map_err(std::io::Error::other)?;
+        if let Some(component) = component {
+            let mut document = serde_json::to_value(projected).map_err(std::io::Error::other)?;
+            document["component"] = component.clone();
+            serde_json::to_writer_pretty(&mut *output, &document)
+        } else {
+            serde_json::to_writer_pretty(&mut *output, &projected)
+        }
         .map_err(std::io::Error::other)?;
     } else {
-        let mut rule_ids: Vec<&str> = Vec::new();
-        for finding in report
-            .artifacts()
-            .iter()
-            .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::findings)
-            .filter(|finding| !finding.accepted() && filter.includes(finding))
+        write_sarif(output, report, filter, component)?;
+    }
+    writeln!(output)
+}
+
+fn write_sarif(
+    output: &mut dyn std::io::Write,
+    report: &omnicaliber_core::execution::run_results::RunReport,
+    filter: omnicaliber_core::reporting::FindingFilter,
+    component: Option<&Value>,
+) -> std::io::Result<()> {
+    let mut rule_ids: Vec<&str> = Vec::new();
+    for finding in report
+        .artifacts()
+        .iter()
+        .flat_map(omnicaliber_core::execution::run_results::ArtifactReport::findings)
+        .filter(|finding| !finding.accepted() && filter.includes(finding))
+    {
+        if !matches!(finding.producer, Producer::Worker { .. })
+            && !rule_ids.contains(&finding.rule_id.as_str())
         {
-            if !matches!(finding.producer, Producer::Worker { .. })
-                && !rule_ids.contains(&finding.rule_id.as_str())
-            {
-                rule_ids.push(&finding.rule_id);
-            }
+            rule_ids.push(&finding.rule_id);
         }
-        let registry = crate::composition::registry().map_err(std::io::Error::other)?;
-        let rules: Vec<_> = rule_ids
+    }
+    let registry = crate::composition::registry().map_err(std::io::Error::other)?;
+    let rules: Vec<_> = rule_ids
+        .iter()
+        .map(|id| {
+            sarif_rule_descriptor(
+                id,
+                registry
+                    .get(id)
+                    .map(omnicaliber_core::rule_definition::Descriptor::metadata),
+            )
+        })
+        .collect();
+    let mut extensions = Vec::new();
+    let mut results = Vec::new();
+    for artifact in report.artifacts() {
+        for finding in artifact
+            .findings()
             .iter()
-            .map(|id| {
-                sarif_rule_descriptor(
-                    id,
-                    registry
-                        .get(id)
-                        .map(omnicaliber_core::rule_definition::Descriptor::metadata),
-                )
-            })
-            .collect();
-        let mut extensions = Vec::new();
-        let mut results = Vec::new();
-        for artifact in report.artifacts() {
-            for finding in artifact
-                .findings()
-                .iter()
-                .filter(|f| !f.accepted() && filter.includes(f))
-            {
-                let rule_index = rule_ids.iter().position(|id| finding.rule_id == *id);
-                results.push(
-                    run_result(finding, artifact.path(), rule_index, &mut extensions)
-                        .map_err(std::io::Error::other)?,
-                );
-            }
+            .filter(|f| !f.accepted() && filter.includes(f))
+        {
+            let rule_index = rule_ids.iter().position(|id| finding.rule_id == *id);
+            results.push(
+                run_result(finding, artifact.path(), rule_index, &mut extensions)
+                    .map_err(std::io::Error::other)?,
+            );
         }
-        let notifications: Vec<_> = report.artifacts().iter().flat_map(|artifact| {
+    }
+    let notifications: Vec<_> = report.artifacts().iter().flat_map(|artifact| {
             let failures = artifact.failures().iter().map(|failure| {
                 let level = match failure.status {
                     omnicaliber_core::execution::run_results::OutcomeStatus::Failed => "error",
@@ -198,21 +214,22 @@ pub(crate) fn write_run(
                 json!({"level": "error", "message": {"text": format!("{}: {failure}", record.rule)}})
             })
         })).collect();
-        let (configuration, command) = command_notifications(report);
-        let execution: Vec<Value> = command.into_iter().chain(notifications).collect();
-        let succeeded = report.completion()
-            == omnicaliber_core::execution::run_results::Completion::Complete
-            && !report.command_failed();
-        let document = json!({"version": "2.1.0", "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "runs": [{
-            "tool": {"driver": {"name": "omnicaliber", "version": env!("CARGO_PKG_VERSION"), "rules": rules}, "extensions": extensions}, "results": results,
-            "invocations": [{"executionSuccessful": succeeded,
-                "toolExecutionNotifications": execution,
-                "toolConfigurationNotifications": configuration}],
-            "properties": {"completion": report.completion(), "gate": report.gate()}
-        }]});
-        serde_json::to_writer_pretty(&mut *output, &document).map_err(std::io::Error::other)?;
+    let (configuration, command) = command_notifications(report);
+    let execution: Vec<Value> = command.into_iter().chain(notifications).collect();
+    let succeeded = report.completion()
+        == omnicaliber_core::execution::run_results::Completion::Complete
+        && !report.command_failed();
+    let mut document = json!({"version": "2.1.0", "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "runs": [{
+        "tool": {"driver": {"name": "omnicaliber", "version": env!("CARGO_PKG_VERSION"), "rules": rules}, "extensions": extensions}, "results": results,
+        "invocations": [{"executionSuccessful": succeeded,
+            "toolExecutionNotifications": execution,
+            "toolConfigurationNotifications": configuration}],
+        "properties": {"completion": report.completion(), "gate": report.gate()}
+    }]});
+    if let Some(component) = component {
+        document["runs"][0]["properties"]["component"] = component.clone();
     }
-    writeln!(output)
+    serde_json::to_writer_pretty(output, &document).map_err(std::io::Error::other)
 }
 
 /// The command's notifications in SARIF's two groups: those for whoever
@@ -238,7 +255,10 @@ fn command_notifications(
         });
         match notification.condition {
             Condition::UnmatchedOverride { .. } => configuration.push(value),
-            Condition::Interrupted | Condition::BaselineNotGenerated => execution.push(value),
+            Condition::DiscoveryError
+            | Condition::SkippedSymlink { .. }
+            | Condition::Interrupted
+            | Condition::BaselineNotGenerated => execution.push(value),
         }
     }
     (configuration, execution)
@@ -462,6 +482,7 @@ mod tests {
             &mut bytes,
             report,
             omnicaliber_core::reporting::FindingFilter::default(),
+            None,
         )
         .unwrap();
         serde_json::from_slice(&bytes).unwrap()
@@ -546,7 +567,7 @@ mod tests {
             }
             let name = rule.id().strip_prefix("omnicaliber/").unwrap();
             let url = format!(
-                "https://omnicaliber.github.io/omnicaliber/docs/reference/rules/#omnicaliber{name}"
+                "https://omnicaliber.github.io/omnicaliber/reference/rules/#omnicaliber{name}"
             );
             assert_eq!(descriptor["helpUri"], url);
             let markdown = descriptor["help"]["markdown"].as_str().unwrap();
@@ -685,6 +706,7 @@ mod tests {
             &mut bytes,
             &report,
             omnicaliber_core::reporting::FindingFilter::default(),
+            None,
         )?;
         let document: Value = serde_json::from_slice(&bytes)?;
         assert_eq!(document["artifacts"][0]["path"], "report.pdf");

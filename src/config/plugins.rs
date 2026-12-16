@@ -15,6 +15,8 @@ pub(crate) struct Manifest {
     pub protocol: u32,
     #[serde(default)]
     pub command: Vec<String>,
+    #[serde(skip)]
+    pub component_digest: Option<String>,
     /// How `command` reads and writes messages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<Encoding>,

@@ -70,15 +70,31 @@ fn interrupt() -> Interrupt {
     .shared()
 }
 
-/// Run the watch session on `inputs`, resolved from `cwd`, until the user
+/// Run the watch session on `selected` inputs, resolved from `cwd`, until the user
 /// interrupts it with Ctrl-C.
 pub(crate) async fn run(
     args: Arguments,
-    inputs: Vec<RunInput>,
-    named: HashSet<String>,
+    selected: super::PreparedInputs,
     cwd: PathBuf,
     network: super::Network,
 ) -> Result<u8, String> {
+    let super::PreparedInputs {
+        inputs,
+        named,
+        discovery_notes: discovery,
+        loaded,
+        ..
+    } = selected;
+    if args.verbose || discovery.failed() {
+        discovery.print(&args, None);
+    }
+    if discovery.failed() {
+        return Ok(2);
+    }
+    if !super::can_watch(&args, &inputs, loaded.as_ref())? {
+        return Ok(0);
+    }
+    drop(loaded);
     let budget = Budget::open(&args)?;
     let mut observed = Observed::new(&args, &inputs)?;
     while observed.extend(dependencies(&args)?)? {}
@@ -87,6 +103,7 @@ pub(crate) async fn run(
         inputs.len()
     );
     let mut session = Session {
+        discovery: (!args.verbose).then_some(discovery),
         interrupt: interrupt(),
         active: super::config_file::find(args.config.as_deref(), &cwd)?.path,
         args,
@@ -158,6 +175,7 @@ impl Budget {
 
 /// What lasts from one cycle to the next.
 struct Session {
+    discovery: Option<super::DiscoveryNotes>,
     interrupt: Interrupt,
     /// The configuration file that the last cycle used, or `None` for the defaults.
     active: Option<PathBuf>,
@@ -355,6 +373,9 @@ impl Session {
     /// stderr. An idle refresh that changes nothing prints nothing.
     async fn emit(&mut self, mut finished: Finished, refreshing: bool) -> Result<(), String> {
         let report = &mut finished.outcome.report;
+        if let Some(discovery) = self.discovery.take() {
+            discovery.print(&self.args, Some(report));
+        }
         // Edits rarely change which rules apply, so repeat the summary only then.
         let summary = super::skip_summary(&self.args, &self.named, &finished.outcome.skips, report);
         if summary != self.skips {
@@ -379,7 +400,7 @@ impl Session {
             .lock()
             .write_all(&finished.output)
             .map_err(|error| error.to_string())?;
-        super::write_aggregate(&finished.presentation, None, report).await?;
+        super::write_aggregate(&finished.presentation, None, report, None).await?;
         eprintln!(
             "omnicaliber: {}",
             match report.exit_code() {

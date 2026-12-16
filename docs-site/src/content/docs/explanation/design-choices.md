@@ -60,6 +60,17 @@ Separate workers add serialization costs and retain operating-system permissions
 OmniCaliber sends many files to each process. Thus a run starts the language
 runtime only a few times. Built-in rules and SDK rules have their own execution paths.
 
+For a [sandboxed plugin](/omnicaliber/how-to/sandboxed-plugin/), the CLI checks the downloaded WebAssembly files against the approved lock.
+The digest of a WebAssembly file cannot identify native code that a compiler made from it.
+Thus the host compiles the component in memory and uses it for all files in one run.
+When the host process stops, it discards the native code.
+
+Wasmtime compiles functions in parallel. This uses more CPU capacity at startup.
+We [tested a Python plugin](https://github.com/omnicaliber/omnicaliber/blob/main/wasm-sandbox/README.md#fresh-cli-processes)
+on a ten-core Apple M1 Max. The median time for five repeat checks decreased from 5.76 seconds to 0.93 seconds.
+Each check started a new CLI process with the release files already in the cache.
+Computers with fewer available cores can get a smaller improvement.
+
 ### Asynchronous work
 
 Remote model calls require asynchronous execution, deadlines, cancellation, and
@@ -249,6 +260,6 @@ A direct model review can require less setup for a one-time task.
 Comparisons need to measure total cost, including rule authoring, extraction,
 worker startup, model calls, and repeated runs.
 
-Read [check results and their limits](/omnicaliber/docs/explanation/check-results/) for the result model.
-The [integration reference](/omnicaliber/docs/reference/integrations/) describes available execution environments.
-The [project documents](/omnicaliber/docs/reference/project-documents/) page describes the documentation available in this repository.
+Read [check results and their limits](/omnicaliber/explanation/check-results/) for the result model.
+The [integration reference](/omnicaliber/reference/integrations/) describes available execution environments.
+The [project documents](/omnicaliber/reference/project-documents/) page describes the documentation available in this repository.

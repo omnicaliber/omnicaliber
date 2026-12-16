@@ -1025,6 +1025,9 @@ fn worker_rules_need_a_trusted_folder() {
             let rules = rules.as_array().unwrap();
             rules.iter().find(|rule| rule["id"] == id).unwrap().clone()
         };
+        assert_eq!(rule("team/check")["origin"], "rules");
+        assert_eq!(rule("team/check")["configured_by"], json!(["rules"]));
+        assert_eq!(rule("omnicaliber/no-em-dash")["origin"], "default");
         assert_eq!(rule("team/check")["plugin"], "team 1.0.0", "{response}");
         assert_eq!(rule("team/check")["severity"], "warning", "{response}");
         assert_eq!(rule("team/check")["blocks"], false, "{response}");

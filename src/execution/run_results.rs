@@ -170,6 +170,8 @@ pub struct Diagnostic {
     /// be mapped to contiguous source. These are the edit ranges, not `fragments`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix: Option<crate::execution::fix::Fix>,
+    #[serde(skip)]
+    pending_deletion: Option<Box<PendingDeletion>>,
     /// No text shows this finding, so its message identifies it in a baseline.
     #[serde(skip)]
     pub(crate) whole_file: bool,
@@ -178,7 +180,25 @@ pub struct Diagnostic {
     #[serde(skip)]
     pub(crate) identifying: Option<usize>,
 }
+#[derive(Clone, Debug)]
+struct PendingDeletion {
+    fix: crate::execution::fix::Fix,
+    unconfirmed: Vec<String>,
+}
+
 impl Diagnostic {
+    pub(super) fn suppression_fix(
+        &mut self,
+        fix: crate::execution::fix::Fix,
+        unconfirmed: Vec<String>,
+    ) {
+        if unconfirmed.is_empty() {
+            self.fix = Some(fix);
+        } else {
+            self.pending_deletion = Some(Box::new(PendingDeletion { fix, unconfirmed }));
+        }
+    }
+
     /// Capture an unaccepted finding at error severity.
     ///
     /// The first fragment is primary and the rest are related. Producers
@@ -213,6 +233,7 @@ impl Diagnostic {
             message: message.into(),
             fragments,
             fix: None,
+            pending_deletion: None,
         })
     }
     /// Declare the producer's severity before recording; configured policy replaces it.
@@ -596,6 +617,15 @@ pub enum Condition {
         /// The pattern as configured.
         pattern: String,
         /// Why the pattern selected nothing.
+        reason: String,
+    },
+    /// The CLI could not traverse part of a directory or glob.
+    DiscoveryError,
+    /// Discovery skipped a symbolic link.
+    SkippedSymlink {
+        /// The link as encountered during traversal.
+        path: String,
+        /// Why the link was skipped.
         reason: String,
     },
     /// The user stopped the run.
@@ -1220,6 +1250,54 @@ impl ArtifactReport {
                 .flat_map(|inputs| inputs.values())
                 .any(|input| input.error.is_some())
     }
+    // A directive can name rules from different stages. Require a forbidden
+    // finding for every remaining name at this exact directive before deleting it.
+    fn resolve_suppression_fixes(&mut self) {
+        fn key<'a>(finding: &'a Diagnostic, rule: &'a str) -> (&'a str, usize, usize, &'a str) {
+            let fragment = finding.primary();
+            let snapshot = fragment.evidence.representation().original();
+            (
+                snapshot.digest(),
+                fragment.span.start,
+                fragment.span.end,
+                rule,
+            )
+        }
+        if !self
+            .findings
+            .iter()
+            .any(|finding| finding.pending_deletion.is_some())
+        {
+            return;
+        }
+        let forbidden: std::collections::BTreeSet<_> = self
+            .findings
+            .iter()
+            .filter(|finding| {
+                matches!(finding.producer, Producer::Builtin)
+                    && finding.rule_id == crate::finding_management::suppressions::FORBIDDEN
+            })
+            .filter_map(|finding| Some(key(finding, finding.finding_code.as_deref()?)))
+            .collect();
+        let resolved: Vec<_> = self
+            .findings
+            .iter()
+            .enumerate()
+            .filter_map(|(index, finding)| {
+                let pending = finding.pending_deletion.as_ref()?;
+                pending
+                    .unconfirmed
+                    .iter()
+                    .all(|rule| forbidden.contains(&key(finding, rule)))
+                    .then_some(index)
+            })
+            .collect();
+        for index in resolved {
+            let finding = &mut self.findings[index];
+            finding.fix = finding.pending_deletion.take().map(|pending| pending.fix);
+        }
+    }
+
     fn absorb(&mut self, other: Self) {
         self.evaluation_identities
             .extend(other.evaluation_identities);
@@ -1239,6 +1317,7 @@ impl ArtifactReport {
         self.unread.sort_by_key(|unread| unread.location.span.start);
         self.inputs.extend(other.inputs);
         self.findings.extend(other.findings);
+        self.resolve_suppression_fixes();
         order_findings(&mut self.findings);
         for failure in other.failures {
             // Two stages can read the same suppression comment.

@@ -5,12 +5,18 @@ description: Link a constant to a setting in another file and check that the val
 ---
 
 The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to put
+[Install the CLI](/omnicaliber/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`. Both files must be in one
 repository.
 
 The rule reads links in Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML,
 TOML, Markdown, and MDX files. In MDX, write a directive as `{/* omnicaliber-sync: path#name */}`. JSON has no comments, so a JSON key can only be a target.
+
+In TypeScript, the CLI reads `.d.ts`, `.d.mts` and `.d.cts` as declaration files.
+For example, `const limit: number` can omit its value there.
+The same declaration in a regular `.ts` file causes a parse error.
+If the parser gives a location, use the line and byte column to find the error.
+The check is incomplete even if the parser found some declarations.
 
 ## Link the two values
 
@@ -84,5 +90,5 @@ or name that does not exist gives a finding. A value that the rule cannot read,
 for example an expression, gives a `not-literal` finding. These findings do not
 show that the values agree.
 
-The [rules reference](/omnicaliber/docs/reference/rules/) describes
+The [rules reference](/omnicaliber/reference/rules/) describes
 blocks of lines that must change together and the `--base` option.

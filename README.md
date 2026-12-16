@@ -9,6 +9,9 @@ OmniCaliber checks documents with deterministic checks and optional model checks
 This mirror contains the Rust core and CLI, Python and JavaScript
 bindings, browser bindings, example rules, and developer documentation.
 
+Open the [documentation](https://omnicaliber.github.io/omnicaliber/) and
+select **Browser playground** to try OmniCaliber without installing it.
+
 ## Install
 
 Download a prebuilt CLI from the [releases page](https://github.com/omnicaliber/omnicaliber/releases).

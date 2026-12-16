@@ -61,6 +61,17 @@ impl Plugins {
     /// sources, and the reporter. Rule entries are validated with the others.
     pub(crate) fn load(config: &Config, root: &Path) -> Result<Self, String> {
         let mut plugins = Self::default();
+        if let Some(manifest) = &config.component {
+            plugins.register_exports(manifest)?;
+            plugins.workers.insert(
+                manifest.id.clone(),
+                Worker {
+                    manifest: manifest.clone(),
+                    directory: root.into(),
+                    timeout: Duration::from_secs(5),
+                },
+            );
+        }
         for pin in &config.plugins {
             plugins.load_manifest(root, pin)?;
         }

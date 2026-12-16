@@ -5,7 +5,7 @@ description: Check a file on your computer and read the result.
 ---
 
 The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/omnicaliber/docs/how-to/install/) shows how to put
+[Install the CLI](/omnicaliber/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`.
 
 ## Check the file
@@ -35,7 +35,7 @@ the `omnicaliber` program on your `PATH`.
 
 The CLI uses the configuration file of your project if there is one. The result
 can then be different.
-[Configuration](/omnicaliber/docs/reference/configuration/#file-selection)
+[Configuration](/omnicaliber/reference/configuration/#file-selection)
 gives the directories that the CLI examines. If there is no configuration file,
 the CLI uses its default rules and writes a message.
 
@@ -43,7 +43,7 @@ the CLI uses its default rules and writes a message.
 
 The exit code gives the result of the command to scripts and other programs. The
 example file gives exit code 0, because warnings alone do not cause exit code 1.
-[Exit codes](/omnicaliber/docs/reference/command-line/#exit-codes)
+[Exit codes](/omnicaliber/reference/command-line/#exit-codes)
 gives the meaning of each code.
 
 To show the exit code, run this command immediately after the check. In
@@ -85,4 +85,4 @@ not send a file such as `.env` to a model by accident.
 ## Select the rules
 
 To use different rules, refer to
-[Select rules for a file](/omnicaliber/docs/how-to/configure-rules/).
+[Select rules for a file](/omnicaliber/how-to/configure-rules/).

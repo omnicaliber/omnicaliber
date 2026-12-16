@@ -46,6 +46,10 @@ pub enum Backend {
     Builtin,
     /// An executable speaking the derivation's versioned JSON adapter contract.
     Command,
+    /// A component supplied by the host after approval.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip_deserializing)]
+    Component,
 }
 
 impl Backend {
@@ -56,6 +60,8 @@ impl Backend {
             Self::Xberg => "xberg",
             Self::Builtin => "builtin",
             Self::Command => "command",
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Component => "component",
         }
     }
 }
@@ -184,6 +190,8 @@ fn contract(derivation: &str) -> Option<&'static Contract> {
 /// A validated extractor with its defaults filled in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolved {
+    #[cfg(not(target_arch = "wasm32"))]
+    component_ocr: Option<crate::plugins::ComponentOcr>,
     /// Backend family.
     pub backend: Backend,
     /// Executable to run, absent for built-in backends. A bare name is looked
@@ -338,6 +346,8 @@ fn resolve_entry(
         None => contract.default_language.map(str::to_owned),
     };
     Ok(Resolved {
+        #[cfg(not(target_arch = "wasm32"))]
+        component_ocr: None,
         backend,
         executable,
         timeout: std::time::Duration::from_secs(seconds),
@@ -357,6 +367,18 @@ fn resolve_command(command: &Path, root: &Path) -> PathBuf {
 }
 
 impl Extractors {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn install_ocr(&mut self, ocr: crate::plugins::ComponentOcr) -> Result<(), String> {
+        let resolved = self
+            .entries
+            .get_mut("image-ocr")
+            .ok_or("missing image-ocr route")?;
+        resolved.backend = Backend::Component;
+        resolved.executable = None;
+        resolved.component_ocr = Some(ocr);
+        Ok(())
+    }
+
     /// The extractor for a derivation, if one is configured.
     #[must_use]
     pub fn get(&self, derivation: &str) -> Option<&Resolved> {
@@ -399,6 +421,10 @@ impl Resolved {
     /// counts by its bytes and one from `PATH` by its name, so accepted findings
     /// carry over between machines.
     pub(crate) fn identity(&self) -> serde_json::Value {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(ocr) = &self.component_ocr {
+            return ocr.identity();
+        }
         let program = match (self.path(), &self.executable) {
             // A missing or unreadable file fails its extraction, so it needs
             // only an identity that no working program has.
@@ -552,6 +578,9 @@ mod backends {
             cancel: &Cancellation,
         ) -> Result<(Box<dyn OcrBackend + Send + Sync>, String), String> {
             let resolved = self.require("image-ocr")?;
+            if let Some(ocr) = &resolved.component_ocr {
+                return Ok((Box::new(ocr.clone()), "eng".into()));
+            }
             let language = resolved.language.clone().unwrap_or_else(|| "eng".into());
             let executable = executable(resolved)?;
             let backend: Box<dyn OcrBackend + Send + Sync> = match resolved.backend {

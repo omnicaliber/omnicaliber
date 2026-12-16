@@ -149,6 +149,14 @@ fn generates_review_only_suggestion_and_revalidates_cache_without_writing_source
 }
 
 #[test]
+fn discovery_failure_keeps_suggestions_for_readable_inputs() {
+    let fixture = Fixture::new("http://127.0.0.1:1");
+    let report = result(&fixture.run(&["--plan", "missing/*.md"]), 2);
+    assert!(report["errors"][0].as_str().unwrap().contains("missing"));
+    assert_eq!(report["files"][0]["planned"], 1);
+}
+
+#[test]
 fn planning_and_shared_candidate_cap_preserve_unprocessed_findings() {
     let fixture = Fixture::new("http://127.0.0.1:1");
     fixture.write("second.md", "Another—sentence.");

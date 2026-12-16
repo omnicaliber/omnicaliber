@@ -6,7 +6,7 @@ description: Compile the command-line interface and put it on your PATH.
 
 Use this procedure if there is no release for your computer, or if you want to
 change the source. For all other uses,
-[install a release](/omnicaliber/docs/how-to/install/) of the command-line
+[install a release](/omnicaliber/how-to/install/) of the command-line
 interface, or CLI.
 
 These tools are necessary:
@@ -76,4 +76,4 @@ terminal cannot find the program, add the directory:
 
 Then open a new terminal and run `omnicaliber --version` again.
 
-When the CLI starts, [check a local file](/omnicaliber/docs/how-to/check-local-files/).
+When the CLI starts, [check a local file](/omnicaliber/how-to/check-local-files/).

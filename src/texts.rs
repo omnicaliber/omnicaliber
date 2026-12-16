@@ -9,7 +9,11 @@ use std::{
 /// The content of files by path, whether or not they exist. Clones share it, so
 /// every reader of a run sees a change.
 #[derive(Clone, Default)]
-pub struct Texts(Arc<RwLock<BTreeMap<PathBuf, Arc<[u8]>>>>);
+pub struct Texts {
+    held: Arc<RwLock<BTreeMap<PathBuf, Arc<[u8]>>>>,
+    // A rule test can supply the entire file tree for set discovery.
+    inline: bool,
+}
 
 impl Texts {
     /// Hold `texts`, each with its path.
@@ -24,48 +28,72 @@ impl Texts {
 
     /// The text to read instead of the file that `path` leads to.
     pub(crate) fn get(&self, path: &Path) -> Option<Arc<[u8]>> {
-        let texts = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let texts = self.held.read().unwrap_or_else(PoisonError::into_inner);
         // Resolving a path reads the disk, and most runs hold no text.
         if texts.is_empty() {
             return None;
         }
-        texts.get(&key(path)).cloned()
+        texts.get(&self.key(path)).cloned()
     }
 
     pub(crate) fn insert(&self, path: &Path, text: impl Into<Arc<[u8]>>) {
-        self.0
+        self.held
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(key(path), text.into());
+            .insert(self.key(path), text.into());
     }
 
     /// Read the disk again for `path`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn remove(&self, path: &Path) {
-        self.0
+        self.held
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&key(path));
+            .remove(&self.key(path));
     }
 
     /// A copy that later changes to `self` don't reach.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn snapshot(&self) -> Self {
-        let texts = self.0.read().unwrap_or_else(PoisonError::into_inner);
-        Self(Arc::new(RwLock::new(texts.clone())))
+        let texts = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        Self {
+            held: Arc::new(RwLock::new(texts.clone())),
+            inline: self.inline,
+        }
     }
 
     /// The resolved path of each text.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn paths(&self) -> Vec<PathBuf> {
-        let texts = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        let texts = self.held.read().unwrap_or_else(PoisonError::into_inner);
         texts.keys().cloned().collect()
     }
-}
 
-/// Every path that leads to one file has one key, even before the file exists.
-fn key(path: &Path) -> PathBuf {
-    crate::plugins::resolved_path(path).unwrap_or_else(|_| path.to_path_buf())
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn inline(files: impl IntoIterator<Item = (PathBuf, Vec<u8>)>) -> Self {
+        let texts = Self {
+            inline: true,
+            ..Self::default()
+        };
+        for (path, bytes) in files {
+            texts.insert(&path, bytes);
+        }
+        texts
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_inline(&self) -> bool {
+        self.inline
+    }
+
+    fn key(&self, path: &Path) -> PathBuf {
+        // A symlink on disk must not merge two distinct inline files.
+        if self.inline {
+            path.to_owned()
+        } else {
+            crate::plugins::resolved_path(path).unwrap_or_else(|_| path.to_path_buf())
+        }
+    }
 }
 
 #[cfg(test)]

@@ -210,13 +210,17 @@ impl Host {
             // An unreadable program fails its rules in the run's own comparison.
             .map(|file| self.digests.digest(file, cancellation).ok())
             .collect();
-        json!({
+        let mut facts = json!({
             "id": worker.manifest.id,
             "version": worker.manifest.version,
             "protocol": worker.manifest.protocol,
             "command": worker.manifest.command,
             "digests": digests,
-        })
+        });
+        if let Some(digest) = &worker.manifest.component_digest {
+            facts["component"] = json!(digest);
+        }
+        facts
     }
 
     pub(crate) fn input_implementation_revision(
@@ -360,6 +364,9 @@ impl Worker {
     }
 
     pub(super) fn implementation_files(&self) -> Result<BTreeSet<PathBuf>, String> {
+        if self.manifest.component_digest.is_some() {
+            return Ok(BTreeSet::new());
+        }
         let (executable, arguments) = self.command()?;
         let mut files = BTreeSet::from([executable]);
         files.extend(

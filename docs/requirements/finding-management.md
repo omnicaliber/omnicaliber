@@ -69,6 +69,15 @@ the directive and its IDs. The message and finding code identify the protected r
   and fix so the author can see what to change.
 - Other rules shall honor the same directive as before. Only occurrences
   actually hidden count toward [usage](#unused-suppressions).
+- `omnicaliber/unused-suppression` shall skip protected rules. If a directive
+  names both protected and allowed rules, it shall report only the allowed
+  rules that ran and hid nothing. Neither check shall delete a mixed directive.
+- When a file has a protected rule, `omnicaliber/unused-suppression` shall
+  skip bare directives even if they hide nothing. The forbidden check already
+  reports them.
+- If a single-line directive names one or more rules and all are protected,
+  `omnicaliber/forbidden-suppression` shall offer the same safe deletion as
+  a wholly unused directive.
 
 The [directive parser](../../src/finding_management/suppressions.rs) applies
 this policy before evaluation. The [worker stage](../../src/execution/worker_stage.rs)
@@ -346,10 +355,11 @@ research note. One shared
 suppression instance per document shall record, as each directive fires, which
 rule it suppressed; a single instance is threaded through every evaluator in a
 capability's run (prose, language, unslop, HTML, SVG, and email), and dead
-directives are reported once at that capability's seam. A blanket directive
-(no rule IDs) shall be reported when it suppressed nothing; a directive naming
-rule IDs shall report each named rule that fired nothing, and the whole directive
-when every named rule is dead. A named rule absent from the run shall be left
+directives are reported once at that capability's seam. Unless a [protected rule](#forbidding-inline-suppression)
+applies to the file, the check shall report a blanket directive (no rule IDs)
+when it suppressed nothing. For a directive that names rules, the check shall
+report each unused, unprotected rule and the whole directive when every named
+rule is unused and unprotected. A named rule absent from the run shall be left
 unjudged rather than reported, since it never ran. The rule shall default to
 `error` severity and carry a `Safe` fix that deletes a wholly dead directive
 comment (the whole line when the comment sits alone on it, otherwise the comment

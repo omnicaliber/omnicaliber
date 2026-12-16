@@ -56,8 +56,26 @@ independently of input discovery and lint configuration.
     and shall not follow symbolic links, independently of `--no-ignore`. An input
     that names a version-control directory itself, such as `.git`, shall be walked.
     The reference-inventory walker also skips `.git` and doesn't walk through
-    symlinks, but it [records them](references.md#symlinks). Discovery leaves them
-    out because selection is best-effort where inventory completeness is not.
+    symlinks, but it [records them](references.md#symlinks).
+  - **Check shall report skipped symlinks** once per link path in lexical order.
+    Apply the glob, ignore files and `exclude` to the link name as a leaf.
+    Include directory, external and broken links regardless of extension.
+    A link may hide a tree, so its suffix tells us little. Ordinary files with
+    unknown extensions stay outside the report. A file named explicitly still
+    runs under its own path and doesn't count as skipped.
+    - JSON and SARIF shall give each link's path and the reason for skipping it.
+      `--verbose` shall list every skipped path on standard error.
+    - Default text shall print one count on standard error, omitting links whose
+      canonical target path matches a checked file without evaluation failures.
+      Compare paths without reading target contents. Count unresolved links.
+      Print nothing when the count is zero. This keeps a link from `CLAUDE.md`
+      to a checked `AGENTS.md` quiet. Watch mode counts once, after the first
+      completed cycle. Verbose and strict modes list links at startup.
+    - `--error-on-skipped-symlinks` shall name every skip and exit 2 even when the
+      target was checked. An override can apply only to the alias. Keep findings
+      from other inputs, leave baselines intact and stop watch mode at startup.
+      A skipped link alone shall not suppress unmatched override diagnostics.
+      See [the comparison](#reporting-skipped-symlinks).
   - **Discovery shall skip paths that match the configuration's `exclude`**, an
     array of globs relative to the configuration directory. The glob syntax is
     the one above. A pattern that matches a directory shall exclude everything
@@ -100,7 +118,15 @@ independently of input discovery and lint configuration.
     the check command has this flag; people choose the paths for `describe` and
     `suggest`. [Exclusion format](#exclusion-format) compares this with other
     tools, and the [pre-commit hook](#pre-commit-hook) passes it.
-  - A glob that matches no file, or a directory that contains no lintable file,
+  - If a directory or glob walk fails, the CLI shall name each failed path,
+    process the files it found and exit 2. This applies even when the walk
+    couldn't reach any files. An excluded directory causes no traversal error.
+    `check` and `describe` shall print the errors on standard error and omit
+    unmatched override warnings because the missing files could match.
+    `suggest` shall include the errors in its top-level `errors` array or text
+    output. An incomplete walk shall prevent baseline generation and stop
+    `--watch` at startup.
+  - After a complete walk, a glob with no matches or a directory with no lintable files
     shall fail, so an unmatched pattern is a usage error rather than a silent
     empty run. The error shall say when `exclude` skipped some paths.
   - A run on the whole project shall also report
@@ -165,6 +191,41 @@ reportable when another check fails. A display filter (`--min-severity`,
 `--quiet`, or `--show-low-confidence`) shall change only standard-output
 diagnostics, never the exit code or baseline contents. Baseline generation has
 the success semantics in [finding management](finding-management.md).
+
+### File lists
+
+For a single check, `--files-from FILE` shall replace all positional inputs.
+`--files-from -` reads the list from stdin. The CLI shall read one UTF-8 path
+per line (LF or CRLF), or split on NUL bytes with `--null`. The last separator
+is optional. Spaces, quotes, leading hyphens and glob characters belong to
+the name. Resolve relative paths from the working directory, even when the
+list lives elsewhere.
+
+An unreadable or empty list, an empty entry, invalid UTF-8, a NUL in line
+mode, a directory or another special file shall fail with status 2. Reject
+a bare `-` entry to keep stdin unambiguous. Use `./-` for the file named
+`-`. A missing file shall produce a per-file error and status 2, preserving
+findings for other files. A missing pattern like `*.md` must never start a
+search. Treat the paths as named files for deduplication, `--format`,
+`--force-exclude`, skip messages and file-set rules. An empty list signals
+a broken invocation. A nonempty list filtered out by `--force-exclude`
+follows the usual exclusion policy.
+
+Use one input source so the caller can tell exactly which files it requested.
+The publisher needs a single check of the files it copied. `describe` and
+`suggest` keep their own input arguments. Watch mode would need a policy for
+changes to the list and cannot reread a pipe. The pre-commit hook already
+receives paths as arguments from pre-commit.
+
+#### File lists in other tools
+
+| Tool                                                                                                                                                                       | Input and errors                                                                                                                                                                                                                                                                                | What we follow and why                                                                     | What we leave out and why                                                                     |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| [Git add 2.54](https://github.com/git/git/blob/v2.54.0/Documentation/git-add.adoc#L203-L215)                                                                               | `--pathspec-from-file=-` reads stdin. LF or CRLF by default, NUL with `--pathspec-file-nul`. An empty list succeeds without staging anything. An unmatched pathspec fails.                                                                                                                      | One source and a choice of separators make both hand-written lists and pipelines possible. | Quoting and pathspec expansion could change the set of files.                                 |
+| [GNU tar 1.35](https://ftp.gnu.org/gnu/tar/tar-1.35.tar.xz) (`doc/tar.texi`, sections on creating archives and reading names)                                              | `--files-from` or `-T` accepts `-` for stdin. Lines by default, NUL with `--null`. Creation accepts an empty list and fails on a missing input by default.                                                                                                                                      | The option names work with familiar `find -print0` pipelines.                              | Options inside a list could turn a filename into a command to change the run.                 |
+| [rsync 3.4.1](https://github.com/RsyncProject/rsync/blob/v3.4.1/rsync.1.md#L2370-L2436)                                                                                    | `--files-from=-` reads stdin. NL, CR or CRLF by default, NUL with `--from0`. An [empty list](https://github.com/RsyncProject/rsync/blob/v3.4.1/flist.c#L2240-L2266) selects nothing. [Missing sources](https://github.com/RsyncProject/rsync/blob/v3.4.1/rsync.1.md#L2007-L2014) normally fail. | Missing paths can signal a stale list.                                                     | A separate source root would give relative paths a different meaning from command-line paths. |
+| [Cppcheck 2.18](https://github.com/danmar/cppcheck/blob/2.18.0/cli/cmdlineparser.cpp#L774-L781)                                                                            | `--file-list=-` reads stdin, one name per line. An empty list alone fails. [Resolution](https://github.com/danmar/cppcheck/blob/2.18.0/cli/cmdlineparser.cpp#L245-L261) can continue if only some paths are missing.                                                                            | Reject an empty list so a failed producer cannot yield a clean check.                      | Directory recursion could check files the publisher left out.                                 |
+| [mypy 1.18.2](https://github.com/python/mypy/blob/v1.18.2/mypy/main.py#L482) with [Python 3.13.7 argparse](https://github.com/python/cpython/blob/v3.13.7/Lib/argparse.py) | `@file` expands one argument per line. `@-` opens a file named `-`. A missing argument file fails. An empty file adds no arguments, so [a target is still required](https://github.com/python/mypy/blob/v1.18.2/mypy/main.py#L1452) unless configured.                                          | Fail on an unreadable list because the caller requested specific inputs.                   | Recursive argument expansion would let names starting with `@` load more files.               |
 
 ### One type for a checked input
 
@@ -320,8 +381,16 @@ The JSON report from `check` shall carry a `command` object with two fields:
 | `kind`                   | Level                                                         | Other fields                               | SARIF array                      |
 | ------------------------ | ------------------------------------------------------------- | ------------------------------------------ | -------------------------------- |
 | `unmatched_override`     | `error` with `--error-on-unmatched-overrides`, else `warning` | `override`, `applies`, `pattern`, `reason` | `toolConfigurationNotifications` |
+| `skipped_symlink`        | `error` with `--error-on-skipped-symlinks`, else `warning`    | `path`, `reason`                           | `toolExecutionNotifications`     |
+| `discovery_error`        | `error`                                                       | None                                       | `toolExecutionNotifications`     |
 | `interrupted`            | `error`                                                       | None                                       | `toolExecutionNotifications`     |
 | `baseline_not_generated` | `error`                                                       | None                                       | `toolExecutionNotifications`     |
+
+Each `discovery_error` message shall name the path and give the traversal error.
+If another argument matched no files, the report shall include a separate
+`discovery_error` for that argument so neither error hides the other.
+When a walk matches only skipped links, keep its empty-match error alongside
+the link notifications.
 
 Each [unmatched pattern](rules.md#overrides-that-match-no-file) shall have its own
 notification. `override` is the position in `overrides`, counted from zero.
@@ -518,12 +587,55 @@ from what is enforced.
   plugin's manifest and time limit.
 - `--output-format <json|text|markdown>` shall select the serialization,
   defaulting to `json`. `json` shall emit a document carrying a top-level integer
-  `version` (currently `3`) and a `files` array; the `version` is a public
+  `version` (currently `4`) and a `files` array; the `version` is a public
   contract bumped by any breaking field change. `text` shall emit a
   human-readable listing grouped by path. `markdown` shall emit a fragment
   suitable to paste into an agent-guidance file.
 - An unknown or disabled `--rule` selection shall fail with exit status 2, as it
   does for a check.
+
+### Why a rule is on
+
+CLI JSON and MCP shall report two fields for each selected rule. Text and
+Markdown shall show the same sources, naming a sole enabling entry once.
+
+- `origin` identifies what last turned the rule on. A rule enabled by the
+  registry starts with `default`, even if the project sets its severity,
+  options, or explicitly repeats `enabled: true`. A rule outside that set
+  starts with `rules` if the base configuration enables it.
+- `overrides[N]` becomes the origin when a matching patch introduces an
+  enabled rule or turns a disabled rule back on. N is the zero-based index
+  in the original array, including entries that didn't match. A new rule
+  defaults to enabled. A disabled rule needs an explicit `enabled: true`
+  to resume. File-set overrides can disable a rule or adjust its policy,
+  but can't enable it.
+- `configured_by` lists the explicit entries that name the rule in application
+  order, including the enabling entry, repeated values and entries later
+  superseded. It contains `rules` if present, followed by matching
+  `overrides[N]` entries. An untouched default has an empty list.
+  For example, a default with a project severity and a matching options
+  patch has `"origin": "default"` and `"configured_by": ["rules", "overrides[0]"]`.
+
+Worker rules follow the same policy. Their plugin supplies the implementation.
+The configuration enables them. CLI `--rule` and the MCP rule filter preserve
+the origin. Disabled defaults stay out of the report so agents can use every
+entry as guidance for the requested file.
+
+### How other tools explain configuration
+
+Most of these linters show the final values alone. After an upgrade, two
+rules with the same severity can look identical even when the project chose
+only one. Reporting the enabling source alongside the effective value lets a
+reviewer spot new defaults without comparing two installations.
+
+| Tool                                                                                                                                                 | What it shows                                                             | What we adopt and why                                              | What we leave out and why                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| [ESLint `--print-config`](https://github.com/eslint/eslint/blob/c3ca150eb0599a4ed17e421c2573ecf47e2474c0/lib/cli.js)                                 | Calculated JSON for one file without per-rule sources                     | Resolve by file because overrides depend on paths.                 | Values alone hide defaults.                                                                               |
+| [ESLint Config Inspector](https://github.com/eslint/config-inspector/blob/19d8366da007c333313256ae7630e6352c0d942a/app/components/RuleStateItem.vue) | Rule states by config name or one-based position, including off states    | Keep ordered entries to explain successive patches.                | Use zero-based indices to match `unmatched_override` and omit inactive rules to keep guidance actionable. |
+| [Ruff `--show-settings`](https://github.com/astral-sh/ruff/blob/b3347b3b5c3d52fb1f1a3dab8f84fe03a19c7006/crates/ruff/src/commands/show_settings.rs)  | Resolved settings and a settings path when available                      | Identify the target so users can check the right file.             | One settings path can't distinguish rules in the same file.                                               |
+| [Stylelint `--print-config`](https://github.com/stylelint/stylelint/blob/75bd87550d5afcfbc4ff0301ccefb6a211dcf1a1/lib/printConfig.mjs)               | Resolved config for a single literal file without rule origins            | Keep effective options so callers need no merge logic.             | A single-file limit makes comparing paths harder.                                                         |
+| [RuboCop `--show-cops`](https://github.com/rubocop/rubocop/blob/f6845f3ad93d15771ac353c9f862e6f6951cc548/lib/rubocop/cli/command/show_cops.rb)       | Each cop's settings for the working directory without per-setting sources | Support filtering to inspect one rule.                             | Directory context misses path-specific patches.                                                           |
+| [Git `config --show-origin --show-scope`](https://github.com/git/git/blob/2b8f67cf026274450a444a363100d33b45040298/Documentation/git-config.adoc)    | Source type and location plus scope for each value                        | Label each entry because settings can come from different sources. | Git's system and user scopes don't describe our rule layers.                                              |
 
 ## Structured data validation
 
@@ -961,12 +1073,12 @@ because a check that passes under the wrong policy looks the same as a clean one
 These comparisons were reviewed on 2026-12-01. The linked sources describe
 other tools; the requirements above define this CLI's behavior.
 
-| Comparable implementation                                                                                  | Where we match                                                                                                                                                                          | Where we differ and why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [ESLint multithread linting](https://eslint.org/blog/2025/08/multithread-linting/)                         | Complete files are worker jobs, with an explicit concurrency setting capped by file count.                                                                                              | ESLint defaults to concurrency off; its automatic mode uses half the available CPUs for sufficiently large projects. We enable file workers by default, capped at eight CPUs and the input count, and provide `--jobs 1`. Eight is an initial resource limit, not a measured optimum.                                                                                                                                                                                                                                                                                                                                                     |
-| [Ruff check implementation](https://github.com/astral-sh/ruff/blob/main/crates/ruff/src/commands/check.rs) | Resolve inputs and configuration before parallel file checks; combine diagnostics deterministically.                                                                                    | Ruff uses Rayon and sorts combined diagnostics. We use Tokio blocking workers and preserve argument order with bounded buffering. A slow early file can delay later scheduling, which bounds the backlog of completed results. Ruff also persists caches; we cache remote decisions but not complete CLI file results.                                                                                                                                                                                                                                                                                                                    |
-| [ripgrep traversal and filtering](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md)              | Keep file selection separate from checking; recurse directories, respect `.gitignore`/`.ignore` by default, and do not follow symlinks. Discovery runs on ripgrep's own `ignore` crate. | ripgrep skips hidden paths; we include them, [as linters do](#file-selection-in-comparable-linters). ripgrep applies its filtering only to recursive traversal and searches a path named explicitly even if ignored; we take the same rule, so a literal input is always checked and only directory/glob discovery is filtered. We additionally keep only lintable extensions, and an unmatched glob is an error. Reference inventories record symlinks as [other paths to their targets](references.md#symlinks) without walking through them; discovery skips them, since selection is best-effort where inventory completeness is not. |
-| [Ruff `force-exclude`](https://docs.astral.sh/ruff/settings/#force-exclude)                                | Explicitly passed paths are analyzed even when an exclude rule would drop them.                                                                                                         | Ruff defaults to analyzing paths passed directly and added `force-exclude` so pre-commit (which passes explicit paths) can re-apply excludes. We match both behaviors. Ruff also accepts `force-exclude` in its configuration file; ours is only a flag, for the reason in [Exclusion format](#exclusion-format).                                                                                                                                                                                                                                                                                                                         |
+| Comparable implementation                                                                                  | Where we match                                                                                                                                                                          | Where we differ and why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [ESLint multithread linting](https://eslint.org/blog/2025/08/multithread-linting/)                         | Complete files are worker jobs, with an explicit concurrency setting capped by file count.                                                                                              | ESLint defaults to concurrency off; its automatic mode uses half the available CPUs for sufficiently large projects. We enable file workers by default, capped at eight CPUs and the input count, and provide `--jobs 1`. Eight is an initial resource limit, not a measured optimum.                                                                                                                                                                                                                                                                                                                           |
+| [Ruff check implementation](https://github.com/astral-sh/ruff/blob/main/crates/ruff/src/commands/check.rs) | Resolve inputs and configuration before parallel file checks; combine diagnostics deterministically.                                                                                    | Ruff uses Rayon and sorts combined diagnostics. We use Tokio blocking workers and preserve argument order with bounded buffering. A slow early file can delay later scheduling, which bounds the backlog of completed results. Ruff also persists caches; we cache remote decisions but not complete CLI file results.                                                                                                                                                                                                                                                                                          |
+| [ripgrep traversal and filtering](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md)              | Keep file selection separate from checking; recurse directories, respect `.gitignore`/`.ignore` by default, and do not follow symlinks. Discovery runs on ripgrep's own `ignore` crate. | ripgrep skips hidden paths; we include them, [as linters do](#file-selection-in-comparable-linters). ripgrep applies its filtering only to recursive traversal and searches a path named explicitly even if ignored; we take the same rule, so a literal input is always checked and only directory/glob discovery is filtered. We additionally keep only lintable extensions, and an unmatched glob is an error. Reference inventories record symlinks as [other paths to their targets](references.md#symlinks) without walking through them; discovery [reports skipped links](#reporting-skipped-symlinks). |
+| [Ruff `force-exclude`](https://docs.astral.sh/ruff/settings/#force-exclude)                                | Explicitly passed paths are analyzed even when an exclude rule would drop them.                                                                                                         | Ruff defaults to analyzing paths passed directly and added `force-exclude` so pre-commit (which passes explicit paths) can re-apply excludes. We match both behaviors. Ruff also accepts `force-exclude` in its configuration file; ours is only a flag, for the reason in [Exclusion format](#exclusion-format).                                                                                                                                                                                                                                                                                               |
 
 Our additional remote workload requires a separate provider request limit.
 File-worker count controls local work and OCR processes; the shared provider
@@ -1014,6 +1126,23 @@ These defaults have costs:
 We considered adding code files only for the rules that read directives and TODOs.
 The same file would then get different findings depending on how it was passed, and
 no linter in the table works that way.
+
+#### Reporting skipped symlinks
+
+A publisher can copy the contents of a link that a linter never opened.
+None of the tools below makes every skipped link a failure by default.
+We keep that default and give publishers a way to require coverage at
+each path. The links in the table pin the source revisions reviewed.
+
+| Tool                                                                                                                                     | Recursive selection, reporting and failure                                                                                                                                                                                                                                                   | What we adopt and where we differ                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [ripgrep](https://github.com/BurntSushi/ripgrep/blob/3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f/crates/core/flags/defs.rs#L2364-L2375)     | Silently skips links. With `--follow`, loops cause errors.                                                                                                                                                                                                                                   | Keep the default boundary. Report skips because a successful check can authorize publication.                     |
+| [Semgrep](https://github.com/semgrep/semgrep/blob/b4c8eefe0266a513f5e159ea8bd9ab8a9e7f8fef/src/targeting/Find_targets.ml#L316-L334)      | The filesystem filter silently drops links without failing. [Explicit roots](https://github.com/semgrep/semgrep/blob/b4c8eefe0266a513f5e159ea8bd9ab8a9e7f8fef/src/targeting/Find_targets.ml#L891-L905) can name linked files.                                                                | Keep explicit files reachable. Name skipped links so users know which arguments to add.                           |
+| [Prettier](https://github.com/prettier/prettier/blob/3cab595e3c80cfa42552f65f930f8f4aaa2b7972/src/cli/expand-patterns.js#L51-L90)        | Globs skip links silently. An explicit link normally causes an error, as can an empty match.                                                                                                                                                                                                 | Keep the empty-match error. Allow explicit links so a caller can opt into reading one file.                       |
+| [ESLint](https://github.com/eslint/eslint/blob/c3ca150eb0599a4ed17e421c2573ecf47e2474c0/lib/eslint/eslint-helpers.js#L315-L370)          | Matching file links can reach the linter. [The walker](https://github.com/humanwhocodes/humanfs/blob/09ccbe92bf14ad4a4ed01f55a3fb4a68e4f33973/packages/core/src/hfs.js#L524-L537) defaults to skipping directory descent through links. No skip error or list. Lint errors can fail the run. | Keep directory traversal bounded. A matching file name alone cannot authorize reading outside the project.        |
+| [Ruff](https://github.com/astral-sh/ruff/blob/47386b1b1f1a21ca5351950e266b9deab86de387/crates/ruff_workspace/src/resolver.rs#L730-L758)  | Matches non-directory entries by name, including file links. No separate link report or skip failure. Linting the target can fail.                                                                                                                                                           | Match the link name against the glob. Report the match before opening anything because the target can be private. |
+| [Biome](https://github.com/biomejs/biome/blob/f634a7c65fa9f28ed701b72ba7e7b95dad245ea1/crates/biome_fs/src/fs/os.rs#L619-L680)           | Follows files and directories and deduplicates targets. [Broken or deep links](https://github.com/biomejs/biome/blob/f634a7c65fa9f28ed701b72ba7e7b95dad245ea1/crates/biome_fs/src/utils.rs#L190-L244) produce warnings. Other I/O errors can fail the run.                                   | Use target identity to reduce noise in text only. Different paths can select different rules.                     |
+| [pre-commit](https://github.com/pre-commit/pre-commit/blob/60fc0f46df50e81255d3db66477bcea4222f5155/pre_commit/commands/run.py#L74-L103) | Filters Git paths by [type](https://github.com/pre-commit/identify/blob/9648508bf76863f6e17d1ef5f82886a31fcb8ed7/identify/identify.py#L43-L52). File hooks skip links silently. A hook that selects symlinks can reject them.                                                                | Allow a project to reject links. A CLI flag also works for untracked bundles outside Git.                         |
 
 #### A named format and discovery
 
@@ -1275,7 +1404,76 @@ MIME parsing failures shall produce input errors. Rules that email doesn't
 support shall be [skipped](rules.md#rules-that-cant-check-a-file).
 See [Email snapshots](email.md) for decoding and evidence limits.
 
+## Sandboxed CLI plugins
+
+The native CLI shall read one `omnicaliber.plugins.lock` in the working
+directory. The [author guide](../../wasm-sandbox/README.md) defines the two
+release assets and external policy. [ADR 0068](../decisions/0068-cli-components.md)
+describes the trust boundary.
+
+- `plugin add` and `plugin update` shall resolve a GitHub repository or exact
+  tag and verify both assets against the host's repository, tag and signing
+  workflow. With no tag, choose the newest eligible full release among the
+  first 100 results. Require publication and both asset updates to be at least
+  `minimum_release_age_seconds` old, including for exact tags. Default to
+  604800 seconds. Zero still rejects missing or future timestamps.
+- Print the proposed lock, including requested data, limits, IDs, digests and
+  selected exports. Only `--approve` with the exact review digest may replace
+  the lock. Verify the assets, validate selected exports against the project
+  configuration and compile the component before replacement. A failed update
+  shall preserve the previous lock.
+- `plugin fetch --locked` shall populate the host cache from pinned assets or
+  `--from DIR` with offline evidence. It shall neither resolve versions nor
+  restart the cooldown. Checking shall rehash both assets offline. A missing
+  or changed cache entry shall fail dependent checks and preserve other results.
+- `plugin inspect`, `describe` and planning shall execute no guest code.
+  Inspection shall show source, runtime, verification, digests and grants.
+- `plugin test MANIFEST -- FILE...` shall ignore project configuration and
+  accept only explicit fixtures. `--plugin-override ID=MANIFEST` shall keep
+  the approved exports and limits. Both shall report the actual digest and
+  unverified status, leave the cache and lock untouched, and respect the
+  host's development restriction. The JSON report shall include `component`
+  and SARIF shall include it under the run's `properties`.
+- `--sandbox-only` or the external policy shall reject command plugins,
+  configured executable paths and named sources before execution.
+
+### Repeated sandbox runs
+
+Every invocation shall check host approval, publisher, workflow, grants,
+receipt and asset digests before running a release. The host shall compile
+portable bytes in the supervised child and reuse the component for that run.
+Each call gets a fresh store with its approved memory, fuel and time limits.
+Neither a plugin nor a checkout may supply native code to the component loader.
+
+We follow [Wasmtime's parallel compilation guidance](https://docs.wasmtime.dev/examples-fast-compilation.html#enable-parallel-compilation).
+Compiling independent functions together uses more CPU at startup but shortens
+the part of a Python plugin run that takes the most time. The child still has
+240 seconds to become ready.
+
+Our [distribution benchmark](../../wasm-sandbox/README.md#fresh-cli-processes)
+targets a median repeat under two seconds for the Python fixture on the
+ten-core M1 Max, roughly a third of the serial baseline. Parallel compilation
+reduced the median from 5.76 seconds to 0.93 seconds. This is a manual
+performance target. It does not change the deadline or gate correctness CI.
+
+[Zed](https://github.com/zed-industries/zed/blob/329ef4875474f3074993e546f7f64034836ef073/crates/extension_host/src/wasm_host.rs#L956-L981)
+keeps a bounded cache of incremental compilation results in memory. We keep
+compiled code in memory too. A second cache for individual functions would
+disappear when the child exits, and the child compiles only one component.
+We reject [dprint's on-disk cache of compiled plugins](https://dprint.dev/config/#cache-layout).
+A digest of portable bytes cannot authenticate the
+[native code Wasmtime would load](https://docs.wasmtime.dev/api/wasmtime/component/struct.Component.html#method.deserialize).
+Recompiling avoids trusting another file and tracking engine, configuration,
+target and CPU compatibility across upgrades.
+
 ## Format views
+
+A component may supply mapped prose for a new extension or provide
+`image-ocr` with a `recognition@1` view. Reject duplicate registrations,
+unknown view schemas, incomplete recognition and mismatched snapshots.
+Only the extractor receives the binary, up to 8 MiB. Core shall validate
+word boxes and map evidence back to the image. OCR evaluation identities
+shall include the component digest and selected export.
 
 Core shall decide how each file type is visited
 ([ADR 0055](../decisions/0055-core-owned-format-views.md)). Each `Format`

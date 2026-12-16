@@ -83,11 +83,20 @@ pub const NO_MEMBERS: &str = "checks sets of files, and this run has none of the
 pub(super) struct FileSetRun {
     records: Vec<FileSetRecord>,
     rules: Vec<RanRule>,
-    /// The members by [`own_path`].
+    inline: bool,
+    /// The members by their names in the tree that supplied them.
     files: HashMap<PathBuf, MemberFile>,
     /// The member that each resolved path leads to.
     targets: HashMap<PathBuf, PathBuf>,
     planning: bool,
+}
+
+fn member_key(path: &Path, inline: bool) -> PathBuf {
+    if inline {
+        path.to_owned()
+    } else {
+        own_path(path)
+    }
 }
 
 struct RanRule {
@@ -626,13 +635,14 @@ impl Host {
         options: &FileSetOptions<'_>,
         cancel: &Cancellation,
     ) -> Result<FileSetRun, String> {
+        let inline = options.texts.is_inline();
         let mut files: HashMap<PathBuf, MemberFile> = HashMap::new();
         let mut targets = HashMap::new();
         for (index, evaluation) in evaluations.iter().enumerate() {
             for (name, set) in &evaluation.rule.sets {
                 for (member, result) in set.members.iter().zip(&evaluation.sets[name.as_str()]) {
-                    let own = own_path(&member.absolute);
-                    if let Ok(target) = member.absolute.canonicalize() {
+                    let own = member_key(&member.absolute, inline);
+                    if !inline && let Ok(target) = member.absolute.canonicalize() {
                         targets.insert(target, own.clone());
                     }
                     let file = files.entry(own).or_default();
@@ -644,7 +654,7 @@ impl Host {
                 }
             }
         }
-        self.apply_member_settings(&mut evaluations, &mut files)?;
+        self.apply_member_settings(&mut evaluations, &mut files, inline)?;
         let mut quoted = self
             .quote(&mut evaluations, &mut files, options, cancel)
             .await?;
@@ -675,7 +685,7 @@ impl Host {
                 };
                 diagnostic.whole_file = whole_file;
                 diagnostic.identifying = Some(identifying);
-                if let Some(file) = files.get_mut(&own_path(&finding.primary.file)) {
+                if let Some(file) = files.get_mut(&member_key(&finding.primary.file, inline)) {
                     file.findings.push((index, diagnostic));
                 }
             }
@@ -696,6 +706,7 @@ impl Host {
             rules,
             files,
             targets,
+            inline,
             planning: options.planning,
         })
     }
@@ -704,6 +715,7 @@ impl Host {
         &self,
         evaluations: &mut [Evaluation<'_>],
         files: &mut HashMap<PathBuf, MemberFile>,
+        inline: bool,
     ) -> Result<(), String> {
         let base = self.settings();
         if base.overrides.is_empty()
@@ -734,9 +746,9 @@ impl Host {
             return Ok(());
         }
         for (index, evaluation) in evaluations.iter_mut().enumerate() {
-            evaluation
-                .findings
-                .retain(|finding| !disabled.contains(&(index, own_path(&finding.primary.file))));
+            evaluation.findings.retain(|finding| {
+                !disabled.contains(&(index, member_key(&finding.primary.file, inline)))
+            });
         }
         Ok(())
     }
@@ -758,7 +770,7 @@ impl Host {
             needed.entry(file.absolute.clone()).or_default();
         }
         for (path, uses) in needed {
-            let own = own_path(&path);
+            let own = member_key(&path, options.texts.is_inline());
             let known = files.get(&own).and_then(|file| file.snapshot.clone());
             let text = match self.quoted_text(&path, known.as_ref(), options) {
                 Ok(text) => text,
@@ -1099,9 +1111,12 @@ impl FileSetRun {
     }
 
     fn key(&self, path: &Path) -> Option<PathBuf> {
-        let own = own_path(path);
+        let own = member_key(path, self.inline);
         if self.files.contains_key(&own) {
             return Some(own);
+        }
+        if self.inline {
+            return None;
         }
         self.targets.get(&path.canonicalize().ok()?).cloned()
     }
@@ -1222,6 +1237,9 @@ impl FileSetRun {
             .is_ok_and(source_text::view_reads_directives);
         let mut stage = OtherStage::default();
         for index in selected {
+            if judged && file.protected.contains(index) {
+                stage.protected.insert(self.rules[*index].id.to_string());
+            }
             let rule = &self.rules[*index];
             let hidden: Vec<_> = file
                 .hidden

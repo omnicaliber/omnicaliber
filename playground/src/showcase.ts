@@ -10,7 +10,7 @@ import boundsFile from '../../examples/structured/bounds.jsonl?url&no-inline';
 import boundsPolicy from '../../examples/structured-bounds.json?raw';
 import worldTodos from '../../examples/todo-conditions/compat-notes.md?raw';
 
-export const documentation = './docs/';
+export const documentation = '../';
 // Keep on one line: export rewrites the URL, and the formatter must accept
 // both spellings.
 export const githubUrl = 'https://github.com/omnicaliber/omnicaliber';

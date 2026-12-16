@@ -1070,7 +1070,7 @@ mod tests {
                     && item["source"] == json!("omnicaliber")
                     && item["codeDescription"]["href"]
                         == json!(
-                            "https://omnicaliber.github.io/omnicaliber/docs/reference/rules/#omnicaliberno-em-dash"
+                            "https://omnicaliber.github.io/omnicaliber/reference/rules/#omnicaliberno-em-dash"
                         )
             }),
             "expected an omnicaliber/no-em-dash diagnostic from omnicaliber: {result}"

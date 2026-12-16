@@ -1,9 +1,9 @@
 # Documentation site
 
 Astro Starlight builds the public documentation at
-`https://omnicaliber.github.io/omnicaliber/docs/`.
+`https://omnicaliber.github.io/omnicaliber/`.
 [ADR 0039](../docs/decisions/0039-starlight-documentation-site.md) records the
-choice and deployment layout.
+choice of Starlight.
 
 ## Write content
 
@@ -20,10 +20,10 @@ npm --prefix docs-site ci
 npm --prefix docs-site run dev
 ```
 
-Open `http://localhost:4321/omnicaliber/docs/`. Add Markdown pages under
+Open `http://localhost:4321/omnicaliber/`. Add Markdown pages under
 `src/content/docs/` with `title` and `description` frontmatter. Starlight renders
 the page title, so start body headings at level two. Add pages to the sidebar in
-`astro.config.mjs`. Internal absolute links must include `/omnicaliber/docs/`.
+`astro.config.mjs`. Internal absolute links must include `/omnicaliber/`.
 
 The source repository is private and the built site is public. Keep contributor
 contracts in `docs/requirements/` and decisions in `docs/decisions/`; link to them
@@ -51,10 +51,10 @@ cooldown; direct npm updates require checking release age during lockfile review
 ## Deploy
 
 The public repository hosts the site. Its Documentation and browser demo
-workflow builds both applications and copies `docs-site/dist/` into
-`playground/dist/docs/` before uploading a single Pages artifact. The playground
-remains at `/omnicaliber/`. Documentation lives at
-`/omnicaliber/docs/`, including its scripts, styles, and search index.
+workflow builds both applications and copies `playground/dist/` into
+`docs-site/dist/playground/`. It uploads `docs-site/dist/` as one Pages
+artifact. The site root serves the documentation. The playground runs at
+`/omnicaliber/playground/`.
 
 Only `main` pushes in the public repository deploy. PRs and forks build the site
 without publishing it. GitHub Pages must use GitHub Actions as its build source.

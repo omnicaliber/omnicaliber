@@ -854,7 +854,7 @@ fn mistakes_in_a_declaration_fail_loading() {
 fn a_rule_test_replaces_one_member() {
     let project = Project::example();
     let expected = json!([{"finding": ACTIONS, "substring": "actions/checkout@v4"}]);
-    let case = |name: &str, text: &str, expect: &Value| json!({"name": name, "path": "ci/c.yml", "text": text, "expect": expect});
+    let case = |name: &str, text: &str, expect: &Value| json!({"rule": ACTIONS, "name": name, "path": "ci/c.yml", "text": text, "expect": expect});
     let cases = [
         case("same version", &workflow("actions/checkout@v5"), &json!([])),
         case("in another file", "on: push\n", &expected),
@@ -865,7 +865,7 @@ fn a_rule_test_replaces_one_member() {
     project.write("ci/0.yml", workflow("actions/checkout@v5"));
     project.write(
         "cases.json",
-        json!({"config": "omnicaliber.json", "rule": ACTIONS, "cases": cases}).to_string(),
+        json!({"config": "omnicaliber.json", "cases": cases}).to_string(),
     );
     let run = project.run(&["plugins", "test", "cases.json"]);
     assert_eq!(run.code, Some(1), "{}", run.stderr);
@@ -898,11 +898,11 @@ fn a_fixture_keeps_its_place_from_another_directory() {
     project.write("off/a.md", "A — day.\n");
     let found = json!([{"finding": "omnicaliber/no-em-dash", "substring": "—"}]);
     let cases = json!([
-        {"name": "on", "fixture": "on/a.md", "expect": found},
-        {"name": "off", "fixture": "off/a.md", "expect": []},
+        {"rule": "omnicaliber/no-em-dash", "name": "on", "fixture": "on/a.md", "expect": found},
+        {"rule": "omnicaliber/no-em-dash", "name": "off", "fixture": "off/a.md", "expect": []},
     ]);
     let suite = json!({
-        "config": "omnicaliber.json", "rule": "omnicaliber/no-em-dash", "cases": cases
+        "config": "omnicaliber.json", "cases": cases
     });
     project.write("cases.json", suite.to_string());
     let root = project.0.path();
@@ -937,17 +937,17 @@ fn a_rule_test_reads_a_member_with_an_unknown_extension() {
     let new = workflow("actions/checkout@v5");
     let found = json!([{"finding": ACTIONS, "substring": "actions/checkout@v4"}]);
     let cases = json!([
-        {"name": "old", "path": "ci/d.unknown", "text": workflow("actions/checkout@v4"),
+        {"rule": ACTIONS, "name": "old", "path": "ci/d.unknown", "text": workflow("actions/checkout@v4"),
             "expect": found},
-        {"name": "missed", "path": "ci/d.unknown", "text": workflow("actions/checkout@v4"),
+        {"rule": ACTIONS, "name": "missed", "path": "ci/d.unknown", "text": workflow("actions/checkout@v4"),
             "expect": []},
-        {"name": "new", "path": "ci/d.unknown", "text": new, "expect": [], "fixed": new},
-        {"name": "in another file", "path": "ci/a.yml", "text": new, "expect": found},
-        {"name": "not a member", "path": "other/d.unknown", "text": new, "expect": []},
+        {"rule": ACTIONS, "name": "new", "path": "ci/d.unknown", "text": new, "expect": [], "fixed": new},
+        {"rule": ACTIONS, "name": "in another file", "path": "ci/a.yml", "text": new, "expect": found},
+        {"rule": ACTIONS, "name": "not a member", "path": "other/d.unknown", "text": new, "expect": []},
     ]);
     project.write(
         "cases.json",
-        json!({"config": "omnicaliber.json", "rule": ACTIONS, "cases": cases}).to_string(),
+        json!({"config": "omnicaliber.json", "cases": cases}).to_string(),
     );
     let run = project.run(&["plugins", "test", "cases.json"]);
     assert_eq!(run.code, Some(1), "{}", run.stderr);
@@ -978,7 +978,7 @@ fn a_rule_test_reads_a_member_with_an_unknown_extension() {
     }));
     project.write("ci/b.yml", workflow("actions/checkout@v4"));
     let off = |path: &str, text: &str, expect: &Value| {
-        json!({"name": format!("{path} {}", expect.as_array().unwrap().len()),
+        json!({"rule": ACTIONS, "name": format!("{path} {}", expect.as_array().unwrap().len()),
             "path": path, "text": text, "expect": expect})
     };
     let cases = [
@@ -988,7 +988,7 @@ fn a_rule_test_reads_a_member_with_an_unknown_extension() {
     ];
     project.write(
         "cases.json",
-        json!({"config": "omnicaliber.json", "rule": ACTIONS, "cases": cases}).to_string(),
+        json!({"config": "omnicaliber.json", "cases": cases}).to_string(),
     );
     let run = project.run(&["plugins", "test", "cases.json"]);
     for (name, status) in [
@@ -1238,4 +1238,190 @@ fn protected_members_report_attempts_even_without_duplicates() {
     assert_eq!(found.len(), 3, "{found:?}");
     assert_eq!(found.iter().filter(|s| s.starts_with("a.md:")).count(), 2);
     assert!(found.iter().any(|s| s.starts_with("c.md:")));
+}
+
+fn check_list(project: &Project, args: &[&str], stdin: &[u8]) -> Run {
+    project.write("stdin", stdin);
+    let root = project.0.path();
+    let mut child = project
+        .command(args)
+        .stdin(fs::File::open(root.join("stdin")).unwrap())
+        .stdout(fs::File::create(root.join("stdout")).unwrap())
+        .stderr(fs::File::create(root.join("stderr")).unwrap())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Run {
+                code: status.code(),
+                stdout: fs::read_to_string(root.join("stdout")).unwrap(),
+                stderr: fs::read_to_string(root.join("stderr")).unwrap(),
+            };
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            child.wait().unwrap();
+            panic!("file list check timed out: {args:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn files_from_keeps_one_comparison_across_a_large_list() {
+    let project = Project::example();
+    // Exceed typical argument limits without creating thousands of fixtures.
+    let padding = format!("{}.md", "x".repeat(190));
+    project.write(&padding, "ok");
+    let repeated = format!("{padding}\n").repeat(22_000);
+    project.write("paths", format!("ci/a.yml\n{repeated}ci/c.yml"));
+    let run = check_list(
+        &project,
+        &["--output-format", "json", "--files-from", "paths"],
+        b"",
+    );
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert_eq!(run.findings(), [format!("ci/c.yml: {MISMATCH}")]);
+    assert_eq!(run.report()["file_sets"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn files_from_checks_hidden_files_and_keeps_findings_on_read_errors() {
+    let project = Project(tempfile::tempdir().unwrap());
+    project.write(
+        "omnicaliber.json",
+        common::only(json!({
+            "exclude": ["copy/.settings"],
+            "rules": {"omnicaliber/max-lines": {"severity": "error", "options": {"max": 1}}}
+        }))
+        .to_string(),
+    );
+    project.write("copy/ok.md", "ok\n");
+    project.write("copy/.settings", "first\nsecond\n");
+    let args = ["--format", "text", "--files-from", "-"];
+    let list = b"copy/ok.md\r\ncopy/.settings\r\n";
+    let run = check_list(&project, &args, list);
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert_eq!(run.stdout.matches("omnicaliber/max-lines").count(), 1);
+    assert!(run.stdout.contains(".settings"));
+    let excluded = check_list(&project, &["--force-exclude", "--files-from", "-"], list);
+    assert_eq!(excluded.code, Some(0), "{}", excluded.stderr);
+    assert!(excluded.stderr.contains("skipped 1 named file"));
+    let missing = check_list(&project, &args, b"copy/.settings\ncopy/*.md");
+    assert_eq!(missing.code, Some(2), "{}", missing.stderr);
+    assert!(missing.stderr.contains("copy/*.md"), "{}", missing.stderr);
+    assert!(missing.stdout.contains("omnicaliber/max-lines"));
+    #[cfg(unix)]
+    {
+        project.write("a\nb", "first\nsecond\n");
+        let run = check_list(
+            &project,
+            &["--null", "--format", "text", "--files-from", "-"],
+            b"a\nb\0",
+        );
+        assert_eq!(run.code, Some(1), "{}", run.stderr);
+        assert!(run.stdout.contains("omnicaliber/max-lines"));
+    }
+}
+
+#[test]
+fn files_from_rejects_invalid_lists_and_conflicting_inputs() {
+    let project = Project(tempfile::tempdir().unwrap());
+    for (list, message) in [
+        (&b""[..], "empty file list"),
+        (b"\n", "entry 1"),
+        (b"-", "entry 1"),
+        (b".", "regular file"),
+        (b"\xff", "--files-from"),
+        (b"x\0y", "entry 1"),
+    ] {
+        let run = check_list(&project, &["--files-from", "-"], list);
+        assert_eq!(run.code, Some(2));
+        assert!(run.stderr.contains(message), "{}", run.stderr);
+    }
+    for args in [
+        &["--files-from", "-", "-"][..],
+        &["--watch", "--files-from", "-"],
+        &["--files-from", "missing"],
+        &["--null", "stdin"],
+    ] {
+        let run = check_list(&project, args, b"stdin");
+        assert_eq!(run.code, Some(2), "{args:?}");
+        assert!(run.stderr.contains(args[0]), "{}", run.stderr);
+    }
+}
+
+#[test]
+fn inline_sets_ignore_disk_and_match_the_primary_path_in_a_shared_suite() {
+    let project = Project::example();
+    project.configure_all(&json!({
+        "rules": {
+            ACTIONS: {"sets": {"workflows": {"files": ["ci/*.yml"]}}},
+            "omnicaliber/no-em-dash": {}
+        },
+        "overrides": [{"files": ["off/**"], "rules": {"omnicaliber/no-em-dash": {"enabled": false}}}]
+    }));
+    fs::remove_dir_all(project.0.path().join("ci")).unwrap();
+    let file = |path: &str, version: &str| json!({"path": path, "text": workflow(&format!("actions/checkout@{version}"))});
+    let files = json!([file("ci/x.yml", "v5"), file("ci/y.yml", "v4")]);
+    let mut suite = json!({"config": "omnicaliber.json", "cases": [
+        {"name": "consistent", "rule": ACTIONS, "files": [file("ci/x.yml", "v5")], "expect": []},
+        {"name": "second", "rule": ACTIONS, "files": files, "expect": [
+            {"finding": ACTIONS, "path": "ci/y.yml", "substring": "actions/checkout"}]},
+        {"name": "quiet", "rule": "omnicaliber/no-em-dash", "text": "clean", "path": "a.md", "expect": []}
+    ]});
+    let run = |suite: &Value| {
+        project.write("cases.json", suite.to_string());
+        project.run(&["plugins", "test", "cases.json"])
+    };
+    let clean = run(&suite);
+    assert_eq!(clean.code, Some(0), "{} {}", clean.stdout, clean.stderr);
+    assert!(!project.0.path().join("ci").exists());
+    project.write("ci/other.yml", workflow("broken"));
+    project.write("ci/y.yml", workflow("actions/checkout@v5"));
+    let again = run(&suite);
+    assert_eq!(again.code, Some(0), "{} {}", again.stdout, again.stderr);
+    let mut related = suite.clone();
+    related["cases"][1]["expect"][0]["substring"] = json!("checkout@v5");
+    let mismatch = run(&related);
+    assert_eq!(mismatch.code, Some(1), "{}", mismatch.stdout);
+    assert!(
+        mismatch.stdout.contains("missing [ci/y.yml"),
+        "{}",
+        mismatch.stdout
+    );
+    suite["cases"][1]["expect"][0]["path"] = json!("ci/x.yml");
+    suite["cases"][2]["path"] = json!("off/a.md");
+    let failed = run(&suite);
+    assert_eq!(failed.code, Some(1), "{}", failed.stderr);
+    for message in [
+        "missing [ci/x.yml",
+        "unexpected [ci/y.yml",
+        "FAIL omnicaliber/no-em-dash :: quiet",
+    ] {
+        assert!(failed.stdout.contains(message), "{}", failed.stdout);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn inline_members_stay_distinct_across_directory_symlinks() {
+    let project = Project::example();
+    project.configure(&json!({ACTIONS: {"sets": {"workflows": {"files": ["*/a.yml"]}}}}));
+    let first = json!({"path": "alias/a.yml", "text": workflow("actions/checkout@v5")});
+    let second = json!({"path": "ci/a.yml", "text": workflow("actions/checkout@v4")});
+    let suite = json!({"config": "omnicaliber.json", "cases": [
+        {"name": "quiet", "rule": ACTIONS, "files": [first], "expect": []},
+        {"name": "distinct", "rule": ACTIONS, "files": [first, second], "expect": [
+            {"finding": ACTIONS, "path": "ci/a.yml", "substring": "checkout@v4"}]}
+    ]});
+    project.write("cases.json", suite.to_string());
+    let check = || {
+        let run = project.run(&["plugins", "test", "cases.json"]);
+        assert_eq!(run.code, Some(0), "{} {}", run.stdout, run.stderr);
+    };
+    check();
+    std::os::unix::fs::symlink("ci", project.0.path().join("alias")).unwrap();
+    check();
 }

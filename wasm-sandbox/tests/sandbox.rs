@@ -1,9 +1,8 @@
 //! Integration tests for the ADR 0010 sandboxed plugin tier.
 //!
-//! Each test compiles the guest component, so it needs `./build-guest.sh` to
-//! have run. When the artifact is absent the test skips rather than fails, so
-//! `cargo test` is green on a checkout without the componentize-py toolchain.
+//! Run `./build-guest.sh` first. Local tests skip guest calls without the artifact.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use omnicaliber_wasm_sandbox::{CallError, Capabilities, LoadedPlugin, Sandbox, harness};
@@ -11,8 +10,9 @@ use omnicaliber_wasm_sandbox::{CallError, Capabilities, LoadedPlugin, Sandbox, h
 const PROSE: &str = "Café & tea";
 const NOTES: &str = "meta: ignored\ntext: Café & tea\n";
 
-/// Compile the guest, or return `None` to skip when it has not been built.
-fn load() -> Option<(Sandbox, LoadedPlugin)> {
+// Keep the epoch ticker alive with the compiled component. Each call still
+// gets a fresh store and guest instance.
+static GUEST: LazyLock<Option<(Sandbox, LoadedPlugin)>> = LazyLock::new(|| {
     if !harness::guest_available() {
         eprintln!("skipping: guest not built (run ./build-guest.sh)");
         return None;
@@ -22,7 +22,7 @@ fn load() -> Option<(Sandbox, LoadedPlugin)> {
         .load(&harness::guest_wasm_path())
         .expect("compile guest");
     Some((sandbox, plugin))
-}
+});
 
 fn strict() -> Capabilities {
     Capabilities::strict(Duration::from_secs(5))
@@ -30,7 +30,7 @@ fn strict() -> Capabilities {
 
 #[tokio::test]
 async fn parity_with_process_workers() {
-    let Some((_sandbox, plugin)) = load() else {
+    let Some((_, plugin)) = GUEST.as_ref() else {
         return;
     };
 
@@ -42,7 +42,9 @@ async fn parity_with_process_workers() {
             .check(&check_request, &strict())
             .await
             .expect("check");
-        let process = harness::run_process_worker("rule.py", &check_request).expect("process rule");
+        let process = harness::run_process_worker("rule.py", &check_request)
+            .await
+            .expect("process rule");
         assert!(
             harness::json_eq(&wasm.response, &process).expect("json"),
             "check parity:\n  wasm:    {}\n  process: {process}",
@@ -55,8 +57,9 @@ async fn parity_with_process_workers() {
         .adapt(&adapt_request, &strict())
         .await
         .expect("adapt");
-    let process =
-        harness::run_process_worker("adapter.py", &adapt_request).expect("process adapter");
+    let process = harness::run_process_worker("adapter.py", &adapt_request)
+        .await
+        .expect("process adapter");
     assert!(
         harness::json_eq(&wasm.response, &process).expect("json"),
         "adapt parity:\n  wasm:    {}\n  process: {process}",
@@ -66,7 +69,7 @@ async fn parity_with_process_workers() {
 
 #[tokio::test]
 async fn denies_filesystem_access() {
-    let Some((_sandbox, plugin)) = load() else {
+    let Some((_, plugin)) = GUEST.as_ref() else {
         return;
     };
     let result = plugin
@@ -80,7 +83,7 @@ async fn denies_filesystem_access() {
 
 #[tokio::test]
 async fn denies_network_access() {
-    let Some((_sandbox, plugin)) = load() else {
+    let Some((_, plugin)) = GUEST.as_ref() else {
         return;
     };
     let result = plugin
@@ -94,7 +97,7 @@ async fn denies_network_access() {
 
 #[tokio::test]
 async fn bounds_cpu_with_epoch_deadline() {
-    let Some((_sandbox, plugin)) = load() else {
+    let Some((_, plugin)) = GUEST.as_ref() else {
         return;
     };
     let caps = Capabilities::strict(Duration::from_millis(150));
@@ -107,7 +110,7 @@ async fn bounds_cpu_with_epoch_deadline() {
 
 #[tokio::test]
 async fn bounds_cpu_with_fuel() {
-    let Some((_sandbox, plugin)) = load() else {
+    let Some((_, plugin)) = GUEST.as_ref() else {
         return;
     };
     let caps = Capabilities::strict(Duration::from_secs(30)).with_fuel(50_000_000);
@@ -120,7 +123,7 @@ async fn bounds_cpu_with_fuel() {
 
 #[tokio::test]
 async fn bounds_memory_with_store_limits() {
-    let Some((_sandbox, plugin)) = load() else {
+    let Some((_, plugin)) = GUEST.as_ref() else {
         return;
     };
     // Same cap for both calls, so the allocation size is the only variable and
@@ -146,7 +149,7 @@ async fn bounds_memory_with_store_limits() {
 /// model). Prove it drives several sandboxed calls concurrently to completion.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn host_awaits_concurrent_completions() {
-    let Some((_sandbox, plugin)) = load() else {
+    let Some((_, plugin)) = GUEST.as_ref() else {
         return;
     };
     let request = harness::phrase_check_request(PROSE, PROSE);
@@ -163,7 +166,9 @@ async fn host_awaits_concurrent_completions() {
         }));
     }
 
-    let reference = harness::run_process_worker("rule.py", &request).expect("process rule");
+    let reference = harness::run_process_worker("rule.py", &request)
+        .await
+        .expect("process rule");
     for handle in handles {
         let response = handle.await.expect("join").expect("check");
         assert!(harness::json_eq(&response, &reference).expect("json"));
@@ -174,7 +179,7 @@ async fn host_awaits_concurrent_completions() {
 /// than blocking it forever, so cancellation-by-deadline is observable.
 #[tokio::test]
 async fn deadline_resolves_the_future() {
-    let Some((_sandbox, plugin)) = load() else {
+    let Some((_, plugin)) = GUEST.as_ref() else {
         return;
     };
     let caps = Capabilities::strict(Duration::from_millis(100));

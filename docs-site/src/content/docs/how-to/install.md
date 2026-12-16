@@ -9,7 +9,7 @@ install it.
 
 The [releases page](https://github.com/omnicaliber/omnicaliber/releases)
 lists the available versions. If the page is empty or has no archive for your computer,
-[build the CLI from source](/omnicaliber/docs/how-to/build-cli/).
+[build the CLI from source](/omnicaliber/how-to/build-cli/).
 
 Each archive name contains a target. Find the target for your computer:
 
@@ -169,5 +169,5 @@ Use an exact version in continuous integration, or CI. The GitHub address
 ## Check a file
 
 The CLI is ready to use.
-[Check a local file](/omnicaliber/docs/how-to/check-local-files/) shows how to
+[Check a local file](/omnicaliber/how-to/check-local-files/) shows how to
 do the first check.

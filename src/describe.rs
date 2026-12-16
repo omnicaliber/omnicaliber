@@ -141,6 +141,15 @@ pub struct PluginDescription {
     pub version: String,
 }
 
+/// How a selected rule became active for this path.
+#[derive(Debug, Serialize)]
+pub struct RuleOrigin {
+    /// The default set or the configuration entry that last enabled the rule.
+    pub origin: String,
+    /// Every explicit entry for the rule in application order.
+    pub configured_by: Vec<String>,
+}
+
 /// One rule as it would run against a path: identity, effective enforcement,
 /// resolved parameters, and the documentation an agent reads to comply. Worker
 /// rules name their plugin, and have no analysis or documentation.
@@ -148,6 +157,9 @@ pub struct PluginDescription {
 pub struct RuleDescription {
     /// Stable rule identifier used in configuration, findings, and `--rule`.
     pub id: String,
+    /// Available when projected from a scoped configuration.
+    #[serde(flatten)]
+    pub source: Option<RuleOrigin>,
     /// Effective severity after any configuration override: "error",
     /// "warning", or "info".
     pub severity: String,
@@ -224,6 +236,7 @@ impl RuleDescription {
         let docs = builtin.docs();
         Self {
             id: id.to_owned(),
+            source: None,
             severity: severity.id().to_owned(),
             blocks: severity == Severity::Error,
             allow_inline_suppression: rule.allow_inline_suppression,

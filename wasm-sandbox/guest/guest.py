@@ -32,10 +32,10 @@ def _apply_stress(request: dict) -> None:
         raise types.Err(f"allocated {len(chunks)} chunks")
     if stress == "filesystem":
         # No directory is preopened, so this open must fail.
-        with open("/etc/passwd", encoding="utf-8") as handle:  # noqa: PTH123
+        with open("/etc/passwd", encoding="utf-8") as handle:
             raise types.Err(f"read {len(handle.read())} bytes")
     if stress == "network":
-        import socket  # noqa: PLC0415 - only needed on this test path.
+        import socket
 
         socket.create_connection(("example.com", 80), timeout=1).close()
         raise types.Err("opened a socket")
@@ -83,14 +83,14 @@ class Worker(WorkerExport):
                     "protocol": 2,
                     "request": payload["request"],
                     "export": check["export"],
-                    "id": "phrases",
+                    "id": "notes-phrases",
                     "version": "1.0.0",
                     "result": {"findings": findings},
                 }
             )
         except types.Err:
             raise
-        except Exception as error:  # noqa: BLE001 - surface any fault as a guest error.
+        except Exception as error:
             raise types.Err(str(error)) from error
 
     def adapt(self, request: str) -> str:
@@ -98,6 +98,8 @@ class Worker(WorkerExport):
         try:
             payload = json.loads(request)
             _apply_stress(payload)
+            if payload.get("operation") == "image-ocr" and payload.get("protocol") == 2:
+                return _recognize_fixture(payload)
             if payload.get("protocol") != 2 or payload.get("operation") != "adapt":
                 raise types.Err("expected protocol-2 adapt request")
             fragments = []
@@ -125,12 +127,42 @@ class Worker(WorkerExport):
                     "protocol": 2,
                     "request": payload["request"],
                     "export": payload["export"],
-                    "id": "notes",
+                    "id": "notes-phrases",
                     "version": "1.0.0",
                     "result": {"snapshot": payload["snapshot"], "fragments": fragments},
                 }
             )
         except types.Err:
             raise
-        except Exception as error:  # noqa: BLE001 - surface any fault as a guest error.
+        except Exception as error:
             raise types.Err(str(error)) from error
+
+
+def _recognize_fixture(payload: dict) -> str:
+    """A one-glyph OCR fixture. Unknown images cannot support a clean result."""
+    glyph = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAMAAAAFCAAAAAClGgl+AAAAD0"
+        "lEQVR4nGNgAIL/SBAIADvYBfuKhm3NAAAAAElFTkSuQmCC"
+    )
+    if payload["data_base64"] != glyph:
+        raise types.Err("incomplete recognition: unknown raster")
+    word = {
+        "text": "I",
+        "bounds": {"x": 0, "y": 0, "width": 3, "height": 5},
+        "line": 1,
+    }
+    return json.dumps(
+        {
+            "protocol": 2,
+            "request": payload["request"],
+            "export": payload["export"],
+            "id": "notes-phrases",
+            "version": "1.0.0",
+            "result": {
+                "schema": "recognition@1",
+                "complete": True,
+                "snapshot": payload["snapshot"],
+                "view": {"width": 3, "height": 5, "words": [word]},
+            },
+        }
+    )

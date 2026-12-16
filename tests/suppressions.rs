@@ -564,7 +564,8 @@ fn nothing_is_reported_when_no_rule_runs() {
 #[test]
 fn protected_source_rules_keep_the_original_and_report_the_directive() {
     let rules = selected(&serde_json::json!({
-        "omnicaliber/max-lines": {"allow_inline_suppression": false, "options": {"max": 1}}
+        "omnicaliber/max-lines": {"allow_inline_suppression": false, "options": {"max": 1}},
+        "omnicaliber/unused-suppression": {}
     }));
     for (format, open, close) in [("markdown", "<!-- ", " -->"), ("python", "# ", "")] {
         for action in ["disable", "disable-line", "disable-next-line"] {
@@ -585,6 +586,20 @@ fn protected_source_rules_keep_the_original_and_report_the_directive() {
                     .unwrap();
                 assert_eq!(source[policy.primary().span.clone()], words);
                 assert_eq!(policy.severity(), Severity::Error);
+                if names.is_empty() {
+                    assert!(policy.fix.is_none());
+                } else {
+                    let fix = policy.fix.as_ref().unwrap();
+                    assert_eq!(fix.safety, FixSafety::Safe);
+                    let edit = &fix.edits[0];
+                    let mut fixed = source.clone();
+                    fixed.replace_range(edit.span.clone(), &edit.replacement);
+                    if format == "markdown" {
+                        assert_eq!(fixed, "x\n");
+                    } else {
+                        assert_eq!(fixed, source.replace(&format!(" {words}"), ""));
+                    }
+                }
                 assert!(found.iter().any(|f| f.rule_id == "omnicaliber/max-lines"));
             }
         }
@@ -595,7 +610,8 @@ fn protected_source_rules_keep_the_original_and_report_the_directive() {
 fn protected_prose_ignores_bare_disables_while_other_rules_still_use_them() {
     let rules = selected(&serde_json::json!({
         "omnicaliber/no-em-dash": {"allow_inline_suppression": false},
-        "omnicaliber/repeated-sentence": {}
+        "omnicaliber/repeated-sentence": {},
+        "omnicaliber/unused-suppression": {}
     }));
     let source = "<!-- omnicaliber-disable: example -->\nOne — two. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog.\n<!-- omnicaliber-enable -->";
     let found = lint(&Document::parse(source), &rules).unwrap();
@@ -604,4 +620,68 @@ fn protected_prose_ignores_bare_disables_while_other_rules_still_use_them() {
     assert_eq!(found[1].rule_id, "omnicaliber/no-em-dash");
     let clean = "<!-- omnicaliber-disable: example -->\nClean.\n";
     assert_eq!(lint(&Document::parse(clean), &rules).unwrap().len(), 1);
+}
+
+#[test]
+fn protected_and_allowed_rules_share_a_directive_across_stages() {
+    let rules = selected(&serde_json::json!({
+        "omnicaliber/max-lines": {"allow_inline_suppression": false, "options": {"max": 10}},
+        "omnicaliber/no-em-dash": {},
+        "omnicaliber/unused-suppression": {}
+    }));
+    let mixed =
+        "<!-- omnicaliber-disable omnicaliber/max-lines omnicaliber/no-em-dash: example -->";
+    for (directive, text, count) in [
+        (mixed, "Plain.", 2),
+        (mixed, "One — two.", 1),
+        ("<!-- omnicaliber-disable: example -->", "Plain.", 1),
+        ("<!-- omnicaliber-disable: example -->", "One — two.", 1),
+    ] {
+        let source = format!("{directive}\n{text}\n");
+        let (found, errors) = mistakes("markdown", &source, &rules);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(found.len(), count, "{source}: {found:?}");
+        assert!(found.iter().all(|finding| finding.fix.is_none()));
+        assert!(
+            found
+                .iter()
+                .any(|finding| finding.rule_id == "omnicaliber/forbidden-suppression")
+        );
+        if count == 2 {
+            let unused = found
+                .iter()
+                .find(|finding| finding.rule_id == "omnicaliber/unused-suppression")
+                .unwrap();
+            assert!(unused.message.contains("omnicaliber/no-em-dash"));
+            assert!(!unused.message.contains("omnicaliber/max-lines"));
+        }
+    }
+}
+
+#[test]
+fn a_directive_naming_only_protected_rules_can_be_deleted_across_stages() {
+    let mut rules = selected(&serde_json::json!({
+        "omnicaliber/max-lines": {"allow_inline_suppression": false, "options": {"max": 10}},
+        "omnicaliber/no-em-dash": {"allow_inline_suppression": false},
+        "omnicaliber/unused-suppression": {}
+    }));
+    let source = "<!-- omnicaliber-disable omnicaliber/max-lines omnicaliber/no-em-dash: example -->\nPlain.\n";
+    for check_unused in [true, false] {
+        if !check_unused {
+            rules.retain(|rule| rule.id() != "omnicaliber/unused-suppression");
+        }
+        let (found, errors) = mistakes("markdown", source, &rules);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            found
+                .iter()
+                .all(|finding| finding.rule_id == "omnicaliber/forbidden-suppression")
+        );
+        let fix = found
+            .iter()
+            .find_map(|finding| finding.fix.as_ref())
+            .unwrap();
+        assert_eq!(fix.edits[0].span, 0..source.find("Plain.").unwrap());
+    }
 }

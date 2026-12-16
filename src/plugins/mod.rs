@@ -1,5 +1,5 @@
 //! Repository-local workers for mapped prose and declared structural facts.
-//! Workers are trusted executables, not a security sandbox.
+//! Command workers are trusted executables. A host can also supply a sandboxed transport.
 use crate::formats::Format;
 mod adapters;
 #[cfg(not(target_arch = "wasm32"))]
@@ -7,6 +7,12 @@ mod admission;
 mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 mod calls;
+#[cfg(not(target_arch = "wasm32"))]
+mod component;
+#[cfg(not(target_arch = "wasm32"))]
+pub use component::Component;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use component::ComponentOcr;
 #[cfg(target_arch = "wasm32")]
 #[path = "browser_calls.rs"]
 mod calls;
@@ -87,6 +93,8 @@ pub struct Host {
     inputs: admission::Inputs,
     #[cfg(not(target_arch = "wasm32"))]
     pool: pool::Pool,
+    #[cfg(not(target_arch = "wasm32"))]
+    component: Option<Arc<dyn Component>>,
 }
 impl Host {
     /// Every rule ID that the host or a pinned plugin defines.
@@ -132,6 +140,8 @@ impl Host {
             inputs: admission::Inputs::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pool: pool::Pool::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            component: None,
         })
     }
 

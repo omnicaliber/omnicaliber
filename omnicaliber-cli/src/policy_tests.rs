@@ -86,7 +86,7 @@ fn visible_count(command: &Command, report: &RunReport) -> Result<usize, String>
         quiet: command.presentation.generates_baseline || report.planned(),
         ..command.presentation.filter
     };
-    output_format::write_run(OutputFormat::Json, &mut bytes, report, filter)
+    output_format::write_run(OutputFormat::Json, &mut bytes, report, filter, None)
         .map_err(|error| error.to_string())?;
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;

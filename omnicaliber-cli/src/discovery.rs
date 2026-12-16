@@ -31,6 +31,8 @@ use omnicaliber_core::{
 /// What directory and glob traversal leaves out. Literal paths skip all of it,
 /// except `exclusions` under `force_exclude`.
 pub(crate) struct Filters<'a> {
+    /// A file list never requests traversal, even if a file disappears.
+    pub literal_only: bool,
     /// Honor `.gitignore` and `.ignore`.
     pub respect_ignore: bool,
     /// Whether the command can read a file, judged by its path.
@@ -54,6 +56,46 @@ impl Filters<'_> {
                 && path.canonicalize().is_ok_and(|path| path == *baseline)
         })
     }
+}
+
+/// Read a UTF-8 file list without interpreting options, quotes or patterns.
+///
+/// # Errors
+/// Reject unreadable lists, empty records and inputs other than named files.
+pub(crate) fn read_list(source: &Path, null: bool) -> Result<Vec<PathBuf>, String> {
+    let text = if crate::inputs::is_stdin(source) {
+        std::io::read_to_string(std::io::stdin().lock())
+    } else {
+        std::fs::read_to_string(source)
+    }
+    .map_err(|error| format!("--files-from {}: {error}", source.display()))?;
+    let names: Box<dyn Iterator<Item = &str>> = if null {
+        Box::new(text.split_terminator('\0'))
+    } else {
+        Box::new(text.lines())
+    };
+    let mut files = Vec::new();
+    for (index, name) in names.enumerate() {
+        let path = Path::new(name);
+        if name.is_empty() || name.contains('\0') || crate::inputs::is_stdin(path) {
+            return Err(format!(
+                "--files-from entry {}: expected a file path, got {name:?}",
+                index + 1
+            ));
+        }
+        if path.metadata().is_ok_and(|metadata| !metadata.is_file()) {
+            return Err(format!("--files-from: {name:?} is not a regular file"));
+        }
+        // Leave read failures to the per-file report so other findings survive.
+        files.push(path.to_owned());
+    }
+    if files.is_empty() {
+        return Err(format!(
+            "--files-from {}: empty file list",
+            source.display()
+        ));
+    }
+    Ok(files)
 }
 
 /// Characters that make an argument a glob pattern rather than a literal path.
@@ -123,19 +165,29 @@ const fn excluded_note(excluded: bool) -> &'static str {
     }
 }
 
+#[derive(Default)]
+struct Walk {
+    found: Vec<PathBuf>,
+    excluded: bool,
+    links: Vec<PathBuf>,
+    errors: Vec<String>,
+}
+
+pub(crate) struct Discovery {
+    pub inputs: Vec<RunInput>,
+    pub links: Vec<PathBuf>,
+    pub errors: Vec<String>,
+}
+
 /// Walk `root`, returning the lintable files that match `matcher` (every file
 /// when `None`) in deterministic order, and whether the configuration excluded
-/// anything. A per-entry traversal error skips that entry and warns, so the
-/// rest of the walk still yields its files.
-fn walk(
-    root: &Path,
-    matcher: Option<&GlobSet>,
-    filters: &Filters<'_>,
-    cwd: &Path,
-) -> (Vec<PathBuf>, bool) {
+/// anything. Keep traversal errors alongside the files we can check.
+fn walk(root: &Path, matcher: Option<&GlobSet>, filters: &Filters<'_>, cwd: &Path) -> Walk {
+    let mut result = Walk::default();
     // The filter below does not see the root itself.
     if filters.exclusions.excludes_directory(&cwd.join(root)) {
-        return (Vec::new(), true);
+        result.excluded = true;
+        return result;
     }
     let respect_ignore = filters.respect_ignore;
     let mut builder = WalkBuilder::new(root);
@@ -172,37 +224,43 @@ fn walk(
             !skip
         }
     });
-    let mut found = Vec::new();
-    let mut excluded = false;
     for entry in builder.build() {
         let entry = match entry {
             Ok(entry) => entry,
-            // A traversal error, such as an unreadable subdirectory, skips that
-            // entry but still lets the rest of the walk be checked, matching the
-            // per-file read-error contract and ripgrep's behavior.
             Err(error) => {
-                eprintln!("{error}");
+                result
+                    .errors
+                    .push(omnicaliber_core::reporting::escape_line(&error.to_string()));
                 continue;
             }
         };
-        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+        if !entry
+            .file_type()
+            .is_some_and(|kind| kind.is_file() || kind.is_symlink())
+        {
             continue;
         }
         let path = relative(entry.path());
         if matcher.is_some_and(|set| !set.is_match(&path)) {
             continue;
         }
-        if !(filters.accepts)(&path) || filters.is_baseline(&path) {
+        let link = entry.path_is_symlink();
+        if (!link && !(filters.accepts)(&path)) || filters.is_baseline(&path) {
             continue;
         }
         if filters.exclusions.excludes_file(&cwd.join(&path)) {
-            excluded = true;
+            result.excluded = true;
             continue;
         }
-        found.push(path);
+        if link {
+            result.links.push(path);
+        } else {
+            result.found.push(path);
+        }
     }
-    found.sort();
-    (found, excluded || pruned.load(Ordering::Relaxed))
+    result.found.sort();
+    result.excluded |= pruned.load(Ordering::Relaxed);
+    result
 }
 
 /// Expand input arguments, given from `cwd`, into concrete inputs.
@@ -220,13 +278,16 @@ fn walk(
 /// when only a file-set rule reads what the arguments reach.
 ///
 /// # Errors
-/// Returns an error for a non-UTF-8 argument, an invalid glob, a traversal
-/// failure, or a glob/directory that matches nothing.
+/// Returns an error for a non-UTF-8 argument, an invalid glob, or an unmatched
+/// argument when there are no discovery notifications.
 pub(crate) fn resolve(
     files: &[PathBuf],
     filters: &Filters<'_>,
     cwd: &Path,
-) -> Result<Vec<RunInput>, String> {
+) -> Result<Discovery, String> {
+    let mut errors = Vec::new();
+    let mut unmatched = Vec::new();
+    let mut links = Vec::new();
     let mut resolved = Vec::new();
     let mut seen = HashSet::new();
     let mut skipped = HashSet::new();
@@ -240,27 +301,34 @@ pub(crate) fn resolve(
             resolved.push(RunInput::stdin());
             continue;
         }
-        let expansion = if token.is_dir() {
-            let (found, excluded) = walk(token, None, filters, cwd);
-            if found.is_empty() && !(filters.reaches_set)(token)? {
-                return Err(format!(
-                    "no lintable files found in directory: {text}{}",
-                    excluded_note(excluded)
-                ));
+        let directory = token.is_dir();
+        let expansion = if !filters.literal_only
+            && (directory || (has_glob(text) && !token.is_file()))
+        {
+            let (walked, empty) = if directory {
+                (
+                    walk(token, None, filters, cwd),
+                    "no lintable files found in directory",
+                )
+            } else {
+                let mut builder = GlobSetBuilder::new();
+                builder.add(compile_pattern(text)?);
+                let matcher = builder.build().map_err(|error| error.to_string())?;
+                (
+                    walk(&walk_root(text), Some(&matcher), filters, cwd),
+                    "no lintable files matched pattern",
+                )
+            };
+            if walked.found.is_empty() && walked.errors.is_empty() && !(filters.reaches_set)(token)?
+            {
+                unmatched.push(omnicaliber_core::reporting::escape_line(&format!(
+                    "{empty}: {text}{}",
+                    excluded_note(walked.excluded)
+                )));
             }
-            found
-        } else if has_glob(text) && !token.is_file() {
-            let mut builder = GlobSetBuilder::new();
-            builder.add(compile_pattern(text)?);
-            let matcher = builder.build().map_err(|error| error.to_string())?;
-            let (found, excluded) = walk(&walk_root(text), Some(&matcher), filters, cwd);
-            if found.is_empty() && !(filters.reaches_set)(token)? {
-                return Err(format!(
-                    "no lintable files matched pattern: {text}{}",
-                    excluded_note(excluded)
-                ));
-            }
-            found
+            links.extend(walked.links);
+            errors.extend(walked.errors);
+            walked.found
         } else if filters.force_exclude && filters.exclusions.excludes_file(&cwd.join(token)) {
             skipped.insert(token);
             continue;
@@ -277,6 +345,11 @@ pub(crate) fn resolve(
             }
         }
     }
+    // Keep traversal errors and skipped links visible in the report.
+    if errors.is_empty() && links.is_empty() && !unmatched.is_empty() {
+        return Err(unmatched.join("\n"));
+    }
+    errors.extend(unmatched);
     if !skipped.is_empty() {
         let rest = if resolved.is_empty() {
             "; no files to check"
@@ -289,5 +362,18 @@ pub(crate) fn resolve(
             if skipped.len() == 1 { "" } else { "s" },
         );
     }
-    Ok(resolved)
+    // A literal argument can select a link that a different argument skipped.
+    if !links.is_empty() {
+        let selected: HashSet<_> = resolved.iter().filter_map(RunInput::path).collect();
+        links.retain(|path| !selected.contains(cwd.join(path).as_path()));
+        links.sort();
+        links.dedup();
+    }
+    errors.sort();
+    errors.dedup();
+    Ok(Discovery {
+        inputs: resolved,
+        links,
+        errors,
+    })
 }

@@ -6,12 +6,8 @@ runs a rule and adapter as a WebAssembly component under Wasmtime, using
 [Plugin Communication Protocol](../schemas/worker-protocol/README.md) version 2,
 with every host capability denied unless the host explicitly grants it.
 
-It sits **alongside** the trusted process-worker tier
-([ADR 0008](../docs/decisions/0008-worker-plugins.md)), not in place of it. The
-process tier is for local code you already trust; this tier is for a plugin a
-third party wrote. It is self-contained, with its own lockfile, and excluded
-from the core workspace so the wasmtime dependency tree stays out of the main
-build. The CLI does not load sandboxed plugins yet.
+The native CLI links this crate. Core and the browser bindings do not.
+Command workers still run with the user's permissions.
 
 ## What it demonstrates
 
@@ -19,9 +15,9 @@ build. The CLI does not load sandboxed plugins yet.
   filesystem, no network, no environment. The [WIT world](wit/world.wit) exports
   `worker` and imports nothing of its own, so the guest cannot name a capability
   the host did not grant.
-- **Parity.** The sandboxed guest produces byte-identical version 1 output to
+- **Parity.** The sandboxed guest produces equivalent protocol-2 output after matching plugin IDs to
   the trusted process workers in `../examples/plugins` on the same inputs.
-- **Bounded resources.** CPU (epoch deadline and fuel), memory (`StoreLimits`),
+- **Bounded resources.** CPU (epoch deadline and fuel), memory (a store resource limiter),
   and the per-call deadline each trap a pathological guest.
 - **Supply chain.** The host verifies a pinned version plus a content checksum
   before trusting the component.
@@ -33,14 +29,13 @@ build product (about 17.6 MiB) and is never committed. Build it, then run the
 demo:
 
 ```sh
-uv tool install componentize-py   # one-time
-./build-guest.sh                  # produces guest/guest.wasm and guest/guest.sha256
-cargo run --release               # runs the demo
-cargo test --release              # parity, deny-by-default, and bound tests
+uv run --no-project --python 3.13 --with componentize-py==0.25.1 ./build-guest.sh
+cargo run                         # runs the demo
+cargo test                        # parity, deny-by-default, and bound tests
 ```
 
-The tests skip rather than fail when `guest/guest.wasm` is absent, so a checkout
-without the toolchain still passes `cargo test`.
+Local tests skip guest calls when `guest/guest.wasm` is absent. CI checks that
+the build produced a nonempty component before running the suite.
 
 ### Sample demo output
 
@@ -70,57 +65,165 @@ cold start: compiled component in 7.18s
 ```
 
 Numbers are from an Apple M-series laptop, Wasmtime 45.0.3, componentize-py
-0.25.1. They predate the move to Wasmtime 51.0.0 and have not been re-measured. Warm Wasm execution is far cheaper than a process spawn, but pays a
-one-time compile that a real integration would cache with
-`Component::serialize`.
+0.25.1. They predate the move to Wasmtime 51.0.0 and have not been re-measured.
 
-## Authoring a sandboxed plugin
+The unoptimized native CLI on Apple Silicon took 88.4 seconds to start the
+component host and compile the 17.6 MiB guest with Wasmtime 51. Across 20
+calls per operation, median time including pipe transfer was 6.52 ms for
+`adapt` and 6.55 ms for `check`. These calls reused the same process. A new
+CLI invocation recompiles the component even with a populated download cache.
 
-A plugin is a WebAssembly component that exports the [`worker`](wit/world.wit)
-interface. Each export takes and returns a version 1 JSON string, exactly the
-message a process worker reads on stdin and writes on stdout, so an existing
-worker's logic ports directly.
+### Fresh CLI processes
 
-1. **Implement the exports.** See [`guest/guest.py`](guest/guest.py). `check`
-   runs a rule over decoded prose and returns findings; `adapt` decodes a source
-   document into mapped prose fragments. Offsets on the wire are UTF-8 bytes. A
-   returned string is success; raising `Err(message)` is a guest error, the
-   sandbox equivalent of a worker exiting non-zero.
-2. **Declare capabilities and identity.** See [`guest/manifest.json`](guest/manifest.json).
-   It pins an exact version, declares the deny-by-default capability bounds
-   (filesystem, network, environment all off; memory, fuel, and deadline bounds),
-   and records where the content checksum is locked.
-3. **Build and pin.** `./build-guest.sh` compiles the component and writes its
-   SHA-256 to the checksum lock. In a real policy the pinned version and that
-   checksum would live beside each other, so a mismatched artifact is refused
-   before it runs.
+The published 0.5.0 CLI cannot run sandboxed plugins.
+For this comparison, we made two distribution builds from source after that release.
+Both builds use the Python guest (18,442,966 bytes,
+`componentize-py` 0.25.1), Wasmtime 51.0.0 and Rust 1.100.1 on a ten-core
+Apple M1 Max running macOS 27.2.1 (arm64). The repository has no smaller
+guest that implements the worker world.
 
-A guest does not need to be Python. Any language that compiles to a WebAssembly
-component implementing the `worker` world works; a guest without a bundled
-interpreter (for example Rust) would be far smaller and skip the compile cost,
-and is the natural next step.
+The serial build spent 5.59 of 5.76 seconds compiling on a typical repeat
+run. We set a target of under two seconds for the median repeat on this
+fixture, roughly one third of the baseline. Both builds used the same guest
+and source, apart from the Wasmtime feature and its dependencies.
 
-## Supply chain
+| Compilation | Run                 | Startup (ms) | Compile (ms) | Total (ms) |
+| ----------- | ------------------- | -----------: | -----------: | ---------: |
+| Serial      | First               |          132 |         6113 |       6279 |
+| Serial      | Median of next five |          112 |         5587 |       5756 |
+| Parallel    | First               |           45 |         1314 |       1381 |
+| Parallel    | Median of next five |           40 |          866 |        928 |
 
-Isolation and provenance are separate properties. The sandbox stops a plugin
-from doing harm at runtime; it says nothing about whether you are running the
-plugin you think you are. This tier therefore requires, and the host enforces:
+Each column has its own median. The builds ran in separate batches, so
+we cannot attribute the startup difference to parallelism. Compilation
+alone accounts for most of the 4.83 seconds saved. A host with fewer
+available cores may see a smaller gain.
 
-- **A pinned version plus a content checksum.** A version pin checks metadata;
-  it is not a signature or a content checksum. The host re-hashes the component
-  bytes at load time and refuses a mismatch (`harness::verify_supply_chain`).
-  Here the checksum lock is build-local: `build-guest.sh` writes it
-  from the bytes it just built, so it demonstrates the mechanism but cannot
-  detect substitution on its own. A real pin needs an author-published, committed
-  (and ideally signed) expected hash that a tampered rebuild cannot regenerate.
-- **The capability manifest at runtime.** The host derives the runtime bounds
-  from the manifest's `capabilities` block (`Manifest::capabilities`) and refuses
-  a manifest that requests filesystem, network, or environment access, which the
-  tier does not offer. There is no path to widen a bound from inside the guest.
+Run this manual experiment from a clean repository root in a dedicated
+worktree. Build the guest once with the command above from `wasm-sandbox`.
+For each distribution build, insert this temporary probe in
+`omnicaliber-cli/src/sandbox/runtime.rs` immediately before the child writes
+`ready`. Leave it out of shipped binaries.
 
-Sigstore-style provenance is a prerequisite before any plugin registry, and is
-out of scope for this crate. There is no marketplace, registry, or signing
-pipeline here; those controls are documented, not built.
+```rust
+eprintln!(
+    "bench {} {}",
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos(),
+    component.compile_time().as_nanos()
+);
+```
+
+Use the same source for both builds. For the serial baseline remove
+`"parallel-compilation"` from the Wasmtime features in
+`wasm-sandbox/Cargo.toml` and refresh the root lockfile with
+`cargo metadata --format-version 1 > /dev/null`. Restore the manifest and
+lockfile for the parallel build. Retain both binaries.
+
+```sh
+mode=serial # then parallel
+cargo build --locked --release -p omnicaliber-cli --bin omnicaliber
+cp target/release/omnicaliber "target/omnicaliber-$mode"
+python3 wasm-sandbox/tests/measure_startup.py "target/omnicaliber-$mode"
+```
+
+The [driver](tests/measure_startup.py) uses the replay test's synthetic GitHub
+verifier to fetch once outside the timer. It removes the verifier and runs six
+fresh processes on `examples/plugins/sample.notes`. Each must exit 1 with a
+verified component and the same artifact report. Startup covers launch through
+the start of compilation, including offline verification, pipe transfer and
+engine setup. Compile includes linking and checking the worker interface.
+Total includes both phases, guest calls, JSON reporting and exit. The probe
+and driver use the system clock across processes. Keep the clock steady and
+run without competing builds. Timing stays outside correctness CI.
+
+## Test a local build
+
+From the repository root, build the CLI and guest. Only authors need
+`componentize-py`. The build writes both portable assets to `guest/dist`.
+
+```sh
+cargo build -p omnicaliber-cli --bin omnicaliber
+wasm-sandbox/build-guest.sh
+cli=target/debug/omnicaliber
+bundle=wasm-sandbox/guest/dist
+"$cli" plugin test "$bundle/manifest.json" -- examples/plugins/sample.notes
+```
+
+Expect exit 1 and a `notes-phrases/avoid` finding on “tea” on line 2.
+The adapter skips the metadata line. Change the message in `guest/guest.py`,
+rebuild and repeat. The message and reported digest should change without a
+version bump. The CLI prints a JSON record on stderr identifying an unverified
+local build. Add `--output-format json` before `--` to see the digest and
+verification status under `component` in the report. It reads only `manifest.json` and its sibling `guest.wasm`.
+
+Run `python3 wasm-sandbox/tests/test_cli.py -v` to compare that result with
+locked replay, rebuild the guest with a different message and check that
+the original result returns after an override. This test substitutes a
+verifier that checks the GitHub CLI arguments against synthetic evidence.
+
+The [worker interface](wit/world.wit) carries protocol-2 JSON. The sample
+exports a phrase check, mapped prose and a one-glyph OCR fixture. The last
+recognizes only its test raster and reports other images as incomplete.
+
+## Install and replay a release
+
+Build once. Have a tag-triggered GitHub-hosted workflow attest both
+`manifest.json` and `guest.wasm` and upload the same files as release assets.
+A second build can have a different digest. Consumers need the CLI and
+[gh attestation verify](https://cli.github.com/manual/gh_attestation_verify).
+
+Set `OMNICALIBER_PLUGIN_POLICY` in the host environment to an absolute path
+outside the checkout. For example, this policy waits seven days after the
+latest of publication and either asset update. Use zero for no waiting period.
+
+```json
+{
+  "repository": "example/notes",
+  "workflow": "example/notes/.github/workflows/release.yml",
+  "cache": "/path/to/private/omnicaliber-plugins",
+  "minimum_release_age_seconds": 604800,
+  "sandbox_only": true,
+  "allow_development": false
+}
+```
+
+Keep the cache private to the host. From the project root, review the
+publisher, tag, asset IDs, digests, requested inputs, limits and grants.
+
+```sh
+omnicaliber plugin add https://github.com/example/notes --export avoid,text
+omnicaliber plugin add https://github.com/example/notes --export avoid,text --approve "$REVIEW_SHA256"
+omnicaliber plugin inspect
+omnicaliber fixtures/sample.notes
+```
+
+Use `plugin update` to change the pin. Add `--tag v1.0.0` to both commands
+to request an exact release. The cooldown still applies. Untagged resolution
+examines up to 100 releases. The CLI uses `GH_TOKEN` for private downloads.
+Commit `omnicaliber.plugins.lock` and set `lock_sha256` in the CI host policy
+to the approved review digest. This binds CI to the exact lock even on a
+fresh machine. Run `omnicaliber plugin fetch --locked` before disconnecting.
+
+To rotate a CI pin, run `plugin update` on the approving machine with its
+existing cache receipt and no `lock_sha256`. Review and approve the new
+digest there. Commit the replacement lock and provision its digest through
+the trusted CI configuration. A pinned runner rejects a different lock,
+including during an update. Keep that restriction in place throughout rotation.
+
+For [offline verification](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/verify-attestations-offline),
+copy both assets and their respective attestation bundles named
+`manifest.json.jsonl` and `guest.wasm.jsonl` into one directory. Set
+`trusted_root` in host policy to an independently provisioned absolute path
+to GitHub's trusted root file. Run `omnicaliber plugin fetch --locked --from DIR`.
+Afterward linting rehashes the cached files without GitHub access. Revoke a
+release by removing its approval or changing the external pin.
+
+On a developer machine, set `allow_development` to true in the external policy
+to try `omnicaliber --plugin-override notes-phrases=dist/manifest.json fixtures/sample.notes`.
+The next ordinary invocation uses the release. Keep development disabled in CI.
+For untrusted checkouts use sandbox-only mode, a trusted PATH and no provider
+credentials. This mode rejects command plugins, named sources and configured
+executable paths. Built-in rules can still use host services.
 
 ## Layout
 

@@ -259,9 +259,9 @@ The research note records the full contract and tracks the remaining open items.
 
 SARIF `helpUri` and the language server's `codeDescription.href` shall link each
 first-party rule to its section of the
-[published rule reference](https://omnicaliber.github.io/omnicaliber/docs/reference/rules/),
+[rule reference](../../docs-site/src/content/docs/reference/rules.md),
 for example
-`https://omnicaliber.github.io/omnicaliber/docs/reference/rules/#omnicaliberno-em-dash`.
+`https://omnicaliber.github.io/omnicaliber/reference/rules/#omnicaliberno-em-dash`.
 Rules from other owners shall have no link. `Metadata::documentation_url` shall be
 the only source of these URLs, and a browser test shall check that the built page
 has every anchor.
@@ -1285,13 +1285,17 @@ through the real adapter and compares findings against declared cases
 language-agnostic driver over the `check` process seam, usable against any rule
 language, and shall not bind to any one SDK's test runner.
 
-A case suite is JSON with a `config` path, the qualified `rule` under test, and
-`cases`. `config` and `fixture` resolve relative to the suite file. Each case shall
-name exactly one of a `fixture` artifact or inline `text`, and shall carry the
-complete `expect`ed findings; an empty `expect` asserts silence. Each expectation
-is a qualified `finding` id and a `substring`. Loading shall reject a suite whose rule has no negative (silent) case, a case that sets both or neither
-of `fixture`/`text`, and inline `text` without a `path` or a `format`. Without a
-`path`, loading shall also reject a `format` beside a `fixture`.
+A suite has a `config` path and a nonempty array of `cases`
+([ADR 0069](../decisions/0069-rule-test-cases.md)). Each case names one
+qualified `rule` to run. The loader shall require a silent case for **each**
+distinct rule. An empty or omitted `expect` asserts silence. Otherwise the
+case lists every finding by `finding` (the case's rule) and `substring`.
+The loader shall reject unknown fields, including `message`, with their name,
+file, line and column. A load error gives `omnicaliber plugins test` exit status 2.
+
+Each case shall supply exactly one of `fixture`, `text` or `files`. The suite's
+directory resolves both `config` and `fixture`. Inline `text` requires a `path`
+or `format`. A `fixture` accepts `format` only alongside `path`.
 
 A case may set `path`, a file name relative to the configuration's directory. The
 harness shall check the content of `text` or `fixture` as if it were that file:
@@ -1313,10 +1317,46 @@ A case shall fail when its rule is off or skipped for its document, even when th
 case expects no findings, because the rule never ran. A file-set rule that is off for the
 case's path [still runs](#cases-use-the-same-run-as-the-command-line).
 
-For a [file-set rule](#rules-over-file-sets), a case shall set the `path` or `fixture` of one
-member. The content shall replace that file, and the rule shall read the other members from
-disk. The case shall compare the findings in every file, and shall fail when the rule is
-incomplete. The member may have an unknown extension, as [in a run](#when-the-rule-runs).
+For a [file-set rule](#rules-over-file-sets), choose how to supply the members.
+
+- To check against a checkout, name one member by `path` or `fixture`. Its
+  content replaces that member. The rule reads the others from disk.
+- To isolate discovery, supply a nonempty `files` array. Each entry has a
+  distinct configuration-relative `path` subject to the checks above and a
+  UTF-8 `text`. Only these paths participate in set matching. Apply the
+  configured patterns, exclusions, member limit and path ordering. Ignore
+  disk files and Git ignore files. A symlink on disk cannot merge two
+  inline paths. A pattern with no match still fails.
+  Each expectation shall name its primary `path` from this array, even for
+  one file. Only spans in the primary evidence count toward the substring.
+  Related locations cannot satisfy it. Other cases shall omit the expectation's `path`.
+
+A `files` case shall reject a case-level `path`, `format` or `fixed` and fail
+if the rule doesn't compare files. The host writes nothing. A worker opening
+a path itself sees the real filesystem. Omit a file to model absence. The
+entry object leaves room for a future unreadable state. Today all entries
+require text, and a parse or evaluation failure fails the case.
+
+Both modes compare findings in every member, including files with unknown
+extensions. An incomplete comparison fails the case.
+
+### How other tools group files and rules
+
+The linked revisions show why the suite shares configuration while each
+case selects one rule. Most of the lint helpers below take one source at a
+time. A comparison needs several sources in one invocation, and a separate
+expectation table keeps annotations out of formats such as JSON.
+
+| Tool                                                                                                                                                                                         | Files, findings and rules                                                                                                                                                                                                                              | Decision                                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| Go [txtar](https://github.com/golang/tools/blob/v0.38.0/txtar/archive.go#L17) and [analysistest](https://github.com/golang/tools/blob/v0.38.0/go/analysis/analysistest/analysistest.go#L336) | An archive separates named texts with markers. [WriteFiles](https://github.com/golang/tools/blob/v0.38.0/go/analysis/analysistest/analysistest.go#L36) writes a map to a temporary tree. Run checks one analyzer against want comments in each source. | Keep named texts and one analyzer per run. JSON needs no reserved marker, and writing a tree would change the root workers see. |
+| [TypeScript compiler](https://github.com/microsoft/TypeScript/blob/v5.9.3/src/harness/harnessIO.ts#L1310)                                                                                    | Filename directives split a test into virtual files. The [error baseline](https://github.com/microsoft/TypeScript/blob/v5.9.3/src/harness/harnessIO.ts#L540) groups compiler diagnostics by file across checks.                                        | Keep virtual files and file identity. A baseline across checks would couple one rule's cases to unrelated changes.              |
+| [typescript-eslint RuleTester](https://github.com/typescript-eslint/typescript-eslint/blob/v8.45.0/packages/rule-tester/src/RuleTester.ts)                                                   | Each run names a rule and groups valid and invalid cases. Each case checks one code string with an optional filename, so locations refer to that string.                                                                                               | Keep per-rule silence and isolation. A single filename can't locate a finding in another file.                                  |
+| RuboCop [expect_offense](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/rspec/expect_offense.rb)                                               | Carets mark ranges in one snippet for [one cop](https://github.com/rubocop/rubocop/blob/d27a9d9c561ff6935ea25aac99632f86b2e4b030/lib/rubocop/rspec/cop_helper.rb#L104).                                                                                | Check the precise source file and isolate the rule. Carets would alter the inputs to data parsers.                              |
+| [Semgrep tests](https://github.com/semgrep/semgrep/blob/v1.100.0/cli/src/semgrep/test.py)                                                                                                    | The runner reads test files from disk and indexes annotated lines by file and rule ID. Several IDs can share a line.                                                                                                                                   | Keep file and rule identity. One rule per case lets a silent example exclude unrelated findings.                                |
+| [OPA](https://github.com/open-policy-agent/opa/blob/v1.0.0/docs/content/policy-testing.md)                                                                                                   | A module groups test rules. Each can replace input with structured data and assert a policy result. Any filenames and finding locations belong to that data.                                                                                           | Share setup and replace input per test. Require paths in the harness so every worker language checks the same location.         |
+
+### Single-file inputs
 
 Without `path`, inline `text` is checked as a temporary file outside the
 configuration's directory, where only base rules apply. A `fixture` is checked at
@@ -1333,10 +1373,12 @@ Comparable tools informed `path` (reviewed 2026-12-13):
 | [textlint-tester](https://github.com/textlint/textlint/blob/master/packages/textlint-tester/src/test-util.ts)                                                                | `inputPath` is both the content and the path; inline `text` takes only an extension, `ext`.               | Rejected. Content and path are separate here, so a broken example can stay in a test directory.                                                               |
 | [Semgrep `--test`](https://github.com/semgrep/semgrep/blob/develop/cli/src/semgrep/test.py)                                                                                  | A rule's `paths` filters are ignored, because a test file is named after its rule and may not match them. | Rejected. A case states the path that it stands for, so filters can apply, and a mistake in them shows up.                                                    |
 
-Findings shall be identified by stable rule id plus the substring their span
+### Comparing findings
+
+For each expected path, match the stable rule id and the substring the span
 covers in the original source, never by message text, which may hold
-model-generated prose. The harness shall canonicalize findings by source line,
-column, rule id, then excerpt before comparison, and shall require an exact
+model-generated prose. The harness shall group findings by path in the shared
+finding order and require an exact
 multiset match: every expectation matches a distinct finding and no finding is
 left over. A fixture whose adapter or check fails shall fail its case with the
 recorded failure detail rather than silently reporting no findings.
@@ -1647,6 +1689,19 @@ through configuration, overrides, and `--list-rules`. Their only setting shall
 be `enabled`. Shared prose runners shall reject them.
 
 ## Worker plugins
+
+A [sandboxed CLI component](cli.md#sandboxed-cli-plugins) shall declare
+`omnicaliber:plugin/worker@1.0.0` and protocol 2. The host shall check the
+compiled interface before sending content. It shall send one selected
+`prose-rule` export per check and omit the source, real path and project
+root. The `adapt` entry point handles `mapped-prose@1` and `image-ocr@1`.
+Core shall check response identity, mappings and suggested edits as it does
+for command workers. A component cannot request callbacks or apply edits.
+
+Each call shall start in a fresh store with no directories, network or
+environment. The host shall reject requests above 256 MiB of linear memory,
+100 million fuel units or five seconds. It shall limit replies to 4 MiB and
+4096 findings, fragments or words. Component calls run one at a time.
 
 The host and plugin workers shall communicate through the
 [Plugin Communication Protocol](../../UBIQUITOUS_LANGUAGE.md#extension-vocabulary).

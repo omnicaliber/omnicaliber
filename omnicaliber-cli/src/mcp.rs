@@ -429,6 +429,10 @@ struct FileRules {
 /// resolved parameters, and documentation.
 #[derive(Debug, Serialize, JsonSchema)]
 struct EffectiveRule {
+    /// The default set, rules, or the override that enabled this rule.
+    origin: Option<String>,
+    /// Explicit configuration entries in application order.
+    configured_by: Vec<String>,
     /// Stable rule identifier (see `list_rules`).
     id: String,
     /// Effective severity after any configuration override: "error",
@@ -496,6 +500,10 @@ impl EffectiveRule {
             .is_some_and(serde_json::Map::is_empty))
         .then_some(rule.options);
         Self {
+            origin: rule.source.as_ref().map(|source| source.origin.clone()),
+            configured_by: rule
+                .source
+                .map_or_else(Vec::new, |source| source.configured_by),
             id: rule.id,
             severity: rule.severity,
             blocks: rule.blocks,

@@ -71,18 +71,18 @@ async fn fuel_cost(plugin: &LoadedPlugin) -> Result<()> {
     Ok(())
 }
 
-/// Prove the sandboxed guest matches the trusted process worker byte for byte.
+/// Prove the sandboxed guest returns the same JSON as the trusted process worker.
 async fn parity(plugin: &LoadedPlugin, caps: &Capabilities) -> Result<()> {
     println!("== Parity with trusted process workers ==");
 
     let check_request = harness::phrase_check_request(PROSE, PROSE);
     let wasm_check = plugin.check(&check_request, caps).await?;
-    let process_check = harness::run_process_worker("rule.py", &check_request)?;
+    let process_check = harness::run_process_worker("rule.py", &check_request).await?;
     report_parity("check (phrase rule)", &wasm_check.response, &process_check)?;
 
     let adapt_request = harness::adapt_request(NOTES);
     let wasm_adapt = plugin.adapt(&adapt_request, caps).await?;
-    let process_adapt = harness::run_process_worker("adapter.py", &adapt_request)?;
+    let process_adapt = harness::run_process_worker("adapter.py", &adapt_request).await?;
     report_parity(
         "adapt (.notes adapter)",
         &wasm_adapt.response,
@@ -188,7 +188,7 @@ async fn timings(plugin: &LoadedPlugin, caps: &Capabilities) -> Result<()> {
         let mut process = Vec::with_capacity(SAMPLES);
         for _ in 0..SAMPLES {
             let started = Instant::now();
-            harness::run_process_worker(script, request)?;
+            harness::run_process_worker(script, request).await?;
             process.push(started.elapsed());
         }
 
