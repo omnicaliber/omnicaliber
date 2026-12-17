@@ -14,6 +14,8 @@ pub(crate) const ID: &str = "omnicaliber/references-exist";
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> =
+        Some("Link to existing files and anchors and use unambiguous identifiers.");
     type Options = Options;
     type Prepared = PreparedProjectRelationships;
     fn metadata() -> Metadata {
@@ -43,7 +45,7 @@ impl RuleDefinition for Definition {
             locality: omnicaliber_core::rules::Locality::Project,
             confidence_threshold: None,
             supports_confidence_threshold: false,
-            available_in_browser: false,
+            available_in_browser: true,
             supports_comment_bodies: true,
             on_by_default: false,
             semantics: "5".into(),

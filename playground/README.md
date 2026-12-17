@@ -65,7 +65,16 @@ keeps findings from the other pages.
 
 ## Linked files and TODOs
 
-Examples that load more than one file treat the file queue as the checkout.
+Choose "Markdown · Broken page and stale heading" and run checks.
+`omnicaliber/references-exist` maps `/guide/` to `docs/` in this example.
+Select the stale link in the findings, then add `## Start` below `# Setup` in
+`docs/install.md`. Run checks again. Only the missing upgrade page remains.
+
+To check your own links, upload the Markdown files together. The browser
+usually supplies just the filenames, so `[Install](install.md)` can resolve
+but `[Install](docs/install.md)` needs the relative path. If a target is
+absent from the upload, the playground tells you which file to include.
+
 `omnicaliber/sync` compares values that `omnicaliber-sync` comments link across
 Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, Markdown, and MDX
 files:

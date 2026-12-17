@@ -441,3 +441,16 @@ mod composition_tests {
 pub fn rule_catalog() -> napi::Result<String> {
     Ok(rule_registry().map_err(error)?.catalog().to_string())
 }
+
+/// Evaluate a batch of ordering checks on one trace.
+///
+/// # Errors
+/// Returns an error for an invalid batch.
+#[napi]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "Node-API supplies an owned string"
+)]
+pub fn evaluate_ordering(input: String) -> napi::Result<String> {
+    omnicaliber_core::ordering::evaluate_ordering(&input).map_err(error)
+}

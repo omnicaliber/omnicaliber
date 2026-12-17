@@ -230,3 +230,41 @@ fn parenthesized_identifiers_do_not_create_paragraph_sentences() {
             .any(|f| f.finding_code.as_deref() == Some("paragraph-length"))
     );
 }
+
+#[test]
+fn procedure_roles_follow_reading_order() {
+    let mut policy = policy("procedural");
+    policy.document_type = rules_standard::evaluation::documentation::DocumentType::HowTo;
+    policy.structure = true;
+    policy.roles = [
+        ("prerequisites", "Prepare"),
+        ("actions", "Run"),
+        ("results", "Verify"),
+    ]
+    .into_iter()
+    .map(|(role, heading)| (role.into(), heading.into()))
+    .collect();
+    let header = "---\ndocumentation-type: how-to\n---\n";
+    let setup = "## Prepare\n\nInstall the CLI.\n\n";
+    let action = "## Run\n\nCheck the file.\n\n";
+    let result = "## Verify\n\nRead the report.\n";
+    let correct = format!("{header}{setup}{action}{result}");
+    assert!(check(&correct, policy.clone()).is_empty());
+    for text in [
+        format!("{header}{action}{setup}{result}"),
+        format!("{header}{setup}{result}\n{action}"),
+    ] {
+        let findings = check(&text, policy.clone());
+        assert_eq!(findings.len(), 1);
+        assert_eq!(
+            findings[0].finding_code.as_deref(),
+            Some("document-structure")
+        );
+        assert_eq!(&text[findings[0].span()], "Check the file.");
+    }
+    let missing = check(&format!("{header}{setup}{action}"), policy.clone());
+    assert_eq!(missing.len(), 1);
+    assert!(missing[0].message.contains("missing"));
+    policy.roles.insert("results".into(), "Run".into());
+    assert!(check(&correct, policy).is_empty());
+}

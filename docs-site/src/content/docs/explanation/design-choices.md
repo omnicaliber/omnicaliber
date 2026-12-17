@@ -11,6 +11,9 @@ OmniCaliber is experimental. Its interfaces can change between revisions.
 It applies linting concepts to documents and other artifacts beyond source code.
 Established code linters remain useful for their specialized checks.
 
+[Key concepts](/omnicaliber/explanation/key-concepts/) shows how
+rules use views, overlays, and workers to check a project.
+
 ## Dimensions of the design
 
 The comparisons below concern specific design choices. Some tools directly
@@ -51,6 +54,87 @@ A specialized language, such as
 checks shorter to write. We accept more rule code so authors can use ordinary
 control flow and libraries. That code requires tests and review, even when an
 agent writes it.
+
+### Temporal logic in reading order
+
+"Install the program" and "Check the installation" can both appear in a guide
+in the wrong order. A search for the two headings would miss the problem.
+
+The `omnicaliber/documentation` rule checks the order of sections in tutorials
+and how-to guides when you enable `structure` and assign section headings to
+`roles`. Prerequisites must come before actions. Results must follow the actions.
+The rule uses the first qualifying content for each role. Two roles can share a section.
+
+The same idea applies to a single word. For example, a reader can encounter
+`FFT` before `fast Fourier transform (FFT)`. To check your Markdown files, put
+this in `omnicaliber.json` and run `omnicaliber guide.md`:
+
+```json
+{
+  "rules": {
+    "omnicaliber/acronym-expansion": {
+      "severity": "error",
+      "options": { "known": ["API", "CLI"] }
+    }
+  }
+}
+```
+
+The [acronym rule](/omnicaliber/reference/rules/#omnicaliberacronym-expansion)
+checks each acronym separately. It reports a use before the first expansion
+and a second expansion. The `known` list permits bare uses. It still checks for
+repeated expansions. [Vale's conditional check](https://docs.vale.sh/checks/conditional)
+also supports matching uses to definitions.
+
+#### Write an ordering check
+
+A rule classifies events in reading order. The Rust `ordering::Check` API
+calls this sequence a trace. A subject identifies events that belong together,
+such as a definition and uses of one term. Without a subject, events match
+other events without a subject.
+
+| Pattern           | Example                                   |
+| ----------------- | ----------------------------------------- |
+| Precedence        | Setup comes before teardown.              |
+| Response          | A citation follows each claim.            |
+| Existence         | The document contains a summary.          |
+| Absence           | No draft marker remains after approval.   |
+| Bounded existence | Each term has at most one definition.     |
+| Within window     | At most three events occur in any second. |
+
+A check can cover the whole trace, start at a boundary event, or stop before it.
+Precedence and response can also limit the gap in bytes, milliseconds, or frames.
+Run `cargo run --example ordering-metric` in the repository to see a transcript
+check with a 30-second limit.
+
+Python and TypeScript workers can use the native SDK to evaluate several checks
+on one trace. This example reports a teardown that has no earlier setup:
+
+```python
+from omnicaliber import evaluate_ordering
+
+events = [{"proposition": "teardown"}, {"proposition": "setup"}]
+checks = [
+    {
+        "scope": "global",
+        "pattern": {"kind": "precedence", "cause": "setup", "effect": "teardown"},
+    }
+]
+(report,) = evaluate_ordering(events=events, complete=True, checks=checks)
+# report == {"violations": [0], "inconclusive": []}
+```
+
+In TypeScript, import `evaluateOrdering` from the native package and call
+`evaluateOrdering({ events, complete: true, checks })`. The standalone worker
+package alone cannot run these helpers.
+
+Keep the source location of each event. Use the returned indices to create
+findings at those locations. A missing required occurrence has no index
+(`None` in Python or `null` in TypeScript).
+
+Set `complete` only when you have the whole scope. Report inconclusive
+results separately. For example, a missing
+timestamp can prevent a decision even when the text is complete.
 
 ### Extension execution
 

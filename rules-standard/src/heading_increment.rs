@@ -9,6 +9,8 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> =
+        Some("Increase heading depth by at most one level at a time.");
     type Options = Options;
     type Prepared = PreparedHeadings;
     fn metadata() -> Metadata {

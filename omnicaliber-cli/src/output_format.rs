@@ -114,6 +114,7 @@ pub(crate) fn write_run(
     report: &omnicaliber_core::execution::run_results::RunReport,
     filter: omnicaliber_core::reporting::FindingFilter,
     component: Option<&Value>,
+    coverage: Option<&crate::rule_coverage::Summary>,
 ) -> std::io::Result<()> {
     // Callers render text themselves, with `--verbose`, and pass JSON or SARIF.
     if format == OutputFormat::Text {
@@ -124,9 +125,15 @@ pub(crate) fn write_run(
     let report = &ordered;
     if format == OutputFormat::Json {
         let projected = filter.project(report).map_err(std::io::Error::other)?;
-        if let Some(component) = component {
+        if component.is_some() || coverage.is_some() {
             let mut document = serde_json::to_value(projected).map_err(std::io::Error::other)?;
-            document["component"] = component.clone();
+            if let Some(component) = component {
+                document["component"] = component.clone();
+            }
+            if let Some(rows) = coverage {
+                document["rule_coverage"] =
+                    serde_json::to_value(rows).map_err(std::io::Error::other)?;
+            }
             serde_json::to_writer_pretty(&mut *output, &document)
         } else {
             serde_json::to_writer_pretty(&mut *output, &projected)
@@ -257,6 +264,7 @@ fn command_notifications(
             Condition::UnmatchedOverride { .. } => configuration.push(value),
             Condition::DiscoveryError
             | Condition::SkippedSymlink { .. }
+            | Condition::RedundantPath { .. }
             | Condition::Interrupted
             | Condition::BaselineNotGenerated => execution.push(value),
         }
@@ -483,6 +491,7 @@ mod tests {
             report,
             omnicaliber_core::reporting::FindingFilter::default(),
             None,
+            None,
         )
         .unwrap();
         serde_json::from_slice(&bytes).unwrap()
@@ -707,6 +716,7 @@ mod tests {
             &mut bytes,
             &report,
             omnicaliber_core::reporting::FindingFilter::default(),
+            None,
             None,
         )?;
         let document: Value = serde_json::from_slice(&bytes)?;

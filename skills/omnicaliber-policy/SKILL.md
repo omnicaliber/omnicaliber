@@ -1,0 +1,71 @@
+---
+name: omnicaliber-policy
+description: Turn a review correction, style guide clause or domain convention into a scoped OmniCaliber check in a consumer repository. Use for rule selection, regression tests, a corpus trial and a rollout decision.
+---
+
+# Turn feedback into a tested policy
+
+## Recover the decision
+
+Find the authoritative clause or link the review comment. Record who owns it,
+what breaks, which artifacts and regions count, the correction and exceptions.
+Look for a second occurrence or an explicit standing requirement. Keep a
+one-time edit local. If two readings flag different inputs, ask for a case
+that separates them. Does "use invoice" also apply to a support ticket?
+
+Give the clause a stable heading. Define each term in its bounded context.
+Include a bad example, a preferred one and what reviewers still decide.
+Link each enforceable part to its qualified rule ID, configuration and tests.
+Link the rule notes or diagnostic back to the clause. See the
+[example guide](example/guide.md). When a clause changes, update all its
+mappings, examples and tests together and repeat the trial.
+
+## Inspect the installed CLI
+
+Review configuration and executable plugins before running them. Use the
+project's pinned CLI and working directory. Replace these paths with real
+inputs on both sides of the boundary.
+
+```sh
+omnicaliber --version
+omnicaliber --list-rules
+omnicaliber describe billing/a.md support/a.md
+omnicaliber --explain omnicaliber/preferred-terms
+```
+
+Check the effective options, severity and exclusions. Reuse an existing check
+when its evidence supports the claim. Change a path override for a local
+difference. Preserve other settings and inspect both paths again.
+
+| Policy                       | Check to investigate                                                           | Limit                                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Terms and known misspellings | `omnicaliber/preferred-terms` with explicit mappings                           | Prose only. Test case, morphology and code. No general dictionary.                           |
+| Outline or required metadata | `omnicaliber/heading-increment` or `omnicaliber/front-matter-schema`           | A level jump differs from a missing section. Test absent front matter separately.            |
+| Local references             | `omnicaliber/references-exist`                                                 | Require the relevant project inventory and anchor coverage before declaring a target absent. |
+| Shared constants             | `omnicaliber/sync`                                                             | Requires marked links and readable targets.                                                  |
+| Project algorithm            | [Local worker](example/bin_check.py) with a [manifest](example/warehouse.json) | Use the smallest input that preserves evidence. Account for process cost and permissions.    |
+| Agreement in meaning         | `omnicaliber/sync-consistency` for linked blocks                               | Requires a model. Keep unsupported judgments in review.                                      |
+
+Verify options against the installed version and its matching documentation.
+Before sending content to a model, confirm permission, provider, call limit
+and spend cap. Label violations and legitimate cases first. Compare results
+with held-out labels, including candidates a filter skipped. Report false
+positives, misses, abstentions and cost. Keep disputed or unreliable decisions
+with a reviewer.
+
+## Prove the boundary
+
+1. Write the [regression cases](example/test_policy.py) first. Show the
+   original mistake escapes the current check. A configuration error proves
+   nothing. Make the smallest change that catches it.
+2. Assert the qualified ID, file and source span. For a missing element, assert
+   whole-file evidence when the rule reports it. Check the correction, near
+   miss, limit on both sides, legitimate exception and unrelated input.
+   Verify completion where expected and exclusion where intended.
+3. For relationships, remove and corrupt a dependency. Check that failures
+   or unknown results remain visible alongside valid findings. Never infer
+   absence from an incomplete inventory.
+4. Follow the [trial and rollout procedure](trial.md) on actual project files.
+   Return the policy links, patch, test and trial commands, observed results,
+   proposed gate and decisions left to the owner. Separate proposals from
+   actions taken. Respect requests for design only.

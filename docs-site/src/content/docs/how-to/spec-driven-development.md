@@ -8,8 +8,11 @@ The command-line interface, or CLI, is necessary for this procedure.
 [Install the CLI](/omnicaliber/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`.
 
+For the optional `guidance` field, [build the CLI from source](/omnicaliber/how-to/build-cli/) on `main`.
+If your CLI rejects that field, omit its line from the manifest.
+
 In spec-driven development, a project keeps its specifications and architecture
-decision records, or ADRs, with its code. This configuration checks these
+decision records (ADRs) with its code. This configuration checks these
 conditions:
 
 | Condition                                                                               | Rule                              |
@@ -394,6 +397,7 @@ necessary. These steps continue the example, after you correct its errors.
      "command": ["python3", "./adr_status.py"],
      "rules": {
        "superseded-status": {
+         "guidance": "Check the Status line of each cited decision and follow it to the replacement record.",
          "requires": ["prose"],
          "options_schema": {
            "type": "object",

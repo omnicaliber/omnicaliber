@@ -32,6 +32,7 @@ export default defineConfig({
           label: 'How-to guides',
           items: [
             { label: 'Install the CLI', slug: 'how-to/install' },
+            { label: 'Add skills to your agent', slug: 'how-to/agent-skills' },
             { label: 'Build the CLI from source', slug: 'how-to/build-cli' },
             { label: 'Check a local file', slug: 'how-to/check-local-files' },
             {
@@ -95,6 +96,10 @@ export default defineConfig({
         {
           label: 'Explanation',
           items: [
+            {
+              label: 'Key concepts',
+              slug: 'explanation/key-concepts',
+            },
             {
               label: 'Design choices and prior art',
               slug: 'explanation/design-choices',

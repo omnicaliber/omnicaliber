@@ -1,0 +1,24 @@
+{
+  "plugins": [{ "manifest": "warehouse.json", "version": "1.0.0" }],
+  "rules": {},
+  "overrides": [
+    {
+      "files": ["billing/*.md"],
+      "rules": {
+        "omnicaliber/preferred-terms": {
+          "enabled": true,
+          "severity": "error",
+          "options": {
+            "terms": { "ticket": "invoice" },
+            "whole_words": true,
+            "case_sensitive": false
+          }
+        }
+      }
+    },
+    {
+      "files": ["warehouse/*.md"],
+      "rules": { "warehouse/bin-check": { "enabled": true, "severity": "error" } }
+    }
+  ]
+}

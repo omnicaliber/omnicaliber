@@ -8,6 +8,7 @@
   ],
   "rules": {
     "standalone": {
+      "guidance": "Keep forbidden modules out of direct and transitive runtime dependencies of the configured roots.",
       "requires": [
         "omnicaliber/fact-inputs@1"
       ],

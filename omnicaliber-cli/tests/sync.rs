@@ -785,9 +785,9 @@ fn consistency_reuses_cached_judgments_only_for_unchanged_regions() {
     let decisions = Decisions::start();
     let fixture = consistency("consistency-cache", &decisions);
     decisions.answer(0.96, 0.95);
-    judged(&fixture, &[]);
+    judged(&fixture, &["--rule-coverage"]);
     assert_eq!(decisions.requests(), 1);
-    let (_, report) = judged(&fixture, &[]);
+    let (_, report) = judged(&fixture, &["--rule-coverage"]);
     assert_eq!(decisions.requests(), 1, "{report}");
     assert_eq!(
         report["artifacts"][0]["findings"][0]["finding_code"],

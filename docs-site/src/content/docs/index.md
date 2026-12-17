@@ -18,6 +18,9 @@ that no rule covers yet.
 [Try OmniCaliber in your browser](/omnicaliber/tutorials/first-check/)
 or [check pull requests in GitHub Actions](/omnicaliber/how-to/github-pull-requests/).
 
+[Add skills to your coding agent](/omnicaliber/how-to/agent-skills/)
+to find corrections in Git, write rules or check that rules agree.
+
 ## Why a new linter?
 
 A focused check can be much faster and cheaper than a full AI review.
@@ -26,6 +29,9 @@ That makes it practical to give an agent feedback while it works.
 OmniCaliber rules can compare code, configuration, documentation, and images.
 A rule can check exact values locally and ask a small decision model
 a specific question when the answer requires judgment.
+
+[Key concepts](/omnicaliber/explanation/key-concepts/) explains how
+a rule can find an obsolete decision even when the link still works.
 
 ### Keep related files in sync
 

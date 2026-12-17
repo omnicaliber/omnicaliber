@@ -385,3 +385,56 @@ fn a_missing_ocr_extractor_fails_only_the_ocr_route() {
         .count();
     assert_eq!(reviews, 2, "pixel review still plans both pages: {ledger}");
 }
+
+#[tokio::test]
+async fn rule_coverage_requires_an_eligible_image() {
+    let fixture = Fixture::new("coverage");
+    let adapter = fixture.adapter(&[]);
+    let id = "omnicaliber/no-em-dash";
+    let config = common::config_file(
+        &fixture.0,
+        None,
+        &serde_json::json!({
+            "rules": {id: {
+                "severity": "error",
+                "derivations": ["pdf-embedded-images", "image-ocr"],
+            }},
+            "extractors": {
+                "pdf-embedded-images": {"backend": "command", "command": adapter},
+                "image-ocr": {"backend": "command", "command": ocr_adapter(&fixture)},
+            },
+        }),
+    );
+    for (status, code) in [("checked", 1), ("empty", 0)] {
+        if code == 0 {
+            common::write_executable(
+                &adapter,
+                r#"#!/bin/sh
+cat >/dev/null
+echo '{"version":1,"method":"test extractor","coverage":"embedded_images","images":[],"errors":[]}'
+"#,
+            );
+        }
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command
+            .args([
+                "--no-env-file",
+                "--rule-coverage",
+                "--rule",
+                id,
+                "--output-format",
+                "json",
+                "--config",
+            ])
+            .arg(&config)
+            .arg(mixed_pages())
+            .kill_on_drop(true);
+        let output = tokio::time::timeout(std::time::Duration::from_secs(30), command.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["rule_coverage"][id]["status"], status, "{report}");
+    }
+}

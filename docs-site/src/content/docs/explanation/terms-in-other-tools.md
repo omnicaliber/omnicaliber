@@ -16,7 +16,7 @@ We use a different term when the common term would hide a difference that affect
 - **rule**: [ESLint](https://eslint.org/docs/latest/use/core-concepts/glossary), [Semgrep](https://docs.semgrep.dev/writing-rules/glossary), [Vale](https://docs.vale.sh/topics/styles), and [Biome](https://biomejs.dev/linter/) use this term.
 - **ruleset**: [Semgrep](https://docs.semgrep.dev/running-rules) uses this term.
 - **finding**: [Semgrep](https://docs.semgrep.dev/writing-rules/glossary) uses this term.
-- **suppression**: [SARIF](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html), [Biome](https://biomejs.dev/analyzer/suppressions/), and [Ruff](https://docs.astral.sh/ruff/linter/) use this term.
+- **suppression**: [Static Analysis Results Interchange Format (SARIF)](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html), [Biome](https://biomejs.dev/analyzer/suppressions/), and [Ruff](https://docs.astral.sh/ruff/linter/) use this term.
 - **artifact**, **run**, and **fix**: [SARIF](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) uses these terms.
 - **safe fix** and **unsafe fix**: [Ruff](https://docs.astral.sh/ruff/linter/) and [Biome](https://biomejs.dev/linter/) use these terms.
 - **quality gate**: [SonarQube](https://docs.sonarsource.com/sonarqube-server/quality-standards-administration/managing-quality-gates/introduction-to-quality-gates) uses this term.

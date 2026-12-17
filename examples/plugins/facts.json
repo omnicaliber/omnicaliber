@@ -8,6 +8,7 @@
   ],
   "rules": {
     "heading-increment": {
+      "guidance": "Increase heading depth by at most one level within each outline.",
       "requires": [
         "omnicaliber/fact-inputs@1"
       ],
@@ -22,6 +23,7 @@
       }
     },
     "date-interval": {
+      "guidance": "Put the earlier date first. Use equal dates only when the policy permits them.",
       "requires": [
         "omnicaliber/fact-inputs@1"
       ],
@@ -48,6 +50,7 @@
       ]
     },
     "sale-price": {
+      "guidance": "Set the sale price strictly below the regular price.",
       "requires": [
         "omnicaliber/fact-inputs@1"
       ],

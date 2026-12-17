@@ -1,5 +1,12 @@
 export { Document, type Location, type Node } from './document.ts';
 export {
+  evaluateOrdering,
+  type OrderingCheck,
+  type OrderingEvent,
+  type OrderingMetric,
+  type OrderingReport,
+} from './ordering.ts';
+export {
   FrequencyPolicy,
   type FrequencyResult,
   type Occurrence,

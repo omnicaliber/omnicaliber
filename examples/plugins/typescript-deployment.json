@@ -8,6 +8,7 @@
   ],
   "rules": {
     "tested-build": {
+      "guidance": "Use the release build tested in every configured environment.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],
@@ -35,6 +36,7 @@
       }
     },
     "deployment-approval": {
+      "guidance": "Obtain approval for each environment and check that it covers the deployment date.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],

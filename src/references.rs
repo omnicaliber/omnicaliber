@@ -301,7 +301,7 @@ impl ReferencePattern {
     pub fn extract(&self, document: &Document<'_>) -> Vec<Reference> {
         let mut result = Vec::new();
         for (id, node) in document.nodes().iter().enumerate() {
-            self.extract_node(document, id, node, &mut |reference, _| {
+            self.extract_node(document, id, node, &mut |reference, _, _| {
                 result.push(reference);
             });
         }
@@ -313,7 +313,7 @@ impl ReferencePattern {
         document: &Document<'_>,
         id: NodeId,
         node: &Node<'_>,
-        emit: &mut impl FnMut(Reference, Range<usize>),
+        emit: &mut impl FnMut(Reference, Range<usize>, Range<usize>),
     ) {
         let spans = match node.kind() {
             NodeKind::Text(_) => vec![node.span()],
@@ -345,7 +345,7 @@ impl ReferencePattern {
         &self,
         document: &Document<'_>,
         span: Range<usize>,
-        emit: &mut impl FnMut(Reference, Range<usize>),
+        emit: &mut impl FnMut(Reference, Range<usize>, Range<usize>),
     ) {
         let source = &document.source()[span.clone()];
         for captures in self.references.captures_iter(source) {
@@ -383,6 +383,7 @@ impl ReferencePattern {
                         in_comment: false,
                     },
                     span.start + whole.start()..span.start + whole.end(),
+                    span.start + id.start()..span.start + id.end(),
                 );
             }
         }
@@ -663,7 +664,7 @@ impl ReferenceIndex {
         &self,
         document: &Document<'_>,
         from: &ArtifactRef,
-        mut visit: impl FnMut(&str, Range<usize>, ReferenceKind) -> Result<(), String>,
+        mut visit: impl FnMut(&str, Range<usize>, Range<usize>, ReferenceKind) -> Result<(), String>,
     ) -> Result<Vec<String>, String> {
         let mut errors = Vec::new();
         let patterns: Vec<_> = self
@@ -676,21 +677,20 @@ impl ReferenceIndex {
             for (id, node) in doc.nodes().iter().enumerate() {
                 for pattern in &patterns {
                     let mut result = Ok(());
-                    pattern.extract_node(doc, id, node, &mut |reference, span| {
+                    pattern.extract_node(doc, id, node, &mut |reference, span, id_span| {
                         if result.is_err() {
                             return;
                         }
-                        let span = match mappings {
-                            None => span,
-                            Some(map) => match original_span(map, span) {
-                                Ok(span) => span,
-                                Err(error) => {
-                                    errors.push(error);
-                                    return;
-                                }
-                            },
+                        let original = |range| match mappings {
+                            None => Ok(range),
+                            Some(map) => original_span(map, range),
                         };
-                        result = visit(&pattern.name, span, reference.kind);
+                        match (original(span), original(id_span)) {
+                            (Ok(span), Ok(id_span)) => {
+                                result = visit(&pattern.name, span, id_span, reference.kind);
+                            }
+                            (Err(error), _) | (_, Err(error)) => errors.push(error),
+                        }
                     });
                     result?;
                 }
@@ -1103,7 +1103,7 @@ pub fn extract_references<'a>(
             }
             _ => {
                 for pattern in &patterns {
-                    pattern.extract_node(document, id, node, &mut |reference, _| {
+                    pattern.extract_node(document, id, node, &mut |reference, _, _| {
                         result.push(reference);
                     });
                 }

@@ -1091,3 +1091,42 @@ Acceptance fixtures shall cover old-identity rejection, canonical-ID round trips
 unchanged identity across package moves, semantic incompatibility despite equal
 IDs, and suppression bookkeeping with a failed sibling check. Existing evidence,
 ambiguity, severity and gate behavior shall remain unchanged.
+
+## Comparing saved evaluations
+
+[Run comparison](cli.md#saved-run-comparison) shall describe observations in
+two evaluations. It shall never change acceptance. Adopt
+[Qodana's saved comparison](https://www.jetbrains.com/help/qodana/baseline.html)
+and keep clean artifacts as well. A baseline of accepted debt can't tell us
+whether a clean artifact lost coverage.
+
+- Group by literal artifact path, qualified rule, baseline diagnostic digest,
+  derivation chain and ordered fragment paths and roles. The digest includes
+  the check and original context with relative offsets. Adapt
+  [Semgrep's move tracking](https://docs.semgrep.dev/semgrep-code/remove-duplicates)
+  by ignoring absolute line shifts. Reject occurrence order as proof of identity.
+  Deleting one copy can renumber the rest. A pair needs one candidate on each
+  side and unique context for every fragment. Otherwise retain both lists as
+  uncertain. See [warning tracking under edits](https://doi.org/10.1109/TSE.2024.3358283).
+- Count a unique pair as changed when severity, message, acceptance, confidence
+  or low-confidence status differs. Otherwise count it as unchanged. These
+  compare visible facts even across policy changes. An accepted finding still
+  exists. A changed judgment needn't imply a source edit.
+- A head-only group is new to these reports, even on a newly checked file.
+  Exact matching can split a rewritten passage into two groups. A rename loses
+  the old path and adds the new one. Don't guess whether a file moved.
+- Resolve an old-only group only with one matching selection on each side,
+  equal tool versions, equal nonempty evaluation identities, completed checks,
+  snapshots, equal format overrides, equal named inputs including dependency snapshots and equal
+  extraction evaluations. Explicit revisions require successful extraction and
+  complete absence coverage. An artifact failure, unresolved target, unread
+  text, skip of the rule, missing dependency, inline directive or a file-set
+  rule prevents the claim. Require a built-in rule with known local scope.
+  Project and worker rules can depend on context outside the artifact.
+  Derived evidence also requires unique fragment contexts. These conservative limits can leave genuine fixes
+  uncertain. Other artifacts can still establish resolutions.
+- Resolution means the evidence disappeared under comparable checks. It
+  doesn't establish intent or a deterministic fix. Inline directives can hide
+  findings before capture, so treat even unrelated directives on that artifact
+  as possible interference. See the
+  [study of suppressions](https://arxiv.org/abs/2311.07482).

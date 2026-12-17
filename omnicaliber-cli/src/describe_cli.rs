@@ -6,6 +6,8 @@
 //! spending budget. The default JSON is a versioned agent contract; the
 //! Markdown fragment is meant to be pasted into an agent-guidance file so the
 //! guidance is derived from enforcement rather than hand-maintained.
+mod guidance;
+
 use std::io::{self, Write};
 use std::path::PathBuf;
 
@@ -22,6 +24,8 @@ pub(crate) enum DescribeFormat {
     Text,
     /// A Markdown fragment suitable to paste into an agent-guidance file.
     Markdown,
+    /// Compact Markdown instructions grouped by applicable paths.
+    Guidance,
 }
 
 /// Options for the `describe` subcommand.
@@ -33,7 +37,7 @@ pub(crate) struct Options {
     /// Report only these rules; repeat or separate IDs with commas.
     #[arg(long = "rule", value_name = "ID", value_delimiter = ',', value_parser = clap::builder::NonEmptyStringValueParser::new())]
     selected: Vec<String>,
-    /// Serialization: json (default), text, or markdown.
+    /// Serialization: json (default), text, markdown, or guidance.
     #[arg(long, value_enum, default_value_t = DescribeFormat::Json)]
     output_format: DescribeFormat,
     /// Describe every file as this format, as when checking with `--format`.
@@ -68,7 +72,7 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
         mut config,
         root,
         notice,
-        ..
+        path: config_path,
     } = crate::read_config_from(explicit.as_deref(), &cwd)?;
     if crate::sandbox::external_only()? {
         config.sandbox_only()?;
@@ -142,10 +146,14 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
         }
         Description::new(plan.host().run_settings()?, files)
     };
+    let path = config_path
+        .as_deref()
+        .map(|p| p.strip_prefix(&cwd).unwrap_or(p));
     let rendered = match output_format {
         DescribeFormat::Json => {
             serde_json::to_string_pretty(&document).map_err(|error| error.to_string())?
         }
+        DescribeFormat::Guidance => guidance::render(&document, !selected.is_empty(), path)?,
         DescribeFormat::Text => render_text(&document),
         DescribeFormat::Markdown => render_markdown(&document),
     };

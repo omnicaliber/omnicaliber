@@ -73,10 +73,9 @@ impl TryFrom<RawExpectation> for Expectation {
             (Some(text), None) if !text.is_empty() => ExpectedLocation::Substring(text),
             (None, Some(true)) => ExpectedLocation::WholeFile,
             _ => {
-                return Err(format!(
-                    "{}: specify exactly one of a nonempty `substring` or `whole_file: true`",
-                    raw.finding
-                ));
+                return Err(
+                    "specify exactly one of a nonempty `substring` or `whole_file: true`".into(),
+                );
             }
         };
         if let Some(code) = &raw.code {
@@ -176,7 +175,12 @@ impl SuiteOutcome {
 }
 
 impl Case {
-    fn validate_files(&self, files: &[InlineFile]) -> Result<(), String> {
+    fn expectation_error(&self, case: usize, index: usize, reason: &str) -> String {
+        let context = case_context(Some(&self.name), Some(&self.rule));
+        format!("{context}cases[{case}].expect[{index}]: {reason}")
+    }
+
+    fn validate_files(&self, files: &[InlineFile], case_index: usize) -> Result<(), String> {
         if files.is_empty()
             || self.text.is_some()
             || self.fixture.is_some()
@@ -199,19 +203,44 @@ impl Case {
                 ));
             }
         }
-        for want in &self.expect {
+        for (index, want) in self.expect.iter().enumerate() {
             if !want
                 .path
                 .as_ref()
                 .is_some_and(|path| is_below(path) && paths.contains(member_path(path)))
             {
-                return Err(format!(
-                    "case {:?} must name a path in files for each expectation",
-                    self.name
-                ));
+                return Err(self.expectation_error(case_index, index, "must name a path in files"));
             }
         }
         Ok(())
+    }
+}
+
+fn suite_error(text: &str, error: &serde_path_to_error::Error<serde_json::Error>) -> String {
+    use serde_path_to_error::Segment;
+
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(text) else {
+        return error.to_string();
+    };
+    let mut message = error.to_string();
+    if let Some(Segment::Seq { index }) = error.path().iter().nth(1) {
+        let case = &root["cases"][*index];
+        let context = case_context(case["name"].as_str(), case["rule"].as_str());
+        message = format!("{context}{message}");
+    }
+    if root.get("rule").is_some() {
+        message
+            .push_str(". Move the root-level `rule` into each case and keep `config` at the root.");
+    }
+    message
+}
+
+fn case_context(name: Option<&str>, rule: Option<&str>) -> String {
+    match (name.filter(|name| !name.trim().is_empty()), rule) {
+        (Some(name), Some(rule)) => format!("case {name:?}, rule {rule}, "),
+        (Some(name), None) => format!("case {name:?}, "),
+        (None, Some(rule)) => format!("rule {rule}, "),
+        (None, None) => String::new(),
     }
 }
 
@@ -223,22 +252,16 @@ impl Suite {
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = fs::read_to_string(path)
             .map_err(|e| format!("cannot read case file {}: {e}", path.display()))?;
-        let mut suite: Self = serde_json::from_str(&text).map_err(|e| {
-            let mut message = format!("invalid case file {}: {e}", path.display());
-            if serde_json::from_str::<serde_json::Value>(&text)
-                .is_ok_and(|root| root.get("rule").is_some())
-            {
-                message.push_str(
-                    ". Move the root-level `rule` into each case and keep `config` at the root.",
-                );
-            }
-            message
-        })?;
+        let invalid = |reason: String| format!("invalid case file {}: {reason}", path.display());
+        let mut json = serde_json::Deserializer::from_str(&text);
+        let mut suite: Self = serde_path_to_error::deserialize(&mut json)
+            .map_err(|error| invalid(suite_error(&text, &error)))?;
+        json.end().map_err(|error| invalid(error.to_string()))?;
         suite.root = path
             .parent()
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
-        suite.validate()?;
+        suite.validate().map_err(invalid)?;
         Ok(suite)
     }
 
@@ -252,7 +275,7 @@ impl Suite {
             .filter(|case| case.expect.is_empty())
             .map(|case| &case.rule)
             .collect();
-        for case in &self.cases {
+        for (case_index, case) in self.cases.iter().enumerate() {
             if case.rule.trim().is_empty() {
                 return Err(format!("case {:?} must name a rule", case.name));
             }
@@ -262,21 +285,25 @@ impl Suite {
                     case.rule
                 ));
             }
-            if case.expect.iter().any(|want| want.finding != case.rule) {
-                return Err(format!(
-                    "case {:?} expects a finding from another rule",
-                    case.name
-                ));
+            for (index, want) in case.expect.iter().enumerate() {
+                if want.finding != case.rule {
+                    return Err(case.expectation_error(
+                        case_index,
+                        index,
+                        "expects a finding from another rule",
+                    ));
+                }
+                if case.files.is_none() && want.path.is_some() {
+                    return Err(case.expectation_error(
+                        case_index,
+                        index,
+                        "requires files to specify an expected path",
+                    ));
+                }
             }
             if let Some(files) = &case.files {
-                case.validate_files(files)?;
+                case.validate_files(files, case_index)?;
                 continue;
-            }
-            if case.expect.iter().any(|want| want.path.is_some()) {
-                return Err(format!(
-                    "case {:?} requires files to specify an expected path",
-                    case.name
-                ));
             }
             match (&case.fixture, &case.text) {
                 (Some(_), Some(_)) => {

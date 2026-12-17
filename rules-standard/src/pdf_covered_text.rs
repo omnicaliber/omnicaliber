@@ -9,6 +9,9 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> = Some(
+        "Use a redaction tool that removes the underlying text. Check that the redacted text cannot be copied.",
+    );
     type Options = Options;
     type Prepared = PreparedPdf;
     fn metadata() -> Metadata {

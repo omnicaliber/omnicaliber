@@ -571,11 +571,23 @@ fn inline_files_need_distinct_paths_and_unambiguous_expectations() {
         let suite = Scratch::new(&json!({"config": "policy.json", "cases": [
             {"rule": "a/b", "name": "silent", "files": [file], "expect": []}, case
         ]}));
-        assert!(
-            Suite::load(&suite.path).unwrap_err().contains("invalid"),
-            "{case}"
-        );
+        let error = Suite::load(&suite.path).unwrap_err();
+        assert!(error.contains(r#"case "invalid""#), "{case}: {error}");
+        if case.get("expect").is_some() {
+            assert!(error.contains("rule a/b, cases[1].expect[0]"), "{error}");
+        }
     }
+}
+
+#[test]
+fn unnamed_case_errors_identify_the_expectation_by_index() {
+    let suite = Scratch::new(&json!({"config": "policy.json", "cases": [
+        {"rule": "a/b", "name": "quiet", "text": "", "format": "md"},
+        {"rule": "a/b", "text": "x", "format": "md",
+         "expect": [{"finding": "a/b", "whole_file": false}]}
+    ]}));
+    let error = Suite::load(&suite.path).unwrap_err();
+    assert!(error.contains("rule a/b, cases[1].expect[0]"), "{error}");
 }
 
 #[test]
@@ -613,6 +625,10 @@ fn expectations_require_one_explicit_location() {
         ]}));
         let error = Suite::load(&suite.path).unwrap_err();
         assert!(error.contains(reason), "{want}: {error}");
+        assert!(
+            error.contains(r#"case "invalid", rule a/b, cases[1].expect[0]"#),
+            "{error}"
+        );
     }
 }
 

@@ -79,17 +79,22 @@ Pass a project inventory with `--project` and put these entries in its
 ]
 ```
 
-The project's Python rule can collect the installed spelling even when the
-file resolves. It needs neither a second regex nor the full text.
+For `$HOME/.agents/skills/example/SKILL.md`, the worker gets the entire
+command argument in `spelling` and `skills/example/SKILL.md` in `id`.
+To underline just `example`, count UTF-8 bytes from the start of `id_span`.
+The worker needs no access to the rest of the file.
 
 ```python
 def collect(member, options):
     for match in member.references["matches"]:
         if match["reference_type"] == "installed":
-            yield member.reference_fact(match, match["spelling"])
+            _, name, _ = match["id"].split("/")
+            start = match["id_span"]["start"] + len(b"skills/")
+            span = {"start": start, "end": start + len(name.encode("utf-8"))}
+            yield member.reference_fact(match, name, span=span)
 ```
 
-Compare can report each fact as a command that needs a local path. A project
-that installs global links would choose a different policy. In TypeScript,
-iterate over `member.references.matches` and use `member.referenceFact(match, value)`.
-Both helpers take the original byte span directly.
+To underline the captured path, pass `span=match["id_span"]` in Python or
+call `member.referenceFact(match, match.id, match.id_span)` in TypeScript.
+Omit the span to underline the whole match. Both helpers take absolute byte
+offsets and reject empty ranges and ranges outside the match.

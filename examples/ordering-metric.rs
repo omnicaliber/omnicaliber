@@ -50,6 +50,12 @@ fn main() -> Result<(), String> {
             "within-30s: the claim at bytes {start}..{end} has no disclaimer in the preceding 30 s"
         );
     }
+    if !report.inconclusive.is_empty() {
+        return Err(format!(
+            "Could not evaluate claims: {:?}",
+            report.inconclusive
+        ));
+    }
     Ok(())
 }
 

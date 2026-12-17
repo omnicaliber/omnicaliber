@@ -95,6 +95,10 @@ pub struct Suppressions {
 }
 
 impl Suppressions {
+    pub(crate) fn has_directives(&self) -> bool {
+        !self.directives.is_empty()
+    }
+
     /// Read `omnicaliber-disable`, `enable`, `disable-line`, and
     /// `disable-next-line` comments, with optional whitespace-separated rule IDs
     /// and an optional reason after a colon.

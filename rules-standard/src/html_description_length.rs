@@ -11,6 +11,8 @@ pub(crate) struct Options {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> =
+        Some("Use at most {number:max_chars} meta description characters.");
     type Options = Options;
     type Prepared = PreparedHtml;
     fn metadata() -> Metadata {

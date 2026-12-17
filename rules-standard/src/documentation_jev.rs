@@ -12,6 +12,9 @@ pub(crate) struct Options {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> = Some(
+        "Match the declared page purpose, include required content and use imperative verbs for instructions. State uncertainty explicitly.",
+    );
     type Options = Options;
     type Prepared = PreparedAsyncMarkdown;
     fn metadata() -> Metadata {

@@ -411,6 +411,21 @@ fn a_pattern_without_a_file_fails_every_run() {
 }
 
 #[test]
+fn rule_coverage_counts_one_comparison_even_for_multiple_members() {
+    let project = Project::example();
+    project.write("readme.md", "Text.\n");
+    let row = |file: &str| {
+        project.json(&["--rule-coverage", file]).report()["rule_coverage"][ACTIONS].clone()
+    };
+    assert_eq!(row("readme.md")["status"], "no_members");
+    let compared = row("ci");
+    assert_eq!(compared["status"], "compared");
+    assert_eq!(compared["completed"], 1);
+    project.write("ci/d.yml", b"\xff\xfe");
+    assert_eq!(row("ci/a.yml")["status"], "incomplete");
+}
+
+#[test]
 fn a_run_without_a_member_skips_the_rule() {
     let project = Project::example();
     project.write("readme.md", "Text.\n");
@@ -1284,6 +1299,103 @@ fn check_list(project: &Project, args: &[&str], stdin: &[u8]) -> Run {
     }
 }
 
+fn line_limit_project() -> Project {
+    let project = Project(tempfile::tempdir().unwrap());
+    project.write(
+        "omnicaliber.json",
+        common::only(json!({
+            "rules": {"omnicaliber/max-lines": {"severity": "error", "options": {"max": 1}}}
+        }))
+        .to_string(),
+    );
+    project.write("limit.md", "first\nsecond\n");
+    project
+}
+
+#[test]
+fn files_from_warns_once_for_leading_dot_spellings() {
+    let project = line_limit_project();
+    let args = ["--no-env-file", "--no-cache", "--files-from", "-", "--null"];
+    let run = check_list(&project, &args, b"limit.md\0./limit.md\0");
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert_eq!(run.stdout.matches("omnicaliber/max-lines").count(), 1);
+    assert_eq!(run.stderr.matches("warning: --files-from").count(), 1);
+    assert!(run.stderr.contains(r#""limit.md" and "./limit.md""#));
+
+    let repeat = check_list(&project, &args, b"limit.md\0limit.md\0");
+    assert_eq!(repeat.code, Some(1));
+    assert_eq!(repeat.stdout.matches("omnicaliber/max-lines").count(), 1);
+    assert!(repeat.stderr.is_empty(), "{}", repeat.stderr);
+}
+
+#[test]
+fn files_from_reports_redundant_paths_in_the_command() {
+    let project = line_limit_project();
+    project.write("ok.md", "ok\n");
+    let list = b"./ok.md\nok.md\nok.md\n././ok.md\nlimit.md\n./limit.md";
+    let run = check_list(
+        &project,
+        &["--output-format", "json", "--files-from", "-"],
+        list,
+    );
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert!(run.stderr.is_empty(), "{}", run.stderr);
+    assert_eq!(run.findings().len(), 1);
+    let report = run.report();
+    assert_eq!(report["artifacts"].as_array().unwrap().len(), 2);
+    assert_eq!(report["artifacts"][0]["path"], "./ok.md");
+    let notes = report["command"]["notifications"].as_array().unwrap();
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0]["kind"], "redundant_path");
+    assert_eq!(notes[0]["level"], "warning");
+    assert_eq!(notes[0]["path"], "./ok.md");
+    assert_eq!(notes[0]["alternate"], "ok.md");
+    assert_eq!(notes[1]["path"], "limit.md");
+
+    let run = check_list(
+        &project,
+        &["--output-format", "sarif", "--files-from", "-"],
+        b"ok.md\n./ok.md",
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert!(run.stderr.is_empty(), "{}", run.stderr);
+    let report = run.report();
+    let invocation = &report["runs"][0]["invocations"][0];
+    assert_eq!(invocation["executionSuccessful"], true);
+    let note = &invocation["toolExecutionNotifications"][0];
+    assert_eq!(note["descriptor"]["id"], "redundant_path");
+    assert_eq!(note["properties"]["alternate"], "./ok.md");
+}
+
+#[cfg(unix)]
+#[test]
+fn files_from_keeps_distinct_symlink_overrides() {
+    let project = line_limit_project();
+    for name in ["strict.md", "relaxed.md"] {
+        std::os::unix::fs::symlink("limit.md", project.0.path().join(name)).unwrap();
+    }
+    project.write(
+        "omnicaliber.json",
+        common::only(json!({
+            "rules": {"omnicaliber/max-lines": {"severity": "error", "options": {"max": 1}}},
+            "overrides": [{"files": ["relaxed.md"], "rules": {
+                "omnicaliber/max-lines": {"options": {"max": 2}}
+            }}]
+        }))
+        .to_string(),
+    );
+    let run = check_list(
+        &project,
+        &["--output-format", "json", "--files-from", "-"],
+        b"relaxed.md\nstrict.md",
+    );
+    assert_eq!(run.code, Some(1), "{}", run.stderr);
+    assert_eq!(run.report()["command"]["notifications"], json!([]));
+    assert_eq!(run.report()["artifacts"].as_array().unwrap().len(), 2);
+    assert_eq!(run.findings().len(), 1);
+    assert!(run.findings()[0].starts_with("strict.md:"));
+}
+
 #[test]
 fn files_from_keeps_one_comparison_across_a_large_list() {
     let project = Project::example();
@@ -1458,6 +1570,9 @@ if r['operation'] == 'collect':
     assert installed['spelling'] == '$HOME/.agents/skills/example/SKILL.md'
     start = len('Café\n```sh\ncat ./skills/example/SKILL.md\ncat '.encode())
     assert installed['span'] == {'start': start, 'end': start + len(installed['spelling'])}
+    assert installed['id'] == local['id'] == 'skills/example/SKILL.md'
+    path_start = start + len('$HOME/.agents/')
+    assert installed['id_span'] == {'start': path_start, 'end': path_start + len(installed['id'])}
     assert local['resolution'] == installed['resolution'] == {
         'kind': 'resolved', 'target': {'project': 'p', 'revision': 'work', 'path': 'skills/example/SKILL.md'}}
     assert missing['resolution']['kind'] == 'missing'
@@ -1542,20 +1657,27 @@ if r['operation'] == 'collect':
         assert matches == []
         result = {'facts': []}
     else:
-        assert [m['reference_type'] for m in matches] == ['z', 'a', 'z', 'a']
-        assert all(m['spelling'] == 'ID-1' for m in matches)
-        assert matches[0]['span'] == {'start': 6, 'end': 10}
+        assert [m['reference_type'] for m in matches] == ['z', 'a'] * 3
+        source = 'Café ID-1,ID-1,\n\n{/* ID-1, */}\n'.encode()
+        for m in matches:
+            whole, capture = m['span'], m['id_span']
+            assert source[whole['start']:whole['end']] == m['spelling'].encode() == b'ID-1,'
+            assert source[capture['start']:capture['end']] == m['id'].encode() == b'1'
+            assert capture['start'] == whole['start'] + 3
+        assert matches[0]['span'] == {'start': 6, 'end': 11}
+        assert matches[2]['span']['start'] == matches[0]['span']['end']
+        assert matches[4]['span']['start'] == source.rindex(b'ID-1,')
         result = {'facts': [{'value': matches[0]['resolution']['kind']}]}
 else:
     result = {'findings': [{'primary': {'kind': 'file', 'path': 'guide.mdx'},
                             'message': r['sets']['all']['files'][1]['facts'][0]}]}
 ",
     );
-    project.write("guide.mdx", "Café ID-1\n\n{/* ID-1 */}\n");
-    project.write("empty.mdx", "Nothing here.");
+    project.write("guide.mdx", "Café ID-1,ID-1,\n\n{/* ID-1, */}\n");
+    project.write("empty.mdx", "ID-, skip");
     let pattern = |name: &str| {
         json!({
-            "name": name, "references": "ID-(?P<id>[0-9]+)",
+            "name": name, "references": "ID-(?P<id>[0-9]*),|skip",
             "definitions": r"^record-(?P<id>[0-9]+)-.*\.txt$"
         })
     };

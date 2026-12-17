@@ -8,6 +8,7 @@
   ],
   "rules": {
     "capabilities": {
+      "guidance": "Support every sales claim with approved capabilities for the same product and plan.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],
@@ -20,6 +21,7 @@
       }
     },
     "review": {
+      "guidance": "Keep claims consistent with the designated reference for the same entity and scope.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],
@@ -308,6 +310,7 @@
       }
     },
     "review-local": {
+      "guidance": "Keep claims consistent with the designated reference for the same entity and scope.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],

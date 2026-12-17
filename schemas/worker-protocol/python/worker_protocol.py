@@ -642,6 +642,8 @@ class ReferenceMatch:
     reference_type: str
     spelling: str
     span: Span
+    id: str
+    id_span: Span
     resolution: (
         ResolvedReference
         | DirectoryReference

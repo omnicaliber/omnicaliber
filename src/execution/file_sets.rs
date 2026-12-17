@@ -28,7 +28,7 @@ use crate::{
         protocol::{self, FactLocation, SetFindingPrimary, SetFindingRelatedItem},
         read_stable,
     },
-    references::{ArtifactRef, ReferenceResolver, Resolution},
+    references::{ArtifactRef, ReferenceKind, ReferenceResolver, Resolution},
     rule_id::RuleId,
     texts::Texts,
 };
@@ -238,7 +238,7 @@ fn file_references(
     check_size(size)?;
     let gaps = project
         .index
-        .visit_configured(&document, from, |name, span, kind| {
+        .visit_configured(&document, from, |name, span, id_span, kind| {
             let Some(spelling) = source.get(span.clone()) else {
                 errors.push(format!("invalid source span for {name}"));
                 return Ok(());
@@ -247,7 +247,23 @@ fn file_references(
             if let Resolution::Unavailable(reason) = &result {
                 errors.push(format!("{name} at byte {}: {reason}", span.start));
             }
+            let (ReferenceKind::Path { path: id, .. } | ReferenceKind::Symbol { id, .. }) = kind
+            else {
+                return Err(format!("expected a configured reference for {name}"));
+            };
+            if source.get(id_span.clone()) != Some(id.as_str()) {
+                errors.push(format!(
+                    "invalid capture span for {name} at byte {}",
+                    span.start
+                ));
+                return Ok(());
+            }
             let item = protocol::ReferenceMatch {
+                id,
+                id_span: protocol::Span {
+                    start: id_span.start as u64,
+                    end: id_span.end as u64,
+                },
                 reference_type: name.into(),
                 spelling: spelling.into(),
                 span: protocol::Span {

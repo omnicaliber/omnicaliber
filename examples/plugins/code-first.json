@@ -8,6 +8,7 @@
   ],
   "rules": {
     "tested-build": {
+      "guidance": "Use the release build tested in every configured environment.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],
@@ -35,6 +36,7 @@
       }
     },
     "deployment-approval": {
+      "guidance": "Obtain approval for each environment and check that it covers the deployment date.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],
@@ -62,6 +64,7 @@
       }
     },
     "margin-floor": {
+      "guidance": "Include fees and costs when checking contribution against the minimum margin.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],
@@ -103,6 +106,7 @@
       }
     },
     "fee-ceiling": {
+      "guidance": "Keep each marketplace fee within the negotiated ceiling.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],
@@ -144,6 +148,7 @@
       }
     },
     "supplier-insurance": {
+      "guidance": "Check that supplier insurance covers both the delivery date and the exposure amount.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],
@@ -174,6 +179,7 @@
       }
     },
     "supplier-audit": {
+      "guidance": "Confirm that each supplier has a passing audit valid through delivery.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],

@@ -199,6 +199,7 @@ impl ProseCheck for CompiledEmDashFrequency {
 
 omnicaliber_core::rule_definition!(NoEmDash);
 impl RuleDefinition for NoEmDash {
+    const GUIDANCE: Option<&'static str> = Some("Avoid em dashes in prose.");
     type Options = crate::EmptyOptions;
     type Prepared = PreparedProse;
     fn occurrence_policy() -> Option<&'static OccurrencePolicy> {
@@ -236,6 +237,8 @@ impl RuleDefinition for NoEmDash {
 
 omnicaliber_core::rule_definition!(EmDashFrequency);
 impl RuleDefinition for EmDashFrequency {
+    const GUIDANCE: Option<&'static str> =
+        Some("Use at most {number:max_per_1000_words} em dashes per 1,000 prose words.");
     type Options = FrequencyOptions;
     type Prepared = PreparedProse;
     fn occurrence_policy() -> Option<&'static OccurrencePolicy> {

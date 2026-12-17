@@ -58,7 +58,12 @@ def published_report(document):
 
 class GitHubAdapterTests(unittest.TestCase):
     def invoke(
-        self, document, lint_status, publish_status=0, reporter="github-pr-review"
+        self,
+        document,
+        lint_status,
+        publish_status=0,
+        reporter="github-pr-review",
+        extra=(),
     ):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "findings.sarif"
@@ -78,6 +83,7 @@ class GitHubAdapterTests(unittest.TestCase):
                         str(lint_status),
                         "--reporter",
                         reporter,
+                        *extra,
                     ],
                 ),
                 patch.object(
@@ -89,6 +95,89 @@ class GitHubAdapterTests(unittest.TestCase):
                 status = adapter.main()
             summary = summary_path.read_text() if summary_path.exists() else ""
             return status, summary, publish
+
+    def test_first_run_and_incompatible_base_preserve_annotations(self):
+        with patch("sys.stdout", new_callable=io.StringIO) as output:
+            status, summary, publish = self.invoke(
+                report(), 1, reporter="github-annotations", extra=("--head-run", "new")
+            )
+            self.assertEqual(status, 1)
+            self.assertIn("Changes are unknown", summary)
+            self.assertEqual(publish.call_args.args[0][-2:], ["new", "new"])
+            status, summary, _ = self.invoke(
+                report(),
+                0,
+                2,
+                "github-annotations",
+                ("--head-run", "new", "--base-run", "bad"),
+            )
+            self.assertEqual(status, 2)
+            self.assertIn("Comparison failed", summary)
+            self.assertEqual(output.getvalue().count("::warning"), 2)
+
+    def test_explicit_missing_head_fails_even_without_base(self):
+        status, summary, _ = self.invoke(
+            report(), 0, 2, extra=("--head-run", "missing")
+        )
+        self.assertEqual(status, 2)
+        self.assertIn("Comparison failed", summary)
+
+    def test_invalid_sarif_replaces_stale_comment_and_keeps_comparison(self):
+        with (
+            patch.object(adapter, "comment") as post,
+            patch.object(adapter, "comparison", return_value="1 uncertain"),
+        ):
+            status, summary, _ = self.invoke(
+                {}, 0, extra=("--head-run", "head", "--summary-comment", "true")
+            )
+            self.assertEqual(status, 2)
+            self.assertIn("SARIF publication failed", summary)
+            self.assertIn("1 uncertain", summary)
+            post.assert_called_once_with(summary)
+
+    def test_summary_comment_updates_only_the_bot_marker_across_pages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            event = Path(directory) / "event"
+            event.write_text('{"pull_request":{"number":42}}')
+            env = {
+                "GITHUB_EVENT_PATH": str(event),
+                "GITHUB_REPOSITORY": "org/repo",
+                "REVIEWDOG_GITHUB_API_TOKEN": "test",
+            }
+            spoof = {"user": {"login": "other"}, "body": adapter.MARKER, "id": 1}
+            prior = {
+                "user": {"login": "github-actions[bot]"},
+                "body": adapter.MARKER,
+                "id": 2,
+            }
+            with (
+                patch.dict(os.environ, env),
+                patch.object(adapter.shutil, "which", return_value="/bin/gh"),
+                patch.object(adapter.subprocess, "run") as api,
+            ):
+                for pages, method, endpoint in [
+                    ([[spoof]], "POST", "issues/42/comments"),
+                    ([[spoof], [prior]], "PATCH", "issues/comments/2"),
+                ]:
+                    api.return_value.stdout = json.dumps(pages)
+                    adapter.comment("summary")
+                    args = api.call_args.args[0]
+                    self.assertIn(method, args)
+                    self.assertIn("repos/org/repo/" + endpoint, args)
+                    self.assertTrue(
+                        json.loads(api.call_args.kwargs["input"])["body"].startswith(
+                            adapter.MARKER
+                        )
+                    )
+
+    def test_comment_error_fails_publication_and_keeps_job_summary(self):
+        with patch.object(adapter, "comment", side_effect=OSError("denied")):
+            status, summary, publish = self.invoke(
+                report(), 0, extra=("--head-run", "new", "--summary-comment", "true")
+            )
+            self.assertEqual(status, 2)
+            self.assertIn("Changes are unknown", summary)
+            self.assertEqual(publish.call_count, 2)
 
     def test_publishes_partial_results_and_preserves_each_lint_status(self):
         for lint_status in (0, 1, 2):

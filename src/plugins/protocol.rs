@@ -6977,12 +6977,22 @@ impl ::std::convert::From<::serde_json::Map<::std::string::String, ::serde_json:
 #[doc = "{"]
 #[doc = "  \"type\": \"object\","]
 #[doc = "  \"required\": ["]
+#[doc = "    \"id\","]
+#[doc = "    \"id_span\","]
 #[doc = "    \"reference_type\","]
 #[doc = "    \"resolution\","]
 #[doc = "    \"span\","]
 #[doc = "    \"spelling\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"id\": {"]
+#[doc = "      \"description\": \"Exact nonempty text of the named id capture.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"id_span\": {"]
+#[doc = "      \"description\": \"Half-open UTF-8 byte range of id in the original file.\","]
+#[doc = "      \"$ref\": \"#/$defs/Span\""]
+#[doc = "    },"]
 #[doc = "    \"reference_type\": {"]
 #[doc = "      \"type\": \"string\""]
 #[doc = "    },"]
@@ -7020,6 +7030,10 @@ impl ::std::convert::From<::serde_json::Map<::std::string::String, ::serde_json:
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ReferenceMatch {
+    #[doc = "Exact nonempty text of the named id capture."]
+    pub id: ::std::string::String,
+    #[doc = "Half-open UTF-8 byte range of id in the original file."]
+    pub id_span: Span,
     pub reference_type: ::std::string::String,
     pub resolution: ReferenceMatchResolution,
     pub span: Span,

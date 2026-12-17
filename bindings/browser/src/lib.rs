@@ -21,7 +21,9 @@ mod content;
 pub use content::{lint_extracted_json, lint_records_json};
 mod inspection;
 mod linked;
+mod project;
 mod stages;
+pub use project::Project;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -43,8 +45,9 @@ pub struct RunOptions {
     pub generate_baseline: bool,
     /// Interpret remote input as literal extracted prose instead of Markdown.
     pub extracted_text: bool,
-    /// The host's other loaded files by slash-separated path, which
-    /// `omnicaliber-sync` directives may link. Each is at most 256 KiB.
+    /// Project scope for Markdown references. Uploads default to partial.
+    pub project: Option<Project>,
+    /// Other loaded files by slash-separated path, each at most 256 KiB.
     #[serde(deserialize_with = "absent_as_empty")]
     pub files: std::collections::BTreeMap<String, String>,
 }
@@ -151,32 +154,31 @@ pub fn lint_json(source: &str, config: &str, options: &RunOptions) -> Result<Val
     lint_config(source, config, options)
 }
 
+// Local checks have no asynchronous transport. Fail if a future needs one.
+fn local_result<T>(run: impl Future<Output = T>) -> Result<T, String> {
+    let mut run = std::pin::pin!(run);
+    match run
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+    {
+        std::task::Poll::Ready(report) => Ok(report),
+        std::task::Poll::Pending => Err("local checks did not complete synchronously".into()),
+    }
+}
+
 fn lint_config(source: &str, config: Config, options: &RunOptions) -> Result<Value, String> {
     options.validate()?;
     let (_, rules, policy) = prepare(source, config)?;
     let (stage, mut rules) = stages::run(stages::format(options), source, &rules, options);
     if let Some(language) = code_language(options)? {
-        // Without a provider or URL service, no comment rule awaits I/O, so the
-        // run completes on its first poll. A rule that yields here reports the
-        // error below; `local_code_rules_finish_without_services` guards this.
-        let report = {
-            let run = lint_code(
-                source,
-                &rules,
-                language,
-                core::execution::Services::new(None),
-                None,
-            );
-            let mut run = std::pin::pin!(run);
-            let std::task::Poll::Ready(report) = run
-                .as_mut()
-                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
-            else {
-                return Err("comment checks did not complete without asynchronous services".into());
-            };
-            report
-        };
-        let report = stage.combine(report?, &mut rules);
+        let report = local_result(lint_code(
+            source,
+            &rules,
+            language,
+            core::execution::Services::default(),
+            None,
+        ))??;
+        let report = stage.combine(report, &mut rules);
         return serialize_plain(source, report, &rules, &policy, options);
     }
     if is_plain_text(options) {
@@ -193,7 +195,13 @@ fn lint_config(source: &str, config: Config, options: &RunOptions) -> Result<Val
             return serialize_plain(source, report, &rules, &policy, options);
         }
     };
-    let report = core::execution::lint_document_sync(&document, &rules);
+    let report = local_result(project::lint(
+        &document,
+        &rules,
+        options,
+        core::execution::Services::default(),
+        &core::cancellation::Cancellation::default(),
+    ))?;
     let report = stage.combine(report, &mut rules);
     serialize_document(&document, report, &rules, &policy, options)
 }
@@ -324,7 +332,7 @@ pub async fn lint_local_json(
             return serialize_plain(source, report, &rules, &policy, options);
         }
     };
-    let report = core::execution::lint_document_sync(&document, &rules);
+    let report = project::lint(&document, &rules, options, services, cancel).await;
     let report = stage.combine(report, &mut rules);
     serialize_document(&document, report, &rules, &policy, options)
 }
@@ -389,13 +397,7 @@ async fn lint_remote_config(
             return serialize_plain(source, report, &rules, &policy, options);
         }
     };
-    let outcome = core::semantic::lint_async(
-        &document,
-        &rules,
-        omnicaliber_core::execution::Services::new(Some(provider)),
-        cancel,
-    )
-    .await;
+    let outcome = project::lint(&document, &rules, options, services, cancel).await;
     let outcome = stage.combine(outcome, &mut rules);
     serialize_document(&document, outcome, &rules, &policy, options)
 }

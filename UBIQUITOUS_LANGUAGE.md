@@ -27,6 +27,11 @@ compares these terms with the terms of other linters.
 
 - **artifact**: An item that OmniCaliber checks, for example a document, an image, or a web page.
 - **document snapshot**: The content of a document at one time. Source locations refer to this content.
+- **view**: An analysis of an artifact that a rule can read, for example the pixels of an image.
+- **derivation**: A named operation that makes a new artifact from its input, for example text from an image.
+- **overlay**: A fixed set of concepts or relationships that OmniCaliber gets from snapshots. Rules read these records to check the content.
+- **graph**: A set of nodes and edges. In a relationship graph, a node identifies an artifact or part of it. An edge identifies a relationship and its direction.
+- **file-set rule**: A worker rule that gets facts from each file in one or more sets. It compares the facts once.
 - **project inputs**: A file that lists the files and records of a project. Some rules use it to find the target of a reference.
 - **inventory**: The list of possible targets that a check can use. An incomplete inventory cannot show that a target is missing.
 - **source location**: The position of evidence in the original input.

@@ -1,0 +1,82 @@
+---
+documentation-type: how-to
+title: Add skills to your coding agent
+description: Install the OmniCaliber skills in a project and give your agent a task.
+---
+
+A skill gives a coding agent instructions for a task.
+[Install the CLI](/omnicaliber/how-to/install/) before you use the skills.
+You need Git and Node.js with `npx`.
+This example uses the [skills CLI](https://github.com/vercel-labs/skills)
+and the [Codex CLI](https://developers.openai.com/codex/skills/).
+
+## Install the skills
+
+1. In your project directory, list the available skills.
+
+   ```sh
+   npx skills add omnicaliber/omnicaliber --list
+   ```
+
+2. Examine the instructions and scripts for the skills that you want.
+
+3. Install the OmniCaliber skills for this project.
+
+   ```sh
+   npx skills add omnicaliber/omnicaliber --project --agent codex --skill 'omnicaliber-*'
+   ```
+
+To add only the audit skill, replace `'omnicaliber-*'` with `omnicaliber-policy-audit`.
+For a different agent, replace `codex` with the agent name, for example `claude-code`.
+Save local changes before you replace an installed skill.
+
+## Check the installation
+
+List the installed skills.
+
+```sh
+npx skills list
+```
+
+Start a new Codex CLI session in your project.
+Enter `$` to see the available skills.
+Make sure that the list includes the skills that you installed.
+Enter the skill name and its example request together.
+
+| Skill                       | Example request                                                                                               |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `$omnicaliber-history`      | Find corrections that occur more than once in the last 50 Git commits. Show examples before you make changes. |
+| `$omnicaliber-policy`       | Write and test a rule that requires "invoice" in billing guides. Permit "ticket" in support guides.           |
+| `$omnicaliber-policy-audit` | Check whether the billing and support rules agree on each file. Do not change files.                          |
+
+If a skill is missing, check for `SKILL.md` directly in its directory.
+For example, look for `.agents/skills/omnicaliber-policy-audit/SKILL.md`.
+
+## Manage project skills
+
+Check for updates and local changes before you update a skill.
+
+```sh
+npx skills check --project
+```
+
+To update only the audit skill, run this command.
+
+```sh
+npx skills update omnicaliber-policy-audit --project
+```
+
+Commit `skills-lock.json` to record the selected versions.
+In a new checkout, restore the skills from that file.
+
+```sh
+npx skills install --agent codex
+```
+
+To remove the audit skill from the project, run this command.
+
+```sh
+npx skills remove omnicaliber-policy-audit
+```
+
+Check the list again with `npx skills list`.

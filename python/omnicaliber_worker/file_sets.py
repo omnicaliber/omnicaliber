@@ -50,9 +50,16 @@ class Member(Document):
         self._require("references")
         return self._request["references"]
 
-    def reference_fact(self, match: Mapping, value: object) -> Fact:
-        """Collect a fact at a match's original byte span."""
-        return Fact(value, {"kind": "source", "span": match["span"]})
+    def reference_fact(
+        self, match: Mapping, value: object, *, span: Mapping | None = None
+    ) -> Fact:
+        """Use the match or a UTF-8 byte range within it, like match["id_span"]."""
+        whole = match["span"]
+        if span is None:
+            span = whole
+        if not whole["start"] <= span["start"] < span["end"] <= whole["end"]:
+            raise ValueError("Expected a nonempty byte range within the reference")
+        return Fact(value, {"kind": "source", "span": dict(span)})
 
     def prose_fact(self, start: int, end: int, value: object) -> Fact:
         """Collect a fact from a nonempty character range of `prose`."""

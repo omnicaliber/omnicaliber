@@ -8,6 +8,7 @@
   ],
   "rules": {
     "what-not-why": {
+      "guidance": "Explain the reason for a non-obvious choice. Remove comments that only repeat the operation.",
       "requires": [
         "omnicaliber/fact-inputs@1"
       ],
@@ -25,6 +26,7 @@
       }
     },
     "consistent-with-code": {
+      "guidance": "Check comments against the current branches, return values and error handling.",
       "requires": [
         "omnicaliber/fact-inputs@1"
       ],

@@ -8,6 +8,7 @@
   ],
   "rules": {
     "reviewers": {
+      "guidance": "Count distinct reviewers on approved verifications for each requirement. Check the configured minimum.",
       "requires": [
         "omnicaliber/fact-inputs@1"
       ],

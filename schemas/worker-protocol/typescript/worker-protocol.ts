@@ -258,6 +258,11 @@ export interface ReferenceMatch {
    */
   spelling: string;
   span: Span;
+  /**
+   * Exact nonempty text of the named id capture.
+   */
+  id: string;
+  id_span: Span;
   resolution: ResolvedReference | DirectoryReference | MissingReference | AmbiguousReference | UnavailableReference;
 }
 export interface ResolvedReference {

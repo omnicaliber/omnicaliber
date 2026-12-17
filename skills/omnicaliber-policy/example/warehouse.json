@@ -1,0 +1,13 @@
+{
+  "protocol": 2,
+  "id": "warehouse",
+  "version": "1.0.0",
+  "command": ["python3", "./bin_check.py"],
+  "rules": {
+    "bin-check": {
+      "guidance": "For each BIN label, add the three digits and use the last digit of the sum as the check digit.",
+      "requires": ["prose"],
+      "options_schema": { "type": "object", "additionalProperties": false }
+    }
+  }
+}

@@ -12,7 +12,7 @@
 //! path-scoped overrides; traversal and ignore semantics come from the `ignore`
 //! crate (ripgrep's engine). See `research/input-discovery-and-traversal.md`.
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet, hash_map::Entry},
     path::{Component, Path, PathBuf},
     sync::{
         Arc,
@@ -24,7 +24,10 @@ use globset::{GlobSet, GlobSetBuilder};
 use ignore::WalkBuilder;
 use omnicaliber_core::{
     config::{Exclusions, VERSION_CONTROL, compile_pattern},
-    execution::run_input::RunInput,
+    execution::{
+        run_input::RunInput,
+        run_results::{Condition, Notification, NotificationLevel},
+    },
     formats::Format,
 };
 
@@ -58,11 +61,28 @@ impl Filters<'_> {
     }
 }
 
+fn list_key(mut name: &str) -> &str {
+    // Stop before stripping "./" would turn ".//a" into "/a" or expose a drive prefix.
+    while let Some(rest) = name.strip_prefix("./")
+        && matches!(
+            Path::new(rest).components().next(),
+            Some(Component::CurDir | Component::Normal(_) | Component::ParentDir)
+        )
+    {
+        name = rest;
+    }
+    name
+}
+
 /// Read a UTF-8 file list without interpreting options, quotes or patterns.
 ///
 /// # Errors
 /// Reject unreadable lists, empty records and inputs other than named files.
-pub(crate) fn read_list(source: &Path, null: bool) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn read_list(
+    source: &Path,
+    null: bool,
+    notes: &mut Vec<Notification>,
+) -> Result<Vec<PathBuf>, String> {
     let text = if crate::inputs::is_stdin(source) {
         std::io::read_to_string(std::io::stdin().lock())
     } else {
@@ -75,6 +95,7 @@ pub(crate) fn read_list(source: &Path, null: bool) -> Result<Vec<PathBuf>, Strin
         Box::new(text.lines())
     };
     let mut files = Vec::new();
+    let mut first = HashMap::new();
     for (index, name) in names.enumerate() {
         let path = Path::new(name);
         if name.is_empty() || name.contains('\0') || crate::inputs::is_stdin(path) {
@@ -82,6 +103,29 @@ pub(crate) fn read_list(source: &Path, null: bool) -> Result<Vec<PathBuf>, Strin
                 "--files-from entry {}: expected a file path, got {name:?}",
                 index + 1
             ));
+        }
+        match first.entry(list_key(name)) {
+            Entry::Vacant(entry) => {
+                entry.insert(Some(name));
+            }
+            Entry::Occupied(mut entry) => {
+                if let Some(original) = *entry.get()
+                    && original != name
+                {
+                    entry.insert(None);
+                    notes.push(Notification {
+                        level: NotificationLevel::Warning,
+                        message: format!(
+                            "warning: --files-from lists both {original:?} and {name:?}. Keeping {original:?}."
+                        ),
+                        condition: Condition::RedundantPath {
+                            path: original.into(),
+                            alternate: name.into(),
+                        },
+                    });
+                }
+                continue;
+            }
         }
         if path.metadata().is_ok_and(|metadata| !metadata.is_file()) {
             return Err(format!("--files-from: {name:?} is not a regular file"));
@@ -376,4 +420,15 @@ pub(crate) fn resolve(
         links,
         errors,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::list_key;
+
+    #[test]
+    fn leading_dots_never_merge_relative_and_rooted_paths() {
+        assert_eq!(list_key("././/README.md"), list_key(".//README.md"));
+        assert_ne!(list_key(".//README.md"), list_key("/README.md"));
+    }
 }

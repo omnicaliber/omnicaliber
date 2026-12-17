@@ -5,6 +5,7 @@ import type {
   CompareRequest,
   FileReferences,
   ReferenceMatch,
+  Span,
   Fact as WireFact,
   CollectedSet as WireSet,
   SetFinding as WireSetFinding,
@@ -64,10 +65,25 @@ export class Member extends Document {
   }
 
   /**
-  Collect a fact at a match's original byte span.
+  Use the full match or a UTF-8 byte range within it, such as `match.id_span`.
   */
-  referenceFact(match: ReferenceMatch, value: unknown): Fact {
-    return new Fact({ value, location: { kind: 'source', span: match.span } });
+  referenceFact(
+    match: ReferenceMatch,
+    value: unknown,
+    span: Span = match.span,
+  ): Fact {
+    if (
+      !(
+        match.span.start <= span.start &&
+        span.start < span.end &&
+        span.end <= match.span.end
+      )
+    ) {
+      throw new RangeError(
+        'Expected a nonempty byte range within the reference',
+      );
+    }
+    return new Fact({ value, location: { kind: 'source', span } });
   }
 
   /**

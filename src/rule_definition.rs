@@ -179,6 +179,8 @@ pub struct PreparedSuppressionCheck(pub fn(&Suppressions) -> CheckResult);
 /// }
 /// ```
 pub trait RuleDefinition: Send + Sync + 'static {
+    /// One writing instruction. Only numeric and boolean option slots are supported.
+    const GUIDANCE: Option<&'static str> = None;
     /// Target-neutral options with defaults and structural schema derived together.
     type Options: DeserializeOwned
         + Serialize
@@ -245,6 +247,7 @@ impl ValidatedRule {
 /// Target-neutral definition plus a typed factory adapter.
 #[derive(Clone)]
 pub struct Descriptor {
+    pub(crate) guidance: Option<&'static str>,
     metadata: Metadata,
     schema: Value,
     schema_validator: Arc<OnceLock<Result<Arc<jsonschema::Validator>, String>>>,
@@ -278,6 +281,7 @@ impl Descriptor {
         };
         Self {
             metadata,
+            guidance: D::GUIDANCE,
             schema: schemars::schema_for!(D::Options).to_value(),
             schema_validator: Arc::default(),
             availability,

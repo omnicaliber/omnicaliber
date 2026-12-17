@@ -14,6 +14,8 @@ pub(crate) const ID: &str = "omnicaliber/stale-adr-reference";
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> =
+        Some("Cite the current decision when an earlier one has been superseded.");
     type Options = Options;
     type Prepared = PreparedProjectRelationships;
     fn metadata() -> Metadata {

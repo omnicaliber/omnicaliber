@@ -75,6 +75,8 @@ independently of input discovery and lint configuration.
       target was checked. An override can apply only to the alias. Keep findings
       from other inputs, leave baselines intact and stop watch mode at startup.
       A skipped link alone shall not suppress unmatched override diagnostics.
+      Help shall explain why the gate can stay clean and link to the
+      [saved JSON examples](../../docs-site/src/content/docs/reference/command-line.md#read-a-json-report-in-ci).
       See [the comparison](#reporting-skipped-symlinks).
   - **Discovery shall skip paths that match the configuration's `exclude`**, an
     array of globs relative to the configuration directory. The glob syntax is
@@ -234,8 +236,8 @@ mode, a directory or another special file shall fail with status 2. Reject
 a bare `-` entry to keep stdin unambiguous. Use `./-` for the file named
 `-`. A missing file shall produce a per-file error and status 2, preserving
 findings for other files. A missing pattern like `*.md` must never start a
-search. Treat the paths as named files for deduplication, `--format`,
-`--force-exclude`, skip messages and file-set rules. An empty list signals
+search. After merging repeated spellings, treat the paths as named files for
+`--format`, `--force-exclude`, skip messages and file-set rules. An empty list signals
 a broken invocation. A nonempty list filtered out by `--force-exclude`
 follows the usual exclusion policy.
 
@@ -244,6 +246,25 @@ The publisher needs a single check of the files it copied. `describe` and
 `suggest` keep their own input arguments. Watch mode would need a policy for
 changes to the list and cannot reread a pipe. The pre-commit hook already
 receives paths as arguments from pre-commit.
+
+#### Repeated spellings in a file list
+
+For each relative path in `--files-from`, the CLI shall keep the first
+spelling and warn once when it sees a different spelling. Exact repeats
+stay silent. Compare entries before exclusions, ignoring only leading `./`
+prefixes that leave a relative path. Keep the first spelling for reports
+and rule selection. Never resolve symlinks for this comparison.
+
+```sh
+printf 'limit.md\0./limit.md\0' | omnicaliber --no-env-file --no-cache --files-from - --null
+```
+
+With a one-line `omnicaliber/max-lines` limit at error severity and two lines
+in `limit.md`, this prints one finding for `limit.md` and exits 1. Text output warns on
+standard error. The warning never changes the exit status. JSON and SARIF
+carry the warning in the
+[command notifications](#command-outcome) instead. Using `limit.md`
+twice gives one finding and no warning.
 
 #### File lists in other tools
 
@@ -254,6 +275,37 @@ receives paths as arguments from pre-commit.
 | [rsync 3.4.1](https://github.com/RsyncProject/rsync/blob/v3.4.1/rsync.1.md#L2370-L2436)                                                                                    | `--files-from=-` reads stdin. NL, CR or CRLF by default, NUL with `--from0`. An [empty list](https://github.com/RsyncProject/rsync/blob/v3.4.1/flist.c#L2240-L2266) selects nothing. [Missing sources](https://github.com/RsyncProject/rsync/blob/v3.4.1/rsync.1.md#L2007-L2014) normally fail. | Missing paths can signal a stale list.                                                     | A separate source root would give relative paths a different meaning from command-line paths. |
 | [Cppcheck 2.18](https://github.com/danmar/cppcheck/blob/2.18.0/cli/cmdlineparser.cpp#L774-L781)                                                                            | `--file-list=-` reads stdin, one name per line. An empty list alone fails. [Resolution](https://github.com/danmar/cppcheck/blob/2.18.0/cli/cmdlineparser.cpp#L245-L261) can continue if only some paths are missing.                                                                            | Reject an empty list so a failed producer cannot yield a clean check.                      | Directory recursion could check files the publisher left out.                                 |
 | [mypy 1.18.2](https://github.com/python/mypy/blob/v1.18.2/mypy/main.py#L482) with [Python 3.13.7 argparse](https://github.com/python/cpython/blob/v3.13.7/Lib/argparse.py) | `@file` expands one argument per line. `@-` opens a file named `-`. A missing argument file fails. An empty file adds no arguments, so [a target is still required](https://github.com/python/mypy/blob/v1.18.2/mypy/main.py#L1452) unless configured.                                          | Fail on an unreadable list because the caller requested specific inputs.                   | Recursive argument expansion would let names starting with `@` load more files.               |
+
+#### How tools handle repeated paths
+
+To reproduce the comparison on macOS, run these commands in an empty directory
+with the tools on `PATH`. Each command names a file twice, adds a leading
+`./` and names a symlink to the file.
+
+```sh
+printf 'debugger;\n' > a.js
+ln -s a.js link.js
+echo 'export default [{rules:{"no-debugger":"error"}}]' > eslint.config.mjs
+echo '{}' > biome.json
+rg -H debugger a.js a.js ./a.js link.js
+eslint -f json a.js a.js ./a.js link.js
+biome lint a.js a.js ./a.js link.js
+```
+
+- [ripgrep](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md) 16.0.0
+  printed four matches. We follow its treatment of named symlinks because
+  each name can select different overrides. We reject checking every argument
+  because merging lists would inflate finding counts.
+- [ESLint](https://github.com/eslint/eslint/blob/v10.17.0/lib/eslint/eslint-helpers.js)
+  10.17.0 returned two absolute paths, `a.js` and `link.js`. We follow its
+  handling of exact repeats and leading `./` to avoid duplicate findings.
+  We keep the first spelling so callers can match reports to their lists.
+  ESLint merged the spellings silently. We warn so callers can spot a
+  mismatch between list producers.
+- [Biome](https://github.com/biomejs/biome/blob/f634a7c65fa9f28ed701b72ba7e7b95dad245ea1/crates/biome_fs/src/fs/os.rs#L619-L680)
+  2.6.11 checked one file. We also check `a.js` and `./a.js` once. We reject
+  merging links by target because that could hide a finding that only one
+  override produces.
 
 ### One type for a checked input
 
@@ -393,6 +445,61 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
 - In [watch mode](#watch-mode), `json` and `sarif` shall write one complete
   document for each reported cycle.
 
+### Rule coverage for one run
+
+`--rule-coverage` shall summarize the final check on the requested inputs.
+It shall conflict with planning, watch mode and rule queries. A changed-file
+run says nothing about other files except where a file-set comparison reads
+its declared members. Selection errors that stop the command before a run
+still produce only the error.
+
+Include each rule enabled on any input after defaults, explicit settings,
+matching overrides and `--rule` selection, even if the host skips it.
+Omit disabled rules and rules enabled only by overrides that match nothing.
+Keep [unmatched override diagnostics](rules.md#overrides-that-match-no-file)
+separate. Include enabled file-set rules even when no requested member
+triggers them.
+
+JSON shall add a top-level `rule_coverage` object keyed by qualified rule ID.
+Read it alongside `completion` and `command`. Each entry shall give a `status`,
+distinct `reasons` for skips and empty selections, `advice` (empty when none is needed), and counts
+`completed`, `empty`, `incomplete` and `skipped`. Count each artifact once
+per rule. Count successful checks on zero eligible targets separately
+under `empty`. For other output formats print the summary on standard error,
+omitting zero counts. Replace the usual skip messages unless `--verbose`
+requests details. Keep all machine-readable skips, failures and findings.
+
+Use the first applicable status for a rule on individual files.
+
+- `incomplete` if any intended check failed or lacks a result, including
+  unreadable inputs. Retain counts for other files.
+- `unknown` if a worker completed. The host counts completed requests per
+  artifact but can't certify which targets the worker examined.
+- `checked` if a built-in completed on a document, a selected record or
+  string field, or a collection as a whole. A required-field rule checks
+  the record even if the field is missing. A collection can itself be empty.
+  A document check establishes no particular phrase, branch or model call.
+- `empty` if the only completions had no selected records or fields,
+  nonempty comment bodies or extracted images eligible after facet filtering.
+  A selector error still makes the rule incomplete.
+- `skipped` if the host skipped every intended check.
+
+For file sets, report `no_members` when no requested member triggered the
+rule. Count one comparison as `compared` only with a complete record for
+every set and no failures. Otherwise count one `incomplete` comparison.
+Membership alone says nothing about which facts the worker used.
+
+The summary shall never run a check or request a judgment. Suppression,
+baselines and display filters shall have no effect on coverage. Coverage
+shall change neither gate nor exit code.
+
+We adopt pytest's distinction between empty and successful work and adapt
+Semgrep's scan totals to individual rules. We reject a new exit code or
+default warning because a hook often supplies a single unrelated file.
+An effective profile explains intent. Only execution evidence can distinguish
+a clean check from an empty selection. See the
+comparison and trials.
+
 ### Reference findings in JSON
 
 For `omnicaliber/references-exist`, `reference_type` shall name the
@@ -436,10 +543,14 @@ The JSON report from `check` shall carry a `command` object with two fields:
 | `kind`                   | Level                                                         | Other fields                               | SARIF array                      |
 | ------------------------ | ------------------------------------------------------------- | ------------------------------------------ | -------------------------------- |
 | `unmatched_override`     | `error` with `--error-on-unmatched-overrides`, else `warning` | `override`, `applies`, `pattern`, `reason` | `toolConfigurationNotifications` |
+| `redundant_path`         | `warning`                                                     | `path`, `alternate`                        | `toolExecutionNotifications`     |
 | `skipped_symlink`        | `error` with `--error-on-skipped-symlinks`, else `warning`    | `path`, `reason`                           | `toolExecutionNotifications`     |
 | `discovery_error`        | `error`                                                       | None                                       | `toolExecutionNotifications`     |
 | `interrupted`            | `error`                                                       | None                                       | `toolExecutionNotifications`     |
 | `baseline_not_generated` | `error`                                                       | None                                       | `toolExecutionNotifications`     |
+
+For `redundant_path`, `path` is the first list entry for the path and
+`alternate` is the first different spelling.
 
 Each `discovery_error` message shall name the path and give the traversal error.
 If another argument matched no files, the report shall include a separate
@@ -475,12 +586,17 @@ a changed type raises the version ([ADR 0032](../decisions/0032-machine-readable
 
 #### Reading a saved report
 
-A dashboard shall keep findings from every artifact even when the command
-failed. Show command notifications alongside artifact failures. For example,
-a glob can skip a broken symlink before any check runs on that path. With
-`--error-on-skipped-symlinks`, the command fails even if all the files it
-checked passed. A missing file named in `--files-from` counts as a failed
-input instead. See the [worked examples](../../docs-site/src/content/docs/reference/command-line.md#read-a-json-report-in-ci).
+In CI, use the exit status. Exit 2 means the command failed, even with a
+clean gate. In saved JSON from a single check, look for `failed` in
+`command.outcome`. A dashboard shall keep findings from every artifact and
+show command notifications alongside artifact failures.
+
+In the [worked examples](../../docs-site/src/content/docs/reference/command-line.md#read-a-json-report-in-ci),
+both commands with a missing path exit 2. With `--error-on-skipped-symlinks`,
+the glob skips a broken link before evaluation. The one file selected passes,
+so `completion` is `complete` and `gate` is `clean`. Naming the missing file
+in `--files-from` makes it an input. Its failure leaves evaluation `partial`
+and the gate reports `error`.
 
 In Rust, `RunReport::command()` returns an optional `CommandReport`.
 Use its `outcome()` and `notifications()` when present. A false
@@ -503,11 +619,19 @@ Otherwise a saved report can hide the symlink failure.
   supports JSON and separates vulnerabilities (exit 1) from failure (exit 2).
   We follow that split. Its `--fail-fast` option stops at the first project
   error. We keep checking readable files so a missing path can't hide findings.
+- From the repository root, `rg --json '^# ' AGENTS.md missing-851.md`
+  with [ripgrep](https://github.com/BurntSushi/ripgrep) 16.0.0 prints matches
+  for `AGENTS.md` and exits 2 when the second file is absent. We keep results
+  on failure too, so a bad path can't hide findings. Ripgrep reports the
+  missing file only on standard error. We include failures in JSON because
+  a dashboard may have only the saved report.
 - [ESLint](https://eslint.org/docs/latest/use/command-line-interface#exit-codes)
-  also treats exit 1 as successful linting. Its
+  uses exit 1 for blocking lint results and exit 2 for configuration or
+  internal errors. We use that split so CI can tell a blocked change from
+  a failed check. Its
   [JSON formatter](https://eslint.org/docs/latest/use/formatters/#json)
-  returns file results. We keep the exit convention but need a place outside
-  the file list to record a failure when discovery skips a link.
+  returns an array of file results. We include a separate `command` object
+  because a skipped link has no file result to hold the error.
 - Beyer, Löwe and Wendler's BenchExec research
   concerns measured process runs. Its [result handling](https://github.com/sosy-lab/benchexec/blob/main/benchexec/model.py#L1153-L1224)
   gives a timeout priority over a tool verdict. We likewise give execution
@@ -682,7 +806,7 @@ from what is enforced.
 - JSON shall also carry `settings`, which apply to the whole run: `formats`,
   `adapters`, `sources`, the `reporter`, the source memory limit, and each
   plugin's manifest and time limit.
-- `--output-format <json|text|markdown>` shall select the serialization,
+- `--output-format <json|text|markdown|guidance>` shall select the serialization,
   defaulting to `json`. `json` shall emit a document carrying a top-level integer
   `version` (currently `4`) and a `files` array; the `version` is a public
   contract bumped by any breaking field change. `text` shall emit a
@@ -690,6 +814,129 @@ from what is enforced.
   suitable to paste into an agent-guidance file.
 - An unknown or disabled `--rule` selection shall fail with exit status 2, as it
   does for a check.
+
+### Generate writing instructions
+
+`omnicaliber describe --output-format guidance` shall render compact Markdown
+from the same plan. Group identical instructions by their exact set of
+matched paths. Show shared rules first, then smaller groups in descending
+order of file count. State the common directory and use relative paths.
+A heading may group files by extension and directory or list up to three
+exceptions. List individual paths when a group cannot be shortened exactly.
+Apply every matching section. A directory run covers only the current matches.
+Pass new filenames explicitly. Repository defaults
+exclude overrides and make no claim about file applicability. A filtered
+selection shall say so. Discovery errors still mean status 2. Discard partial
+output on failure.
+
+Each instruction shall identify the rule and mark blocking findings as
+**Required** and others as **Advice**. Show effective title and description
+character limits, maximum lines and the em dash rate in their units. Retain
+type conditions, confidence thresholds and bans on inline suppression.
+Prefer the rule author's [instruction](rules.md#worker-rule-entries).
+Fall back to the documented trigger when available.
+Flag missing guidance, unavailable checks,
+omitted options and input restrictions for local inspection. Treat labels as
+data. Never interpolate arbitrary option values, examples or worker commands
+into advice.
+
+For both schema rules, show the configuration path relative to the working
+directory when possible and a JSON Pointer to the effective schema. The last
+matching entry that supplies options determines the pointer. A severity change
+alone leaves it intact. If the source is unknown, say so and direct the reader
+to the resolved settings. Show simple root `$ref` fragments, JSON filenames and
+HTTP(S) references without credentials or queries. Never fetch the reference
+or print the schema. Per-file JSON includes the resolved `guidance` when
+available and `options_pointer` for traceable option assignments. The base
+configuration treats an empty options object like an omitted one and has no
+pointer for either. An explicit empty override replaces earlier options and
+keeps its pointer.
+
+Like [ESLint's calculated configuration](https://eslint.org/docs/latest/use/configure/debug),
+resolve each target before rendering it. [Copilot can combine instructions](https://docs.github.com/en/copilot/concepts/prompting-and-context/custom-instructions)
+from several files, so avoid conflicting global defaults and local exceptions.
+Keep detailed Markdown for troubleshooting. Research on
+[context cost and compliance](https://arxiv.org/abs/2602.11988) gives little
+reason to load the full configuration for every edit. Use on-demand lookup
+for one-off paths or policies that depend on a schema or glossary.
+
+#### Example with two page titles
+
+Save this as `omnicaliber.json` in an empty project.
+
+```json
+{
+  "rules": {
+    "omnicaliber/html-title-length": {"severity": "error", "options": {"max_chars": 80}},
+    "omnicaliber/html-description-length": {"options": {"max_chars": 120}},
+    "omnicaliber/no-em-dash": {"enabled": false}
+  },
+  "overrides": [
+    {"files": ["news/**"], "rules": {
+      "omnicaliber/html-title-length": {"options": {"max_chars": 60}}
+    }}
+  ]
+}
+```
+
+Run `omnicaliber describe --output-format markdown news/new.html index.html`
+before creating the pages. Here is the title entry for the news page.
+
+```markdown
+- **`omnicaliber/html-title-length`** (error, **blocks**). The title is longer than the configured max_chars. _Fix:_ Shorten the title below the configured limit.
+  - Enabled by rules, configured by rules, overrides[0].
+  - Options: `{"max_chars":60}`
+```
+
+With `--output-format guidance`, the same paths produce these sections
+(suppression rules and footer omitted).
+
+```markdown
+### All matched files
+
+- **Advice** `omnicaliber/html-description-length`. Use at most 120 meta description characters. Inspect configured options locally.
+
+### Additional rules for `news/new.html`
+
+- **Required** `omnicaliber/html-title-length`. Use at most 60 title characters. Inspect configured options locally.
+
+### Additional rules for `index.html`
+
+- **Required** `omnicaliber/html-title-length`. Use at most 80 title characters. Inspect configured options locally.
+```
+
+#### Refresh and compare
+
+Write "Read writing.md before editing either page" in `AGENTS.md`. Keep
+handwritten decisions there. Commit `writing.md` as generated output. If a
+feedback-to-rule skill turns an editorial correction into a new check, enable
+it and refresh the fragment. Generation works with any enabled rule regardless
+of how you authored it.
+
+Save the following as `guidance.sh`. Run `sh guidance.sh refresh` to update
+and `sh guidance.sh` in CI. Pin the CLI version and use the same relative
+paths in the same order. As with [Rulesync's check](https://github.com/dyoshikawa/rulesync/blob/main/docs/guide/dry-run.md),
+a difference fails CI. A separate file and ordinary comparison avoid adding
+a file editor or check mode to the CLI.
+
+```sh
+set -eu
+tmp=$(mktemp ./writing.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+omnicaliber describe --output-format guidance news/new.html index.html >"$tmp"
+if [ "${1:-}" = refresh ]; then
+  mv "$tmp" writing.md
+else
+  diff -u writing.md "$tmp"
+fi
+```
+
+The footer shall include a SHA-256 digest of the JSON `files` array, including
+omitted parameters and classification signals. Changes to provenance or docs
+can also change it. It covers neither global run settings nor changes inside
+a worker. Keep secrets out of policy files. A digest can confirm a guessed
+value. Review paths and IDs before publishing. To check another page, run
+`omnicaliber describe PATH` locally and `omnicaliber PATH` after writing.
 
 ### Why a rule is on
 
@@ -2324,3 +2571,66 @@ Evidence: [shared writeback and interleaving tests](../../omnicaliber-cli/src/fi
 [fix order and passes](../../src/execution/run/fixing.rs),
 [plugin fix path](../../omnicaliber-cli/src/plugin_cli.rs), and
 [fix ordering contract](rules.md#applying-fixes-adr-0019).
+
+## Saved run comparison
+
+A single check with `--save-run FILE` shall write unfiltered version 4 JSON
+after command finalization, alongside normal output. Reject planning and watch
+mode. Include `saved_run: 1`, `tool_version`, `format_override`, each artifact's
+`local_rules` and `has_directives`
+and each diagnostic's `fingerprint` from the SARIF evidence digest. Preserve
+accepted and low-confidence findings. Ordinary display JSON lacks evidence
+about hidden findings. SARIF carries locations, messages, partial fingerprints
+and invocation notifications but lacks completed rules for clean artifacts.
+Neither display format shall substitute for the saved run.
+
+`omnicaliber run-diff OLD NEW [--output-format text|json]` shall read only
+the two saved runs. Like [diff-cover](https://github.com/venmo/diff-cover),
+let callers choose the comparison point. Require explicit reports including
+the head so review doesn't depend on a working tree, models or Git history.
+Use [saved evaluation matching](finding-management.md#comparing-saved-evaluations)
+across all paths. Text shall show totals, both command outcomes, completion,
+gates, coverage and evidence for changes. Omit unchanged detail to reduce
+[review noise](https://research.google/pubs/tricorder-building-a-program-analysis-ecosystem/).
+
+JSON version 1 shall carry the following fields.
+
+- `old` and `new` retain tool version, command with notifications, completion
+  and gate. A failed command can have a clean gate. Preserve both. A saved
+  command can't record later output errors. Keep the process exit separately.
+- `counts` gives new, resolved, changed, unchanged and uncertain totals.
+  Count uncertain groups by old occurrences. `findings` groups all except
+  unchanged by path and state with old and new diagnostic arrays, evidence,
+  representation coordinates and a `comparable` flag for absence claims.
+  Adapt [SARIF baseline states](https://docs.oasis-open.org/sarif/sarif/v2.2/csd01/sarif-v2.2-csd01.html)
+  by separating uncertainty from absence.
+- `coverage` lists artifact and rule additions, removals and scope records,
+  with old and new evidence including skips, failures, named inputs and
+  file sets. Report observed selection changes. A missing path alone can't
+  distinguish exclusion from deletion. A different tool version prevents
+  resolution even if matching evidence remains.
+
+A successful comparison shall exit 0 even for partial evaluations and failed
+commands. Missing, invalid or incompatible reports shall exit 2 with a
+diagnostic or JSON `version: 1` and `error`. Never count a missing run as clean.
+
+### GitHub comparison summary
+
+The [Action](../../github/README.md#compare-two-runs) shall accept optional
+`base-run` and `head-run` files and reuse the CLI JSON. With neither, keep
+existing publishing. A head alone shall pass the same report validation and show unknown changes.
+Invalid SARIF shall leave the comparison available and flag publication failure
+in the job summary and any requested comment. An explicit
+unreadable or incompatible input, missing head with a base, or publication
+failure shall return 2. Otherwise preserve the supplied lint status.
+Workflows must bind inputs to the expected revisions and discard stale data.
+
+Keep [reviewdog's added-line filter](https://github.com/reviewdog/reviewdog#filter-mode)
+for inline comments. Include off-patch results and coverage in a bounded job
+summary. With `summary-comment: 'true'`, update one marked Actions bot
+[issue comment](https://docs.github.com/en/rest/issues/comments) on the event
+PR. Replace it even when the comparison becomes unavailable. Unlike
+[Chromatic's accepted snapshots](https://www.chromatic.com/docs/branching-and-baselines/),
+the previous review never determines the base. Escape report text and keep
+write credentials out of jobs that execute PR code. Annotation mode without
+summary comments shall require no write access.

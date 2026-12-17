@@ -119,6 +119,116 @@ def annotate(results: list[dict[str, Any]]) -> None:
         sys.stdout.write(f"::{level} {properties}::{message}\n")
 
 
+MARKER = "<!-- omnicaliber-run-diff-v1 -->"
+
+
+def comparison(base: str, head: str) -> str:
+    """Use CLI counts and retain examples from both sides regardless of patch lines."""
+    executable = shutil.which("omnicaliber")
+    if not executable or not head:
+        raise ValueError("comparison requires omnicaliber and a head run")
+    # With no base, use the same CLI reader to validate the head and discard totals.
+    result = subprocess.run(  # noqa: S603
+        [executable, "run-diff", "--output-format", "json", "--", base or head, head],
+        capture_output=True,
+        check=False,
+        timeout=120,
+    )
+    if result.returncode:
+        raise ValueError("cannot compare saved runs, check paths and versions")
+    if not base:
+        return (
+            "## OmniCaliber comparison\n\nNo base run supplied. Changes are unknown.\n"
+        )
+    diff = json.loads(result.stdout)
+    if diff["version"] != 1:
+        raise ValueError("unsupported comparison version")
+    counts = diff["counts"]
+    states = ("new", "resolved", "changed", "unchanged", "uncertain")
+    totals = ", ".join(f"{int(counts[key])} {key}" for key in states)
+    lines = ["## OmniCaliber comparison", "", f"Base → head · **{totals}**", ""]
+    for side in ("old", "new"):
+        status = diff[side]
+        lines.append(
+            f"{side} command {status['command']['outcome']}, "
+            f"{status['completion']}, gate {status['gate']}  "
+        )
+    if diff["old"]["tool_version"] != diff["new"]["tool_version"]:
+        lines.append("Tool versions differ. Resolution is uncertain.")
+    for title, entries in (
+        ("Coverage", diff["coverage"]),
+        ("Findings", diff["findings"]),
+    ):
+        if not entries:
+            continue
+        lines.extend(["", f"### {title}", ""])
+        for item in entries[:15]:
+            if title == "Coverage":
+                details = item.get("reasons")
+                if details is None:
+                    details = f"{item['old']} → {item['new']}"
+                text = (
+                    f"{item['kind']} {item.get('path', '')} {item.get('rule', '')} "
+                    f"{details}"
+                )
+            else:
+                finding = (item["new"] or item["old"])[0]
+                fragment = finding["fragments"][0]
+                text = (
+                    f"{item['state']} {item['path']}:{fragment['line']} "
+                    f"{finding['rule_id']} [{finding['severity']}] {finding['message']}"
+                )
+            short = text[:240] + ("…" if len(text) > 240 else "")
+            lines.append(f"<pre>{html.escape(short)}</pre>")
+        if len(entries) > 15:
+            lines.append(f"{len(entries) - 15} more groups in run-diff output.")
+    return "\n".join(lines) + "\n"
+
+
+def comment(body: str) -> None:
+    """Only edit this Action's marked github-actions bot comment on the event PR."""
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+    number = int(event["pull_request"]["number"])
+    repo = os.environ["GITHUB_REPOSITORY"]
+    gh = shutil.which("gh")
+    if not gh:
+        raise ValueError("summary comments require gh")
+    env = {**os.environ, "GH_TOKEN": os.environ["REVIEWDOG_GITHUB_API_TOKEN"]}
+
+    def api(*args: str, data: bytes | None = None) -> bytes:
+        return subprocess.run(  # noqa: S603
+            [gh, "api", *args],
+            input=data,
+            env=env,
+            capture_output=True,
+            timeout=60,
+            check=True,
+        ).stdout
+
+    endpoint = f"repos/{repo}/issues/{number}/comments"
+    pages = json.loads(api(endpoint, "--paginate", "--slurp"))
+    method = "POST"
+    for page in pages:
+        for entry in page:
+            if entry["user"]["login"] == "github-actions[bot]" and entry[
+                "body"
+            ].startswith(MARKER):
+                endpoint = f"repos/{repo}/issues/comments/{int(entry['id'])}"
+                method = "PATCH"
+                break
+        if method == "PATCH":
+            break
+    payload = json.dumps({"body": MARKER + "\n" + body}).encode()
+    api(endpoint, "--method", method, "--input", "-", data=payload)
+
+
+def write_summary(text: str) -> None:
+    """Keep comparison evidence available even if SARIF is missing."""
+    if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with Path(summary_path).open("a", encoding="utf-8") as output:
+            output.write(text)
+
+
 def main() -> int:
     """Publish completed findings even when the linter also reported failures."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -129,10 +239,38 @@ def main() -> int:
         choices=("github-pr-review", "github-annotations"),
         default="github-pr-review",
     )
+    parser.add_argument("--base-run", default="")
+    parser.add_argument("--head-run", default="")
+    parser.add_argument("--summary-comment", choices=("true", "false"), default="false")
     args = parser.parse_args()
+    status = args.lint_exit_code
+    delta = ""
+    if args.head_run or args.base_run or args.summary_comment == "true":
+        try:
+            delta = comparison(args.base_run, args.head_run) + "\n"
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            sys.stderr.write(f"omnicaliber comparison: {error!r}\n")
+            delta = "Comparison failed. Changes are unknown.\n\n"
+            status = 2
+    results = []
     try:
         document = json.loads(args.report.read_text(encoding="utf-8"))
         results = findings(document)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        sys.stderr.write(f"omnicaliber adapter: {error!r}\n")
+        document = None
+        delta += "SARIF publication failed. Check the lint step.\n"
+        status = 2
+    if args.summary_comment == "true":
+        try:
+            comment(delta)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            sys.stderr.write(f"omnicaliber comment: {error!r}\n")
+            status = 2
+    try:
+        if document is None:
+            write_summary(delta)
+            return 2
         review_results = []
         annotation_results = []
         for finding in results:
@@ -152,13 +290,11 @@ def main() -> int:
                 "runner command delimiters. They are emitted as escaped annotations "
                 "without a diff filter instead of PR comments.\n"
             )
-        if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
-            with Path(summary_path).open("a", encoding="utf-8") as output:
-                output.write(report_summary)
+        write_summary(delta + report_summary)
         # A clean report needs no API calls and must not create an empty review.
         if args.reporter == "github-annotations":
             annotate(results)
-            return args.lint_exit_code
+            return status
         annotate(annotation_results)
         if review_results:
             # The CLI emits literal input paths; reviewdog interprets SARIF URIs.
@@ -191,7 +327,7 @@ def main() -> int:
         # repr keeps untrusted report text from becoming runner workflow commands.
         sys.stderr.write(f"omnicaliber adapter: {error!r}\n")
         return 2
-    return args.lint_exit_code
+    return status
 
 
 if __name__ == "__main__":

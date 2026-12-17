@@ -14,6 +14,8 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 crate::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> =
+        Some("Give a reason after a colon in each suppression directive.");
     type Options = Options;
     type Prepared = PreparedSuppressionCheck;
     fn metadata() -> Metadata {

@@ -4,7 +4,13 @@ export interface RunOptions {
   baseline?: string;
   generate_baseline?: boolean;
   extracted_text?: boolean;
-  // Other loaded files by slash-separated path, for sync directives.
+  project?: {
+    complete?: boolean;
+    site_routes?: { prefix: string; source: string }[];
+    duplicate?: boolean;
+    binary_files?: Record<string, string>;
+  };
+  // Other loaded files by slash-separated path.
   files?: Record<string, string>;
 }
 export type RuleId = string;
@@ -120,6 +126,7 @@ export interface SourceFile {
   kind: 'text' | 'records' | 'documents' | 'images' | 'audio' | 'relationships';
   format?: string;
   blob?: File;
+  project?: RunOptions['project'];
   reference?: string;
 }
 export interface MediaResult {

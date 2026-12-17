@@ -74,6 +74,10 @@ impl Host {
                     .transpose()
                     .map_err(|error| error.to_string())?,
                 unavailable: self.unavailable(id)?,
+                guidance: crate::describe::guidance(
+                    self.plugins.rule(id)?.guidance.as_deref(),
+                    &settings.options,
+                ),
                 summary: None,
                 rationale: None,
                 fix: None,

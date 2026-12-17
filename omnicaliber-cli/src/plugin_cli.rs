@@ -12,6 +12,8 @@ pub(crate) enum Command {
     ComponentHost,
     /// Generate budgeted model suggestions for review without changing source files.
     Suggest(crate::suggest::Options),
+    /// Compare findings and evaluation coverage in two saved runs.
+    RunDiff(crate::run_diff::Options),
     /// Review additions and removals between two baseline files.
     BaselineDiff(crate::baseline_diff::Options),
     /// Test the rules of a plugin, and plan its live-page checks.

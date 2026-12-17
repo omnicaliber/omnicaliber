@@ -25,6 +25,12 @@ Resolve relative paths from the working directory. Keep spaces and quotes exactl
 as they appear in the name. The CLI checks hidden files and treats glob
 characters literally. Use `--force-exclude` to apply configuration exclusions.
 
+When merging lists, use one spelling per path. The CLI checks identical entries
+once. If you list both `limit.md` and `./limit.md`, the CLI keeps the first
+spelling. It warns once on standard error or in the JSON or SARIF report.
+The warning leaves the exit code unchanged. Separate symlinks can
+select different rules, so the CLI checks each link without this warning.
+
 An empty list, blank entry, missing file or directory gives exit code 2.
 Use `./-` for a file named `-`. The list replaces all path arguments,
 including `-` for a document on stdin. This option works only for a single
@@ -209,18 +215,18 @@ echo "{rules: {'omnicaliber/max-lines': {severity: 'error', options: {max: 1}}}}
 echo ok > clean.md
 ln -s missing.md link.md
 
-status=0
-omnicaliber --output-format json --error-on-skipped-symlinks '*.md' > links.json || status=$?
-echo "$status"
+exit_code=0
+omnicaliber --output-format json --error-on-skipped-symlinks '*.md' > links.json || exit_code=$?
+echo "$exit_code"
 
-status=0
-printf 'clean.md\0missing.md\0' | omnicaliber --output-format json --files-from - --null > files.json || status=$?
-echo "$status"
+exit_code=0
+printf 'clean.md\0missing.md\0' | omnicaliber --output-format json --files-from - --null > files.json || exit_code=$?
+echo "$exit_code"
 
 printf 'one\ntwo\n' > long.md
-status=0
-omnicaliber --output-format json long.md > lines.json || status=$?
-echo "$status"
+exit_code=0
+omnicaliber --output-format json long.md > lines.json || exit_code=$?
+echo "$exit_code"
 ```
 
 | Report       | Exit | `command.outcome` | `completion` | `gate`     |
@@ -238,9 +244,13 @@ jq '{outcome: .command.outcome,
      files: [.artifacts[] | {path, failures, outcomes, findings}]}' links.json files.json lines.json
 ```
 
-The first run checks `clean.md` and reports `link.md` in a `skipped_symlink`
-notification at level `error`. The second run tries to check `missing.md`.
-Look in that file's `failures` even if the command has no notifications.
+In `links.json`, discovery skipped `link.md` before the checks ran. The only
+file left to check, `clean.md`, passed. That explains the clean gate. The
+`skipped_symlink` error in `command.notifications` explains exit 2.
+
+In `files.json`, the input list explicitly named `missing.md`. The CLI tried
+to check it, so evaluation is partial and the gate reports an error. Look in
+that file's `failures` even if the command has no notifications.
 
 In the [CLI built from main](/omnicaliber/how-to/build-cli/), a worker
 can report an `inconclusive` result when it has insufficient evidence.

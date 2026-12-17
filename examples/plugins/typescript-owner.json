@@ -8,6 +8,7 @@
   ],
   "rules": {
     "check": {
+      "guidance": "Use the team key with a nonempty name in place of the retired owner key.",
       "requires": [
         "data"
       ],

@@ -8,6 +8,7 @@
   ],
   "rules": {
     "comparison": {
+      "guidance": "Check every part of the statement against explicit evidence in the reference.",
       "requires": [
         "omnicaliber/fact-inputs@1"
       ],

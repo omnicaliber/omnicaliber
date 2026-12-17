@@ -9,20 +9,11 @@
 //! `omnicaliber/acronym-expansion` rule in `rules-standard` checks the first of
 //! these with [`Check::precedence`] and [`Check::bounded_existence`].
 //!
-//! The temporal/ordering research
-//! argues the engine should borrow Dwyer, Avrunin, and Corbett's **property
-//! specification patterns** (a small named catalog that covers over 90% of real
-//! temporal specs) rather than raw linear temporal logic, which the pattern
-//! literature itself calls the usability problem. So this module exposes the
-//! *named patterns* ([`Pattern`]) over a [`Scope`], never LTL formulae.
-//!
-//! The load-bearing claim of that research is that a linter needs no model
-//! checker. Model checking is expensive because a *program* has a branching,
-//! unbounded state space of all possible executions. A *document* in reading
-//! order is exactly one finite, fully known **trace**; checking a temporal
-//! property against one known trace is runtime verification done statically, and
-//! it costs a single pass with bounded state. So the engine here is a linear
-//! sweep, not a state-space exploration.
+//! The documentation rule also uses precedence and response to check the
+//! order of a procedure's sections. Rules classify events in reading order.
+//! A check scans those events with per-subject state. A bounded response
+//! indexes future coordinates to handle nonmonotonic measurements. Index
+//! operations take logarithmic time and reports sort and deduplicate findings.
 //!
 //! This covers the linear-trace cases. The branching cases (precedence as
 //! *dominance* over the [relationship overlay](crate::relationships)'s graph,
@@ -32,8 +23,7 @@
 //!
 //! A pattern may also carry a **metric bound** ([`Metric`]): not just "the
 //! disclosure precedes the claim" but "within N of it", the bounded-eventually
-//! operator of metric temporal logic. The bound is a single delta comparison added
-//! to the same linear pass. Like the clock-free half, this follows the three-valued
+//! operator of metric temporal logic. Like clock-free checks, this follows the three-valued
 //! monitorability discipline online MTL monitors use: a finding is a *definite*
 //! violation (bad prefix), *clean* (good prefix), or *inconclusive* when a finite
 //! or unmeasured trace cannot decide it. See
@@ -68,6 +58,9 @@
 //! assert_eq!(report.violations[0].span, Some(4..7));
 //! ```
 
+mod batch;
+pub use batch::evaluate_ordering;
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -92,13 +85,10 @@ use std::ops::Range;
 /// once at trace-build time rather than accumulating. WebVTT/SRT (integer
 /// milliseconds) and `FFmpeg`'s integer-plus-rational timecodes are the precedent.
 ///
-/// **The variant is the unit.** A bound and a coordinate only compare when they are
-/// the same variant; a mismatch (a `Milliseconds` bound against a `Bytes`
-/// coordinate) silently fails to apply, mirroring the open [`Proposition`]/
-/// [`EdgeKind`](crate::relationships::EdgeKind) vocabulary where a mistyped token
-/// fails to match rather than erroring.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// A measurement in the wrong unit leaves a metric comparison inconclusive.
+#[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
+#[serde(rename_all = "snake_case")]
 pub enum Metric {
     /// Time on an audio/media timeline, in whole milliseconds. Millisecond
     /// resolution covers the strictest target the research names (FCC caption-sync
@@ -172,7 +162,7 @@ impl Metric {
 ///
 /// Identifiers should be namespaced to avoid collision; the identifier is
 /// compared whole, so `acme.use` and `core.use` are distinct.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(serde::Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Proposition(Cow<'static, str>);
 
 impl Proposition {
@@ -203,7 +193,7 @@ impl Proposition {
 /// What counts as "the same" subject for prose (case, pluralization,
 /// hyphenation) is the caller's normalization decision, shared with
 /// terminology matching; this type stores the already-normalized key.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(serde::Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Subject(String);
 
 impl Subject {
@@ -332,8 +322,9 @@ impl Trace {
 /// recommends shipping **Global plus one optional boundary fragment**. So this
 /// enum stops at a single boundary. The boundary is located by the *first*
 /// observation carrying the boundary proposition.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[serde(rename_all = "snake_case")]
 pub enum Scope {
     /// The whole trace.
     Global,
@@ -375,8 +366,9 @@ impl Scope {
 /// trace. The two order patterns ([`Precedence`](Pattern::Precedence),
 /// [`Response`](Pattern::Response)) pair observations by [`Subject`]; the three
 /// occurrence patterns count them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Pattern {
     /// `[](!P)`: the proposition never occurs in scope. Every occurrence seen is
     /// a violation. The headline case is a `TODO`/`DRAFT` marker that must not
@@ -422,6 +414,7 @@ pub enum Pattern {
         effect: Proposition,
         /// Optional metric bound on the gap to the nearest preceding cause. `None`
         /// is plain precedence (order only).
+        #[serde(default, deserialize_with = "batch::present_bound")]
         within: Option<Metric>,
     },
     /// `[](P -> <>S)`: every `stimulus` is eventually followed by a `response`,
@@ -441,6 +434,7 @@ pub enum Pattern {
         response: Proposition,
         /// Optional metric bound on the gap to the nearest following response.
         /// `None` is plain response (eventual, unbounded).
+        #[serde(default, deserialize_with = "batch::present_bound")]
         within: Option<Metric>,
     },
     /// A sliding-window count: within **any** window of `window` on the trace's
@@ -449,7 +443,7 @@ pub enum Pattern {
     /// period" is `window: Milliseconds(1000), at_most: 3`. This shape is outside
     /// Dwyer's occurrence/order catalog but is still a single pass with a bounded
     /// deque. Occurrences without a coordinate in the window's unit cannot be
-    /// placed and are skipped.
+    /// placed and are reported as inconclusive.
     WithinWindow {
         /// The proposition whose density is bounded.
         proposition: Proposition,
@@ -463,7 +457,8 @@ pub enum Pattern {
 
 /// A pattern together with the scope it is checked in. This is one authored
 /// ordering rule.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Check {
     /// The property to check.
     pub pattern: Pattern,
@@ -654,17 +649,15 @@ pub struct Violation {
 pub struct Report {
     /// Definite violations of the check.
     pub violations: Vec<Violation>,
-    /// Findings that cannot be decided because the trace is incomplete: the
-    /// required observation may lie outside the analyzed scope.
+    /// The trace lacks required context or a usable measurement.
     pub inconclusive: Vec<Violation>,
 }
 
 impl Report {
-    /// Whether the check found no definite violation. Inconclusive findings do
-    /// not count against a clean report.
+    /// Whether the check found neither violations nor inconclusive results.
     #[must_use]
     pub fn is_clean(&self) -> bool {
-        self.violations.is_empty()
+        self.violations.is_empty() && self.inconclusive.is_empty()
     }
 
     fn sort_dedup(findings: &mut Vec<Violation>) {
@@ -677,7 +670,7 @@ impl Report {
                     .as_ref()
                     .map(|range| (range.start, range.end))
             };
-            (left.subject.clone(), span(left)).cmp(&(right.subject.clone(), span(right)))
+            (&left.subject, span(left)).cmp(&(&right.subject, span(right)))
         });
         findings.dedup();
     }
@@ -753,6 +746,7 @@ fn bounded_existence(
 }
 
 /// Whether a measured gap between two coordinates satisfies a metric bound.
+#[derive(Clone, Copy)]
 enum MetricOutcome {
     /// Both coordinates are present and in the bound's unit, and the gap fits.
     Within,
@@ -785,56 +779,75 @@ fn precedence(
     complete: bool,
     report: &mut Report,
 ) {
-    // Subjects whose cause occurs *anywhere* in the window. An effect whose cause
-    // is present but not yet seen is "used before defined" (a definite violation);
-    // one whose cause is absent entirely is only definite when the trace is
-    // complete, else the definition may be out of scope.
-    let causes_present: BTreeSet<Key> = window
-        .iter()
-        .filter(|observation| &observation.proposition == cause)
-        .map(key_of)
-        .collect();
-    // Per subject: the coordinate of the nearest preceding cause that carried one
-    // (the largest coordinate, since trace order approximates coordinate order),
-    // and whether any preceding cause lacked a coordinate. Both feed the metric
-    // bound; `contains_key` alone answers the clock-free "did a cause precede".
-    let mut nearest_cause: BTreeMap<Key, Option<Metric>> = BTreeMap::new();
-    let mut cause_without_coordinate: BTreeSet<Key> = BTreeSet::new();
-    for observation in window {
-        if &observation.proposition == cause {
-            let key = key_of(observation);
-            if let Some(at) = observation.at {
-                nearest_cause.insert(key, Some(at));
-            } else {
-                cause_without_coordinate.insert(key.clone());
-                nearest_cause.entry(key).or_insert(None);
+    let mut last_cause = BTreeMap::new();
+    if !complete {
+        for (index, event) in window.iter().enumerate() {
+            if &event.proposition == cause {
+                last_cause.insert(event.subject.as_ref(), index);
             }
-        } else if &observation.proposition == effect {
-            let key = key_of(observation);
-            let finding = Violation {
-                subject: key.clone(),
-                span: Some(observation.span.clone()),
+        }
+    }
+    let mut nearest = BTreeMap::new();
+    for (index, event) in window.iter().enumerate() {
+        let key = event.subject.as_ref();
+        // Check before insertion so a cause cannot precede itself.
+        if &event.proposition == effect {
+            let previous = nearest.get(&key);
+            let outcome = match (previous, within) {
+                (None, _) => MetricOutcome::Breached,
+                (Some(_), None) => MetricOutcome::Within,
+                (Some(&at), Some(bound)) => measure(at, event.at, bound),
             };
-            let Some(&nearest) = nearest_cause.get(&key) else {
-                // No cause precedes this effect: used before defined, or undefined.
-                if complete || causes_present.contains(&key) {
-                    report.violations.push(finding);
-                } else {
-                    report.inconclusive.push(finding);
-                }
-                continue;
-            };
-            // A cause precedes, so plain precedence holds; apply any metric bound.
-            let Some(bound) = within else { continue };
-            match measure(nearest, observation.at, bound) {
-                MetricOutcome::Within => {}
-                MetricOutcome::Breached if complete && !cause_without_coordinate.contains(&key) => {
-                    report.violations.push(finding);
-                }
-                MetricOutcome::Breached | MetricOutcome::Unmeasurable => {
-                    report.inconclusive.push(finding);
-                }
-            }
+            record_order(
+                report,
+                event,
+                outcome,
+                complete
+                    || (previous.is_none()
+                        && last_cause.get(&key).is_some_and(|&last| last > index)),
+            );
+        }
+        if &event.proposition == cause {
+            nearest.insert(key, event.at);
+        }
+    }
+}
+
+fn record_order(report: &mut Report, event: &Observation, outcome: MetricOutcome, definite: bool) {
+    let findings = match outcome {
+        MetricOutcome::Within => return,
+        MetricOutcome::Breached if definite => &mut report.violations,
+        MetricOutcome::Breached | MetricOutcome::Unmeasurable => &mut report.inconclusive,
+    };
+    findings.push(Violation {
+        subject: key_of(event),
+        span: Some(event.span.clone()),
+    });
+}
+
+#[derive(Default)]
+struct Answers {
+    ticks: BTreeSet<u64>,
+    unknown: bool,
+}
+
+impl Answers {
+    fn outcome(&self, at: Option<Metric>, bound: Metric) -> MetricOutcome {
+        let Some(at) = at.filter(|at| at.same_unit(bound)) else {
+            return MetricOutcome::Unmeasurable;
+        };
+        let start = at.ticks();
+        if self
+            .ticks
+            .range(start..=start.saturating_add(bound.ticks()))
+            .next()
+            .is_some()
+        {
+            MetricOutcome::Within
+        } else if self.unknown || self.ticks.first().is_some_and(|&t| t < start) {
+            MetricOutcome::Unmeasurable
+        } else {
+            MetricOutcome::Breached
         }
     }
 }
@@ -847,64 +860,27 @@ fn response_pattern(
     complete: bool,
     report: &mut Report,
 ) {
-    // Per subject, every response's (index, coordinate), in trace order.
-    let mut responses: BTreeMap<Key, Vec<(usize, Option<Metric>)>> = BTreeMap::new();
-    for (index, observation) in window.iter().enumerate() {
-        if &observation.proposition == response {
-            responses
-                .entry(key_of(observation))
-                .or_default()
-                .push((index, observation.at));
+    // Sweep backwards. Only bounded checks need to index coordinates.
+    let mut following = BTreeMap::<_, Answers>::new();
+    for event in window.iter().rev() {
+        let key = event.subject.as_ref();
+        if &event.proposition == stimulus {
+            let outcome = match (following.get(&key), within) {
+                (None, _) => MetricOutcome::Breached,
+                (Some(_), None) => MetricOutcome::Within,
+                (Some(answers), Some(bound)) => answers.outcome(event.at, bound),
+            };
+            record_order(report, event, outcome, complete);
         }
-    }
-    for (index, observation) in window.iter().enumerate() {
-        if &observation.proposition != stimulus {
-            continue;
-        }
-        let key = key_of(observation);
-        let finding = Violation {
-            subject: key.clone(),
-            span: Some(observation.span.clone()),
-        };
-        let following: Vec<Option<Metric>> = responses
-            .get(&key)
-            .into_iter()
-            .flatten()
-            .filter(|(response_index, _)| *response_index > index)
-            .map(|(_, at)| *at)
-            .collect();
-        if following.is_empty() {
-            // Never answered.
-            if complete {
-                report.violations.push(finding);
-            } else {
-                report.inconclusive.push(finding);
-            }
-            continue;
-        }
-        let Some(bound) = within else { continue };
-        // Answered iff *some* following response falls within the bound. If none
-        // does but one could not be measured, hedge; if all are measured and late,
-        // it is a definite breach on a complete trace.
-        let mut unmeasurable = false;
-        let mut within_bound = false;
-        for response_at in following {
-            match measure(observation.at, response_at, bound) {
-                MetricOutcome::Within => {
-                    within_bound = true;
-                    break;
+        if &event.proposition == response {
+            let answers = following.entry(key).or_default();
+            if let Some(bound) = within {
+                if let Some(at) = event.at.filter(|at| at.same_unit(bound)) {
+                    answers.ticks.insert(at.ticks());
+                } else {
+                    answers.unknown = true;
                 }
-                MetricOutcome::Unmeasurable => unmeasurable = true,
-                MetricOutcome::Breached => {}
             }
-        }
-        if within_bound {
-            continue;
-        }
-        if complete && !unmeasurable {
-            report.violations.push(finding);
-        } else {
-            report.inconclusive.push(finding);
         }
     }
 }
@@ -922,24 +898,22 @@ fn within_window(
     // *strictly* farther back, so occurrences exactly `window` apart both count,
     // matching WCAG's "any one-second period".
     //
-    // Precondition: occurrences arrive in non-decreasing coordinate order (the
-    // trace-order contract; for audio, enforced by the transcript's non-decreasing
-    // cue starts). `saturating_sub` means an out-of-order coordinate under-evicts
-    // rather than errors, so a hand-built trace must keep its coordinates ordered.
-    //
-    // Unlike precedence/response, a window breach is *always* definite regardless of
-    // completeness: extending the trace only adds occurrences, so a breach seen in a
-    // slice still holds in the whole. Occurrences without an in-unit coordinate
-    // cannot be placed and are skipped.
+    // A measured breach remains definite on an incomplete trace. Keep
+    // unplaceable events separate so they cannot evict measured evidence.
     let mut recent: VecDeque<u64> = VecDeque::new();
     for observation in window {
         if &observation.proposition != proposition {
             continue;
         }
-        let Some(at) = observation.at else { continue };
-        if !at.same_unit(span) {
+        let Some(at) = observation.at.filter(|at| {
+            at.same_unit(span) && recent.back().is_none_or(|&last| last <= at.ticks())
+        }) else {
+            report.inconclusive.push(Violation {
+                subject: key_of(observation),
+                span: Some(observation.span.clone()),
+            });
             continue;
-        }
+        };
         let ticks = at.ticks();
         while recent
             .front()

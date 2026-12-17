@@ -20,6 +20,45 @@ supported platforms, checksums, and what a version number promises. To run
 OmniCaliber before each commit, use the
 [pre-commit hook](docs-site/src/content/docs/how-to/pre-commit.md), which installs the CLI.
 
+## Add skills to your agent
+
+Install the CLI first. The [history skill](skills/omnicaliber-history/SKILL.md)
+finds repeated corrections and calls the [policy skill](skills/omnicaliber-policy/SKILL.md)
+to write and test checks. The [audit skill](skills/omnicaliber-policy-audit/SKILL.md)
+checks whether rules agree and catch the problems they should.
+
+With Git and Node.js installed, run this command in your project.
+
+```sh
+npx skills add omnicaliber/omnicaliber --project --agent codex --skill 'omnicaliber-*'
+```
+
+The [agent guide](docs-site/src/content/docs/how-to/agent-skills.md)
+shows how to select one skill, use another agent, check for updates,
+restore project skills and remove a skill.
+
+Start a new Codex session in your project. Try this request to check existing rules.
+
+> $omnicaliber-policy-audit Check whether our billing and support rules conflict.
+> Show the evidence for each path. Leave the files unchanged.
+
+To find new rules, try this request.
+
+> $omnicaliber-history Inspect the last 100 commits for recurring fixes to our
+> guides. Use Git alone. Implement and test well-supported checks locally.
+> Show me the evidence and exceptions.
+
+If you have GitHub access, ask it to include related PR reviews. The
+[worked example](skills/omnicaliber-history/SKILL.md#example-from-a-billing-guide)
+shows why a billing correction should leave support pages alone. If you
+already know the requirement, go straight to the policy skill.
+
+> $omnicaliber-policy Use "invoice" in billing pages. Support can use "ticket".
+> Test the correction and the exception. Try the check on our documents and
+> recommend when to block a change.
+
+See the [trial](skills/omnicaliber-policy/trial.md) for a Python worker and a baseline example.
+
 ## Build and test
 
 Install the Rust toolchain specified in `rust-toolchain.toml`, Node.js, and uv.

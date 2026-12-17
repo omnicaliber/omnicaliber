@@ -522,6 +522,8 @@ impl UnreadText {
 /// Captured results for one artifact, retaining identity even when checks fail.
 #[derive(Clone, Debug, Serialize)]
 pub struct ArtifactReport {
+    #[serde(skip)]
+    has_directives: bool,
     /// Input path as supplied by the host.
     path: String,
     /// Effective policy for the original artifact scope.
@@ -537,6 +539,8 @@ pub struct ArtifactReport {
     snapshot: Option<Snapshot>,
     /// Explicit effective rule selection.
     selected: Vec<RuleId>,
+    #[serde(skip)]
+    empty_targets: std::collections::BTreeMap<RuleId, &'static str>,
     /// Rules that the host left out because they can't check this artifact.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<SkippedRule>,
@@ -631,6 +635,13 @@ pub enum Condition {
         path: String,
         /// Why the link was skipped.
         reason: String,
+    },
+    /// Two list entries differ only by leading `./` prefixes.
+    RedundantPath {
+        /// First spelling in the list.
+        path: String,
+        /// First different spelling of that path.
+        alternate: String,
     },
     /// The user stopped the run.
     Interrupted,
@@ -769,6 +780,12 @@ impl RunReport {
 }
 
 impl ArtifactReport {
+    /// An inline directive could hide evidence of a finding in this artifact.
+    #[must_use]
+    pub fn has_directives(&self) -> bool {
+        self.has_directives
+    }
+
     pub(crate) fn finding_policy(&self) -> &crate::finding_management::FindingPolicy {
         &self.finding_policy
     }
@@ -818,6 +835,13 @@ impl ArtifactReport {
     pub fn snapshot(&self) -> &Option<Snapshot> {
         &self.snapshot
     }
+    /// Why a rule received no eligible targets within the artifact.
+    /// Only a completed check supports a conclusion about these targets.
+    #[must_use]
+    pub fn empty_targets(&self, rule: &RuleId) -> Option<&'static str> {
+        self.empty_targets.get(rule).copied()
+    }
+
     /// Read the selected rule identities.
     #[must_use]
     pub fn selected(&self) -> &[RuleId] {
@@ -1307,9 +1331,11 @@ impl ArtifactReport {
     }
 
     fn absorb(&mut self, other: Self) {
+        self.has_directives |= other.has_directives;
         self.evaluation_identities
             .extend(other.evaluation_identities);
         self.snapshot = self.snapshot.take().or(other.snapshot);
+        self.empty_targets.extend(other.empty_targets);
         self.selected.extend(other.selected);
         self.selected.sort();
         self.selected.dedup();
@@ -1383,12 +1409,14 @@ impl ArtifactReport {
 }
 /// Execution-owned mutable capture, consumed when its artifact is finalized.
 pub struct ArtifactAccumulator {
+    pub(crate) has_directives: bool,
     finding_policy: crate::finding_management::FindingPolicy,
     path: String,
     revision: Option<crate::artifacts::revisions::Revision>,
     identities: Identities,
     snapshot: Option<Snapshot>,
     selected: Vec<RuleId>,
+    pub(super) empty_targets: std::collections::BTreeMap<RuleId, &'static str>,
     inputs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, InputSource>>,
     findings: Vec<Diagnostic>,
     failures: Vec<Failure>,
@@ -1431,6 +1459,7 @@ impl ArtifactAccumulator {
         let duplicate = selected.windows(2).any(|pair| pair[0] == pair[1]);
         selected.dedup();
         Self {
+            has_directives: false,
             finding_policy: crate::finding_management::FindingPolicy::default(),
             path,
             identities: selected
@@ -1438,6 +1467,7 @@ impl ArtifactAccumulator {
                 .map(|rule| (rule.clone(), semantics.to_owned()))
                 .collect(),
             selected,
+            empty_targets: std::collections::BTreeMap::new(),
             returned: std::collections::BTreeSet::default(),
             execution_errors: Vec::new(),
             claim_analyses: Vec::new(),
@@ -1635,6 +1665,7 @@ impl ArtifactAccumulator {
                 .collect();
         order_findings(&mut self.findings);
         ArtifactReport {
+            has_directives: self.has_directives,
             finding_policy: self.finding_policy,
             path: self.path,
             revision: self.revision,
@@ -1642,6 +1673,7 @@ impl ArtifactAccumulator {
             comparison: None,
             snapshot: self.snapshot,
             selected: self.selected,
+            empty_targets: self.empty_targets,
             inputs: self.inputs,
             completed,
             findings: self.findings,

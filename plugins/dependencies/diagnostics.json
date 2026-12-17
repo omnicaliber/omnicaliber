@@ -8,6 +8,7 @@
   ],
   "rules": {
     "ownership": {
+      "guidance": "Review scanner diagnostics for unresolved ownership before moving modules.",
       "requires": [
         "omnicaliber/fact-inputs@1"
       ],

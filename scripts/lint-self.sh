@@ -35,13 +35,13 @@ if [[ -f scripts/publication/inventory.json ]]; then
   }
   internal_check plugins test scripts/unslop.cases.json scripts/agent-instructions.cases.json
   internal_check --no-env-file --config lint-unslop.json --rule unslop/deterministic \
-    README.md AGENTS.md '.agents/skills/**/SKILL.md' 'docs-site/src/content/docs/**/*.md'
+    README.md AGENTS.md '.agents/skills/**/SKILL.md' 'skills/**/*.md' 'docs-site/src/content/docs/**/*.md'
   internal_check --no-env-file --config lint-conventions.json --rule conventions/doc-snapshots \
-    README.md AGENTS.md '.agents/skills/**/SKILL.md' 'docs/*.md' 'docs/requirements/*.md' \
+    README.md AGENTS.md '.agents/skills/**/SKILL.md' 'skills/**/*.md' 'docs/*.md' 'docs/requirements/*.md' \
     'docs-site/src/content/docs/**/*.md'
   internal_check --no-env-file --config lint-conventions.json --rule conventions/commands AGENTS.md
   internal_check --no-env-file --config lint-conventions.json --rule conventions/commands --rule conventions/skill-name \
-    '.agents/skills/**/SKILL.md'
+    '.agents/skills/**/SKILL.md' 'skills/**/SKILL.md'
   internal_check --no-env-file --config lint-conventions.json --rule conventions/specs --rule conventions/decisions \
     docs/requirements docs/decisions
 fi

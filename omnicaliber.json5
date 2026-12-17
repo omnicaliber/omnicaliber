@@ -46,7 +46,8 @@
   "overrides": [
     {
       "files": [
-        ".agents/skills/**/SKILL.md"
+        ".agents/skills/**/SKILL.md",
+        "skills/**/SKILL.md"
       ],
       "rules": {
         "omnicaliber/front-matter-schema": {
@@ -718,6 +719,33 @@
     },
     {
       "files": [
+        "docs-site/src/content/docs/how-to/agent-skills.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Install the skills",
+                "results": "Check the installation"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
         "docs-site/src/content/docs/how-to/install.md"
       ],
       "rules": {
@@ -937,6 +965,7 @@
       "files": [
         "AGENTS.md",
         ".agents/skills/**/SKILL.md",
+        "skills/**/*.md",
         "**/README.md",
         "docs/*.md",
         "docs-site/src/content/docs/**/*.md",
@@ -1088,6 +1117,52 @@
               "JSON",
               "PDF",
               "PR",
+              "URL",
+              "UTF",
+              "YAML"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/tutorials/**/*.md",
+        "docs-site/src/content/docs/how-to/**/*.md",
+        "docs-site/src/content/docs/explanation/**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/acronym-expansion": {
+          "enabled": true,
+          "severity": "error",
+          "options": {
+            "known": [
+              "AI",
+              "API",
+              "ASCII",
+              "CI",
+              "CLI",
+              "CPU",
+              "CSV",
+              "DOCX",
+              "EML",
+              "GCC",
+              "HTML",
+              "HTTP",
+              "ID",
+              "JSON",
+              "JSONL",
+              "MDX",
+              "PATH",
+              "PDF",
+              "PR",
+              "SDK",
+              "SHA",
+              "SVG",
+              "TODO",
+              "TOML",
+              "TSX",
+              "UIMA",
               "URL",
               "UTF",
               "YAML"

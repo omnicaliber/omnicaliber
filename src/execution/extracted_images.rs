@@ -55,6 +55,11 @@ pub async fn lint_extracted_images(
         ) || prose(rule)
     });
     if supported {
+        for rule in rules {
+            artifact
+                .empty_targets
+                .insert(rule.rule_id().clone(), "no eligible extracted images");
+        }
         for candidate in &extraction.images {
             let image = match Image::from_png(candidate.png.clone()) {
                 Ok(image) => image,
@@ -111,6 +116,9 @@ pub async fn lint_extracted_images(
             images.push(serde_json::json!({"location": candidate.location, "facets": facets, "skipped": applicable.is_empty()}));
             if applicable.is_empty() {
                 continue;
+            }
+            for rule in &applicable {
+                artifact.empty_targets.remove(rule.rule_id());
             }
             let text: Vec<_> = applicable
                 .iter()

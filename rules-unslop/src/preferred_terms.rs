@@ -242,6 +242,8 @@ impl ProseCheck for CompiledPreferredTerms {
 
 omnicaliber_core::rule_definition!(PreferredTerms);
 impl RuleDefinition for PreferredTerms {
+    const GUIDANCE: Option<&'static str> =
+        Some("Use the preferred terms in the configured glossary.");
     type Options = Options;
     type Prepared = PreparedProse;
     fn metadata() -> Metadata {

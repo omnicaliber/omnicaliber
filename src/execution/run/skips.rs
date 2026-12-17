@@ -60,7 +60,7 @@ pub struct Applicability {
     /// File-set rules whose sets hold none of the inputs, to report when no checked
     /// file records the skip.
     skipped_by_run: Vec<RuleId>,
-    unreadable: bool,
+    unreadable: Vec<Vec<String>>,
 }
 
 impl Applicability {
@@ -75,9 +75,14 @@ impl Applicability {
 
     /// The selection for a file whose format is unknown. Its check fails, so the
     /// run can't pass.
-    pub fn unreadable(&mut self) -> Selected {
-        self.unreadable = true;
+    pub fn unreadable(&mut self, ids: Vec<String>) -> Selected {
+        self.unreadable.push(ids);
         Selected::default()
+    }
+
+    /// Rule IDs selected before format detection failed, once per affected input.
+    pub fn unreadable_rules(&self) -> impl Iterator<Item = &String> {
+        self.unreadable.iter().flatten()
     }
 
     /// Note the rules that can't check `input`, and return those that can.
@@ -184,7 +189,7 @@ impl Applicability {
     pub fn require(&self, selected: &[String]) -> Result<(), String> {
         self.skips
             .iter()
-            .filter(|_| !self.unreadable)
+            .filter(|_| self.unreadable.is_empty())
             .find(|skip| selected.contains(&skip.rule) && !self.applied.contains(&skip.rule))
             .map_or(Ok(()), |skip| {
                 Err(format!(

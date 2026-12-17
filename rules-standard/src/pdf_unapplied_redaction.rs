@@ -9,6 +9,8 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> =
+        Some("Apply the marked redactions and save a redacted copy before sharing the PDF.");
     type Options = Options;
     type Prepared = PreparedPdf;
     fn metadata() -> Metadata {

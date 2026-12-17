@@ -9,6 +9,9 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> = Some(
+        "Pair preserveAspectRatio with a viewBox on the same element except on images. Check the alignment and optional meet or slice mode.",
+    );
     type Options = Options;
     type Prepared = PreparedSvg;
     fn metadata() -> Metadata {

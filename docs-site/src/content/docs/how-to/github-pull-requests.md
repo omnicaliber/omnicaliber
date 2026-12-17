@@ -44,7 +44,7 @@ for GitHub Actions, because the action does not install it.
              persist-credentials: false
          - name: Install the CLI
            env:
-             VERSION: "0.6.0"
+             VERSION: "0.7.0"
            run: |
              cd "$RUNNER_TEMP"
              name="omnicaliber-$VERSION-x86_64-unknown-linux-gnu"

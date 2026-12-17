@@ -263,11 +263,13 @@ async fn lint_extracted(
         .map(|inputs| inputs.index.within(inputs.from, source));
     let text = super::linked_source::Text::new(source);
     let suppressions = directives(&text, extraction, &rules, &fragments, &mut report)?;
+    let mut checked_body = false;
     for comment in &extraction.comments {
         let (body, mappings) = body(source, comment)?;
         if body.is_empty() {
             continue;
         }
+        checked_body = true;
         let document = crate::artifacts::markdown::Document::parse(&body);
         let resolver = references
             .as_ref()
@@ -342,7 +344,7 @@ async fn lint_extracted(
     }
     let planning = provider.is_some_and(crate::decisions::OpenRouter::planning);
     if !planning {
-        finalize(&text, &suppressions, &rules, &mut report);
+        finalize(&text, &suppressions, &rules, checked_body, &mut report);
     }
     Ok(super::capture::finish(report, planning))
 }
@@ -389,8 +391,21 @@ fn finalize(
     text: &dyn TextSource,
     suppressions: &Suppressions,
     rules: &[crate::rules::Rule],
+    checked_body: bool,
     report: &mut super::run_results::ArtifactAccumulator,
 ) {
+    if !checked_body {
+        for rule in rules {
+            if !matches!(
+                rule.executor(),
+                super::rule_executor::Executor::SuppressionFinalizer(_)
+            ) {
+                report
+                    .empty_targets
+                    .insert(rule.rule_id().clone(), "no comment bodies with text");
+            }
+        }
+    }
     let complete = report.failures().is_empty();
     let mut sink = super::capture::CheckSink::new(text, report);
     if !complete {

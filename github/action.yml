@@ -7,6 +7,15 @@ inputs:
   lint-exit-code:
     description: Exit code from the lint invocation (0, 1, or 2)
     required: true
+  base-run:
+    description: Earlier --save-run report, omitted for the first run
+    default: ''
+  head-run:
+    description: Current --save-run report from the SARIF invocation
+    default: ''
+  summary-comment:
+    description: Update one PR comparison comment with the GitHub Actions bot
+    default: 'false'
   github-token:
     description: Token with pull-requests write permission for review comments
     default: ${{ github.token }}
@@ -25,12 +34,18 @@ runs:
       shell: bash
       env:
         ADAPTER_PATH: ${{ github.action_path }}
+        BASE_RUN: ${{ inputs.base-run }}
+        HEAD_RUN: ${{ inputs.head-run }}
+        SUMMARY_COMMENT: ${{ inputs.summary-comment }}
         REPORT_PATH: ${{ inputs.report }}
         LINT_EXIT_CODE: ${{ inputs.lint-exit-code }}
         REPORTER: ${{ inputs.reporter }}
         REVIEWDOG_GITHUB_API_TOKEN: ${{ inputs.github-token }}
       run: >-
         python3 "$ADAPTER_PATH/report.py"
+        --base-run="$BASE_RUN"
+        --head-run="$HEAD_RUN"
+        --summary-comment="$SUMMARY_COMMENT"
         --report "$REPORT_PATH"
         --lint-exit-code "$LINT_EXIT_CODE"
         --reporter "$REPORTER"

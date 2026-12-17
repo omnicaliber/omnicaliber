@@ -5,6 +5,7 @@
   "browser_module": "index.mjs",
   "rules": {
     "accesskeys": {
+      "guidance": "Assign each keyboard shortcut to a single element on the page.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -24,6 +25,7 @@
       }
     },
     "area-alt": {
+      "guidance": "Give each linked image map area alternative text that names its destination.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -43,6 +45,7 @@
       }
     },
     "aria-allowed-attr": {
+      "guidance": "Check that each ARIA attribute is supported by the element's role.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -62,6 +65,7 @@
       }
     },
     "aria-allowed-role": {
+      "guidance": "Choose a role permitted on the host HTML element.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -81,6 +85,7 @@
       }
     },
     "aria-braille-equivalent": {
+      "guidance": "Supply the corresponding accessible label or role description alongside each braille override.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -100,6 +105,7 @@
       }
     },
     "aria-command-name": {
+      "guidance": "Give each command an accessible name that describes its action.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -119,6 +125,7 @@
       }
     },
     "aria-conditional-attr": {
+      "guidance": "Check the conditions for each ARIA state against the role and other attributes.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -138,6 +145,7 @@
       }
     },
     "aria-deprecated-role": {
+      "guidance": "Replace deprecated roles with current roles or native HTML controls.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -157,6 +165,7 @@
       }
     },
     "aria-dialog-name": {
+      "guidance": "Give each dialog and alert dialog an accessible name, preferably from its visible heading.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -176,6 +185,7 @@
       }
     },
     "aria-hidden-body": {
+      "guidance": "Keep the document body exposed to assistive technology.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -195,6 +205,7 @@
       }
     },
     "aria-hidden-focus": {
+      "guidance": "Keep keyboard focus out of subtrees hidden with aria-hidden.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -214,6 +225,7 @@
       }
     },
     "aria-input-field-name": {
+      "guidance": "Associate each ARIA input with a label that describes the expected value.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -233,6 +245,7 @@
       }
     },
     "aria-meter-name": {
+      "guidance": "Label each meter with the quantity it measures.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -252,6 +265,7 @@
       }
     },
     "aria-progressbar-name": {
+      "guidance": "Name the task that each progress bar tracks.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -271,6 +285,7 @@
       }
     },
     "aria-prohibited-attr": {
+      "guidance": "Remove ARIA attributes prohibited for the element or its role.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -290,6 +305,7 @@
       }
     },
     "aria-required-attr": {
+      "guidance": "Supply all required states and properties for each ARIA role.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -309,6 +325,7 @@
       }
     },
     "aria-required-children": {
+      "guidance": "Include the required child roles for each composite widget.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -328,6 +345,7 @@
       }
     },
     "aria-required-parent": {
+      "guidance": "Place each role inside its required parent context.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -347,6 +365,7 @@
       }
     },
     "aria-roledescription": {
+      "guidance": "Set aria-roledescription only on elements with a semantic role.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -366,6 +385,7 @@
       }
     },
     "aria-roles": {
+      "guidance": "Use recognized ARIA role names and check their spelling.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -385,6 +405,7 @@
       }
     },
     "aria-tab-name": {
+      "guidance": "Give each tab an accessible name that identifies its panel.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -404,6 +425,7 @@
       }
     },
     "aria-text": {
+      "guidance": "Keep focusable controls outside elements with the text role.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -423,6 +445,7 @@
       }
     },
     "aria-toggle-field-name": {
+      "guidance": "Give each toggle a stable label that identifies its setting.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -442,6 +465,7 @@
       }
     },
     "aria-tooltip-name": {
+      "guidance": "Provide descriptive text inside each tooltip.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -461,6 +485,7 @@
       }
     },
     "aria-treeitem-name": {
+      "guidance": "Give each tree item an accessible name that identifies the node.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -480,6 +505,7 @@
       }
     },
     "aria-valid-attr-value": {
+      "guidance": "Check ARIA value types and verify that referenced IDs exist.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -499,6 +525,7 @@
       }
     },
     "aria-valid-attr": {
+      "guidance": "Check the spelling of each aria- attribute against the defined properties and states.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -518,6 +545,7 @@
       }
     },
     "audio-caption": {
+      "guidance": "Include a captions track for audio content.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -537,6 +565,7 @@
       }
     },
     "autocomplete-valid": {
+      "guidance": "Choose autocomplete tokens that match the input type and purpose.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -556,6 +585,7 @@
       }
     },
     "avoid-inline-spacing": {
+      "guidance": "Let reader styles override inline text spacing. Avoid important declarations on spacing properties.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -575,6 +605,7 @@
       }
     },
     "blink": {
+      "guidance": "Remove blinking text and use a static cue for emphasis.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -594,6 +625,7 @@
       }
     },
     "button-name": {
+      "guidance": "Label each button with its action. Give icon-only buttons an accessible name.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -613,6 +645,7 @@
       }
     },
     "bypass": {
+      "guidance": "Provide a way to skip repeated navigation and reach the main content.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -632,6 +665,7 @@
       }
     },
     "color-contrast-enhanced": {
+      "guidance": "Check text against its background for enhanced contrast. Aim for 7:1 for normal text and 4.5:1 for large text.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -651,6 +685,7 @@
       }
     },
     "color-contrast": {
+      "guidance": "Check text against its background for at least 4.5:1 contrast for normal text and 3:1 for large text.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -670,6 +705,7 @@
       }
     },
     "css-orientation-lock": {
+      "guidance": "Keep the page usable in both portrait and landscape orientations.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -689,6 +725,7 @@
       }
     },
     "definition-list": {
+      "guidance": "Group each term with its following descriptions in the definition list.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -708,6 +745,7 @@
       }
     },
     "dlitem": {
+      "guidance": "Place terms and descriptions inside a definition list.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -727,6 +765,7 @@
       }
     },
     "document-title": {
+      "guidance": "Give the page a descriptive title that distinguishes it from other pages.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -746,6 +785,7 @@
       }
     },
     "duplicate-id-active": {
+      "guidance": "Give each interactive element a unique ID, including repeated controls.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -765,6 +805,7 @@
       }
     },
     "duplicate-id-aria": {
+      "guidance": "Make every ID used by a label or ARIA reference identify just one element.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -784,6 +825,7 @@
       }
     },
     "duplicate-id": {
+      "guidance": "Generate unique IDs for repeated components on the same page.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -803,6 +845,7 @@
       }
     },
     "empty-heading": {
+      "guidance": "Give every heading text that identifies its section.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -822,6 +865,7 @@
       }
     },
     "empty-table-header": {
+      "guidance": "Name the row or column in each table header.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -841,6 +885,7 @@
       }
     },
     "focus-order-semantics": {
+      "guidance": "Give each element in the tab order a role that explains how to use it.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -860,6 +905,7 @@
       }
     },
     "form-field-multiple-labels": {
+      "guidance": "Use a single label element for each field. Put extra instructions in a description.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -879,6 +925,7 @@
       }
     },
     "frame-focusable-content": {
+      "guidance": "Keep frames with interactive content in the keyboard focus order.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -898,6 +945,7 @@
       }
     },
     "frame-tested": {
+      "guidance": "Include each frame in the accessibility scan and check its results separately.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -917,6 +965,7 @@
       }
     },
     "frame-title-unique": {
+      "guidance": "Give each frame a distinct title that identifies its content.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -936,6 +985,7 @@
       }
     },
     "frame-title": {
+      "guidance": "Give each frame an accessible name that describes its purpose.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -955,6 +1005,7 @@
       }
     },
     "heading-order": {
+      "guidance": "Increase heading depth by at most one level at a time.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -974,6 +1025,7 @@
       }
     },
     "hidden-content": {
+      "guidance": "Reveal hidden panels and dialogs and check each visible state.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -993,6 +1045,7 @@
       }
     },
     "html-has-lang": {
+      "guidance": "Declare the page language with lang on the root HTML element.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1012,6 +1065,7 @@
       }
     },
     "html-lang-valid": {
+      "guidance": "Use a valid language tag for the page's primary language.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1031,6 +1085,7 @@
       }
     },
     "html-xml-lang-mismatch": {
+      "guidance": "Use the same base language in lang and xml:lang.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1050,6 +1105,7 @@
       }
     },
     "identical-links-same-purpose": {
+      "guidance": "Distinguish links with different purposes in their accessible names.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1069,6 +1125,7 @@
       }
     },
     "image-alt": {
+      "guidance": "Describe the image's purpose in its alt attribute. Use empty alt text for decorative images.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1088,6 +1145,7 @@
       }
     },
     "image-redundant-alt": {
+      "guidance": "Avoid repeating nearby text in the image alternative.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1107,6 +1165,7 @@
       }
     },
     "input-button-name": {
+      "guidance": "Name each input button with a value that describes the action.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1126,6 +1185,7 @@
       }
     },
     "input-image-alt": {
+      "guidance": "Describe the action of each image input in its alt attribute.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1145,6 +1205,7 @@
       }
     },
     "label-content-name-mismatch": {
+      "guidance": "Include the visible label in the control's accessible name.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1164,6 +1225,7 @@
       }
     },
     "label-title-only": {
+      "guidance": "Give each form field a visible label so it can be identified without a tooltip.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1183,6 +1245,7 @@
       }
     },
     "label": {
+      "guidance": "Associate a descriptive label with each form control.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1202,6 +1265,7 @@
       }
     },
     "landmark-banner-is-top-level": {
+      "guidance": "Place the banner outside other landmarks.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1221,6 +1285,7 @@
       }
     },
     "landmark-complementary-is-top-level": {
+      "guidance": "Place complementary landmarks outside other landmarks.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1240,6 +1305,7 @@
       }
     },
     "landmark-contentinfo-is-top-level": {
+      "guidance": "Place the page footer landmark outside other landmarks.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1259,6 +1325,7 @@
       }
     },
     "landmark-main-is-top-level": {
+      "guidance": "Place the main landmark outside other landmarks.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1278,6 +1345,7 @@
       }
     },
     "landmark-no-duplicate-banner": {
+      "guidance": "Reserve the banner landmark for a single page header.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1297,6 +1365,7 @@
       }
     },
     "landmark-no-duplicate-contentinfo": {
+      "guidance": "Reserve the contentinfo landmark for a single page footer.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1316,6 +1385,7 @@
       }
     },
     "landmark-no-duplicate-main": {
+      "guidance": "Expose only one main landmark at a time.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1335,6 +1405,7 @@
       }
     },
     "landmark-one-main": {
+      "guidance": "Wrap the page's primary content in one main landmark.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1354,6 +1425,7 @@
       }
     },
     "landmark-unique": {
+      "guidance": "Give landmarks with the same role distinct accessible names.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1373,6 +1445,7 @@
       }
     },
     "link-in-text-block": {
+      "guidance": "Underline links in prose or give them another visible cue beyond color.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1392,6 +1465,7 @@
       }
     },
     "link-name": {
+      "guidance": "Give each link text that identifies its destination or action.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1411,6 +1485,7 @@
       }
     },
     "list": {
+      "guidance": "Put list content inside list items and keep unrelated elements outside the list.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1430,6 +1505,7 @@
       }
     },
     "listitem": {
+      "guidance": "Place each list item inside an ordered or unordered list.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1449,6 +1525,7 @@
       }
     },
     "marquee": {
+      "guidance": "Replace scrolling marquee text with stationary content.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1468,6 +1545,7 @@
       }
     },
     "meta-refresh-no-exceptions": {
+      "guidance": "Remove delayed automatic page refreshes.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1487,6 +1565,7 @@
       }
     },
     "meta-refresh": {
+      "guidance": "Let users refresh the page themselves. Avoid timed refreshes under 20 hours.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1506,6 +1585,7 @@
       }
     },
     "meta-viewport-large": {
+      "guidance": "Allow users to zoom to at least 500 percent.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1525,6 +1605,7 @@
       }
     },
     "meta-viewport": {
+      "guidance": "Leave viewport zoom enabled so readers can enlarge the text.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1544,6 +1625,7 @@
       }
     },
     "nested-interactive": {
+      "guidance": "Place interactive controls beside one another instead of nesting them.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1563,6 +1645,7 @@
       }
     },
     "no-autoplay-audio": {
+      "guidance": "Wait for user input before playing audio or video with sound.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1582,6 +1665,7 @@
       }
     },
     "object-alt": {
+      "guidance": "Provide a text alternative for each embedded object.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1601,6 +1685,7 @@
       }
     },
     "p-as-heading": {
+      "guidance": "Use a heading element for each section title, even if a styled paragraph looks identical.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1620,6 +1705,7 @@
       }
     },
     "page-has-heading-one": {
+      "guidance": "Include a level-one heading that names the page.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1639,6 +1725,7 @@
       }
     },
     "presentation-role-conflict": {
+      "guidance": "Keep presentational elements free of focus and conflicting ARIA semantics.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1658,6 +1745,7 @@
       }
     },
     "region": {
+      "guidance": "Place all page content inside appropriate landmarks.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1677,6 +1765,7 @@
       }
     },
     "role-img-alt": {
+      "guidance": "Give each element with an image role an accessible name.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1696,6 +1785,7 @@
       }
     },
     "scope-attr-valid": {
+      "guidance": "Use scope on table headers and match it to the row or column group it describes.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1715,6 +1805,7 @@
       }
     },
     "scrollable-region-focusable": {
+      "guidance": "Make scrollable regions reachable and scrollable by keyboard.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1734,6 +1825,7 @@
       }
     },
     "select-name": {
+      "guidance": "Associate each select control with a label that identifies the choice.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1753,6 +1845,7 @@
       }
     },
     "server-side-image-map": {
+      "guidance": "Use a client-side image map with labeled areas or separate links.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1772,6 +1865,7 @@
       }
     },
     "skip-link": {
+      "guidance": "Point each skip link at an existing target that can receive focus.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1791,6 +1885,7 @@
       }
     },
     "summary-name": {
+      "guidance": "Give the summary text that identifies the content it expands.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1810,6 +1905,7 @@
       }
     },
     "svg-img-alt": {
+      "guidance": "Give each SVG with an image role a descriptive accessible name.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1829,6 +1925,7 @@
       }
     },
     "tabindex": {
+      "guidance": "Use document order for keyboard navigation and avoid positive tabindex values.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1848,6 +1945,7 @@
       }
     },
     "table-duplicate-name": {
+      "guidance": "Give the table caption and summary distinct content.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1867,6 +1965,7 @@
       }
     },
     "table-fake-caption": {
+      "guidance": "Put the table title in a caption element outside the data rows.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1886,6 +1985,7 @@
       }
     },
     "target-size": {
+      "guidance": "Make touch targets at least 24 by 24 CSS pixels or leave enough space between them.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1905,6 +2005,7 @@
       }
     },
     "td-has-header": {
+      "guidance": "Associate each data cell with its row or column headers.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1924,6 +2025,7 @@
       }
     },
     "td-headers-attr": {
+      "guidance": "Reference only header cells in the same table from the headers attribute.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1943,6 +2045,7 @@
       }
     },
     "th-has-data-cells": {
+      "guidance": "Check that each table header describes at least one data cell.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1962,6 +2065,7 @@
       }
     },
     "valid-lang": {
+      "guidance": "Use valid language tags when the content changes language.",
       "requires": [
         "omnicaliber/live-page@1"
       ],
@@ -1981,6 +2085,7 @@
       }
     },
     "video-caption": {
+      "guidance": "Provide a captions track for video with spoken content.",
       "requires": [
         "omnicaliber/live-page@1"
       ],

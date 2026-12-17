@@ -2053,8 +2053,7 @@
     "analysis": "markdown-structure",
     "asynchronous": true,
     "availability": {
-      "available": false,
-      "reason": "this analysis or host service is unavailable in the browser"
+      "available": true
     },
     "fix": "Point the reference at a file or identifier that exists, or create the target. For an ambiguous identifier, rename one of the definitions so each identifier names one file. For a fragment, use the anchor of an existing heading.",
     "fix_safety": null,

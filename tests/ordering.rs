@@ -358,3 +358,80 @@ fn claim_eventually_cited() {
     assert_eq!(report.violations[0].subject, Some(subject("C2")));
     assert_eq!(report.violations[0].span, Some(40..70));
 }
+
+#[test]
+fn a_disclosure_with_no_time_cannot_borrow_an_earlier_timestamp() {
+    let disclosure = prop("disclose");
+    let claim = prop("claim");
+    let rule = Check::precedence(disclosure.clone(), claim.clone())
+        .within_metric(Metric::Milliseconds(500));
+    let trace = Trace::ordered(vec![
+        Observation::anonymous(disclosure.clone(), 0..1).at(Metric::Milliseconds(10)),
+        Observation::anonymous(disclosure, 1..2),
+        Observation::anonymous(claim, 2..3).at(Metric::Milliseconds(20)),
+    ])
+    .complete(true);
+    let report = rule.evaluate(&trace);
+    assert!(!report.is_clean());
+    assert_eq!(report.inconclusive[0].span, Some(2..3));
+    assert_eq!(report.violations, []);
+}
+
+#[test]
+fn a_caption_in_time_counts_even_with_unmeasured_or_late_answers() {
+    let speech = prop("speech");
+    let caption = prop("caption");
+    let check =
+        Check::response(speech.clone(), caption.clone()).within_metric(Metric::Milliseconds(100));
+    let trace = Trace::ordered(vec![
+        Observation::anonymous(speech, 0..1).at(Metric::Milliseconds(100)),
+        Observation::anonymous(caption.clone(), 1..2),
+        Observation::anonymous(caption.clone(), 2..3).at(Metric::Milliseconds(300)),
+        Observation::anonymous(caption, 3..4).at(Metric::Milliseconds(200)),
+    ])
+    .complete(true);
+    assert!(check.evaluate(&trace).is_clean());
+}
+
+#[test]
+fn a_flash_window_preserves_both_breaches_and_unknown_coordinates() {
+    let flash = prop("flash");
+    let check = Check::within_window(flash.clone(), Metric::Milliseconds(1000), 1);
+    let trace = Trace::ordered(vec![
+        Observation::anonymous(flash.clone(), 0..1).at(Metric::Milliseconds(100)),
+        Observation::anonymous(flash.clone(), 1..2).at(Metric::Frames(1)),
+        Observation::anonymous(flash.clone(), 2..3).at(Metric::Milliseconds(50)),
+        Observation::anonymous(flash, 3..4).at(Metric::Milliseconds(1100)),
+    ]);
+    let report = check.evaluate(&trace);
+    assert_eq!(report.inconclusive.len(), 2);
+    assert_eq!(report.violations.len(), 1);
+    assert_eq!(report.violations[0].span, Some(3..4));
+}
+
+#[test]
+fn matching_roles_require_distinct_occurrences() {
+    let step = prop("step");
+    let trace = Trace::ordered(vec![
+        Observation::anonymous(step.clone(), 0..1),
+        Observation::anonymous(step.clone(), 1..2),
+    ])
+    .complete(true);
+    let before = Check::precedence(step.clone(), step.clone()).evaluate(&trace);
+    let after = Check::response(step.clone(), step).evaluate(&trace);
+    assert_eq!(before.violations.len(), 1);
+    assert_eq!(before.violations[0].span, Some(0..1));
+    assert_eq!(after.violations.len(), 1);
+    assert_eq!(after.violations[0].span, Some(1..2));
+}
+
+#[test]
+fn a_single_event_cannot_prove_a_later_cause_on_an_incomplete_trace() {
+    let step = prop("step");
+    let rule = Check::precedence(step.clone(), step.clone());
+    let trace = Trace::ordered(vec![Observation::anonymous(step, 0..1)]);
+    let report = rule.evaluate(&trace);
+    assert_eq!(report.violations, []);
+    assert_eq!(report.inconclusive.len(), 1);
+    assert_eq!(report.inconclusive[0].span, Some(0..1));
+}

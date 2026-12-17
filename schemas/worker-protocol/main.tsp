@@ -207,6 +207,10 @@ model ReferenceMatch {
   /** Exact source bytes of the full regex match, including text outside id. */
   spelling: string;
   span: Span;
+  /** Exact nonempty text of the named id capture. */
+  id: string;
+  /** Half-open UTF-8 byte range of id in the original file. */
+  id_span: Span;
   resolution: ResolvedReference | DirectoryReference | MissingReference | AmbiguousReference | UnavailableReference;
 }
 

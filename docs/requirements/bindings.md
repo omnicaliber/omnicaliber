@@ -291,6 +291,28 @@ engine does, because that engine runs on the page's thread. Unsupported formats,
 inputs, and per-file failures shall remain visible. Results from an older input
 or configuration snapshot shall not replace current results.
 
+[`omnicaliber/references-exist`](references.md) shall check Markdown and MDX
+links locally against a snapshot of the queue. The browser shall pass the current
+path and text, plus the other loaded text and record files by project-relative
+path. Binary files supply paths and snapshot IDs for existence checks.
+Use the supplied relative path when present. A basename alone puts the file
+at the root. Editing a file or replacing the queue invalidates all results.
+
+Uploads cover only the paths supplied. A unique loaded file can answer an exact
+path lookup, including a check of its GitHub-style Markdown headings. For an
+unloaded target, the browser shall name the file to add and report the check as
+incomplete alongside any findings. It shall show read failures, duplicate paths
+and the file limit. Count duplicates across the entire selection before dropping
+files so that a rejected copy cannot make a path unique.
+
+The "Broken page and stale heading" example declares a complete project and
+maps `/guide/` to `docs/` through [site routes](references.md#published-site-routes).
+Only complete projects can establish that a page is absent or choose between
+a page and a directory index. A link that escapes the project root always
+produces a finding. Selecting a finding highlights the original link in `README.md`.
+Adding a Start heading to `docs/install.md` clears the fragment finding on the
+next run and leaves the missing upgrade page.
+
 [`omnicaliber/sync`](rules.md#synced-values) shall run its existence and value
 checks on loaded code, JSON, YAML, TOML, Markdown, and MDX files. The host passes the other
 loaded text and record files to the engine by name, and the queue acts as the
@@ -1040,6 +1062,41 @@ Evidence: [worker API](../../javascript/src/worker.ts),
 [behavior tests](../../javascript/tests/worker-sdk.test.ts),
 [Python collector tests](../../python/tests/test_worker_sdk.py), and
 [runnable examples](../../javascript/README.md).
+
+### Temporal checks for native rules
+
+Python `evaluate_ordering` and TypeScript `evaluateOrdering` evaluate a batch
+of checks in Rust. The native SDK is optional for workers. Importing the
+standalone worker SDK must not load a native library. A worker that uses these
+helpers keeps its evidence locally and sends ordinary findings to the host.
+
+The caller supplies `events` in trace order, an explicit `complete` boolean and
+a list of `checks`. Each event has a string `proposition`, an optional string
+`subject` and an optional coordinate `at`. A coordinate is an object with one
+key, `milliseconds`, `bytes` or `frames`, and a nonnegative integer value.
+JavaScript rejects numbers outside its safe integer range.
+
+Each check selects `scope` and `pattern`. Scope is `"global"`, `{"after": "start"}`
+or `{"before": "stop"}` with the chosen boundary proposition. The first
+matching boundary starts the scope inclusively or ends it exclusively.
+A missing start disables the scope. A missing stop leaves the full trace.
+
+| Pattern `kind`         | Required fields                    | Optional fields |
+| ---------------------- | ---------------------------------- | --------------- |
+| `precedence`           | `cause`, `effect`                  | `within`        |
+| `response`             | `stimulus`, `response`             | `within`        |
+| `absence`, `existence` | `proposition`                      | None            |
+| `bounded_existence`    | `proposition`, `at_most`           | None            |
+| `within_window`        | `proposition`, `window`, `at_most` | None            |
+
+`within` and `window` use the coordinate format. Omit `within` for an unbounded
+check. An explicit null bound is invalid. The result contains a report
+per check in input order. Both `violations` and `inconclusive` contain zero-based
+event indices. An existence miss uses null because no event can anchor it.
+Malformed batches fail the call.
+
+See the [Python worker example](../../python/tests/test_ordering.py) and
+[TypeScript worker example](../../javascript/tests/ordering.test.ts).
 
 ### Exact scalar comparisons for native rules
 

@@ -20,8 +20,8 @@ pub enum TargetRules {
     /// Leave the input to the file-set rules. Its extension is unknown, so nothing
     /// else can read it, but it's a member of one of their sets.
     MemberOnly,
-    /// Fail the input: no format reads it. Holds the reason.
-    Unreadable(String),
+    /// Fail the input: no format reads it. Holds the reason and intended rule IDs.
+    Unreadable(String, Vec<String>),
 }
 
 /// The rules for an input that the run checks itself.
@@ -60,7 +60,7 @@ impl Host {
         let mut rules = config.select(path, selected)?;
         let format = match format {
             Ok(format) => format,
-            Err(error) => return Ok(TargetRules::Unreadable(error)),
+            Err(error) => return Ok(TargetRules::Unreadable(error, rules.ids())),
         };
         let fields = config.structured(path)?.has_fields();
         let mut skipped = views::inapplicable(format, path, &rules.builtin, fields)?;

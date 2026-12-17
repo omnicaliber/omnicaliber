@@ -34,6 +34,8 @@ mod model_services;
 mod output_args;
 mod output_format;
 mod plugin_cli;
+mod rule_coverage;
+mod run_diff;
 mod sandbox;
 mod server_context;
 mod signals;
@@ -172,10 +174,16 @@ struct Arguments {
     /// changes which rules run, the baseline, or the exit status.
     #[arg(long, value_enum)]
     output_format: Option<OutputFormat>,
+    /// Save the unfiltered evaluation for run-diff alongside normal output.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["enabled", "plan"])]
+    save_run: Option<PathBuf>,
     /// Show which runner produced each finding, and its full evidence as JSON,
     /// and list every skipped rule and symlink in text output.
     #[arg(long)]
     verbose: bool,
+    /// Summarize rule coverage for this run on stderr or in the JSON report.
+    #[arg(long, conflicts_with_all = ["enabled", "plan", "list_rules", "explain"])]
+    rule_coverage: bool,
     /// When expanding directory and glob inputs, do not read .gitignore or
     /// .ignore files. Symlinks and version-control directories are still skipped.
     #[arg(long)]
@@ -186,6 +194,11 @@ struct Arguments {
     force_exclude: bool,
     /// Exit with status 2 for any symlink skipped during directory or glob
     /// discovery, even if another path reaches its target.
+    ///
+    /// The gate can stay clean because discovery skips the link before checks
+    /// run. In CI, use the exit status. In saved JSON, check command.outcome
+    /// for "failed" and keep findings from checked files. See
+    /// <https://omnicaliber.github.io/omnicaliber/reference/command-line/#read-a-json-report-in-ci>
     #[arg(long)]
     error_on_skipped_symlinks: bool,
     /// Exit with status 2 when an override's `files` pattern matches no checked
@@ -336,6 +349,7 @@ async fn run_subcommand(command: plugin_cli::Command, args: &Arguments) -> Resul
     match command {
         plugin_cli::Command::Plugin(options) => sandbox::run(options).await,
         plugin_cli::Command::ComponentHost => sandbox::serve().await,
+        plugin_cli::Command::RunDiff(options) => run_diff::run(&options),
         plugin_cli::Command::BaselineDiff(options) => baseline_diff::run(&options),
         plugin_cli::Command::Plugins(options) => {
             Box::pin(plugin_cli::run(options, network(args)?)).await
@@ -391,19 +405,16 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
     if args.installation.is_some() && args.watch.enabled {
         return Err("restart the CLI to reload a sandboxed component".into());
     }
-    if let Some(source) = &args.files_from {
-        args.files = discovery::read_list(source, args.null)?;
-    }
     Box::pin(lint(args)).await
 }
 
-async fn lint(args: Arguments) -> Result<u8, String> {
+async fn lint(mut args: Arguments) -> Result<u8, String> {
     let network = network(&args)?;
     if let Some(result) = rule_query(&args) {
         return result;
     }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let selected = prepare_inputs(&args, &cwd)?;
+    let selected = prepare_check(&mut args, &cwd)?;
     validate_fix(&args, &selected.inputs)?;
     if args.watch.enabled {
         return Box::pin(watch::run(args, selected, cwd, network)).await;
@@ -426,6 +437,9 @@ async fn lint(args: Arguments) -> Result<u8, String> {
     )
     .await?;
     let plan = &prepared.plan;
+    let expected = args
+        .rule_coverage
+        .then(|| rule_coverage::Expected::new(plan));
     let unmatched = warn_unmatched_overrides(whole_project, plan, &inputs);
     if args.uses_baseline() {
         file_sets::require_baseline_paths(plan.file_sets(), &cwd)?;
@@ -460,21 +474,17 @@ async fn lint(args: Arguments) -> Result<u8, String> {
         fix_or_check(&args, prepared, network, settings, &presentation),
     )
     .await?;
-    for line in skip_summary(&args, &named, &skips, &report)
-        .into_iter()
-        .chain(unread_notes(&report))
-    {
-        eprintln!("{}", escape_lines(&line));
-    }
-    skips.record(&mut report);
+    report_skips(&args, &named, &skips, &mut report);
     // Checks without a cancellation point can finish after Ctrl-C.
     let interrupted = cancel.cancelled();
     let finalized = finalize(&args, report, unmatched, interrupted, discovery_notes)?;
+    let coverage = expected.map(|expected| expected.summarize(&finalized.report));
     let reporter_failed = !args.plan
         && !write_aggregate(
             &presentation,
             Some(&host),
             &finalized.report,
+            coverage.as_ref(),
             args.installation.as_ref().map(|i| &i.provenance),
         )
         .await?;
@@ -581,6 +591,9 @@ fn finalize(
         });
     }
     finalized.report.set_command(notifications);
+    if let Some(path) = &args.save_run {
+        run_diff::save(path, &finalized.report, args.format.as_deref())?;
+    }
     Ok(finalized)
 }
 
@@ -717,12 +730,30 @@ fn print_file(
 
 /// Combine skips known at planning time with those found after reading file
 /// types. Count each discovered input once, even when both stages skipped it.
+fn report_skips(
+    args: &Arguments,
+    named: &HashSet<String>,
+    skips: &omnicaliber_core::execution::run::skips::Applicability,
+    report: &mut RunReport,
+) {
+    for line in skip_summary(args, named, skips, report)
+        .into_iter()
+        .chain(unread_notes(report))
+    {
+        eprintln!("{}", escape_lines(&line));
+    }
+    skips.record(report);
+}
+
 fn skip_summary(
     args: &Arguments,
     named: &HashSet<String>,
     skips: &omnicaliber_core::execution::run::skips::Applicability,
     report: &RunReport,
 ) -> Vec<String> {
+    if args.rule_coverage && !args.verbose {
+        return Vec::new();
+    }
     let full =
         args.plan || args.verbose || args.output_format.is_some_and(OutputFormat::is_aggregate);
     let mut discovered = HashSet::new();
@@ -777,8 +808,14 @@ async fn write_aggregate(
     presentation: &Presentation,
     host: Option<&Host>,
     report: &RunReport,
+    coverage: Option<&rule_coverage::Summary>,
     component: Option<&serde_json::Value>,
 ) -> Result<bool, String> {
+    if let Some(rows) = coverage
+        && presentation.format != Some(OutputFormat::Json)
+    {
+        rule_coverage::print(rows, report);
+    }
     if let Some(reporter) = host.filter(|host| presentation.uses_reporter(host)) {
         let filter = presentation.filter();
         let projected = filter.project(report).map_err(|error| error.to_string())?;
@@ -816,6 +853,7 @@ async fn write_aggregate(
             report,
             presentation.filter(),
             component,
+            coverage,
         )
         .map_err(|error| error.to_string())?;
     }
@@ -1234,11 +1272,18 @@ impl DiscoveryNotes {
     }
 
     fn print(&self, args: &Arguments, report: Option<&RunReport>) {
-        if self.links.is_empty()
-            || (!args.watch.enabled
-                && !args.plan
-                && args.output_format.is_some_and(OutputFormat::is_aggregate))
+        if !args.watch.enabled
+            && !args.plan
+            && args.output_format.is_some_and(OutputFormat::is_aggregate)
         {
+            return;
+        }
+        for note in &self.notifications {
+            if matches!(note.condition, Condition::RedundantPath { .. }) {
+                eprintln!("{}", note.message);
+            }
+        }
+        if self.links.is_empty() {
             return;
         }
         if args.verbose || args.error_on_skipped_symlinks {
@@ -1282,6 +1327,16 @@ struct PreparedInputs {
     loaded: Option<(Config, PathBuf)>,
     /// Whether the arguments cover the whole project.
     whole_project: bool,
+}
+
+fn prepare_check(args: &mut Arguments, cwd: &std::path::Path) -> Result<PreparedInputs, String> {
+    let mut list_notes = Vec::new();
+    if let Some(source) = &args.files_from {
+        args.files = discovery::read_list(source, args.null, &mut list_notes)?;
+    }
+    let mut selected = prepare_inputs(args, cwd)?;
+    selected.discovery_notes.notifications.extend(list_notes);
+    Ok(selected)
 }
 
 /// Expand directory and glob arguments into concrete files, then validate the
@@ -1827,8 +1882,15 @@ mod tests {
         let report = RunReport::new(vec![artifact.finish()], false);
         for format in [OutputFormat::Json, OutputFormat::Sarif] {
             let mut bytes = Vec::new();
-            output_format::write_run(format, &mut bytes, &report, FindingFilter::default(), None)
-                .map_err(|error| error.to_string())?;
+            output_format::write_run(
+                format,
+                &mut bytes,
+                &report,
+                FindingFilter::default(),
+                None,
+                None,
+            )
+            .map_err(|error| error.to_string())?;
             let rendered = String::from_utf8(bytes).map_err(|error| error.to_string())?;
             assert!(rendered.contains("images/alt-0.png"));
             assert!(rendered.contains(&digest));

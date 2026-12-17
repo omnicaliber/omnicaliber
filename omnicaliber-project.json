@@ -28,7 +28,8 @@
       "documents": [
         "docs/requirements/*.md",
         "AGENTS.md",
-        ".agents/skills/**/SKILL.md"
+        ".agents/skills/**/SKILL.md",
+        "skills/**/SKILL.md"
       ]
     }
   ],

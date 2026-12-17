@@ -5,6 +5,7 @@
   "command": ["python3", "./no_todo.py"],
   "rules": {
     "no-todo": {
+      "guidance": "Resolve unfinished work and remove the TODO marker from prose.",
       "requires": ["prose"],
       "options_schema": {
         "type": "object",

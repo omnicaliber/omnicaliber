@@ -5,6 +5,7 @@
   "command": ["python3", "./adr_status.py"],
   "rules": {
     "superseded-status": {
+      "guidance": "Check the Status line of each cited decision and follow it to the replacement record.",
       "requires": ["prose"],
       "options_schema": {
         "type": "object",

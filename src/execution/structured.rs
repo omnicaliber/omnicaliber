@@ -111,6 +111,7 @@ pub async fn lint_structured_with_collection(
         Ok(records) => {
             let fragments = std::sync::Arc::new(Fragments::new(input.source()));
             let prose_rules = field_rules(rules);
+            record_targets(&mut artifact, rules, &prose_rules, &records);
             super::capture::errors(
                 &mut artifact,
                 unmatched_fields(input, selection, &records, &prose_rules, &snapshot),
@@ -148,6 +149,30 @@ pub async fn lint_structured_with_collection(
         }
     }
     super::capture::finish(artifact, provider.is_some_and(OpenRouter::planning))
+}
+
+fn record_targets(
+    artifact: &mut super::run_results::ArtifactAccumulator,
+    rules: &[Rule],
+    prose_rules: &[Rule],
+    records: &[crate::artifacts::structured::Record<'_>],
+) {
+    if records.iter().all(|record| record.fields.is_empty()) {
+        for rule in prose_rules {
+            artifact
+                .empty_targets
+                .insert(rule.rule_id().clone(), "no selected fields");
+        }
+    }
+    if records.is_empty() {
+        for rule in rules {
+            if matches!(rule.executor(), super::rule_executor::Executor::Record(_)) {
+                artifact
+                    .empty_targets
+                    .insert(rule.rule_id().clone(), "no selected records");
+            }
+        }
+    }
 }
 
 fn field_rules(rules: &[Rule]) -> Vec<Rule> {

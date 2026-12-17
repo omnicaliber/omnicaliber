@@ -13,6 +13,9 @@ pub(crate) struct Options {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> = Some(
+        "Verify names, numbers and dates against public sources. Distinguish public claims from internal information.",
+    );
     type Options = Options;
     type Prepared = PreparedAsyncProse;
     fn metadata() -> Metadata {

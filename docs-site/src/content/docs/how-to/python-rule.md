@@ -9,9 +9,12 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 install it.
 Rust and Python 3.14 or later are also necessary.
 
+For the optional `guidance` field, [build the CLI from source](/omnicaliber/how-to/build-cli/) on `main`.
+If your CLI rejects that field, omit its line from the manifest.
+
 Rust is necessary because the worker package is not published. You build the
 package from source. A rule can also use only the standard library of Python 3.10 or later.
-[Read the status of an ADR from its text](/omnicaliber/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text)
+[Read the status of an architecture decision record (ADR)](/omnicaliber/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text)
 shows a rule that does not use the package.
 
 A worker is a program that contains your rules. The CLI starts the worker and
@@ -65,6 +68,7 @@ package reads the requests and writes the findings. This example rule finds each
      "command": ["python3", "./no_todo.py"],
      "rules": {
        "no-todo": {
+         "guidance": "Resolve unfinished work and remove the TODO marker from prose.",
          "requires": ["prose"],
          "options_schema": {
            "type": "object",
@@ -105,6 +109,9 @@ package reads the requests and writes the findings. This example rule finds each
      }
    }
    ```
+
+The optional `guidance` field tells an agent how to prepare the file before
+it runs the check. See [When to write custom guidance](/omnicaliber/how-to/configure-rules/#when-to-write-custom-guidance).
 
 ## Run the rule
 
@@ -211,7 +218,8 @@ The slice `document.source[start:end]` includes the call's closing parenthesis.
 
 Save this worker as `no_print.py`. In the manifest and policy above, replace
 `no-todo` with `no-print`. In the manifest, change the script to `./no_print.py`
-and set `requires` to `["source"]`.
+and set `requires` to `["source"]`. Remove the instruction about TODO markers
+or replace it with guidance for the new rule.
 
 ```python
 import ast
@@ -298,6 +306,7 @@ facts from each file. The second function runs one time and compares all the fac
    {
      "rules": {
        "one-action-version": {
+         "guidance": "Use the same version of each GitHub Action across workflows.",
          "sets": { "workflows": { "requires": ["data"] } },
          "options_schema": { "type": "object", "additionalProperties": false }
        }
@@ -506,6 +515,7 @@ large document in less time. The rule does not change.
      "command": ["python3", "./no_todo.py"],
      "rules": {
        "no-todo": {
+         "guidance": "Resolve unfinished work and remove the TODO marker from prose.",
          "requires": ["prose"],
          "options_schema": {
            "type": "object",

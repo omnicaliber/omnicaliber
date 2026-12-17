@@ -531,6 +531,7 @@ impl<'a> CheckSink<'a> {
         &mut self,
         suppressions: &crate::finding_management::suppressions::Suppressions,
     ) -> bool {
+        self.artifact.has_directives |= suppressions.has_directives();
         let mut violations = suppressions.forbidden().peekable();
         if violations.peek().is_none() {
             return false;

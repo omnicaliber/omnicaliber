@@ -9,6 +9,9 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 install it.
 Rust and Node 24.12 or later are also necessary.
 
+For the optional `guidance` field, [build the CLI from source](/omnicaliber/how-to/build-cli/) on `main`.
+If your CLI rejects that field, omit its line from the manifest.
+
 A worker is a program that contains your rules. The CLI starts the worker and
 sends each document to it. One worker process can check many documents. The worker
 package reads the requests and writes the findings. This example rule finds each
@@ -66,6 +69,7 @@ package reads the requests and writes the findings. This example rule finds each
      "command": ["node", "./no-todo.mjs"],
      "rules": {
        "no-todo": {
+         "guidance": "Resolve unfinished work and remove the TODO marker from prose.",
          "requires": ["prose"],
          "options_schema": {
            "type": "object",
@@ -102,6 +106,9 @@ package reads the requests and writes the findings. This example rule finds each
      }
    }
    ```
+
+The optional `guidance` field tells an agent how to prepare the file before
+it runs the check. See [When to write custom guidance](/omnicaliber/how-to/configure-rules/#when-to-write-custom-guidance).
 
 ## Run the rule
 
@@ -260,6 +267,7 @@ facts from each file. The second function runs one time and compares all the fac
    {
      "rules": {
        "one-action-version": {
+         "guidance": "Use the same version of each GitHub Action across workflows.",
          "sets": { "workflows": { "requires": ["data"] } },
          "options_schema": { "type": "object", "additionalProperties": false }
        }
@@ -471,6 +479,7 @@ in `project.json`:
   "command": ["node", "./no-todo.mjs"],
   "rules": {
     "no-todo": {
+      "guidance": "Resolve unfinished work and remove the TODO marker from prose.",
       "requires": ["prose"],
       "options_schema": {
         "type": "object",

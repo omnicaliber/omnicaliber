@@ -322,6 +322,8 @@ mod tests {
                     matches: vec![ReferenceMatch {
                         reference_type: "greeting".into(),
                         spelling: "hello".into(),
+                        id: "hello".into(),
+                        id_span: Span { start: 0, end: 5 },
                         span: Span { start: 0, end: 5 },
                         resolution: MissingReference {
                             kind: MissingReferenceKind::Missing,

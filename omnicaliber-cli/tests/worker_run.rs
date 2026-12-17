@@ -143,6 +143,18 @@ fn both_rules() -> Value {
 }
 
 #[test]
+fn rule_coverage_does_not_repeat_worker_calls() {
+    let project = Project::new(&both_rules(), FLAG_BAD);
+    project.write("a.md", "Clean text.");
+    let run = project.json(&["--rule-coverage", "a.md"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let rows = &run.report()["rule_coverage"];
+    assert_eq!(rows["team/check"]["status"], "unknown");
+    assert_eq!(rows["team/check"]["completed"], 1);
+    assert_eq!(project.read("started").lines().count(), 1);
+}
+
+#[test]
 fn one_report_holds_built_in_and_worker_findings() {
     let project = Project::new(&both_rules(), FLAG_BAD);
     project.write("a.md", "A bad word \u{2014} here.\n");
@@ -732,6 +744,15 @@ fn describe_reports_worker_rules_and_run_settings_without_starting_them() {
         let run = project.run(&["describe", "--output-format", format, "a.md"]);
         assert!(run.stdout.contains(expected), "{}", run.stdout);
     }
+    let guidance = project.run(&["describe", "--output-format", "guidance", "a.md"]);
+    assert_eq!(guidance.code, Some(0), "{}", guidance.stderr);
+    assert!(
+        guidance
+            .stdout
+            .contains("**Advice** `team/check`. No writing guidance available."),
+        "{}",
+        guidance.stdout
+    );
     let explained = project.run(&["--explain", "team/check"]);
     assert_eq!(explained.code, Some(2));
     assert!(
@@ -1163,4 +1184,63 @@ async fn fix_removes_a_directive_prohibited_by_both_source_and_worker_rules() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(project.read("a.md"), "Text.\n");
+}
+
+#[tokio::test]
+async fn describe_worker_guidance_uses_only_typed_options_offline() {
+    let project = Project::new(
+        &json!({
+            "rules": {"team/check": {"options": {"max": 9, "strict": false, "{max": 9}}},
+            "overrides": [
+                {"files": ["short.md"], "rules": {"team/check": {"options": {"max": 4, "strict": true}}}},
+                {"files": ["unsafe.md"], "rules": {"team/check": {"options": {"max": "SECRET\n# heading", "strict": true}}}}
+            ]
+        }),
+        FLAG_BAD,
+    );
+    let mut manifest: Value = serde_json::from_str(&project.read("plugin.json")).unwrap();
+    let rule = &mut manifest["rules"]["check"];
+    rule["options_schema"] = json!({"type":"object"});
+    rule["guidance"] = json!("Use at most {number:max} words. Strict mode {bool:strict}.");
+    project.write("plugin.json", &manifest.to_string());
+    let generate = async || {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command
+            .current_dir(project.path())
+            .kill_on_drop(true)
+            .args([
+                "describe",
+                "--output-format",
+                "guidance",
+                "new.md",
+                "short.md",
+                "unsafe.md",
+            ]);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(15), command.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let output = generate().await;
+    assert_eq!(output, generate().await);
+    assert!(
+        output.contains("Use at most 9 words. Strict mode false."),
+        "{output}"
+    );
+    assert!(output.contains("Use at most 4 words. Strict mode true."));
+    assert!(output.contains("No writing guidance available."));
+    assert!(!output.contains("SECRET") && !output.contains("worker.py"));
+    for invalid in [
+        "![example](https://example.org/pixel)",
+        "Use {number:{max} words.",
+    ] {
+        manifest["rules"]["check"]["guidance"] = json!(invalid);
+        project.write("plugin.json", &manifest.to_string());
+        let rejected = generate().await;
+        assert!(rejected.contains("### All matched files\n\n- **Required** `team/check`. No writing guidance available."), "{rejected}");
+        assert!(!rejected.contains("pixel") && !rejected.contains("Use 9 words."));
+    }
+    assert!(!project.path().join("started").exists());
 }

@@ -148,6 +148,9 @@ pub struct RuleOrigin {
     pub origin: String,
     /// Every explicit entry for the rule in application order.
     pub configured_by: Vec<String>,
+    /// JSON Pointer to the last complete options assignment in the configuration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub options_pointer: Option<String>,
 }
 
 /// One rule as it would run against a path: identity, effective enforcement,
@@ -209,6 +212,9 @@ pub struct RuleDescription {
     /// Why the host can't run this rule. The rule fails if it's selected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
+    /// Author instruction expanded against the effective settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guidance: Option<String>,
     /// What triggers a finding from this rule.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
@@ -253,6 +259,7 @@ impl RuleDescription {
             projections: None,
             sets: None,
             unavailable: None,
+            guidance: guidance(rule.descriptor().guidance, rule.options()),
             summary: Some(docs.summary.to_owned()),
             rationale: Some(docs.rationale.to_owned()),
             fix: Some(docs.fix.to_owned()),
@@ -263,4 +270,37 @@ impl RuleDescription {
                 .collect(),
         }
     }
+}
+
+/// Fail closed on missing or mistyped slots. Never stringify arbitrary JSON.
+pub(crate) fn guidance(template: Option<&str>, options: &serde_json::Value) -> Option<String> {
+    let mut rest = template?.trim();
+    if rest.is_empty()
+        || rest
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '[' | ']' | '<' | '>' | '\u{2028}' | '\u{2029}'))
+    {
+        return None;
+    }
+    let mut text = String::new();
+    while let Some((prefix, tail)) = rest.split_once('{') {
+        if prefix.contains('}') {
+            return None;
+        }
+        text.push_str(prefix);
+        let (slot, suffix) = tail.split_once('}')?;
+        if slot.contains('{') {
+            return None;
+        }
+        let (kind, key) = slot.split_once(':')?;
+        let value = options.get(key)?;
+        match kind {
+            "number" => text.push_str(&value.as_number()?.to_string()),
+            "bool" => text.push_str(if value.as_bool()? { "true" } else { "false" }),
+            _ => return None,
+        }
+        rest = suffix;
+    }
+    text.push_str(rest);
+    (!rest.contains('}')).then_some(text)
 }

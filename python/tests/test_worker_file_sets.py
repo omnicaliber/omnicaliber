@@ -65,7 +65,8 @@ def respond(request, collect=nothing, compare=nothing):
 
 class FileSetTests(unittest.TestCase):
     def test_reference_fact_keeps_byte_offsets_without_source(self):
-        span = {"start": 3, "end": 8}
+        span = {"start": 3, "end": 11}
+        id_span = {"start": 5, "end": 10}
         request = {k: v for k, v in COLLECT.items() if k != "source"}
         request["references"] = {
             "origin": {"project": "p", "revision": "r", "path": "docs/é.md"},
@@ -73,7 +74,9 @@ class FileSetTests(unittest.TestCase):
                 {
                     "span": span,
                     "reference_type": "skill",
-                    "spelling": "a.txt",
+                    "spelling": "./a.txt,",
+                    "id": "a.txt",
+                    "id_span": id_span,
                     "resolution": {"kind": "missing", "reason": "p:a.txt"},
                 }
             ],
@@ -82,10 +85,16 @@ class FileSetTests(unittest.TestCase):
         def collect(member, _options):
             (match,) = member.references["matches"]
             yield member.reference_fact(match, match["spelling"])
+            yield member.reference_fact(match, match["id"], span=match["id_span"])
+            with self.assertRaises(ValueError):
+                member.reference_fact(match, "bad", span={"start": 0, "end": 6})
 
         self.assertEqual(
             respond(request, collect)["result"]["facts"],
-            [{"value": "a.txt", "location": {"kind": "source", "span": span}}],
+            [
+                {"value": "./a.txt,", "location": {"kind": "source", "span": span}},
+                {"value": "a.txt", "location": {"kind": "source", "span": id_span}},
+            ],
         )
 
     def test_data_facts_without_source(self):

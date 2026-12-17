@@ -16,6 +16,9 @@ pub(crate) struct Options {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> = Some(
+        "Name a specific public event that will unblock the task. Check whether it has already happened.",
+    );
     type Options = Options;
     type Prepared = PreparedAsyncSourceFile;
     fn metadata() -> Metadata {

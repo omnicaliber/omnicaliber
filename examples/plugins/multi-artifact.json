@@ -8,6 +8,7 @@
   ],
   "rules": {
     "price-floor": {
+      "guidance": "Check the catalog entry for the offer date and meet its minimum price.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],
@@ -17,6 +18,7 @@
       }
     },
     "margin-floor": {
+      "guidance": "Include fees and costs when checking contribution against the minimum margin.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],

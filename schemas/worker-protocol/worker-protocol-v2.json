@@ -388,6 +388,14 @@
         "span": {
           "$ref": "#/$defs/Span"
         },
+        "id": {
+          "type": "string",
+          "description": "Exact nonempty text of the named id capture."
+        },
+        "id_span": {
+          "$ref": "#/$defs/Span",
+          "description": "Half-open UTF-8 byte range of id in the original file."
+        },
         "resolution": {
           "anyOf": [
             {
@@ -412,6 +420,8 @@
         "reference_type",
         "spelling",
         "span",
+        "id",
+        "id_span",
         "resolution"
       ],
       "additionalProperties": false

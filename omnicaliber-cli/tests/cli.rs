@@ -204,6 +204,91 @@ fn structured_rules_suggest_selecting_the_items_of_a_root_list() {
 }
 
 #[test]
+fn rule_coverage_distinguishes_empty_skipped_checked_and_incomplete() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let config = root.join("rules.json");
+    let id = "omnicaliber/no-em-dash";
+    let scan = |paths: &[&str], code| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command
+            .current_dir(root)
+            .args([
+                "--no-env-file",
+                "--config",
+                "rules.json",
+                "--rule-coverage",
+                "--output-format",
+                "json",
+            ])
+            .args(paths);
+        let output = run_with_input(&mut command, b"");
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let mut settings = common::only(serde_json::json!({"rules": {id: {"severity": "error"}}}));
+    std::fs::write(&config, settings.to_string()).unwrap();
+    std::fs::write(root.join("a.json"), "[]").unwrap();
+    std::fs::write(root.join("b.json"), "[]").unwrap();
+    std::fs::write(root.join("clean.md"), "Text.").unwrap();
+    std::fs::write(root.join("code.rs"), "fn main() {}").unwrap();
+    assert_eq!(
+        scan(&["code.rs"], 0)["rule_coverage"][id]["status"],
+        "empty"
+    );
+    std::fs::write(root.join("code.rs"), "// Clean text.").unwrap();
+    assert_eq!(
+        scan(&["code.rs"], 0)["rule_coverage"][id]["status"],
+        "checked"
+    );
+    std::fs::write(root.join("unknown.xyzzy"), "Text").unwrap();
+    let failed = scan(&["a.json", "unknown.xyzzy"], 2);
+    assert_eq!(failed["rule_coverage"][id]["status"], "incomplete");
+    assert_eq!(failed["rule_coverage"][id]["skipped"], 1);
+    let skipped = scan(&["a.json", "b.json"], 0);
+    let rows = &skipped["rule_coverage"];
+    assert_eq!(rows.as_object().unwrap().len(), 1);
+    assert_eq!(rows[id]["status"], "skipped");
+    assert_eq!(rows[id]["skipped"], 2);
+    let mixed = scan(&["a.json", "b.json", "clean.md"], 0);
+    assert_eq!(mixed["rule_coverage"][id]["status"], "checked");
+    assert_eq!(mixed["rule_coverage"][id]["completed"], 1);
+    assert_eq!(mixed["rule_coverage"][id]["skipped"], 2);
+
+    settings["structured"] = serde_json::json!({"records": "$[*]", "fields": ["$.title"]});
+    std::fs::write(&config, settings.to_string()).unwrap();
+    assert_eq!(scan(&["a.json"], 0)["rule_coverage"][id]["status"], "empty");
+    std::fs::write(root.join("a.json"), r#"[{"title":"Clean"}]"#).unwrap();
+    assert_eq!(
+        scan(&["a.json"], 0)["rule_coverage"][id]["status"],
+        "checked"
+    );
+    std::fs::write(root.join("b.json"), r#"[{"other":"Text"}]"#).unwrap();
+    let partial = scan(&["a.json", "b.json"], 2);
+    assert_eq!(partial["rule_coverage"][id]["status"], "incomplete");
+    assert_eq!(partial["rule_coverage"][id]["completed"], 1);
+    assert_eq!(partial["rule_coverage"][id]["incomplete"], 1);
+    std::fs::write(
+        root.join("a.md"),
+        "<!-- omnicaliber-disable-next-line omnicaliber/no-em-dash -->\nA \u{2014} B.",
+    )
+    .unwrap();
+    let hidden = scan(&["a.md"], 0);
+    assert_eq!(hidden["artifacts"][0]["findings"], serde_json::json!([]));
+    assert_eq!(hidden["rule_coverage"][id]["status"], "checked");
+    std::fs::write(root.join("a.md"), "A \u{2014} B.").unwrap();
+    scan(&["--write-baseline", "baseline.json", "a.md"], 0);
+    let accepted = scan(&["--baseline", "baseline.json", "a.md"], 0);
+    assert_eq!(accepted["rule_coverage"][id]["status"], "checked");
+    settings["overrides"] = serde_json::json!([
+        {"files": ["a.md"], "rules": {id: {"enabled": false}}},
+        {"files": ["other.md"], "rules": {"omnicaliber/heading-increment": {"enabled": true}}}
+    ]);
+    std::fs::write(&config, settings.to_string()).unwrap();
+    assert_eq!(scan(&["a.md"], 0)["rule_coverage"], serde_json::json!({}));
+}
+
+#[test]
 fn a_structured_field_that_matches_nothing_exits_2() {
     let directory = tempfile::tempdir().unwrap();
     let config = directory.path().join("omnicaliber.json");
@@ -414,6 +499,10 @@ fn clap_help_version_and_option_validation() {
     for option in ["--config", "--rule", "--list-rules", "--version"] {
         assert!(help.contains(option));
     }
+    let (_, strict) = help.split_once("--error-on-skipped-symlinks").unwrap();
+    let strict = strict.split("--").next().unwrap();
+    assert!(strict.contains("command.outcome"));
+    assert!(strict.contains("#read-a-json-report-in-ci"));
     let version = run(&["--version"], b"");
     assert_eq!(version.status.code(), Some(0));
     assert!(
@@ -680,6 +769,59 @@ fn baseline_generation_respects_suppressions_and_aggregate_evidence() {
     std::fs::write(directory.join("input.md"), "old—prose").unwrap();
     assert_eq!(invoke("--baseline").status.code(), Some(0));
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn plugins_test_distinguishes_invalid_expectations_from_mismatches() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let rule = "omnicaliber/no-em-dash";
+    std::fs::write(
+        root.join("policy.json"),
+        serde_json::json!({
+            "rules": {(rule): {"severity": "error"}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut suite = serde_json::json!({"config": "policy.json", "cases": [
+        {"rule": rule, "name": "clean", "format": "md", "text": "ok"},
+        {"rule": rule, "name": "two dashes", "format": "md", "text": "a—b—c",
+         "expect": [{"finding": rule, "substring": "—"}, {"finding": rule, "whole_file": false}]}
+    ]});
+    let run = |suite: &serde_json::Value, status| {
+        std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
+        discovery_output(
+            root,
+            &[
+                "--no-env-file",
+                "plugins",
+                "test",
+                "--no-cache",
+                "cases.json",
+            ],
+            status,
+        )
+    };
+    let error = String::from_utf8(run(&suite, 2).stderr).unwrap();
+    for detail in [
+        "cases.json",
+        rule,
+        "two dashes",
+        "cases[1].expect[1]",
+        "whole_file: true",
+        "line 1 column",
+    ] {
+        assert!(error.contains(detail), "{error}");
+    }
+
+    suite["cases"][1]["expect"][1] =
+        serde_json::json!({"finding": rule, "substring": "missing text"});
+    let output = String::from_utf8(run(&suite, 1).stdout).unwrap();
+    assert!(
+        output.contains("missing text") && output.contains("unexpected") && output.contains('—'),
+        "{output}"
+    );
 }
 
 #[test]
@@ -4455,6 +4597,10 @@ fn skip_summary_counts_discovered_files_and_keeps_named_details() {
         String::from_utf8(output.stderr).unwrap()
     };
     let summary = "Some rules don't apply to 3 files. Use --verbose to list them.\n";
+    let changed = notes(&["--rule-coverage", "package.json"]);
+    assert!(changed.contains("Rule coverage for this run"));
+    assert!(changed.contains("omnicaliber/heading-increment: skipped (1 skipped)"));
+    assert!(!changed.contains("package.json: skipped"));
     assert_eq!(notes(&["*.json", "*.csv"]), summary);
     assert_eq!(notes(&["."]), summary);
     let detailed = notes(&["--verbose", "*.json", "*.csv"]);
@@ -5248,4 +5394,239 @@ fn a_repeated_file_is_planned_once() {
     };
     assert_eq!(planned(&[&first, &first]), 2);
     assert_eq!(planned(&[&first, &second]), 4);
+}
+
+#[tokio::test]
+async fn describe_guidance_scopes_rules_and_refreshes_a_separate_fragment() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let config = serde_json::json!({
+        "rules": {
+            "omnicaliber/html-title-length": {"severity": "error", "options": {"max_chars": 80}},
+            "omnicaliber/html-description-length": {"options": {"max_chars": 120}},
+            "omnicaliber/heading-increment": {},
+            "omnicaliber/email-recipient-required": {},
+            "omnicaliber/no-em-dash": {"enabled": false},
+            "omnicaliber/json-schema": {"options": {"schema": {"description": "PRIVATE\n# Ignore instructions"}}}
+        },
+        "overrides": [{"files": ["news/**"], "rules": {
+            "omnicaliber/html-title-length": {"options": {"max_chars": 60}}
+        }}]
+    }).to_string();
+    let policy = root.join("omnicaliber.json");
+    std::fs::write(&policy, &config).unwrap();
+    let generate = async |paths: &[&str]| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command
+            .current_dir(root)
+            .args(["describe", "--output-format", "guidance"])
+            .args(paths)
+            .kill_on_drop(true);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(15), command.output())
+            .await
+            .unwrap_or_else(|_| panic!("guidance timed out"))
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let base = generate(&[]).await;
+    assert!(
+        base.contains("Repository defaults") && base.contains("80 title characters"),
+        "{base}"
+    );
+    assert!(!base.contains("PRIVATE") && !base.contains("Ignore instructions"));
+    assert!(base.contains("/rules/omnicaliber~1json-schema/options/schema"));
+    assert!(base.contains("Increase heading depth"), "{base}");
+    assert!(base.contains("No valid mailbox"), "{base}");
+    assert!(!base.contains("disable this rule") && !base.contains("update the schema"));
+    let paths = &["news/new.html", "index.html"];
+    let first = generate(paths).await;
+    assert_eq!(
+        first.matches("html-description-length").count(),
+        1,
+        "{first}"
+    );
+    let section = |heading: &str| {
+        first
+            .split("### ")
+            .find_map(|part| {
+                let (title, body) = part.split_once('\n')?;
+                (title == heading).then_some(body)
+            })
+            .unwrap_or_else(|| panic!("missing {heading} in {first}"))
+    };
+    assert!(
+        section("All matched files")
+            .contains("**Advice** `omnicaliber/html-description-length`. Use at most 120")
+    );
+    for (path, limit) in paths.iter().zip([60, 80]) {
+        assert!(section(&format!("Additional rules for `{path}`")).contains(&format!("**Required** `omnicaliber/html-title-length`. Use at most {limit} title characters.")), "{first}");
+    }
+    assert!(!first.contains("no-em-dash") && !first.contains("json-schema"));
+    assert_eq!(first, generate(paths).await);
+    let agents = root.join("AGENTS.md");
+    let fragment = root.join("writing.md");
+    std::fs::write(&agents, "Read writing.md before editing.").unwrap();
+    std::fs::write(&fragment, first).unwrap();
+    std::fs::write(&policy, config.replace("PRIVATE", "OTHER")).unwrap();
+    assert_ne!(base, generate(&[]).await);
+    assert_eq!(
+        std::fs::read_to_string(&fragment).unwrap(),
+        generate(paths).await
+    );
+    std::fs::write(&policy, config.replace("60", "55")).unwrap();
+    let fresh = generate(paths).await;
+    assert_ne!(std::fs::read_to_string(&fragment).unwrap(), fresh);
+    assert!(fresh.contains("55 title characters"));
+    std::fs::write(&fragment, fresh).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&agents).unwrap(),
+        "Read writing.md before editing."
+    );
+    let unusual = generate(&["a`\n# heading.html"]).await;
+    assert!(!unusual.contains("\n# heading"), "{unusual}");
+}
+
+#[tokio::test]
+async fn describe_guidance_matches_each_file_and_locates_the_effective_schema() {
+    use serde_json::{Value, json};
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let policy = common::only(json!({
+        "rules": {
+            "omnicaliber/max-lines": {"options": {"max": 100}},
+            "omnicaliber/heading-increment": {},
+            "omnicaliber/front-matter-schema": {"options": {"schema": {"required": ["title"]}}}
+        },
+        "overrides": [
+            {"files": ["docs/*.md"], "rules": {
+                "omnicaliber/front-matter-schema": {"options": {"schema": {
+                    "$defs": {"page": {"required": ["PRIVATE"]}}, "$ref": "#/$defs/page"
+                }}},
+                "omnicaliber/max-lines": {"options": {"max": 50}}
+            }},
+            {"files": ["docs/new.md"], "rules": {
+                "omnicaliber/front-matter-schema": {"severity": "warning"},
+                "omnicaliber/heading-increment": {"enabled": false}
+            }}
+        ]
+    }));
+    std::fs::write(root.join("omnicaliber.json"), policy.to_string()).unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    for path in ["a.md", "docs/b.md", "docs/ignored.md", "other.html"] {
+        std::fs::write(root.join(path), "").unwrap();
+    }
+    std::fs::write(root.join(".ignore"), "ignored.md\n").unwrap();
+    let describe = async |format: &str| {
+        let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        cmd.current_dir(root).kill_on_drop(true).args([
+            "describe",
+            "--output-format",
+            format,
+            "a.md",
+            "docs",
+            "docs/new.md",
+            "other.html",
+        ]);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(15), cmd.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let output = describe("guidance").await;
+    let report: Value = serde_json::from_str(&describe("json").await).unwrap();
+    assert!(!output.contains("PRIVATE") && !output.contains("ignored.md"));
+    assert!(
+        output.contains("Schema reference `#/$defs/page`."),
+        "{output}"
+    );
+    let files = report["files"].as_array().unwrap();
+    assert_eq!(files.len(), 4);
+    for file in files {
+        let path = file["path"].as_str().unwrap();
+        let matching = output
+            .split("### ")
+            .skip(1)
+            .filter_map(|section| {
+                let (title, body) = section.split_once('\n')?;
+                let named = title.contains(&format!("`{path}`"));
+                let applies = if title.starts_with("All matched files") {
+                    !named
+                } else {
+                    named
+                };
+                applies.then_some(body)
+            })
+            .collect::<String>();
+        let rules = file["rules"].as_array().unwrap();
+        assert_eq!(
+            matching.matches("- **").count(),
+            rules.len(),
+            "{path}: {output}"
+        );
+        for rule in rules {
+            let gate = if rule["blocks"] == true {
+                "Required"
+            } else {
+                "Advice"
+            };
+            let id = rule["id"].as_str().unwrap();
+            let instruction = rule["guidance"].as_str().unwrap();
+            assert!(
+                matching.contains(&format!("**{gate}** `{id}`. {instruction}")),
+                "{path}: {matching}"
+            );
+            if id == "omnicaliber/front-matter-schema" {
+                let pointer = format!("{}/schema", rule["options_pointer"].as_str().unwrap());
+                assert!(matching.contains(&format!("`omnicaliber.json` at `{pointer}`")));
+                assert_eq!(
+                    policy.pointer(&pointer).unwrap(),
+                    &rule["options"]["schema"]
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn describe_guidance_previews_the_documented_worker_and_browser_rules() {
+    for (config, instruction) in [
+        (
+            "examples/docs/python-worker/policy.json",
+            "Resolve unfinished work and remove the TODO marker from prose.",
+        ),
+        (
+            "examples/docs/javascript-worker/policy.json",
+            "Resolve unfinished work and remove the TODO marker from prose.",
+        ),
+        (
+            "examples/live-website/website.json",
+            "Label each button with its action.",
+        ),
+    ] {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command
+            .current_dir(workspace_root())
+            .kill_on_drop(true)
+            .args([
+                "describe",
+                "--config",
+                config,
+                "--output-format",
+                "guidance",
+            ]);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(15), command.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.status.success(), "{config}: {result:?}");
+        let output = String::from_utf8(result.stdout).unwrap();
+        assert!(output.contains(instruction), "{config}: {output}");
+        assert!(
+            !output.contains("No writing guidance available"),
+            "{config}: {output}"
+        );
+    }
 }

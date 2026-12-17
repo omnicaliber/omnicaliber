@@ -12,6 +12,9 @@ pub(crate) struct Options {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> = Some(
+        "Use each glossary term in its defined sense. Distinguish related concepts consistently throughout the document.",
+    );
     type Options = Options;
     type Prepared = PreparedAsyncProse;
     fn metadata() -> Metadata {

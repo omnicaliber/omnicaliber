@@ -137,7 +137,8 @@ Every input shall keep its artifact in the report. A skip shall neither fail
 the run nor make it incomplete. File selection and parsing shall be the same
 at every verbosity.
 
-The CLI shall report skips on standard error. The first matching row applies
+The CLI shall report skips on standard error unless
+[rule coverage](cli.md#rule-coverage-for-one-run) replaces the messages. The first matching row applies
 to each skip in text output.
 
 | Condition                                                                                                            | What the CLI prints                                                                            |
@@ -1215,6 +1216,19 @@ explains parsing and analysis scope.
 
 ## Someday
 
+### Secret options in writing guidance
+
+Let rule authors mark sensitive configuration inputs in their options
+schemas. For example, an API key could use `"$ref": "#/$defs/secret"`,
+where the shared string schema declares `"format": "secret"` or a dedicated
+annotation. The host would follow references and nested schemas after
+overrides and withhold any value marked secret. If it cannot resolve the
+schema or the annotations disagree, withhold the value too.
+
+Once the host can distinguish these cases, an instruction could include
+an unmarked string such as a required title prefix. Quote it as data and
+escape Markdown and line breaks so the value cannot add instructions.
+
 ### Composable structural rules
 
 Consider separating field selection from reusable presence, cardinality, and
@@ -1303,7 +1317,12 @@ It may also assert a [code or message](#finding-codes-and-message-assertions).
 The loader shall reject unknown fields with their name,
 file, line and column. If the suite has a root-level `rule`, the error shall
 tell the author to move `rule` into each case and keep `config` at the root.
-A load error gives `omnicaliber plugins test` exit status 2.
+For an invalid expectation, the loader shall report the suite path, rule,
+case name, zero-based JSON path (such as `cases[1].expect[0]`) and reason.
+The case index identifies the case when its name is missing or blank.
+A load error gives `omnicaliber plugins test` exit status 2. If a finding
+differs from the expectation, the command shall show both the expected and
+actual findings and exit with status 1.
 
 Each case shall supply exactly one of `fixture`, `text` or `files`. The suite's
 directory resolves both `config` and `fixture`. Inline `text` requires a `path`
@@ -1630,6 +1649,27 @@ minimum is an editorial heuristic to skip short labels, not a validated quality
 threshold. Tests cover mapping, near misses, exclusions, suppression, and
 relational evidence in [slop tests](../../tests/slop.rs).
 
+## Ordering checks
+
+An ordered trace assigns a proposition, optional subject and source span to
+each observation. Precedence requires a strictly earlier cause for the same
+subject. Response requires a strictly later answer. An event cannot answer
+itself. A bounded precedence check measures the nearest preceding cause.
+A bounded response accepts any following answer within the inclusive bound.
+A missing or incompatible measurement that could change the decision leaves
+it inconclusive. On an incomplete trace an absent cause or response is
+inconclusive. An observed definition after the first use still proves a
+precedence violation.
+
+Absence forbids every occurrence. Existence requires at least one occurrence
+in scope. Bounded existence counts per subject. Sliding windows count across
+subjects and include both endpoints. Window coordinates must be nondecreasing.
+Missing, incompatible or decreasing coordinates produce inconclusive entries
+without displacing measured evidence. A measured excess remains definite.
+
+`Report::is_clean` requires both result lists to be empty.
+[Ordering examples](../../tests/ordering.rs) cover complete and partial traces.
+
 ## Acronym expansion
 
 The opt-in `omnicaliber/acronym-expansion` rule checks the order of acronyms in
@@ -1866,6 +1906,21 @@ exports, capabilities, and option schemas. Rules that the configuration doesn't
 list shall remain disabled across upgrades.
 
 ### Worker rule entries
+
+Keep the default trigger if it already tells the writer what to avoid.
+Add guidance when it supplies a missing instruction, a configured limit
+or a concrete way to prevent a finding.
+
+A worker author may supply a single-line `guidance` string in the manifest
+rule alongside `options_schema`. Built-ins use `RuleDefinition::GUIDANCE`.
+Write a short instruction such as `Use at most {number:max} lines.`
+The host substitutes only top-level numbers (`{number:key}`) and booleans
+(`{bool:key}`) from the effective options. It reads the manifest without
+starting a worker. Missing values, wrong types, unsupported slots and
+malformed braces make the instruction unavailable. Use plain text. The host
+rejects square and angle brackets to prevent embedded links, images and HTML.
+Keep examples and commands
+out of the instruction. Use the detailed settings for lists and objects.
 
 A worker rule shall use the common rule entry:
 

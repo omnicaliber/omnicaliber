@@ -70,6 +70,7 @@ fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(rule_catalog, module)?)?;
     module.add_function(wrap_pyfunction!(search_corpus, module)?)?;
     module.add_function(wrap_pyfunction!(select_corpus, module)?)?;
+    module.add_function(wrap_pyfunction!(evaluate_ordering, module)?)?;
     module.add_function(wrap_pyfunction!(compare_decimal, module)?)?;
     module.add_function(wrap_pyfunction!(compare_dates, module)?)?;
     module.add_function(wrap_pyfunction!(finish_run, module)?)?;
@@ -335,4 +336,9 @@ mod composition_tests {
 #[pyfunction]
 fn rule_catalog() -> PyResult<String> {
     Ok(rule_registry().map_err(value_error)?.catalog().to_string())
+}
+
+#[pyfunction]
+fn evaluate_ordering(input: &str) -> PyResult<String> {
+    omnicaliber_core::ordering::evaluate_ordering(input).map_err(value_error)
 }

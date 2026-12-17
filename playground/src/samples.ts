@@ -28,6 +28,7 @@ export const samples = {
   audio: 'Audio · Transcribe and check speech',
   relationships: 'Two passages · Conflicting refund terms',
   code: 'Rust · Comment prose with source evidence',
+  references: 'Markdown · Broken page and stale heading',
   'sync-code': 'Rust and TypeScript · Out-of-sync limit',
   'sync-config': 'YAML and JSON · Out-of-sync limit',
   'sync-python': 'Python and TOML · Out-of-sync timeout',
@@ -38,6 +39,7 @@ export const samples = {
 };
 // Examples whose native reference differs from their file kind's.
 export const exampleWalkthroughs: Partial<Record<string, WalkthroughId>> = {
+  references: 'links',
   'todo-world': 'todos',
   scanned: 'scans',
 };
@@ -339,6 +341,25 @@ export async function loadExample(
     ];
     return {
       files: [{ name: 'docs/install.mdx', kind: 'text', source: mdxSample }],
+      settings,
+    };
+  }
+  if (id === 'references') {
+    settings.enabled = ['omnicaliber/references-exist'];
+    const project = {
+      complete: true,
+      site_routes: [{ prefix: '/guide/', source: 'docs' }],
+    };
+    return {
+      files: [
+        {
+          name: 'README.md',
+          kind: 'text',
+          source: walkthroughs.links.source,
+          project,
+        },
+        { name: 'docs/install.md', kind: 'text', source: '# Setup\n', project },
+      ],
       settings,
     };
   }

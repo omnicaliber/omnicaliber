@@ -4,7 +4,7 @@
 //! (SARIF)") must precede its first bare use and appear at most once. The
 //! document's eligible prose is one complete trace, so both are Dwyer ordering
 //! patterns from [`omnicaliber_core::ordering`].
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
@@ -50,7 +50,7 @@ pub(crate) struct Options {
 }
 
 struct AcronymExpansion {
-    known: Vec<String>,
+    known: BTreeSet<String>,
 }
 
 impl AcronymExpansion {
@@ -62,10 +62,10 @@ impl AcronymExpansion {
         let expansion = Proposition::new("acronym.expansion");
         let bare = Proposition::new("acronym.bare-use");
         let mut observations = Vec::new();
-        let mut covered: Vec<Range<usize>> = Vec::new();
+        let mut covered = BTreeSet::new();
         for found in EXPANSION.captures_iter(text) {
             if let (Some(parenthesized), Some(short)) = (found.get(1), found.get(2)) {
-                covered.push(parenthesized.range());
+                covered.insert(short.start());
                 observations.push(Observation::subject(
                     expansion.clone(),
                     Subject::new(short.as_str()),
@@ -79,9 +79,9 @@ impl AcronymExpansion {
             if let (Some(word), Some(short), Some(initial)) =
                 (found.get(1), found.get(2), found.get(3))
                 && short.as_str().get(..1) == Some(initial.as_str().to_ascii_uppercase().as_str())
-                && !covered.iter().any(|span| span.contains(&word.start()))
+                && !covered.contains(&word.start())
             {
-                covered.push(word.range());
+                covered.insert(word.start());
                 observations.push(Observation::subject(
                     expansion.clone(),
                     Subject::new(short.as_str()),
@@ -91,8 +91,8 @@ impl AcronymExpansion {
         }
         for found in ACRONYM.captures_iter(text) {
             if let (Some(whole), Some(short)) = (found.get(0), found.get(1))
-                && !self.known.iter().any(|known| known == short.as_str())
-                && !covered.iter().any(|span| span.contains(&whole.start()))
+                && !self.known.contains(short.as_str())
+                && !covered.contains(&whole.start())
                 // GitHub alert markers such as `[!WARNING]` are not acronyms.
                 && !text[..whole.start()].ends_with("[!")
             {
@@ -114,15 +114,16 @@ impl AcronymExpansion {
         suppressions: &Suppressions,
     ) -> CheckResult {
         let observations = self.observe(prose.text());
-        let expanded: Vec<_> = observations
-            .iter()
-            .filter(|observation| observation.proposition.as_str() == "acronym.expansion")
-            .filter_map(|observation| observation.subject.clone())
-            .collect();
         // The prose view holds all of the document's eligible prose, so a missing
         // expansion is definite rather than possibly out of scope. Comment bodies
         // are separate documents, so the rule does not support them.
         let trace = Trace::ordered(observations).complete(true);
+        let expanded: BTreeSet<_> = trace
+            .observations()
+            .iter()
+            .filter(|observation| observation.proposition.as_str() == "acronym.expansion")
+            .filter_map(|observation| observation.subject.as_ref().map(Subject::as_str))
+            .collect();
         let before = Check::precedence(
             Proposition::new("acronym.expansion"),
             Proposition::new("acronym.bare-use"),
@@ -138,7 +139,7 @@ impl AcronymExpansion {
                 .push("acronym ordering was inconclusive over a complete prose trace".into());
         }
         for (subject, spans) in group(&before.violations) {
-            let message = if expanded.iter().any(|known| known.as_str() == subject) {
+            let message = if expanded.contains(subject.as_str()) {
                 format!(
                     "{subject} is used before its expansion. Spell it out at the first use, as in \"Long Form ({subject})\"."
                 )
@@ -253,6 +254,9 @@ impl ProseCheck for AcronymExpansion {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> = Some(
+        "On first use, write the full term followed by the acronym in parentheses unless it is listed in known. Expand each acronym at most once.",
+    );
     type Options = Options;
     type Prepared = PreparedProse;
     fn metadata() -> Metadata {
@@ -292,7 +296,7 @@ impl RuleDefinition for Definition {
     }
     fn prepare(options: Self::Options) -> Result<Self::Prepared, String> {
         Ok(PreparedProse(Arc::new(AcronymExpansion {
-            known: options.known,
+            known: options.known.into_iter().collect(),
         })))
     }
 }

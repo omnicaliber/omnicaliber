@@ -8,6 +8,7 @@
   ],
   "rules": {
     "release-readiness": {
+      "guidance": "Match the tested build in every environment and confirm approval through deployment.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],
@@ -35,6 +36,7 @@
       }
     },
     "marketplace-margin": {
+      "guidance": "Subtract fees and fulfillment costs before comparing each market’s contribution with its margin floor.",
       "requires": [
         "omnicaliber/plan-inputs@1"
       ],

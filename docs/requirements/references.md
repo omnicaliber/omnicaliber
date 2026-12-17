@@ -116,6 +116,12 @@ MDX parser for MDX, including [comments](#comments-in-mdx). Enabling
   snapshot. Spelling is that exact slice, including any prefix outside `id`.
   A worker can therefore see `$HOME/.agents/` even when only the remaining path
   goes to the resolver. Built-in path findings still cover just `id`.
+- Each match shall also give the exact text of the named capture in `id` and
+  its half-open UTF-8 byte range in `id_span`. Both spans start counting at the
+  beginning of the file, including for matches inside MDX comments. Slicing
+  the file at `id_span` shall recover `id`, even when resolution fails.
+  If the group didn't participate or captured an empty string, skip that match.
+  A pattern without a named `id` group still fails index construction.
 - Sort by start, then end, then declaration order. Keep repetitions and
   overlaps across types, even for the same target. An empty array means no
   applicable pattern matched.
@@ -129,6 +135,28 @@ resolution, an inventory gap or a span the host can't map shall fail the member
 and keep usable matches and facts. Without an inventory, an inventoried origin
 or a readable document, collection for that member shall fail. The host shall
 never substitute a successful empty collection for a failed extraction.
+
+### Capture offsets across languages
+
+Match `@(?<id>x)(?<suffix>y)?` against `😀@x` (use `(?P<name>...)` in Python).
+All three engines distinguish the full match `@x` from the named group `x`.
+We keep both so a worker can inspect the prefix and underline the ID.
+
+- Rust [`Captures::name`](https://docs.rs/regex/latest/regex/struct.Captures.html#method.name)
+  returns a [`Match`](https://docs.rs/regex/latest/regex/struct.Match.html)
+  with byte range `5..6` for `id` and returns `None` for `suffix`. We use
+  these byte offsets because workers can slice the same UTF-8 snapshot directly.
+- Python [`re.Match.span`](https://docs.python.org/3/library/re.html#re.Match.span)
+  on a string gives `(2, 3)` in Unicode code points. For `suffix`, `group`
+  gives `None` and `span` gives `(-1, -1)`.
+- JavaScript [RegExp indices](https://tc39.es/ecma262/multipage/text-processing.html#sec-makematchindicesindexpairarray)
+  with the `d` flag give `[3, 4]` in UTF-16 code units at `indices.groups.id`.
+  Both `groups.suffix` and `indices.groups.suffix` are `undefined`.
+
+We reject character and UTF-16 offsets because converting either to bytes
+requires the preceding text, which a worker may never receive. We omit matches
+without a usable ID because they name no target. A sentinel range or an absent
+field would leave workers with a reference they can't locate.
 
 ### How other tools share references
 

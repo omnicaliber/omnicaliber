@@ -173,7 +173,8 @@ test('data alone locates a mapping key and its value', async () => {
 });
 
 test('reference facts keep UTF-8 byte offsets without source', async () => {
-  const span = { start: 3, end: 8 };
+  const span = { start: 3, end: 11 };
+  const idSpan = { start: 5, end: 10 };
   const request: CollectRequest = {
     ...collect,
     references: {
@@ -181,7 +182,9 @@ test('reference facts keep UTF-8 byte offsets without source', async () => {
       matches: [
         {
           reference_type: 'skill',
-          spelling: 'a.txt',
+          spelling: './a.txt,',
+          id: 'a.txt',
+          id_span: idSpan,
           span,
           resolution: { kind: 'missing', reason: 'p:a.txt' },
         },
@@ -193,11 +196,19 @@ test('reference facts keep UTF-8 byte offsets without source', async () => {
     *collect(member) {
       for (const match of member.references.matches) {
         yield member.referenceFact(match, match.spelling);
+        yield member.referenceFact(match, match.id, match.id_span);
+        assert.throws(
+          () => member.referenceFact(match, 'bad', { start: 0, end: 6 }),
+          RangeError,
+        );
       }
     },
   });
   assert.deepEqual(collected, {
-    facts: [{ value: 'a.txt', location: { kind: 'source', span } }],
+    facts: [
+      { value: './a.txt,', location: { kind: 'source', span } },
+      { value: 'a.txt', location: { kind: 'source', span: idSpan } },
+    ],
     errors: [],
   });
 });

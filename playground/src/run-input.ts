@@ -50,16 +50,29 @@ export async function runInput(
     },
     catalog,
   );
+  const references = native.some((rule) =>
+    rule.services.includes('project-files'),
+  );
   const options = {
     path: input.name,
     extracted_text: ['images', 'audio', 'documents'].includes(input.kind),
     baseline: baseline || undefined,
     generate_baseline: !baseline,
-    // Sync directives resolve among the other loaded text files. A name
-    // loaded twice is ambiguous, so neither copy is passed.
-    files: native.some((rule) => rule.analysis === 'linked-source')
-      ? linkedFiles(input, others)
+    project: references
+      ? {
+          ...input.project,
+          // Each load gives the immutable blob a fresh queue ID.
+          binary_files: Object.fromEntries(
+            others
+              .filter((other) => other.blob && !other.project?.duplicate)
+              .map((other) => [other.name, String(other.id)]),
+          ),
+        }
       : undefined,
+    files:
+      references || native.some((rule) => rule.analysis === 'linked-source')
+        ? linkedFiles(input, others)
+        : undefined,
   };
   const errors: string[] = [];
   let source = input.source;
@@ -266,12 +279,9 @@ function linkedFiles(
   const texts = others.filter((other) =>
     ['text', 'records'].includes(other.kind),
   );
-  const count = (name: string) =>
-    texts.filter((other) => other.name === name).length +
-    (input.name === name ? 1 : 0);
   return Object.fromEntries(
     texts
-      .filter((other) => count(other.name) === 1)
+      .filter((other) => other.name !== input.name && !other.project?.duplicate)
       .map((other) => [other.name, other.source]),
   );
 }

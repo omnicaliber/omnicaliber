@@ -9,6 +9,9 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> = Some(
+        "Name the actor and action. Replace vague claims with specific evidence and break up long strings of nouns.",
+    );
     type Options = Options;
     type Prepared = PreparedAsyncProse;
     fn metadata() -> Metadata {

@@ -405,7 +405,7 @@ impl Session {
             .lock()
             .write_all(&finished.output)
             .map_err(|error| error.to_string())?;
-        super::write_aggregate(&finished.presentation, None, report, None).await?;
+        super::write_aggregate(&finished.presentation, None, report, None, None).await?;
         eprintln!(
             "omnicaliber: {}",
             match report.exit_code() {

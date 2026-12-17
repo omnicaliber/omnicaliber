@@ -5,10 +5,12 @@
   "command": ["python3", "./rules.py"],
   "rules": {
     "one-action-version": {
+      "guidance": "Use the same version of each GitHub Action across workflows. Check existing uses before choosing a version.",
       "sets": { "workflows": { "requires": ["data"] } },
       "options_schema": { "type": "object", "additionalProperties": false }
     },
     "flag-has-entry": {
+      "guidance": "Register every feature flag used in code under the same name in the flag registry.",
       "sets": {
         "usages": { "requires": ["source"] },
         "registry": { "requires": ["data"] }

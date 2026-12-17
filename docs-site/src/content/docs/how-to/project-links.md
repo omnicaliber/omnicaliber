@@ -13,7 +13,7 @@ Two rules compare the references in a file with the files in your project:
 - `omnicaliber/references-exist` finds a link to a file that does not exist. It can
   also find other references, such as file paths in inline code.
 - `omnicaliber/stale-adr-reference` finds a reference to a superseded
-  architecture decision record, or ADR.
+  architecture decision record (ADR).
 
 The two rules read Markdown files. Only `omnicaliber/references-exist` also reads
 code comments. The rules do not call a model or use the network. Before you use them in continuous integration, or CI,

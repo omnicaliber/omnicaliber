@@ -8,6 +8,7 @@
   ],
   "rules": {
     "review": {
+      "guidance": "Link drafts to issues and current requirements to acceptance criteria. Resolve placeholders in current records.",
       "requires": [
         "prose"
       ],

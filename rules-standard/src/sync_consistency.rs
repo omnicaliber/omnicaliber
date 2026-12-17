@@ -11,6 +11,9 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const GUIDANCE: Option<&'static str> = Some(
+        "Check both linked passages after editing either one. Keep conditions, exceptions and numbers consistent.",
+    );
     type Options = Options;
     type Prepared = PreparedAsyncLinkedSource;
     fn metadata() -> Metadata {

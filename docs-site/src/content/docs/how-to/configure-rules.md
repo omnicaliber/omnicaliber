@@ -64,3 +64,31 @@ After an upgrade, omit `--output-format text` to get JSON. Look for rules
 with `"origin": "default"` and an empty `configured_by` list to find defaults
 your configuration leaves untouched. If you see `overrides[0]`, check the
 first entry in your `overrides` array.
+
+## When to write custom guidance
+
+Before you edit a file, check what an agent will read. Use the command-line
+interface from the main branch for this example. You can name a new file.
+
+```sh
+omnicaliber describe --config my-rules.json --output-format guidance document.md
+```
+
+Keep the default if it already tells the writer what to avoid. For example,
+the built-in check for duplicate HTML titles says the page has more than one
+title element. A custom message would repeat the same information.
+
+Write a short instruction when it adds a limit, a condition or a way to
+prevent the problem. For example, tell the writer to check other workflows
+before choosing a version of a GitHub Action. A worker has no built-in
+description. Put the instruction in the worker manifest beside `options_schema`.
+For a built-in rule, set `RuleDefinition::GUIDANCE`.
+
+For a numeric `max` option, write `Use at most {number:max} lines.`
+The agent sees the limit after overrides. Use
+`{bool:key}` for a boolean. The host leaves out the instruction if a value
+is missing or has the wrong type. Keep strings, secrets and commands out of
+the message. Use plain text without square or angle brackets.
+
+Preview paths with different overrides. Check that each instruction agrees
+with the settings from `omnicaliber describe` for that path.

@@ -1305,6 +1305,10 @@ impl ScopedConfig {
         path: Option<&Path>,
     ) -> Result<(Config, BTreeMap<String, crate::describe::RuleOrigin>), String> {
         use crate::describe::RuleOrigin;
+        let pointer = |prefix: &str, id: &str| {
+            let token = id.replace('~', "~0").replace('/', "~1");
+            format!("{prefix}/rules/{token}/options")
+        };
         let mut sources = BTreeMap::new();
         for (id, rule) in &self.base.rules {
             let default = self
@@ -1315,6 +1319,8 @@ impl ScopedConfig {
                 id.clone(),
                 RuleOrigin {
                     origin: if default { "default" } else { "rules" }.into(),
+                    options_pointer: (!rule.unrequested && rule.options != empty_options())
+                        .then(|| pointer("", id)),
                     configured_by: if rule.unrequested {
                         Vec::new()
                     } else {
@@ -1325,11 +1331,15 @@ impl ScopedConfig {
         }
         let config = self.resolve(path, |index, config, entry| {
             let label = format!("overrides[{index}]");
-            for id in entry.rules.keys() {
+            for (id, patch) in &entry.rules {
                 let source = sources.entry(id.clone()).or_insert_with(|| RuleOrigin {
                     origin: label.clone(),
                     configured_by: Vec::new(),
+                    options_pointer: None,
                 });
+                if patch.options.is_some() {
+                    source.options_pointer = Some(pointer(&format!("/overrides/{index}"), id));
+                }
                 if !config.enables(id) {
                     source.origin.clone_from(&label);
                 }

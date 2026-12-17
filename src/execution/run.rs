@@ -190,7 +190,7 @@ impl RunPlan {
                 Err(error) => return Err(format!("{}: {error}", input.display())),
             };
             // The named format applies to every input, so none of them can be read.
-            if let (TargetRules::Unreadable(error), Some(_)) = (&target, &host.named_format) {
+            if let (TargetRules::Unreadable(error, _), Some(_)) = (&target, &host.named_format) {
                 return Err(format!("{}: {error}", input.display()));
             }
             let rules = match target {
@@ -199,7 +199,7 @@ impl RunPlan {
                     members.insert(place, input);
                     continue;
                 }
-                TargetRules::Unreadable(_) => skips.unreadable(),
+                TargetRules::Unreadable(_, ids) => skips.unreadable(ids),
             };
             planned.push(SelectedInput {
                 input,

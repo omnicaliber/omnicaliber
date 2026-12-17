@@ -3,6 +3,7 @@ use omnicaliber_core::{
     artifacts::markdown::{Document, NodeKind, ProseError, ProseView},
     artifacts::prose::ProseBuilder,
     execution::Finding,
+    ordering::{Check, Observation, Proposition, Trace},
 };
 use std::{collections::BTreeMap, ops::Range};
 
@@ -137,7 +138,7 @@ pub(super) fn check(
         {
             findings.push(finding("document-type", declared.map_or(0..0, |n| n.span.clone()), format!("Diátaxis placement requires explicit documentation-type {expected}; declaration does not prove purpose")));
         }
-        structure(&blocks, policy, &mut findings);
+        structure(&blocks, policy, &mut findings)?;
     }
     Ok(findings)
 }
@@ -247,7 +248,11 @@ fn phrase_contains(text: &str, word: &Range<usize>, phrase: &str) -> bool {
                 .is_none_or(|c| !c.is_alphanumeric())
     })
 }
-fn structure(blocks: &[Block], policy: &DocumentationPolicy, findings: &mut Vec<Finding>) {
+fn structure(
+    blocks: &[Block],
+    policy: &DocumentationPolicy,
+    findings: &mut Vec<Finding>,
+) -> Result<(), ProseError> {
     let roles: &[&str] = match policy.document_type {
         DocumentType::Tutorial => &["prerequisites", "example", "actions", "results"],
         DocumentType::HowTo => &["prerequisites", "actions", "results"],
@@ -259,20 +264,58 @@ fn structure(blocks: &[Block], policy: &DocumentationPolicy, findings: &mut Vec<
         .iter()
         .find_map(|b| b.view.occurrence(0..b.view.text().len()).ok())
         .map_or(0..0, |o| o.spans[0].clone());
-    for role in roles {
-        let selected = policy.roles.get(*role);
-        let present = selected.is_some_and(|section| {
-            blocks.iter().any(|b| {
-                !b.heading
-                    && &b.section == section
-                    && !b.view.text().trim().is_empty()
-                    && (*role != "actions"
-                        || policy.document_type != DocumentType::Tutorial
-                        || b.ordered)
-            })
+    let mut events = Vec::new();
+    for &role in roles {
+        let selected = policy.roles.get(role);
+        let first = blocks.iter().find(|b| {
+            !b.heading
+                && Some(&b.section) == selected
+                && !b.view.text().trim().is_empty()
+                && (role != "actions"
+                    || policy.document_type != DocumentType::Tutorial
+                    || b.ordered)
         });
-        if !present {
-            findings.push(finding("document-structure", anchor.clone(), format!("Diátaxis {:?}: missing nonempty declared {role} section{}; headings alone do not establish purpose", policy.document_type, if *role == "actions" { " with required actions" } else { "" })));
+        if let Some(block) = first {
+            let occurrence = block.view.occurrence(0..block.view.text().len())?;
+            events.push(Observation::anonymous(
+                Proposition::new(role),
+                occurrence.spans[0].clone(),
+            ));
+        } else {
+            findings.push(finding("document-structure", anchor.clone(), format!("Diátaxis {:?}: missing nonempty declared {role} section{}; headings alone do not establish purpose", policy.document_type, if role == "actions" { " with required actions" } else { "" })));
         }
     }
+    if matches!(
+        policy.document_type,
+        DocumentType::Tutorial | DocumentType::HowTo
+    ) {
+        events.sort_by_key(|event| event.span.start);
+        let trace = Trace::ordered(events).complete(true);
+        for (before, after) in [("prerequisites", "actions"), ("actions", "results")] {
+            if policy.roles.get(before) == policy.roles.get(after)
+                || ![before, after].iter().all(|role| {
+                    trace
+                        .observations()
+                        .iter()
+                        .any(|e| e.proposition.as_str() == *role)
+                })
+            {
+                continue;
+            }
+            let pair = (Proposition::new(before), Proposition::new(after));
+            let check = if before == "actions" {
+                Check::response(pair.0, pair.1)
+            } else {
+                Check::precedence(pair.0, pair.1)
+            };
+            for violation in check.evaluate(&trace).violations {
+                findings.push(finding(
+                    "document-structure",
+                    violation.span.unwrap_or_else(|| anchor.clone()),
+                    format!("Put {before} before {after}."),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
