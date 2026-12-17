@@ -1,13 +1,22 @@
-//! Commands for plugin authors. `omnicaliber FILE...` runs the plugins themselves.
+//! Commands for plugin authors. `omnicaliber check FILE...` runs the plugins themselves.
 use omnicaliber_core::execution::{harness::Suite, run::Network};
 use omnicaliber_core::plugins::{Cancellation, Host};
 use std::{io::Write, path::PathBuf};
 
-#[derive(clap::Subcommand)]
+/// Check documents, data, images and audio against configured rules.
+#[derive(clap::Parser)]
+#[command(
+    name = "omnicaliber",
+    version,
+    after_help = "Use describe FILE for active rules, rule explain ID for documentation, and check FILE to run checks.
+Use check --help for lint options. Exit 2 indicates invalid input or an incomplete check."
+)]
 pub(crate) enum Command {
-    /// Install, inspect and test sandboxed components.
+    /// Run configured checks on paths, globs or stdin.
+    Check(Box<crate::Arguments>),
+    /// Manage components, run test suites or plan live-page checks.
     #[command(subcommand)]
-    Plugin(crate::sandbox::Command),
+    Plugin(PluginCommand),
     #[command(hide = true)]
     ComponentHost,
     /// Generate budgeted model suggestions for review without changing source files.
@@ -16,9 +25,9 @@ pub(crate) enum Command {
     RunDiff(crate::run_diff::Options),
     /// Review additions and removals between two baseline files.
     BaselineDiff(crate::baseline_diff::Options),
-    /// Test the rules of a plugin, and plan its live-page checks.
+    /// List built-in rules or explain one. Use describe for configured rules.
     #[command(subcommand)]
-    Plugins(PluginCommand),
+    Rule(RuleCommand),
     /// Serve a local stdio MCP server exposing lint tools to AI agents.
     Mcp(crate::mcp::Options),
     /// Report the effective ruleset for files or globs, for agents.
@@ -28,9 +37,21 @@ pub(crate) enum Command {
 }
 
 #[derive(clap::Subcommand)]
+pub(crate) enum RuleCommand {
+    /// Print all built-in rule IDs, one per line.
+    List,
+    /// Print a built-in rule's trigger, rationale and fix.
+    Explain { id: String },
+}
+
+#[derive(clap::Subcommand)]
 pub(crate) enum PluginCommand {
+    #[command(flatten)]
+    Component(crate::sandbox::Command),
     /// Run rule-test suites, which start the plugins that they name.
-    Test {
+    TestSuite {
+        #[command(flatten)]
+        network: crate::NetworkArguments,
         /// JSON case files.
         #[arg(required = true, value_name = "SUITE")]
         suites: Vec<PathBuf>,
@@ -50,9 +71,16 @@ pub(crate) enum PluginCommand {
     },
 }
 
-pub(crate) async fn run(command: PluginCommand, network: Network) -> Result<u8, String> {
+pub(crate) async fn run(command: PluginCommand) -> Result<u8, String> {
     match command {
-        PluginCommand::Test { suites } => run_tests(&suites, network).await,
+        PluginCommand::Component(command) => crate::sandbox::run(command).await,
+        PluginCommand::TestSuite { suites, network } => {
+            run_tests(
+                &suites,
+                crate::network_at(&network, std::path::Path::new("."))?,
+            )
+            .await
+        }
         PluginCommand::BrowserPlan {
             config,
             selected,

@@ -2,7 +2,7 @@
 
 Review [the rule map](example/rules.md) and worker before execution. Copy
 [example](example/guide.md)'s directory to an empty workspace. Run the commands
-there with OmniCaliber 0.7.0 and Python 3.10 or later on a Unix shell.
+there with the matching OmniCaliber CLI and Python 3.10 or later on a Unix shell.
 The worker uses only the standard library. These commands overwrite trial files.
 
 ## Reproduce the correction
@@ -14,7 +14,7 @@ echo 'Close the ticket.' >billing/a.md
 echo 'Open a ticket.' >support/a.md
 echo 'Café BIN-123-7.' >warehouse/a.md
 omnicaliber describe billing/a.md support/a.md
-omnicaliber --output-format json billing support warehouse >report.json
+omnicaliber check --output-format json billing support warehouse >report.json
 ```
 
 The final command exits 1. I reviewed both errors. Billing flagged `ticket`
@@ -26,7 +26,7 @@ the bin label does not shift the reported byte span.
 ```sh
 echo 'Close the invoice.' >billing/a.md
 echo 'Café BIN-123-6.' >warehouse/a.md
-omnicaliber billing support warehouse
+omnicaliber check billing support warehouse
 ```
 
 The corrected files passed (exit 0). For this small corpus, fix both before
@@ -71,17 +71,17 @@ block. Baseline files can contain source text. Review disclosure before sharing.
 
 ```sh
 echo 'Close the ticket.' >billing/a.md
-omnicaliber --write-baseline old.json billing support
-omnicaliber --baseline old.json billing support
+omnicaliber check --write-baseline old.json billing support
+omnicaliber check --baseline old.json billing support
 echo 'Close the invoice. Archive the ticket.' >billing/a.md
-omnicaliber --baseline old.json billing support
+omnicaliber check --baseline old.json billing support
 ```
 
 The first gate passed. The second exited 1 for the new wording, even though
 one violation remained. Inspect a candidate without replacing the accepted file.
 
 ```sh
-omnicaliber --write-baseline swap.json billing support
+omnicaliber check --write-baseline swap.json billing support
 omnicaliber baseline-diff old.json swap.json
 ```
 
@@ -91,8 +91,8 @@ the file still ran.
 
 ```sh
 echo 'Close the invoice.' >billing/a.md
-omnicaliber --baseline old.json billing support
-omnicaliber --write-baseline next.json billing support
+omnicaliber check --baseline old.json billing support
+omnicaliber check --write-baseline next.json billing support
 omnicaliber baseline-diff old.json next.json
 ```
 

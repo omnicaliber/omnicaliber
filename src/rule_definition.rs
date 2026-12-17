@@ -80,7 +80,7 @@ pub fn markdown_text(text: &str) -> String {
 }
 
 /// The public page that `export-rules` generates, with one heading for each rule.
-const REFERENCE_PAGE: &str = "https://omnicaliber.github.io/omnicaliber/reference/rules/";
+const REFERENCE_PAGE: &str = "https://www.omnicaliber.com/reference/rules/";
 
 impl Metadata {
     /// Canonical identity.

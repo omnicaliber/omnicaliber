@@ -10,7 +10,7 @@ Git commit. OmniCaliber supplies a hook for it in the
 repository. The hook installs the OmniCaliber command-line interface, or CLI.
 
 pre-commit and Python 3.10 or later are necessary. The hook operates on the
-computers that have a [release archive](/omnicaliber/how-to/install/).
+computers that have a [release archive](/how-to/install/).
 If your computer does not have one, [use your own CLI](#use-your-own-cli).
 
 ## Add the hook
@@ -75,7 +75,7 @@ such as `.vscode/settings.json`. A rule that reads YAML data cannot read a file 
 more than one document. Add these files to the `exclude` array.
 
 To ignore more files, add patterns to the `exclude` array.
-[Configuration](/omnicaliber/reference/configuration/) gives the pattern rules.
+[Configuration](/reference/configuration/) gives the pattern rules.
 
 To check more types of files, set `files` for the hook. Your pattern replaces
 the pattern of the hook. Include only file extensions that OmniCaliber supports.
@@ -88,7 +88,7 @@ error in a file that did not change. For example, a change to the text of a head
 a link in a different file.
 
 1. Configure the rules that compare files.
-   [Check links to headings](/omnicaliber/how-to/project-links/#check-links-to-headings)
+   [Check links to headings](/how-to/project-links/#check-links-to-headings)
    shows how to find a broken link to a heading. The default rules do not find it.
 
 2. Use these settings for the hook. They check all the Markdown files in each commit:
@@ -113,7 +113,7 @@ The main repository also has a hook. That hook runs the `omnicaliber` program on
 your `PATH` and does not install it. Use it if you build the CLI from source or
 control its version with a different tool.
 
-1. [Install the CLI](/omnicaliber/how-to/install/).
+1. [Install the CLI](/how-to/install/).
 
 2. Use this entry in `.pre-commit-config.yaml`:
 

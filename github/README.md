@@ -44,9 +44,9 @@ jobs:
         id: lint
         shell: bash
         run: |
-          (cd base-checkout && omnicaliber --save-run "$RUNNER_TEMP/base.json" docs) || echo "Check base diagnostics"
+          (cd base-checkout && omnicaliber check --save-run "$RUNNER_TEMP/base.json" docs) || echo "Check base diagnostics"
           status=0
-          omnicaliber --save-run "$RUNNER_TEMP/head.json" --output-format sarif docs > "$RUNNER_TEMP/head.sarif" || status=$?
+          omnicaliber check --save-run "$RUNNER_TEMP/head.json" --output-format sarif docs > "$RUNNER_TEMP/head.sarif" || status=$?
           echo "exit-code=$status" >> "$GITHUB_OUTPUT"
       - uses: omnicaliber/omnicaliber/github@<adapter-commit-sha>
         with:

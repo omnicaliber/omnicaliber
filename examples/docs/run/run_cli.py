@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 result = subprocess.run(
-    ["omnicaliber", "--output-format", "json", "notes.md"],
+    ["omnicaliber", "check", "--output-format", "json", "notes.md"],
     capture_output=True,
     text=True,
     check=False,

@@ -28,6 +28,7 @@ impl Fixture {
 
     fn check(&self, args: &[&str], files: &[&str]) -> Output {
         std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&self.0)
             .args(["--no-env-file", "--config", "omnicaliber.json"])
             .args(args)

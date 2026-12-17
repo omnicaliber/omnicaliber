@@ -82,7 +82,7 @@ test "$(cat "${12}")" = "$3 signed"
         for name in ("guest.wasm", "manifest.json"):
             (self.assets / f"{name}.jsonl").write_text(f"{name} signed")
 
-    def invoke(self, status: int, *args: str) -> str:
+    def invoke(self, status: int, *args: str, error: str | None = None) -> str:
         result = subprocess.run(  # noqa: S603 - run this checkout's CLI.
             [CLI, *args],
             env={
@@ -97,6 +97,8 @@ test "$(cat "${12}")" = "$3 signed"
             check=False,
         )
         self.assertEqual(result.returncode, status, result.stderr + result.stdout)
+        if error:
+            self.assertIn(error, result.stderr)
         return result.stdout
 
     def test_attestation_failure_and_tampering(self) -> None:
@@ -111,32 +113,44 @@ test "$(cat "${12}")" = "$3 signed"
         cached = self.cache / checksum(self.lock) / "guest.wasm"
         cached.write_bytes(b"stale")
         args = ("--output-format", "json", "sample.notes")
-        failed = json.loads(self.invoke(2, *args))["artifacts"]
+        failed = json.loads(self.invoke(2, "check", *args))["artifacts"]
         self.assertTrue(failed[0]["failures"])
-        self.assertEqual(json.loads(self.invoke(2, *args))["artifacts"], failed)
+        self.assertEqual(
+            json.loads(self.invoke(2, "check", *args))["artifacts"], failed
+        )
         (self.assets / "guest.wasm").write_bytes(b"tampered")
         self.invoke(2, *fetch)
         self.lock.write_text(self.lock.read_text().replace('"text"', '"glyph"'))
         self.invoke(2, "plugin", "inspect")
 
+    def test_sandbox_only_rejects_host_plugins(self) -> None:
+        for args in (
+            ("test-suite", "cases.json"),
+            ("browser-plan", "--config", "rules.json", "capture.html"),
+        ):
+            with self.subTest(command=args[0]):
+                self.invoke(2, "plugin", *args, error="sandbox-only policy")
+
     def test_offline_and_development_agree(self) -> None:
         manifest = str(self.assets / "manifest.json")
         args = ("--output-format", "json")
         override = ("--plugin-override", f"notes-phrases={manifest}")
-        self.invoke(2, "sample.notes")
+        self.invoke(2, "check", "sample.notes")
         self.invoke(0, "plugin", "fetch", "--locked", "--from", str(self.assets))
-        self.invoke(2, *override, "sample.notes")
+        self.invoke(2, "check", *override, "sample.notes")
         self.settings["allow_development"] = True
         self.policy.write_text(json.dumps(self.settings))
         (self.host / "gh").unlink()
         local = json.loads(
-            self.invoke(1, "plugin", "test", manifest, *args, "--", "sample.notes")
+            self.invoke(
+                1, "plugin", "test-component", manifest, *args, "--", "sample.notes"
+            )
         )
         self.assertIn("unverified", local["component"]["verification"])
         self.assertIn("Avoid this phrase", json.dumps(local["artifacts"]))
         # Compare the override and two fresh offline processes with the local run.
         for flags in (override, (), ()):
-            report = json.loads(self.invoke(1, *flags, *args, "sample.notes"))
+            report = json.loads(self.invoke(1, "check", *flags, *args, "sample.notes"))
             self.assertEqual(report["artifacts"], local["artifacts"])
             self.assertEqual(
                 report["component"]["sha256"], checksum(self.assets / "guest.wasm")
@@ -153,7 +167,7 @@ test "$(cat "${12}")" = "$3 signed"
 
         self.settings["workflow"] = "example/notes/.github/workflows/new.yml"
         self.policy.write_text(json.dumps(self.settings))
-        self.invoke(2, *args, "sample.notes")
+        self.invoke(2, "check", *args, "sample.notes")
 
     def test_rebuild_keeps_the_release_intact(self) -> None:
         self.settings["allow_development"] = True
@@ -171,9 +185,9 @@ test "$(cat "${12}")" = "$3 signed"
         shutil.copy(source / build.name, build)
         subprocess.run([build], cwd=self.host, check=True, timeout=120)  # noqa: S603
         override = f"notes-phrases={guest}/dist/manifest.json"
-        report = self.invoke(1, "--plugin-override", override, "sample.notes")
+        report = self.invoke(1, "check", "--plugin-override", override, "sample.notes")
         self.assertIn("Rebuilt locally", report)
-        self.assertIn("Avoid this phrase", self.invoke(1, "sample.notes"))
+        self.assertIn("Avoid this phrase", self.invoke(1, "check", "sample.notes"))
         self.assertEqual(checksum(self.lock), self.settings["lock_sha256"])
         self.assertEqual(
             checksum(self.cache / checksum(self.lock) / "guest.wasm"),

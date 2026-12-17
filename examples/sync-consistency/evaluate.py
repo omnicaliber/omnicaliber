@@ -30,6 +30,7 @@ def main() -> int:
         "--bin",
         "omnicaliber",
         "--",
+        "check",
         "--config",
         str(ROOT / "policy.json"),
         "--budget",

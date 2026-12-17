@@ -13,7 +13,7 @@ brew install poppler
 Preview classification and visual checks without API credentials or model calls:
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/conceptual-type-facet.json \
   --rule omnicaliber/image-visual-jev \
   --plan --budget examples/budget.json5 \
@@ -30,7 +30,7 @@ For live review, supply `OPENROUTER_API_KEY` through the environment or `.env` a
 remove the planning flags:
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/conceptual-type-facet.json \
   --rule omnicaliber/image-visual-jev \
   examples/embedded-images/pie-chart.pdf \
@@ -47,7 +47,7 @@ protocol with the same local backends:
 
 ```sh
 cargo build --locked --example image-extractor
-cargo run --locked -p omnicaliber-cli -- \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/embedded-images/command-extractor.json \
   --plan --budget examples/budget.json5 \
   examples/embedded-images/pie-chart.docx

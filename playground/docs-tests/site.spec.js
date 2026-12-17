@@ -1,6 +1,6 @@
 import {test, expect} from '@playwright/test';
 
-test('documentation navigation and search work at the Pages subpath', async ({page, request}) => {
+test('documentation navigation and search work at the domain root', async ({page, request}) => {
   const failures = [];
   page.on('pageerror', error => failures.push(error.message));
   page.on('response', response => {
@@ -8,6 +8,8 @@ test('documentation navigation and search work at the Pages subpath', async ({pa
   });
   await page.goto('./');
   const root = page.url();
+  expect(new URL(root).pathname).toBe('/');
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://www.omnicaliber.com/');
   for (const group of ['Tutorials', 'How-to guides', 'Reference', 'Explanation']) {
     await expect(page.getByRole('navigation', {name: 'Main', exact: true}).locator('summary').filter({hasText: group})).toBeVisible();
   }

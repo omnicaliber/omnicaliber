@@ -30,7 +30,7 @@ Each relationship is an edge with a type and a direction.
 The type tells the rule if one decision replaces a second decision
 or only refers to it.
 
-With the [project configuration for ADRs](/omnicaliber/how-to/spec-driven-development/),
+With the [project configuration for ADRs](/how-to/spec-driven-development/),
 `omnicaliber/references-exist` finds the target.
 `omnicaliber/stale-adr-reference` follows the replacements to ADR-0003.
 The finding points to the reference in the specification.
@@ -78,14 +78,14 @@ The claim overlay identifies this sentence as a possible claim.
 You can check the wording against the image. To check the claim itself,
 you can compare the sales figures for April and May.
 
-The [fact check rule](/omnicaliber/reference/rules/#omnicaliberfact-check)
+The [fact check rule](/reference/rules/#omnicaliberfact-check)
 can compare a public claim with evidence from the web.
 For this check, OmniCaliber sends selected claims to an external provider.
 Requests can cost money even when the result is inconclusive.
 
 In the browser playground, **Semantic overlay** shows possible claims
 and document structure. Select a claim to see its source.
-The [first check tutorial](/omnicaliber/tutorials/first-check/)
+The [first check tutorial](/tutorials/first-check/)
 shows how to open the playground.
 
 The graph of decisions is also an overlay. It records relationships
@@ -117,7 +117,7 @@ that all entries are necessary for this finding.
 If the file is unavailable, the report does not include this finding.
 It includes the failure and other findings that have sufficient evidence.
 
-[Check results and their limits](/omnicaliber/explanation/check-results/)
+[Check results and their limits](/explanation/check-results/)
 explains how to read a partial result.
 
 [ESLint plugins](https://eslint.org/docs/latest/use/configure/plugins)
@@ -128,5 +128,5 @@ Use only workers you trust.
 
 OmniCaliber is experimental. The worker protocol can change.
 For examples of individual rules, see the guides for
-[Python](/omnicaliber/how-to/python-rule/) and
-[JavaScript](/omnicaliber/how-to/javascript-rule/).
+[Python](/how-to/python-rule/) and
+[JavaScript](/how-to/javascript-rule/).

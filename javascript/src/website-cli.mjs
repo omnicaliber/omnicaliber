@@ -68,7 +68,7 @@ try {
       const described = spawnSync(
         values.lint,
         [
-          'plugins',
+          'plugin',
           'browser-plan',
           '--config',
           path.resolve(values.config),
@@ -138,6 +138,7 @@ try {
       const result = spawnSync(
         values.lint,
         [
+          'check',
           '--config',
           path.resolve(values.config),
           ...(values.budget ? ['--budget', path.resolve(values.budget)] : []),
@@ -178,6 +179,7 @@ try {
       }
       for (const input of inputs) {
         const arguments_ = [
+          'check',
           '--config',
           nativeConfig,
           ...(values.budget ? ['--budget', path.resolve(values.budget)] : []),
@@ -202,6 +204,7 @@ try {
       const result = spawnSync(
         values.lint,
         [
+          'check',
           '--format',
           'website',
           '--config',

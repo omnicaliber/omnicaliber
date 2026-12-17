@@ -141,6 +141,7 @@ test('captures one rendered state with redirected, responsive, CSS and JS images
       const child = spawn(
         executable,
         [
+          'check',
           '--config',
           lintConfig,
           '--rule',

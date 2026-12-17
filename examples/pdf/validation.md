@@ -64,7 +64,7 @@ From the repository root, repeat a batch with installed Poppler and an
 `OPENROUTER_API_KEY`:
 
 ```sh
-cargo run -p omnicaliber-cli -- --no-env-file --no-cache \
+cargo run -p omnicaliber-cli -- check --no-env-file --no-cache \
   --config examples/pdf/combined.json \
   --budget examples/budget.json5 --accounting-report /tmp/pdf-accounting.json \
   --show-low-confidence --output-format json examples/pdf/*.pdf \

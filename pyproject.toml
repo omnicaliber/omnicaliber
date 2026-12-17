@@ -13,16 +13,13 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 description = "Python rules over the OmniCaliber Rust Markdown parser"
 
-[project.optional-dependencies]
-# For worker plugins whose manifest sets `encoding` to `msgpack`.
-msgpack = ["msgpack>=1.2"]
-
 [tool.maturin]
 # Preserve the full workspace so the packaged Cargo.lock stays valid.
 sdist-generator = "git"
 manifest-path = "bindings/python/Cargo.toml"
 python-source = "python"
-python-packages = ["omnicaliber", "omnicaliber_worker"]
+python-packages = ["omnicaliber"]
+exclude = ["python/omnicaliber_worker/**"]
 module-name = "omnicaliber._native"
 features = ["pyo3/extension-module"]
 locked = true

@@ -5,7 +5,7 @@ description: Find TODO comments with a date that is past or a GitHub issue that 
 ---
 
 The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/omnicaliber/how-to/install/) shows how to put
+[Install the CLI](/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`. The issue check sends
 requests to the GitHub API.
 
@@ -52,7 +52,7 @@ Markdown text outside comments.
    includes code files and hidden files, but not files that Git ignores.
 
    ```sh
-   omnicaliber --config todo-rules.json notes.md
+   omnicaliber check --config todo-rules.json notes.md
    ```
 
 4. Read the warnings. A past date and a completed issue each give a warning.
@@ -83,6 +83,6 @@ Network failures, rate limits, and issues that the token cannot see cause this
 result. The run then shows an execution failure. The result is not a pass. The
 CLI keeps issue states for 24 hours. Use `--no-cache` to get the current states.
 
-The [rules reference](/omnicaliber/reference/rules/) describes
+The [rules reference](/reference/rules/) describes
 `omnicaliber/todo-world-claim`. That rule checks TODO conditions about the world,
 for example browser support. It uses a model provider and a web-grounded verifier.

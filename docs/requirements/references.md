@@ -509,6 +509,14 @@ apply to findings, but shall not turn unavailable resolution into a clean
 check. The CLI shall support baselines for these findings through its existing
 finding-management pipeline.
 
+For [saved comparisons](finding-management.md#when-a-broken-link-disappears),
+retain the local links and images from direct Markdown extraction, including
+an explicit empty list. Bind the list to the source snapshot and inventory
+identity. Record each source span, decoded destination, image flag and the
+answer used during evaluation. Preserve the target identity for a resolved
+file. Only a complete inventory and a completed rule can supply this evidence.
+Never repeat a lookup during comparison.
+
 ### Reference types in findings
 
 For a configured path or identifier, each finding shall carry the matching

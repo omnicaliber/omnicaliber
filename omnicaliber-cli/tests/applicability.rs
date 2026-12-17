@@ -63,7 +63,7 @@ fn catalog_configuration_schema_and_cli_agree() {
     assert_eq!(ids.len(), common::registry().definitions().count());
     assert_eq!(ids, schema_ids);
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-        .arg("--list-rules")
+        .args(["rule", "list"])
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -379,6 +379,7 @@ fn cli_skips_rules_without_fields_before_credentials() {
     std::fs::write(&config, r#"{"rules":{"omnicaliber/unslop-jev":{}}}"#).unwrap();
     std::fs::write(dir.join("data.json"), "{}").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .args([
             "--config",
             config.to_str().unwrap(),

@@ -5,7 +5,7 @@ description: Run the CLI from a program and read its JSON result, or check text 
 ---
 
 The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
-[Install the CLI](/omnicaliber/how-to/install/) shows how to
+[Install the CLI](/how-to/install/) shows how to
 install it.
 
 There are two methods:
@@ -22,7 +22,7 @@ There are two methods:
 1. Run the CLI with `--output-format json`. Read the JSON document on standard
    output.
 
-2. Examine the [exit code](/omnicaliber/reference/command-line/#exit-codes)
+2. Examine the [exit code](/reference/command-line/#exit-codes)
    before you read the findings. If it is 2, do not use the result as a complete
    check.
 
@@ -41,7 +41,7 @@ import subprocess
 import sys
 
 result = subprocess.run(
-    ["omnicaliber", "--output-format", "json", "notes.md"],
+    ["omnicaliber", "check", "--output-format", "json", "notes.md"],
     capture_output=True,
     text=True,
     check=False,
@@ -70,7 +70,7 @@ In JavaScript:
 // Run the CLI with the project's configuration and read its JSON result.
 import { spawnSync } from 'node:child_process';
 
-const cliArguments = ['--output-format', 'json', 'notes.md'];
+const cliArguments = ['check', '--output-format', 'json', 'notes.md'];
 const result = spawnSync('omnicaliber', cliArguments, { encoding: 'utf8' });
 if (result.error || result.status === 2) {
   throw new Error(`The check failed:\n${result.error ?? result.stderr}`);
@@ -117,7 +117,7 @@ notes.md:3:7 omnicaliber/no-em-dash Avoid em dashes in prose; use a comma, colon
    - Python: run `pip install /path/to/omnicaliber` in the virtual
      environment of your project. Rust and Python 3.14 or later are necessary.
    - JavaScript: do step 1 of
-     [Write a rule in JavaScript](/omnicaliber/how-to/javascript-rule/).
+     [Write a rule in JavaScript](/how-to/javascript-rule/).
 
 2. Make a `Document` from the text. Give `run` the document, the rules, and a
    path for the report. The rules are a map from rule ID to rule. A rule is an

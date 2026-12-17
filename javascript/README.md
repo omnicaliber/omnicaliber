@@ -49,7 +49,7 @@ declaration. The host reuses equivalent scalar extractions within an evaluation.
 From the repository root, with Node.js 24.12 or later:
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- plugins \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/plugins/typescript-deployment-policy.json \
   examples/plugins/release.json
 ```
@@ -114,7 +114,7 @@ input rule, typed prose access, an async generator, and host-managed decisions.
 Preview the selection without making model calls:
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- plugins \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/plugins/typescript-compare-prose-policy.json --plan \
   examples/plugins/typescript-statement.txt
 ```
@@ -125,7 +125,7 @@ replace the synthetic prices in `examples/plugins/proposal-budget.json5` with
 provider prices, and run:
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- plugins \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/plugins/typescript-compare-prose-policy.json \
   --budget examples/plugins/proposal-budget.json5 \
   examples/plugins/typescript-statement.txt

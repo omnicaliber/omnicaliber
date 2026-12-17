@@ -5,7 +5,7 @@ description: Install the OmniCaliber skills in a project and give your agent a t
 ---
 
 A skill gives a coding agent instructions for a task.
-[Install the CLI](/omnicaliber/how-to/install/) before you use the skills.
+[Install the CLI](/how-to/install/) before you use the skills.
 You need Git and Node.js with `npx`.
 This example uses the [skills CLI](https://github.com/vercel-labs/skills)
 and the [Codex CLI](https://developers.openai.com/codex/skills/).

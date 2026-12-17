@@ -1,6 +1,6 @@
 # Browser playground
 
-Open the [documentation](https://omnicaliber.github.io/omnicaliber/) and
+Open the [documentation](https://www.omnicaliber.com/) and
 select **Browser playground**.
 
 The playground uses the shared Rust engine in a Web Worker. OpenRouter decisions
@@ -296,7 +296,7 @@ HTML, JavaScript, and Wasm.
 Its Documentation and browser demo workflow builds the assets and runs the
 browser interaction tests on pull requests and `main`. On `main` pushes in the
 public repository, it deploys to GitHub Pages together with the
-[documentation site](../docs-site/README.md) at `/omnicaliber/` and
+[documentation site](../docs-site/README.md) at `/` and
 runs a hosted smoke test that checks an actual rule. Forks skip deployment.
 
 GitHub Pages must be enabled with GitHub Actions as its build source. The

@@ -8,7 +8,7 @@ repository root, install Poppler with `brew install poppler` on macOS or
 ## Free local checks
 
 ```sh
-cargo run -p omnicaliber-cli -- --no-env-file \
+cargo run -p omnicaliber-cli -- check --no-env-file \
   --config examples/pdf/publication.json examples/pdf/unsafe-redaction.pdf
 ```
 
@@ -29,7 +29,7 @@ This comparison does not certify secure redaction: revisions, attachments, and
 other content require their own inspection.
 
 ```sh
-cargo run -p omnicaliber-cli -- --no-env-file \
+cargo run -p omnicaliber-cli -- check --no-env-file \
   --config examples/pdf/publication.json examples/pdf/release-draft.pdf
 ```
 
@@ -52,7 +52,7 @@ each page, and `image-ocr` reads the drawing. Install Tesseract as well as
 Poppler (`brew install tesseract`, or `apt install tesseract-ocr`).
 
 ```sh
-cargo run -p omnicaliber-cli -- --no-env-file \
+cargo run -p omnicaliber-cli -- check --no-env-file \
   --config examples/pdf/scanned.json --output-format json \
   examples/pdf/scanned.pdf
 ```
@@ -74,7 +74,7 @@ Rendering is local and free. The Jev call uses the configured model provider
 and can incur charges. First plan the work without making model calls:
 
 ```sh
-cargo run -p omnicaliber-cli -- --no-env-file --no-cache \
+cargo run -p omnicaliber-cli -- check --no-env-file --no-cache \
   --config examples/pdf/visual.json \
   --budget examples/budget.json5 --plan examples/pdf/rendering-defects.pdf
 ```
@@ -95,7 +95,7 @@ To combine text, native publishing, and visual checks, use the publication
 and visual settings in `combined.json`:
 
 ```sh
-cargo run -p omnicaliber-cli -- --no-env-file --no-cache \
+cargo run -p omnicaliber-cli -- check --no-env-file --no-cache \
   --config examples/pdf/combined.json \
   --budget examples/budget.json5 --plan \
   examples/pdf/unsafe-redaction.pdf

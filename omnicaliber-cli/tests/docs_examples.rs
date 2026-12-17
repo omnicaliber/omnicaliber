@@ -93,7 +93,10 @@ fn workers_report_the_documented_finding(manifest: &str) {
         let project = Project::new(example);
         let directory = project.0.path();
         fs::rename(directory.join(manifest), directory.join("project.json")).unwrap();
-        let output = project.run("omnicaliber", &["--config", "policy.json", "notes.md"]);
+        let output = project.run(
+            "omnicaliber",
+            &["check", "--config", "policy.json", "notes.md"],
+        );
         assert_eq!(
             output.status.code(),
             Some(1),
@@ -137,7 +140,7 @@ fn python_and_javascript_programs_read_the_cli_json_result() {
 }
 
 fn check(project: &Project, file: &str) -> (Option<i32>, String) {
-    let output = project.run("omnicaliber", &[file]);
+    let output = project.run("omnicaliber", &["check", file]);
     (output.status.code(), stdout(&output))
 }
 

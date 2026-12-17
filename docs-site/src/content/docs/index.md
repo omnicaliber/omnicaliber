@@ -15,10 +15,10 @@ With OmniCaliber, your coding agent can run those rules after each edit,
 fix problems, and check again. Your AI reviewer can then look for risks
 that no rule covers yet.
 
-[Try OmniCaliber in your browser](/omnicaliber/tutorials/first-check/)
-or [check pull requests in GitHub Actions](/omnicaliber/how-to/github-pull-requests/).
+[Try OmniCaliber in your browser](/tutorials/first-check/)
+or [check pull requests in GitHub Actions](/how-to/github-pull-requests/).
 
-[Add skills to your coding agent](/omnicaliber/how-to/agent-skills/)
+[Add skills to your coding agent](/how-to/agent-skills/)
 to find corrections in Git, write rules or check that rules agree.
 
 ## Why a new linter?
@@ -30,13 +30,13 @@ OmniCaliber rules can compare code, configuration, documentation, and images.
 A rule can check exact values locally and ask a small decision model
 a specific question when the answer requires judgment.
 
-[Key concepts](/omnicaliber/explanation/key-concepts/) explains how
+[Key concepts](/explanation/key-concepts/) explains how
 a rule can find an obsolete decision even when the link still works.
 
 ### Keep related files in sync
 
 A rule can compare values across files, even when the files use different
-formats. For example, [link a Python constant to a deployment setting](/omnicaliber/how-to/sync-values/).
+formats. For example, [link a Python constant to a deployment setting](/how-to/sync-values/).
 If the code specifies a timeout of 30 seconds and the deployment file
 specifies 60, OmniCaliber reports the mismatch.
 
@@ -47,7 +47,7 @@ twice? That is a question for the reviewer.
 
 Multimodal rules can ask a decision model whether text agrees with an image
 in context. For example, the
-[alt text rule](/omnicaliber/reference/rules/#omnicaliberimage-alt-jev)
+[alt text rule](/reference/rules/#omnicaliberimage-alt-jev)
 can flag a description of expenses when the chart on a captured web page
 shows revenue.
 
@@ -59,7 +59,7 @@ to suggest a correction for you to review.
 The command-line interface (CLI) sends requests asynchronously so other checks
 can continue. It caches decisions to avoid repeat requests.
 
-[Estimate costs and set a budget](/omnicaliber/reference/command-line/#cost-estimate)
+[Estimate costs and set a budget](/reference/command-line/#cost-estimate)
 before you send a request. The limit depends on estimates. Actual charges
 can exceed it. The report identifies checks that could not finish within
 the budget.
@@ -68,57 +68,57 @@ the budget.
 
 Give your agent a review comment, a failing example, and the correction.
 Ask it to write a rule and tests in
-[Python](/omnicaliber/how-to/python-rule/) or
-[JavaScript](/omnicaliber/how-to/javascript-rule/).
+[Python](/how-to/python-rule/) or
+[JavaScript](/how-to/javascript-rule/).
 The agent can use your existing libraries. You can review and test the
 rule with your usual tools without learning a special rule language.
 
 ### Limit what third-party rules can access
 
 A worker runs with your permissions. Use only workers you trust.
-With CLI 0.6.0, you can [install a sandboxed WebAssembly plugin](/omnicaliber/how-to/sandboxed-plugin/).
+With CLI 0.6.0, you can [install a sandboxed WebAssembly plugin](/how-to/sandboxed-plugin/).
 The plugin receives the inputs you permit. It has no direct access to files,
 the network or environment variables.
 
 ## Tutorials
 
-[Check your first document in the browser](/omnicaliber/tutorials/first-check/).
+[Check your first document in the browser](/tutorials/first-check/).
 No installation or API key is necessary.
 
 ## How-to guides
 
-- [Install the CLI](/omnicaliber/how-to/install/)
-- [Build the CLI from source](/omnicaliber/how-to/build-cli/)
-- [Check a local file](/omnicaliber/how-to/check-local-files/)
-- [Select rules for a file](/omnicaliber/how-to/configure-rules/)
-- [Check the links in a project](/omnicaliber/how-to/project-links/)
-- [Configure OmniCaliber for spec-driven development](/omnicaliber/how-to/spec-driven-development/)
-- [Keep a value the same in two files](/omnicaliber/how-to/sync-values/)
-- [Find TODO comments that you can do now](/omnicaliber/how-to/todo-conditions/)
-- [Use OmniCaliber in a Python or JavaScript project](/omnicaliber/how-to/python-javascript-projects/)
-- [Check files before each commit](/omnicaliber/how-to/pre-commit/)
-- [Check pull requests in GitHub Actions](/omnicaliber/how-to/github-pull-requests/)
-- [Write a rule in Python](/omnicaliber/how-to/python-rule/)
-- [Write a rule in JavaScript](/omnicaliber/how-to/javascript-rule/)
-- [Run OmniCaliber from Python or JavaScript](/omnicaliber/how-to/run-from-code/)
+- [Install the CLI](/how-to/install/)
+- [Build the CLI from source](/how-to/build-cli/)
+- [Check a local file](/how-to/check-local-files/)
+- [Select rules for a file](/how-to/configure-rules/)
+- [Check the links in a project](/how-to/project-links/)
+- [Configure OmniCaliber for spec-driven development](/how-to/spec-driven-development/)
+- [Keep a value the same in two files](/how-to/sync-values/)
+- [Find TODO comments that you can do now](/how-to/todo-conditions/)
+- [Use OmniCaliber in a Python or JavaScript project](/how-to/python-javascript-projects/)
+- [Check files before each commit](/how-to/pre-commit/)
+- [Check pull requests in GitHub Actions](/how-to/github-pull-requests/)
+- [Write a rule in Python](/how-to/python-rule/)
+- [Write a rule in JavaScript](/how-to/javascript-rule/)
+- [Run OmniCaliber from Python or JavaScript](/how-to/run-from-code/)
 
 ## Reference
 
-- [Command line](/omnicaliber/reference/command-line/)
-- [Configuration](/omnicaliber/reference/configuration/)
-- [Integrations](/omnicaliber/reference/integrations/)
-- [Terms](/omnicaliber/reference/terms/)
-- [Project documents](/omnicaliber/reference/project-documents/)
+- [Command line](/reference/command-line/)
+- [Configuration](/reference/configuration/)
+- [Integrations](/reference/integrations/)
+- [Terms](/reference/terms/)
+- [Project documents](/reference/project-documents/)
 
 ## Explanation
 
-[Design choices and prior art](/omnicaliber/explanation/design-choices/)
+[Design choices and prior art](/explanation/design-choices/)
 explains architectural choices, alternatives, and lessons from other tools.
 
-[Check results and their limits](/omnicaliber/explanation/check-results/)
+[Check results and their limits](/explanation/check-results/)
 explains the difference between a finding, a failed check, and an incomplete check.
 
-[Terms in other tools](/omnicaliber/explanation/terms-in-other-tools/)
+[Terms in other tools](/explanation/terms-in-other-tools/)
 compares our terms with the terms of other linters.
 
 ## Project status

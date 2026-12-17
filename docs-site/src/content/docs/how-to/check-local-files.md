@@ -5,7 +5,7 @@ description: Check a file on your computer and read the result.
 ---
 
 The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/omnicaliber/how-to/install/) shows how to put
+[Install the CLI](/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`.
 
 ## Check the file
@@ -22,7 +22,7 @@ the `omnicaliber` program on your `PATH`.
 2. Run this command. If your file has a different name, replace `document.md`:
 
    ```sh
-   omnicaliber document.md
+   omnicaliber check document.md
    ```
 
 3. Read the findings and errors. With the default rules, the example file gives
@@ -35,7 +35,7 @@ the `omnicaliber` program on your `PATH`.
 
 The CLI uses the configuration file of your project if there is one. The result
 can then be different.
-[Configuration](/omnicaliber/reference/configuration/#file-selection)
+[Configuration](/reference/configuration/#file-selection)
 gives the directories that the CLI examines. If there is no configuration file,
 the CLI uses its default rules and writes a message.
 
@@ -43,7 +43,7 @@ the CLI uses its default rules and writes a message.
 
 The exit code gives the result of the command to scripts and other programs. The
 example file gives exit code 0, because warnings alone do not cause exit code 1.
-[Exit codes](/omnicaliber/reference/command-line/#exit-codes)
+[Exit codes](/reference/command-line/#exit-codes)
 gives the meaning of each code.
 
 To show the exit code, run this command immediately after the check. In
@@ -67,13 +67,13 @@ applies to all the files in the command.
 - For a file that contains Markdown:
 
   ```sh
-  omnicaliber --format markdown page.mkdn
+  omnicaliber check --format markdown page.mkdn
   ```
 
 - For all other text:
 
   ```sh
-  omnicaliber --format text paper.tex
+  omnicaliber check --format text paper.tex
   ```
 
   The CLI then checks all the text in the file, which includes markup and code.
@@ -85,4 +85,4 @@ not send a file such as `.env` to a model by accident.
 ## Select the rules
 
 To use different rules, refer to
-[Select rules for a file](/omnicaliber/how-to/configure-rules/).
+[Select rules for a file](/how-to/configure-rules/).

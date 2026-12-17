@@ -505,6 +505,7 @@ fn tools_report_rules_that_cannot_check_a_file() {
 /// Run the CLI on files in the client's workspace.
 fn command_line(client: &Client, files: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&client.root)
         .args(["--output-format", "json"])
         .args(files)

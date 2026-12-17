@@ -5,7 +5,7 @@ description: Link a constant to a setting in another file and check that the val
 ---
 
 The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/omnicaliber/how-to/install/) shows how to put
+[Install the CLI](/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`. Both files must be in one
 repository.
 
@@ -60,7 +60,7 @@ The check is incomplete even if the parser found some declarations.
 2. Run this command from the repository root:
 
    ```sh
-   omnicaliber --config sync-rules.json .
+   omnicaliber check --config sync-rules.json .
    ```
 
    The command checks the links in all the files of the repository that the rule can
@@ -90,5 +90,5 @@ or name that does not exist gives a finding. A value that the rule cannot read,
 for example an expression, gives a `not-literal` finding. These findings do not
 show that the values agree.
 
-The [rules reference](/omnicaliber/reference/rules/) describes
+The [rules reference](/reference/rules/) describes
 blocks of lines that must change together and the `--base` option.

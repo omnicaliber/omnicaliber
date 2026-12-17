@@ -43,6 +43,7 @@ impl Host {
                 .ok_or_else(|| format!("{id}: the rule has no configuration entry"))?;
             let manifest = &self.plugins.rule_worker(id)?.manifest;
             let severity = policy.severity(id);
+            let template = self.plugins.rule(id)?.guidance.as_deref();
             rules.push(RuleDescription {
                 id: id.to_owned(),
                 source: sources.remove(id),
@@ -74,10 +75,8 @@ impl Host {
                     .transpose()
                     .map_err(|error| error.to_string())?,
                 unavailable: self.unavailable(id)?,
-                guidance: crate::describe::guidance(
-                    self.plugins.rule(id)?.guidance.as_deref(),
-                    &settings.options,
-                ),
+                has_guidance_template: template.is_some(),
+                guidance: crate::describe::guidance(template, &settings.options),
                 summary: None,
                 rationale: None,
                 fix: None,

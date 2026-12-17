@@ -71,7 +71,7 @@ independently of input discovery and lint configuration.
       Print nothing when the count is zero. This keeps a link from `CLAUDE.md`
       to a checked `AGENTS.md` quiet. Watch mode counts once, after the first
       completed cycle. Verbose and strict modes list links at startup.
-    - `--error-on-skipped-symlinks` shall name every skip and exit 2 even when the
+    - `--error-on skipped-symlink` shall name every skip and exit 2 even when the
       target was checked. An override can apply only to the alias. Keep findings
       from other inputs, leave baselines intact and stop watch mode at startup.
       A skipped link alone shall not suppress unmatched override diagnostics.
@@ -133,7 +133,7 @@ independently of input discovery and lint configuration.
     empty run. The error shall say when `exclude` skipped some paths.
   - A run on the whole project shall also report
     [overrides that match no file](rules.md#overrides-that-match-no-file).
-    `--error-on-unmatched-overrides` shall make that report fail the run.
+    `--error-on unmatched-override` shall make that report fail the run.
 - The CLI shall report files in argument order and skip repeated file keys.
   Each directory or glob expansion shall be ordered deterministically and
   deduplicated. An input read error shall still allow remaining files to be
@@ -144,14 +144,14 @@ independently of input discovery and lint configuration.
   specified in [configuration search](#configuration-search). Invalid or
   unreadable configuration, including a missing explicit file, shall fail.
 - Repeated `--rule ID` options and comma-separated IDs shall select rules as
-  specified in [configuration](rules.md). `--list-rules` shall list the
+  specified in [configuration](rules.md). `rule list` shall list the
   built-in IDs and exit successfully without requiring input files.
-  `--explain <RULE>` shall print that rule's documentation (its identifier, the
+  `rule explain <RULE>` shall print that rule's documentation (its identifier, the
   facts line of default severity, required analysis, and needed
   [services](rules.md#services-that-rules-need), then the trigger, rationale, fix, and any limitations from the
   [rule-documentation contract](rules.md#rule-documentation)) and exit
   successfully without requiring input files. An unknown rule ID shall fail with
-  exit status 2. `--explain` and `--list-rules` conflict.
+  exit status 2. Both catalog commands reject lint inputs and options.
 - Text-format diagnostics shall include path, resolved severity, rule ID,
   message, one-based line and byte column, and excerpt, as specified in
   [text layout](#original-evidence-reporting). A
@@ -256,7 +256,7 @@ prefixes that leave a relative path. Keep the first spelling for reports
 and rule selection. Never resolve symlinks for this comparison.
 
 ```sh
-printf 'limit.md\0./limit.md\0' | omnicaliber --no-env-file --no-cache --files-from - --null
+printf 'limit.md\0./limit.md\0' | omnicaliber check --no-env-file --no-cache --files-from - --null
 ```
 
 With a one-line `omnicaliber/max-lines` limit at error severity and two lines
@@ -416,7 +416,7 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
   Built-in descriptors shall include `shortDescription.text` from the catalog
   trigger and `help.text` containing the trigger, rationale, remedy, and any
   limitations used by
-  `--explain`. Shared runs shall resolve only the `omnicaliber/` owner against the
+  `rule explain`. Shared runs shall resolve only the `omnicaliber/` owner against the
   catalog; custom and unknown rule IDs shall retain an ID-only descriptor.
   Accepted findings shall not contribute shared-run descriptors.
   `helpUri` shall link each first-party rule to its section of the
@@ -540,14 +540,14 @@ The JSON report from `check` shall carry a `command` object with two fields:
   a file. Each shall have a `level` (`error` or `warning`), a `kind`, and a
   one-line `message`. The array shall be empty when there are none.
 
-| `kind`                   | Level                                                         | Other fields                               | SARIF array                      |
-| ------------------------ | ------------------------------------------------------------- | ------------------------------------------ | -------------------------------- |
-| `unmatched_override`     | `error` with `--error-on-unmatched-overrides`, else `warning` | `override`, `applies`, `pattern`, `reason` | `toolConfigurationNotifications` |
-| `redundant_path`         | `warning`                                                     | `path`, `alternate`                        | `toolExecutionNotifications`     |
-| `skipped_symlink`        | `error` with `--error-on-skipped-symlinks`, else `warning`    | `path`, `reason`                           | `toolExecutionNotifications`     |
-| `discovery_error`        | `error`                                                       | None                                       | `toolExecutionNotifications`     |
-| `interrupted`            | `error`                                                       | None                                       | `toolExecutionNotifications`     |
-| `baseline_not_generated` | `error`                                                       | None                                       | `toolExecutionNotifications`     |
+| `kind`                   | Level                                                        | Other fields                               | SARIF array                      |
+| ------------------------ | ------------------------------------------------------------ | ------------------------------------------ | -------------------------------- |
+| `unmatched_override`     | `error` with `--error-on unmatched-override`, else `warning` | `override`, `applies`, `pattern`, `reason` | `toolConfigurationNotifications` |
+| `redundant_path`         | `warning`                                                    | `path`, `alternate`                        | `toolExecutionNotifications`     |
+| `skipped_symlink`        | `error` with `--error-on skipped-symlink`, else `warning`    | `path`, `reason`                           | `toolExecutionNotifications`     |
+| `discovery_error`        | `error`                                                      | None                                       | `toolExecutionNotifications`     |
+| `interrupted`            | `error`                                                      | None                                       | `toolExecutionNotifications`     |
+| `baseline_not_generated` | `error`                                                      | None                                       | `toolExecutionNotifications`     |
 
 For `redundant_path`, `path` is the first list entry for the path and
 `alternate` is the first different spelling.
@@ -592,7 +592,7 @@ clean gate. In saved JSON from a single check, look for `failed` in
 show command notifications alongside artifact failures.
 
 In the [worked examples](../../docs-site/src/content/docs/reference/command-line.md#read-a-json-report-in-ci),
-both commands with a missing path exit 2. With `--error-on-skipped-symlinks`,
+both commands with a missing path exit 2. With `--error-on skipped-symlink`,
 the glob skips a broken link before evaluation. The one file selected passes,
 so `completion` is `complete` and `gate` is `clean`. Naming the missing file
 in `--files-from` makes it an input. Its failure leaves evaluation `partial`
@@ -695,7 +695,7 @@ to reuse SARIF and reviewdog's GitHub client.
 [`.pre-commit-hooks.yaml`](../../.pre-commit-hooks.yaml) shall define one hook,
 `omnicaliber`, for projects that use [pre-commit](https://pre-commit.com/).
 
-- The hook shall run `omnicaliber --force-exclude` on the files that pre-commit
+- The hook shall run `omnicaliber check --force-exclude` on the files that pre-commit
   passes, so the configuration's `exclude` applies to them.
 - It shall use `language: system`, which runs the `omnicaliber` on `PATH`. The
   hook's `rev` therefore selects the hook definition and not the CLI version. A
@@ -780,7 +780,11 @@ from what is enforced.
   overrides). Given paths shall be expanded like check inputs (directories and
   globs traversed with ignore handling, literal paths passed through), so a
   literal path that does not yet exist shall still be described, serving the
-  read-the-rules-before-writing case. Because it inspects paths rather than
+  read-the-rules-before-writing case. For file-set membership, treat missing
+  literal inputs as proposed files. Apply the same set patterns, exclusions
+  and Git ignore rules as for existing files. This projection shall neither
+  create files nor supply members to a lint run.
+  Because it inspects paths rather than
   content, `-` (stdin) shall be rejected with exit status 2. `--rule ID` shall
   restrict the reported rules; `--no-ignore` shall apply to discovery as it does
   for a check. Rules that [can't check a file](rules.md#rules-that-cant-check-a-file)
@@ -797,11 +801,11 @@ from what is enforced.
   shall also carry `limitations` when the rule declares any.
 - A [worker rule](rules.md#worker-plugins) shall have an entry with the plugin's
   ID and version, effective options and projections, and severity. Its manifest
-  supplies no analysis or documentation text, so the entry shall omit `analysis`,
+  supplies no analysis or trigger, rationale or fix, so the entry shall omit `analysis`,
   `summary`, `rationale`, and `fix`. `describe` shall read manifests and start no
   worker. The entry of a [file-set rule](rules.md#rules-over-file-sets) shall also give the
-  patterns of its `sets`. `--explain` with a worker rule ID shall fail and name `describe`, and
-  `--list-rules` shall list only built-in rules, because neither reads a
+  patterns of its `sets`. `rule explain` with a worker rule ID shall fail and name `describe`, and
+  `rule list` shall list only built-in rules, because neither reads a
   configuration.
 - JSON shall also carry `settings`, which apply to the whole run: `formats`,
   `adapters`, `sources`, the `reporter`, the source memory limit, and each
@@ -845,7 +849,8 @@ directory when possible and a JSON Pointer to the effective schema. The last
 matching entry that supplies options determines the pointer. A severity change
 alone leaves it intact. If the source is unknown, say so and direct the reader
 to the resolved settings. Show simple root `$ref` fragments, JSON filenames and
-HTTP(S) references without credentials or queries. Never fetch the reference
+HTTP(S) references without credentials or queries. Omit references longer
+than 160 bytes. Never fetch the reference
 or print the schema. Per-file JSON includes the resolved `guidance` when
 available and `options_pointer` for traceable option assignments. The base
 configuration treats an empty options object like an omitted one and has no
@@ -859,6 +864,97 @@ Keep detailed Markdown for troubleshooting. Research on
 [context cost and compliance](https://arxiv.org/abs/2602.11988) gives little
 reason to load the full configuration for every edit. Use on-demand lookup
 for one-off paths or policies that depend on a schema or glossary.
+
+#### Schema guidance before editing
+
+For [frontmatter](rules.md#front-matter-schema-validation) and
+[standalone data](rules.md#standalone-schema-validation), summarize the
+effective schema's direct object fields. A writer can see the limit before
+drafting a description. For example, a skill policy that also restricts the
+characters in a name might produce this excerpt.
+
+> Object fields include `name` (required, string of at most 64 characters),
+> `description` (required, string of 1 to 500 characters),
+> `summary` (if present, string of at most 80 characters).
+> Schema details omitted. See `omnicaliber.json` at
+> `/overrides/0/rules/omnicaliber~1front-matter-schema/options/schema`.
+
+List up to eight fields, starting with root `required` names. Include other
+fields only for direct string limits. Accept names of one to 48 ASCII letters,
+digits, dots, underscores or hyphens, quoted as code. Skip unsafe names whole.
+Mark omissions and retain the schema location when fields or constraints do
+not fit, including patterns and restrictions on extra keys. Withhold the
+field list for root references, conditionals, composition and ambiguous types.
+Skip bounds on complex properties. Never copy schema prose, defaults, examples
+or instance values. The proposed [secret option handling](rules.md#secret-options-in-writing-guidance)
+would need more evidence before exposing configured values.
+
+Follow [JSON Schema validation](https://json-schema.org/draft/2020-12/json-schema-validation)
+for object membership and inclusive `minLength` and `maxLength` in characters.
+Annotations give no evidence of a requirement. Without a declared type,
+qualify the limit with `if a string`. A path alone cannot tell us
+which [conditional branch](https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.2)
+will apply. Making that uncertainty visible lets writers check the source.
+
+[VS Code completion](https://github.com/microsoft/vscode-json-languageservice/blob/main/src/services/jsonCompletion.ts)
+suggests properties from matching schemas.
+[Hovers and suggestions](https://code.visualstudio.com/docs/languages/json#_use-rich-formatting-in-hovers)
+can display author descriptions. Adapt the contextual lookup to the target
+path. A suggestion alone tells writers neither which keys they must supply
+nor how long the values can be, and copying descriptions could expose secrets.
+Borrow the explicit required flags and length bounds from
+[json-schema-for-humans](https://github.com/coveooss/json-schema-for-humans/blob/main/json_schema_for_humans/md_template.py).
+Leave its [branch-by-branch tables](https://github.com/coveooss/json-schema-for-humans/blob/main/docs/examples/examples_md_default/conditional_subschema.md)
+to reference documentation so a short instruction cannot mix alternatives.
+
+#### Check writing guidance in CI
+
+Run `omnicaliber describe --check-guidance` to check repository defaults.
+For example, if the only gap is a missing instruction for `team/check`,
+the command exits 1 and writes this line to standard error.
+
+```text
+repository default: team/check: manifest has no guidance
+```
+
+Pass paths to cover overrides. For example, run
+`omnicaliber describe --check-guidance new.md short.md` if the two files
+use different word limits. A template that needs `{number:max}` can work for
+`new.md` and fail for `short.md` if its override replaces the options with
+an empty object. In that case only `short.md` gets a template diagnostic.
+
+Check each rule that `describe` would list, including advisory rules.
+Apply the same discovery, applicability and `--rule` filters. Skip disabled
+rules. Explicit selection of a disabled or unknown rule remains an error.
+A resolved instruction or a documented trigger gives the writer something
+to act on. If neither exists, report the path and qualified rule ID and
+distinguish missing guidance from an invalid or unresolved template.
+Keep option values out of these diagnostics.
+
+Exit 0 when every selected entry has guidance and 1 for any gap.
+Configuration, selection and discovery errors take precedence with status 2.
+When discovery returns paths alongside traversal errors, report guidance
+gaps on those paths too. An argument error such as an unmatched glob can
+stop discovery before any rules are resolved.
+The check writes nothing to standard output and conflicts with explicit
+`--output-format`. Serialization alone cannot enforce completeness.
+Ordinary guidance still shows fallbacks and gaps.
+
+[ESLint](https://eslint.org/docs/latest/extend/custom-rules#rule-structure)
+requires documentation for core rules and leaves it optional for custom rules.
+We follow that split. We adapt the opt-in policy of
+[eslint-plugin's description rule](https://github.com/eslint-community/eslint-plugin-eslint-plugin/blob/0fdba97a6b6134b9bf58e8fbdee16f45df1be9b5/docs/rules/require-meta-docs-description.md),
+which checks rule source for `meta.docs.description`. We check the effective
+instruction because a declaration alone cannot establish that a writer sees it.
+[Spectral's ruleset schema](https://github.com/stoplightio/spectral/blob/4a86665bbe6d7d94feed06812de9c88565364368/packages/core/src/ruleset/meta/rule.schema.json)
+requires `given` and `then` on a full rule and type-checks optional descriptions.
+We follow that approach for manifest structure. Requiring guidance at load
+time would reject unused exports and still miss the broken override above.
+
+Open Agent Guide can replace its manifest test if it checks every rule and
+option combination its authors use. Keep the test if every export must carry
+an instruction, including exports outside the selected configuration.
+A pass establishes coverage only for the entries inspected.
 
 #### Example with two page titles
 
@@ -935,8 +1031,13 @@ The footer shall include a SHA-256 digest of the JSON `files` array, including
 omitted parameters and classification signals. Changes to provenance or docs
 can also change it. It covers neither global run settings nor changes inside
 a worker. Keep secrets out of policy files. A digest can confirm a guessed
-value. Review paths and IDs before publishing. To check another page, run
-`omnicaliber describe PATH` locally and `omnicaliber PATH` after writing.
+value. Review paths and IDs before publishing.
+
+The footer shall suggest `omnicaliber describe PATH` and `omnicaliber check PATH`.
+Both commands shall include any explicit `--config` and `--format` arguments
+before `PATH`, quoted for a POSIX shell. Omit discovered settings. If an
+argument contains control characters or the configuration path is invalid
+UTF-8, report an error instead of printing a command that could change it.
 
 ### Why a rule is on
 
@@ -1111,6 +1212,23 @@ composition, compatibility imports, source evidence, and writer failures.
 
 ## Configuration-surface discipline
 
+Every operation requires an explicit command. Only help and version are
+available at the root. `omnicaliber check FILE...` shall check paths, including
+paths named after commands. Use `check -- PATH` for a leading hyphen. An unknown
+command or misplaced option shall exit 2 before reading inputs. Catalog queries read
+built-in metadata. Use `describe FILE` for the effective rules, including
+overrides, before writing. Run `omnicaliber check FILE` after editing.
+
+Review the command inventory in the CLI parser test with each change. Give an
+example the closest existing command cannot express. Add a test showing the
+new option changes its command's behavior. Keep options local to their consumers.
+Use a single spelling for each operation and one singular noun per command group,
+as in `plugin test-suite` and `rule list`.
+
+Use one `--error-on WARNING` per discovery warning that should fail a check.
+Repeating the option shall combine the selected conditions. Reject unknown
+values. Leave other warnings at their usual level.
+
 The configuration surface shall keep one obvious control per concern. Rule
 selection, finding suppression, and baseline handling are distinct concerns, and
 each shall have a single mechanism rather than several overlapping flags or keys. A
@@ -1259,7 +1377,7 @@ Apart from these, only [source-text rules](#format-views) read TOML, so each oth
 rule is [skipped and reported](rules.md#rules-that-cant-check-a-file).
 
 Directory and glob inputs include code, TOML, and hidden files such as
-`.github/workflows/ci.yml`, so `omnicaliber .` checks every directive in the
+`.github/workflows/ci.yml`, so `omnicaliber check .` checks every directive in the
 project that ignore files and `exclude` don't cover.
 
 For `check`, the checkout root is the Git work tree that contains the working
@@ -1320,7 +1438,7 @@ baseline formats. Rules that SVG doesn't support shall be
 `--format website` shall load captured image-occurrence JSON and verify its
 neighboring manifest and PNG artifacts without fetching URLs. `omnicaliber/image-alt-jev`
 shall use ordinary rule configuration, `--rule`, discovery, model settings,
-accounting, and native text/JSON/SARIF reporting. `--explain` and `describe` shall
+accounting, and native text/JSON/SARIF reporting. `rule explain` and `describe` shall
 expose its requirements. Captured website input supplies the image-alt analysis;
 standalone HTML and raster inputs do not. Missing pixels shall be `failed` and unsure
 model judgments `inconclusive`, both beside valid findings. Baselines and fixes are
@@ -1580,11 +1698,12 @@ shall default to 1,209,600 and accept integers from one through 31,536,000.
 `--cache-namespace` shall default to `default`; a changed value shall force misses.
 `--no-cache` shall bypass cache initialization, reads, writes, and coalescing.
 
-Subcommands accept the shared cache and dotenv flags after the command name.
-The [MCP server](mcp.md#transport-and-invocation) resolves their relative paths
-against its workspace root. The [language server](lsp.md#invocation) accepts
-these flags but performs only local checks, without credentials or persistent
-caching.
+Lint and [MCP](mcp.md#transport-and-invocation) accept the shared cache and
+dotenv options. MCP resolves relative paths against its workspace root.
+`plugin test-suite` accepts only `--no-cache` and `--cache-dir` for network
+checks. `suggest` accepts dotenv options and its own proposal cache file and
+namespace. It rejects `--no-cache`, `--cache-dir` and `--cache-ttl-seconds`.
+Other commands reject these options.
 
 URL reachability uses the same directory and SQLite database, with a separate
 `url_fetches_v1` table. The CLI owns one retrieval service per invocation and
@@ -1726,7 +1845,7 @@ A configured `reporter` shall not run in watch mode, and the session shall say s
 once. Output shall be text unless `--output-format` names another format.
 
 `--watch` shall reject stdin and conflict with `--plan`, `--accounting-report`,
-`--git-baseline`, and `--write-baseline`. A read-only `--baseline` and `--project`
+`--estimate-reuse-from`, and `--write-baseline`. A read-only `--baseline` and `--project`
 remain supported and are re-read each cycle.
 
 [Watch loop](../../omnicaliber-cli/src/watch.rs), [CLI tests](../../omnicaliber-cli/tests/cli.rs),
@@ -1781,7 +1900,7 @@ describes the trust boundary.
   or changed cache entry shall fail dependent checks and preserve other results.
 - `plugin inspect`, `describe` and planning shall execute no guest code.
   Inspection shall show source, runtime, verification, digests and grants.
-- `plugin test MANIFEST -- FILE...` shall ignore project configuration and
+- `plugin test-component MANIFEST -- FILE...` shall ignore project configuration and
   accept only explicit fixtures. `--plugin-override ID=MANIFEST` shall keep
   the approved exports and limits. Both shall report the actual digest and
   unverified status, leave the cache and lock untouched, and respect the
@@ -2097,7 +2216,7 @@ output shall escape what could change the terminal or imitate another finding:
 - JSON under `--verbose` shall escape the same characters as `\uXXXX`, so it parses to
   the original value.
 
-The text output of `suggest` and `plugins test` shall follow the same rules. The diff
+The text output of `suggest` and `plugin test-suite` shall follow the same rules. The diff
 that `--fix-dry-run` prints shall keep the original bytes, because it is a patch.
 
 Shortening and escaping shall affect only what is printed. Baselines shall match on the
@@ -2178,7 +2297,7 @@ hide the reason for a finding. One finding then printed 400 KB.
 
 ## Rule preflight
 
-`--list-rules` and provider provisioning shall derive from the library's
+`rule list` and provider provisioning shall derive from the library's
 [built-in contract](rules.md#built-in-applicability). Preflight shall validate
 every file's effective selection and structured field selectors after path
 overrides, before credentials, cache initialization, file reads, or OCR. It
@@ -2263,7 +2382,7 @@ Architecture: [ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md).
 
 ### One run
 
-- `omnicaliber FILE...` shall run every rule that the configuration enables,
+- `omnicaliber check FILE...` shall run every rule that the configuration enables,
   including [worker rules](rules.md#worker-plugins). No flag shall be needed to
   start a worker. This follows [Biome](https://biomejs.dev/linter/plugins/) and
   [TFLint](https://github.com/terraform-linters/tflint/blob/master/docs/user-guide/plugins.md),
@@ -2331,14 +2450,13 @@ once, after the last pass.
 
 Architecture: [ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md).
 
-`omnicaliber plugins` shall have two subcommands and shall not lint:
+Use one `plugin` group for component management and author commands.
 
-- `plugins test SUITE...` shall run
+- `plugin test-suite SUITE...` shall run
   [rule-test suites](rules.md#rule-testing-harness-for-plugin-authors).
-  The CLI shall run the suites with `--no-env-file` immediately before or after
-  `plugins test`, even when both names match local directories.
-  In `omnicaliber --no-env-file -- plugins test`, the CLI shall lint both paths.
-- `plugins browser-plan --config FILE [--rule ID]... CAPTURE.html` shall print the
+  The sandbox-only policy shall reject suites and browser plans. It shall
+  allow `plugin test-component` on named fixtures.
+- `plugin browser-plan --config FILE [--rule ID]... CAPTURE.html` shall print the
   [live-page plan](rules.md#live-page-scanner-providers).
 
 [Commands](../../omnicaliber-cli/src/plugin_cli.rs).
@@ -2386,7 +2504,7 @@ Driving issue: internal/414.
 This section follows the
 [rule-definition contract](rules.md#self-contained-rule-definitions).
 
-CLI rule selection, configuration, `--explain`, listings, effective descriptions,
+CLI rule selection, configuration, `rule explain`, listings, effective descriptions,
 JSON/SARIF rule descriptors, MCP rule discovery and LSP diagnostic codes shall
 use `omnicaliber/<name>` for first-party rules. Explicit bare names and `builtin/`
 IDs shall fail without fuzzy matching or aliases. Error messages shall identify
@@ -2409,7 +2527,7 @@ contracts require it, without retaining an old output path.
 Architecture: [ADR 0065](../decisions/0065-one-run-in-core.md), which compares this design
 with other tools.
 
-The command line, watch mode, MCP `lint` and `fix`, and `plugins test` shall use one plan and
+The command line, watch mode, MCP `lint` and `fix`, and `plugin test-suite` shall use one plan and
 one run, both in [core](../../src/execution/run.rs). `describe` shall use the plan. The
 language server shall use both, for one buffer.
 
@@ -2513,7 +2631,7 @@ the revisions that we read.
 ### Acceptance
 
 - [One test](../../omnicaliber-cli/tests/parity.rs) shall run the same configuration through
-  the command line, watch mode, MCP, and `plugins test`, and compare the findings, failures,
+  the command line, watch mode, MCP, and `plugin test-suite`, and compare the findings, failures,
   and skipped rules. It shall list the language server's
   [documented differences](lsp.md#rules-that-need-a-service).
 - Its cases shall include a file-set member with an unknown extension, a directory whose only
@@ -2584,6 +2702,11 @@ about hidden findings. SARIF carries locations, messages, partial fingerprints
 and invocation notifications but lacks completed rules for clean artifacts.
 Neither display format shall substitute for the saved run.
 
+For completed direct Markdown reference checks, save `links` on the artifact.
+Include a digest of project declarations and canonical roots, the referring
+artifact, source digest, occurrence count and [link observations](references.md#findings-and-completeness).
+Omitted evidence cannot establish resolution.
+
 `omnicaliber run-diff OLD NEW [--output-format text|json]` shall read only
 the two saved runs. Like [diff-cover](https://github.com/venmo/diff-cover),
 let callers choose the comparison point. Require explicit reports including
@@ -2592,6 +2715,55 @@ Use [saved evaluation matching](finding-management.md#comparing-saved-evaluation
 across all paths. Text shall show totals, both command outcomes, completion,
 gates, coverage and evidence for changes. Omit unchanged detail to reduce
 [review noise](https://research.google/pubs/tricorder-building-a-program-analysis-ecosystem/).
+
+After the totals and run statuses, show findings before coverage. Explain
+each uncertain occurrence beside its evidence. Use the matching decision for
+that group. A repeated passage can prevent a unique match even when both
+checks completed. For an old finding with no counterpart, name the obstacle
+to confirming absence, even if coverage didn't change.
+
+For example, creating a missing link target can leave a clean gate.
+The saved lookup confirms the repair only when the reports contain
+comparable link evidence. These excerpts omit diagnostic details.
+
+```text
+With link evidence
+resolved old "guide.md":1:8 "omnicaliber/references-exist" …
+  link resolution: target_verified
+
+Without link evidence
+uncertain old "guide.md":1:8 "omnicaliber/references-exist" …
+  cannot confirm absence (dependency scope extends beyond this artifact or is unknown)
+```
+
+Show coverage changes by path and rule even when neither run found anything.
+Keep failures and route losses visible. For each rule and named file set,
+count additions, removals and changed members by path. Show up to five paths
+per category in path order and state how many more were omitted. Show read
+errors even outside that sample. For example, editing one file in a large
+set used to print both lists of snapshots. Now the reader sees just the edit.
+
+```text
+Before
+file_sets null … [{"rule":"project/docs","sets":{"pages":{"members":[…]}}}] -> […]
+
+After
+file set "project/docs" "pages"
+  1 changed: "07.md"
+```
+
+Follow [GitHub code scanning](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
+in using fingerprints with consistent paths and rules to track findings
+across line shifts. Reject automatic closure when a path disappears. A
+narrower scan could have missed it. Adapt
+[SARIF baseline states](https://docs.oasis-open.org/sarif/sarif/v2.2/csd01/sarif-v2.2-csd01.html)
+by separating a confirmed resolution from an uncertain absence. SARIF's
+`absent` records non-detection alone. The repaired link illustrates why
+the brief’s principle of preserving evidence and uncertainty
+requires evidence that the checks were comparable. For large changes, adapt
+[Git's bounded diffstat](https://git-scm.com/docs/git-diff) with separate
+limits and explicit omission counts. A single cutoff could hide every loss
+behind a long list of additions.
 
 JSON version 1 shall carry the following fields.
 
@@ -2602,8 +2774,8 @@ JSON version 1 shall carry the following fields.
   Count uncertain groups by old occurrences. `findings` groups all except
   unchanged by path and state with old and new diagnostic arrays, evidence,
   representation coordinates and a `comparable` flag for absence claims.
-  Adapt [SARIF baseline states](https://docs.oasis-open.org/sarif/sarif/v2.2/csd01/sarif-v2.2-csd01.html)
-  by separating uncertainty from absence.
+  For a resolved reference, text and the JSON group's `resolution` distinguish
+  [`removed` from `target_verified`](finding-management.md#when-a-broken-link-disappears).
 - `coverage` lists artifact and rule additions, removals and scope records,
   with old and new evidence including skips, failures, named inputs and
   file sets. Report observed selection changes. A missing path alone can't

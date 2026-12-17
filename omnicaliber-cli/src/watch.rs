@@ -488,8 +488,8 @@ struct Dependencies {
 fn dependencies(args: &Arguments) -> Result<Dependencies, String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let mut paths: Vec<_> = args.budget.iter().map(|path| cwd.join(path)).collect();
-    if !args.no_env_file {
-        paths.push(cwd.join(args.env_file.as_deref().unwrap_or(Path::new(".env"))));
+    if !args.host.no_env_file {
+        paths.push(cwd.join(args.host.env_file.as_deref().unwrap_or(Path::new(".env"))));
     }
     // A file that appears closer to the working directory, or the loss of the
     // active one, selects another configuration.

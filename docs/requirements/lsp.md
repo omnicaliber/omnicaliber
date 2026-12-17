@@ -27,9 +27,8 @@ so an editing session cannot spend.
   default rules apply. The server
   shall resolve it to an absolute path once at startup without changing the
   process working directory.
-- Shared cache and credential flags, including `--cache-dir`, `--env-file`,
-  and `--no-env-file`, shall be accepted after `server`. Local-only
-  diagnostics shall not read credentials or create a persistent cache.
+- The local server shall reject cache and credential options. It shall neither
+  read credentials nor create a persistent cache.
 - The server shall run only rules that need no model, network, or other project
   files, so no editing session spends. It shall
   [name the others once](#rules-that-need-a-service). The opt-in paid path is out

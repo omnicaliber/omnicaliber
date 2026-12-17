@@ -59,6 +59,7 @@ fn references_and_worker_changes_refresh_clean_evaluations() {
     fs::write(root.path().join("worker.py"), &worker).unwrap();
     let mut child = Child(
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(root.path())
             .args([
                 "--config",
@@ -153,6 +154,7 @@ fn local_model_watch_requires_no_openrouter_key() {
     fs::write(root.path().join("worker.py"), common::worker("watch", "f=r['inputs']['primary']\nresult = {'inputs':{'primary':{k:f[k] for k in ('identity','capability','snapshot')}},'findings':[]}")).unwrap();
     let mut child = Child(
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(root.path())
             .env_remove("OPENROUTER_API_KEY")
             .args([
@@ -221,6 +223,7 @@ fn quiet_and_min_severity_retain_error_findings_in_watch_reports() {
     for flags in [vec!["--quiet"], vec!["--min-severity", "error"]] {
         let mut child = Child(
             Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .arg("check")
                 .current_dir(root.path())
                 .args([
                     "--config",
@@ -305,6 +308,7 @@ impl Session {
         }
         let mut child = Child(
             Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .arg("check")
                 .current_dir(root.path())
                 .env_remove("OPENROUTER_API_KEY")
                 .args(["--watch", "--watch-debounce-ms", "50", "input.md"])

@@ -204,6 +204,7 @@ fn pdf_cli_requires_no_python_or_external_tools() {
     std::fs::write(&file, &bytes).unwrap();
     let command = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        cmd.arg("check");
         cmd.current_dir(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .parent()
@@ -437,6 +438,7 @@ fn selected_pdf_cli_reports_findings_alongside_errors() {
         ),
     ] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                     .parent()

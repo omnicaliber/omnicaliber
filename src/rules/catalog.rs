@@ -66,7 +66,7 @@ impl Analysis {
     }
 }
 
-/// Human- and agent-readable documentation a rule owns, rendered by `--explain`
+/// Human- and agent-readable documentation a rule owns, rendered by `rule explain`
 /// and the MCP `list_rules` tool.
 ///
 /// The three required fields are the `Rule` vocabulary's promise made legible:

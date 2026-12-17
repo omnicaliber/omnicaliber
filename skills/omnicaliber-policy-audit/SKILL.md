@@ -31,14 +31,14 @@ IDs below. Preserve the project's config and format flags.
 
 ```sh
 omnicaliber --version
-omnicaliber --list-rules
+omnicaliber rule list
 omnicaliber describe --output-format json billing/a.md support/a.md warehouse/a.md
-omnicaliber --explain omnicaliber/preferred-terms
+omnicaliber rule explain omnicaliber/preferred-terms
 omnicaliber describe --help
 ```
 
 Expect status 0. Record errors and stop drawing conclusions from failed
-commands. Use `--list-rules` and `--explain` for built-ins only. Inspect each worker's manifest,
+commands. Use `rule list` and `rule explain` for built-ins only. Inspect each worker's manifest,
 version, input requirements, implementation and tests separately.
 Use describe JSON to compare effective severity, options, selectors and
 overrides per path. Check that both rules see the same passage, format and
@@ -74,7 +74,7 @@ run the following in the copy. Use the project's own test command in place
 of the example's Python tests.
 
 ```sh
-omnicaliber --output-format json billing/a.md support/a.md warehouse/a.md
+omnicaliber check --output-format json billing/a.md support/a.md warehouse/a.md
 python3 test_policy.py
 ```
 
@@ -91,7 +91,7 @@ For suggested edits, preview one affected path. For changes in accepted
 debt, compare two existing snapshots.
 
 ```sh
-omnicaliber --fix-dry-run warehouse/a.md
+omnicaliber check --fix-dry-run warehouse/a.md
 omnicaliber baseline-diff old.json new.json
 ```
 
@@ -135,7 +135,7 @@ with the evidence and regression tests.
 
 ## Sample report
 
-Synthetic consumer, CLI 0.7.0, root `omnicaliber.json`. Start with the
+Synthetic consumer, root `omnicaliber.json`. Start with the
 published policy skill's `example/` in a disposable directory. Run its tests.
 Create `billing/a.md` and `support/a.md` with "Close the ticket." and
 `warehouse/a.md` with `BIN-123-6`. Run describe, lint, preview and tests before and after
@@ -156,7 +156,7 @@ unless you already have two snapshots.
 
 **High priority, high confidence.** On `warehouse/a.md`,
 `omnicaliber/preferred-terms` requests `BIN-123-7` for the valid label.
-Replace the label by hand. Run `omnicaliber --output-format json warehouse/a.md`
+Replace the label by hand. Run `omnicaliber check --output-format json warehouse/a.md`
 again. Now `warehouse/bin-check` requires digit 6. Both runs exit 1.
 The preview gave no patch. This is a conflict in advice.
 The bin digit section of `guide.md` supports the worker. Who owns the new

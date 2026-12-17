@@ -100,7 +100,7 @@ test('world-claim TODOs run the gate with local AI and list verification as not 
   await page.locator('.native-examples summary').click();
   const card = page.locator('.walkthrough');
   await expect(card).toContainText('Find the TODOs the world has caught up with.');
-  await expect(card.locator('.example-command')).toHaveText('omnicaliber --config examples/todo-conditions/policy.json examples/todo-conditions/compat-notes.md');
+  await expect(card.locator('.example-command')).toHaveText('omnicaliber check --config examples/todo-conditions/policy.json examples/todo-conditions/compat-notes.md');
   await expect(card).toContainText('Recorded output, 2026-12-10');
 });
 

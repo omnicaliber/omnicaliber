@@ -11,7 +11,7 @@ OmniCaliber is experimental. Its interfaces can change between revisions.
 It applies linting concepts to documents and other artifacts beyond source code.
 Established code linters remain useful for their specialized checks.
 
-[Key concepts](/omnicaliber/explanation/key-concepts/) shows how
+[Key concepts](/explanation/key-concepts/) shows how
 rules use views, overlays, and workers to check a project.
 
 ## Dimensions of the design
@@ -67,7 +67,7 @@ The rule uses the first qualifying content for each role. Two roles can share a 
 
 The same idea applies to a single word. For example, a reader can encounter
 `FFT` before `fast Fourier transform (FFT)`. To check your Markdown files, put
-this in `omnicaliber.json` and run `omnicaliber guide.md`:
+this in `omnicaliber.json` and run `omnicaliber check guide.md`:
 
 ```json
 {
@@ -80,7 +80,7 @@ this in `omnicaliber.json` and run `omnicaliber guide.md`:
 }
 ```
 
-The [acronym rule](/omnicaliber/reference/rules/#omnicaliberacronym-expansion)
+The [acronym rule](/reference/rules/#omnicaliberacronym-expansion)
 checks each acronym separately. It reports a use before the first expansion
 and a second expansion. The `known` list permits bare uses. It still checks for
 repeated expansions. [Vale's conditional check](https://docs.vale.sh/checks/conditional)
@@ -144,7 +144,7 @@ Separate workers add serialization costs and retain operating-system permissions
 OmniCaliber sends many files to each process. Thus a run starts the language
 runtime only a few times. Built-in rules and SDK rules have their own execution paths.
 
-For a [sandboxed plugin](/omnicaliber/how-to/sandboxed-plugin/), the CLI checks the downloaded WebAssembly files against the approved lock.
+For a [sandboxed plugin](/how-to/sandboxed-plugin/), the CLI checks the downloaded WebAssembly files against the approved lock.
 The digest of a WebAssembly file cannot identify native code that a compiler made from it.
 Thus the host compiles the component in memory and uses it for all files in one run.
 When the host process stops, it discards the native code.
@@ -344,6 +344,6 @@ A direct model review can require less setup for a one-time task.
 Comparisons need to measure total cost, including rule authoring, extraction,
 worker startup, model calls, and repeated runs.
 
-Read [check results and their limits](/omnicaliber/explanation/check-results/) for the result model.
-The [integration reference](/omnicaliber/reference/integrations/) describes available execution environments.
-The [project documents](/omnicaliber/reference/project-documents/) page describes the documentation available in this repository.
+Read [check results and their limits](/explanation/check-results/) for the result model.
+The [integration reference](/reference/integrations/) describes available execution environments.
+The [project documents](/reference/project-documents/) page describes the documentation available in this repository.

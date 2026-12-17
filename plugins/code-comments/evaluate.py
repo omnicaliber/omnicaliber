@@ -13,7 +13,7 @@ def main() -> int:
     accounting = Path("target/comment-calibration-accounting.json")
     command = [
         "cargo", "run", "--locked", "--quiet", "-p", "omnicaliber-cli", "--bin",
-        "omnicaliber", "--", "--config", str(root / "semantic-policy.json"),
+        "omnicaliber", "--", "check", "--config", str(root / "semantic-policy.json"),
         "--budget", str(root / "budget.json"), "--accounting-report", str(accounting),
         "--output-format", "json", *[str(root / "cases" / case["file"]) for case in labels],
     ]

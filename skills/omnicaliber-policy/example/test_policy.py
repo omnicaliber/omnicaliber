@@ -1,4 +1,4 @@
-"""Run from the example directory with OmniCaliber 0.7.0 on PATH."""
+"""Run from the example directory with the matching OmniCaliber CLI on PATH."""
 
 import json
 import shutil
@@ -28,7 +28,7 @@ class Policy(unittest.TestCase):
             (root / path).parent.mkdir()
             (root / path).write_text(text, encoding="utf-8")
             run = subprocess.run(  # noqa: S603 - fixed fixtures and CLI arguments
-                ["omnicaliber", "--output-format", "json", path],  # noqa: S607 - test the CLI on PATH
+                ["omnicaliber", "check", "--output-format", "json", path],  # noqa: S607 - test the CLI on PATH
                 cwd=root,
                 capture_output=True,
                 text=True,

@@ -5,12 +5,16 @@ description: Write a project rule as a JavaScript worker and run it with the CLI
 ---
 
 The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
-[Install the CLI](/omnicaliber/how-to/install/) shows how to
+[Install the CLI](/how-to/install/) shows how to
 install it.
 Rust and Node 24.12 or later are also necessary.
 
-For the optional `guidance` field, [build the CLI from source](/omnicaliber/how-to/build-cli/) on `main`.
-If your CLI rejects that field, omit its line from the manifest.
+Version 0.8.0 supports the optional `guidance` field in worker manifests.
+Version 0.7.0 rejects the manifest if it contains this field.
+Before you add it, update every pinned CLI to 0.8.0 or later, including local hooks and CI.
+
+The examples use the commands from `main`. With 0.8.0, omit `check` after `omnicaliber`.
+Use `omnicaliber plugins test` in place of `omnicaliber plugin test-suite` with 0.8.0.
 
 A worker is a program that contains your rules. The CLI starts the worker and
 sends each document to it. One worker process can check many documents. The worker
@@ -108,7 +112,7 @@ package reads the requests and writes the findings. This example rule finds each
    ```
 
 The optional `guidance` field tells an agent how to prepare the file before
-it runs the check. See [When to write custom guidance](/omnicaliber/how-to/configure-rules/#when-to-write-custom-guidance).
+it runs the check. See [When to write custom guidance](/how-to/configure-rules/#when-to-write-custom-guidance).
 
 ## Run the rule
 
@@ -124,11 +128,11 @@ it runs the check. See [When to write custom guidance](/omnicaliber/how-to/confi
 
 2. Run the rule on your files. Give the path of a file or a directory. In a
    directory, the CLI finds the documents and code files that Git does not ignore. It
-   also obeys the [`exclude` array](/omnicaliber/reference/configuration/#excluded-files).
+   also obeys the [`exclude` array](/reference/configuration/#excluded-files).
    If the rule cannot check a type of file, the CLI reports the skip.
 
    ```sh
-   omnicaliber --config policy.json notes.md
+   omnicaliber check --config policy.json notes.md
    ```
 
 3. Read the findings. The CLI writes each finding, followed by the text that caused it.
@@ -386,7 +390,7 @@ The data does not stay in memory for the next run:
 
 ## Test a rule
 
-`omnicaliber plugins test` runs a rule on example documents and compares the findings
+`omnicaliber plugin test-suite` runs a rule on example documents and compares the findings
 with the findings that you expect.
 
 In CLI 0.6.0 and later, each case selects its own `rule`. To update a 0.5.0
@@ -425,15 +429,13 @@ suite, move `rule` from the top level into every case.
 2. Run the tests:
 
    ```sh
-   omnicaliber plugins test no-todo.cases.json
+   omnicaliber plugin test-suite no-todo.cases.json
    ```
 
 The exit code is 1 when a case fails. A case also fails when the configuration does not
 enable the rule for its path.
 
-To skip loading `.env`, run `omnicaliber plugins test --no-env-file no-todo.cases.json`.
-In 0.6.0, putting `--no-env-file` before `plugins test` can cause the CLI to
-lint files and skip the suite.
+The suite runner does not load `.env`. Use `--no-cache` to bypass its network cache.
 
 For a rule that compares files, supply a `files` array of objects with `path` and `text`.
 Include the primary file's `path` in each expected finding.
@@ -444,7 +446,7 @@ shows how to use files as examples and how to test fixes.
 
 ### Assert the location and reason
 
-Use a [CLI built from main](/omnicaliber/how-to/build-cli/) and the
+Use a [CLI built from main](/how-to/build-cli/) and the
 worker package from the same checkout for these assertions.
 
 Each expected finding needs either a nonempty `substring` or `"whole_file": true`.

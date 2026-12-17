@@ -9,8 +9,8 @@ the command-line interface, or CLI. It writes review comments on the lines that 
 pull request adds.
 
 You must have permission to add workflows to a GitHub repository. The CLI is also
-necessary on your computer.
-[Install the CLI](/omnicaliber/how-to/install/) shows how to put the
+necessary on your computer. Use CLI version 0.8.0 for the commands in this guide.
+[Install the CLI](/how-to/install/) shows how to put the
 `omnicaliber` program on your `PATH`. The workflow in this guide downloads the CLI
 for GitHub Actions, because the action does not install it.
 
@@ -44,7 +44,7 @@ for GitHub Actions, because the action does not install it.
              persist-credentials: false
          - name: Install the CLI
            env:
-             VERSION: "0.7.0"
+             VERSION: "0.8.0"
            run: |
              cd "$RUNNER_TEMP"
              name="omnicaliber-$VERSION-x86_64-unknown-linux-gnu"
@@ -94,7 +94,7 @@ for GitHub Actions, because the action does not install it.
 
 The workflow uses the configuration file in the root directory. Without one, the CLI
 uses only its default rules.
-[Select rules for a file](/omnicaliber/how-to/configure-rules/) shows
+[Select rules for a file](/how-to/configure-rules/) shows
 how to make a configuration file.
 
 The `Check the files` step always passes, because it keeps the exit code for the

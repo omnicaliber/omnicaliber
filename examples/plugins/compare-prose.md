@@ -13,9 +13,9 @@ uncertainty. An absent confidence value remains unknown.
 Run the worker through the host with a budget file:
 
 ```sh
-omnicaliber --config examples/plugins/compare-docx-pdf-policy.json \
+omnicaliber check --config examples/plugins/compare-docx-pdf-policy.json \
   --budget /path/to/budget.json /path/to/statement.docx
-omnicaliber --config examples/plugins/compare-audio-terms-policy.json \
+omnicaliber check --config examples/plugins/compare-audio-terms-policy.json \
   --budget /path/to/budget.json /path/to/promise.wav
 ```
 

@@ -5,6 +5,7 @@ use std::path::Path;
 
 use omnicaliber_core::artifacts::evidence::Snapshot;
 use omnicaliber_core::describe::{Description, RuleDescription};
+use serde_json::Value;
 
 /// Keep untrusted labels inside one Markdown code span, even for unusual filenames.
 fn label(value: &str) -> String {
@@ -22,6 +23,9 @@ fn label(value: &str) -> String {
 
 // References can resolve to resources embedded in the schema. Never fetch them.
 fn safe_reference(reference: &str) -> bool {
+    if reference.len() > 160 {
+        return false;
+    }
     let (resource, fragment) = reference.split_once('#').unwrap_or((reference, ""));
     let safe = |text: &str| {
         text.chars()
@@ -41,6 +45,106 @@ fn safe_reference(reference: &str) -> bool {
             && Path::new(resource)
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("json")))
+}
+
+fn simple_schema(schema: &Value, allowed: &[&str]) -> bool {
+    schema.as_object().is_some_and(|map| {
+        map.keys().all(|key| {
+            matches!(
+                key.as_str(),
+                "type" | "title" | "description" | "default" | "examples"
+            ) || allowed.contains(&key.as_str())
+        })
+    })
+}
+
+fn string_limit(field: &Value) -> Option<String> {
+    if !simple_schema(field, &["minLength", "maxLength", "pattern"]) {
+        return None;
+    }
+    let min = field.get("minLength");
+    let max = field.get("maxLength");
+    let range = match (min, max) {
+        (Some(lo), Some(hi)) if lo.as_u64()? <= hi.as_u64()? => format!("{lo} to {hi}"),
+        (Some(lo), None) => format!("at least {}", lo.as_u64()?),
+        (None, Some(hi)) => format!("at most {}", hi.as_u64()?),
+        _ => return None,
+    };
+    match field.get("type") {
+        Some(kind) if kind == "string" => Some(format!("string of {range} characters")),
+        None => Some(format!("{range} characters if a string")),
+        _ => None,
+    }
+}
+
+fn schema_fields(line: &mut String, schema: &Value) {
+    const OMITTED: &str = " Schema details omitted.";
+    const MAX_FIELDS: usize = 8;
+    if schema.get("type").is_some_and(|kind| kind != "object")
+        || !simple_schema(
+            schema,
+            &[
+                "$schema",
+                "$id",
+                "required",
+                "properties",
+                "additionalProperties",
+            ],
+        )
+    {
+        line.push_str(OMITTED);
+        return;
+    }
+
+    let required = schema["required"].as_array().map_or(&[][..], Vec::as_slice);
+    let properties = schema["properties"].as_object();
+    let mut omitted = schema.get("additionalProperties").is_some();
+    let others = properties
+        .into_iter()
+        .flat_map(|map| map.keys())
+        .filter(|key| !required.iter().any(|name| name == key.as_str()))
+        .map(|key| (key.as_str(), false));
+
+    let mut fields = Vec::new();
+    for (index, (key, mandatory)) in required
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|key| (key, true))
+        .chain(others)
+        .enumerate()
+    {
+        if fields.len() == MAX_FIELDS || (mandatory && index == MAX_FIELDS) {
+            omitted = true;
+            break;
+        }
+        if key.is_empty()
+            || key.len() > 48
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+        {
+            omitted = true;
+            continue;
+        }
+        let field = &schema["properties"][key];
+        let limit = string_limit(field);
+        omitted |= !field.is_null() && (limit.is_none() || field.get("pattern").is_some());
+        if !mandatory && limit.is_none() {
+            continue;
+        }
+        let presence = if mandatory { "required" } else { "if present" };
+        let name = label(key);
+        fields.push(match limit {
+            Some(limit) => format!("{name} ({presence}, {limit})"),
+            None => format!("{name} ({presence})"),
+        });
+    }
+    if !fields.is_empty() {
+        let _ = write!(line, " Object fields include {}.", fields.join(", "));
+    }
+    if omitted {
+        line.push_str(OMITTED);
+    }
 }
 
 fn schema_location(line: &mut String, rule: &RuleDescription, config: Option<&Path>) {
@@ -85,6 +189,7 @@ fn advice(rule: &RuleDescription, config: Option<&Path>) -> String {
         rule.id.as_str(),
         "omnicaliber/json-schema" | "omnicaliber/front-matter-schema"
     ) {
+        schema_fields(&mut line, &rule.options["schema"]);
         schema_location(&mut line, rule, config);
     } else if rule
         .options
@@ -211,10 +316,45 @@ fn heading(paths: &[&Path], indices: &[usize]) -> String {
     format!("Additional rules for {}", scopes.join(" or "))
 }
 
+fn footer(explicit: Option<&Path>, format: Option<&str>) -> Result<String, String> {
+    let mut flags = String::new();
+    let config = explicit
+        .map(|path| path.to_str().ok_or("guidance requires a UTF-8 config path"))
+        .transpose()?;
+    for (name, value) in [("config", config), ("format", format)] {
+        let Some(value) = value else { continue };
+        if value.contains(char::is_control) {
+            return Err(format!(
+                "cannot show --{name} with control characters in guidance"
+            ));
+        }
+        let separator = if value.starts_with('-') { '=' } else { ' ' };
+        let _ = write!(flags, " --{name}{separator}");
+        if !value.is_empty()
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
+        {
+            flags.push_str(value);
+        } else {
+            let _ = write!(flags, "'{}'", value.replace('\'', r"'\''"));
+        }
+    }
+    let ticks = "`".repeat(flags.split(|c| c != '`').map(str::len).max().unwrap_or(0) + 1);
+    let command = |action: &str| format!("{ticks}omnicaliber {action}{flags} PATH{ticks}");
+    Ok(format!(
+        "Keep project policy unchanged. Inspect settings with {}. Run {} after writing.",
+        command("describe"),
+        command("check")
+    ))
+}
+
 pub(super) fn render(
     document: &Description,
     filtered: bool,
     config: Option<&Path>,
+    explicit: Option<&Path>,
+    format: Option<&str>,
 ) -> Result<String, String> {
     let mut lines = vec!["## Writing rules".to_owned(), String::new()];
     let mut paths: Vec<_> = document
@@ -279,10 +419,7 @@ pub(super) fn render(
         lines.extend(rules);
         lines.push(String::new());
     }
-    lines.push(
-        "Keep project policy unchanged. Inspect settings with `omnicaliber describe PATH`. Run `omnicaliber PATH` after writing. Reuse the same config and format flags."
-            .into(),
-    );
+    lines.push(footer(explicit, format)?);
     // Include omitted parameters and routing in drift checks without copying them into prompts.
     let bytes = serde_json::to_vec(&document.files).map_err(|error| error.to_string())?;
     lines.push(format!(
@@ -295,6 +432,19 @@ pub(super) fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn footer_keeps_each_command_in_one_code_span() -> Result<(), String> {
+        let config = Some(Path::new("-team``policy.json"));
+        let text = footer(config, None)?;
+        assert!(text.contains("```omnicaliber check --config='-team``policy.json' PATH```"));
+        assert!(
+            footer(None, Some("markdown"))?
+                .contains("`omnicaliber describe --format markdown PATH`")
+        );
+        assert!(footer(Some(Path::new("a\nb")), None).is_err());
+        Ok(())
+    }
 
     #[test]
     fn compact_scopes_are_relative_to_the_matched_set() {
@@ -324,6 +474,43 @@ mod tests {
             heading(&paths, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
             "All matched files except `y.html`"
         );
+    }
+
+    #[test]
+    fn schema_fields_do_not_guess_at_branches_or_resolve_references() {
+        for schema in [
+            serde_json::json!({"if":{"required":["x"]},"then":{"required":["private"]}}),
+            serde_json::json!({"$ref":"https://example.org/schema.json","required":["private"]}),
+            serde_json::json!({"properties":{"private":{"oneOf":[{"maxLength":500}]}}}),
+        ] {
+            let mut line = String::new();
+            schema_fields(&mut line, &schema);
+            assert_eq!(line, " Schema details omitted.");
+        }
+    }
+
+    #[test]
+    fn schema_fields_bound_untrusted_names_and_prioritize_required_keys() {
+        let long = "x".repeat(500);
+        let schema = serde_json::json!({
+            "required":["bad`\n# injected",long,"title"],
+            "properties":{"title":{"minLength":2},"private":{"default":"secret"}}
+        });
+        let mut line = String::new();
+        schema_fields(&mut line, &schema);
+        assert_eq!(
+            line,
+            " Object fields include `title` (required, at least 2 characters if a string). Schema details omitted."
+        );
+        let mut line = String::new();
+        schema_fields(
+            &mut line,
+            &serde_json::json!({"required":["a","b","c","d","e","f","g","h","i"],"properties":{"i":{"maxLength":9}}}),
+        );
+        assert_eq!(line.matches("(required)").count(), 8);
+        assert!(!line.contains("`i`"));
+        assert!(line.ends_with("Schema details omitted."));
+        assert!(!safe_reference(&format!("#/{long}")));
     }
 
     #[test]

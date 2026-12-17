@@ -69,7 +69,7 @@ test('native workflows leave the current browser run intact', async ({page}) => 
   for (const [id, command] of [
     ['instructions', 'skill:deploy'],
     ['links', 'site_routes'],
-    ['suites', 'plugins test rules.cases.json'],
+    ['suites', 'plugin test-suite rules.cases.json'],
   ]) {
     await picker.selectOption(id);
     await expect(card.locator('.example-command')).toContainText(command);

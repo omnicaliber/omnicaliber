@@ -4,7 +4,7 @@ title: Install a sandboxed plugin
 description: Check a GitHub release, select the plugin functions and use the same files in CI.
 ---
 
-[Install CLI 0.6.0 or later](/omnicaliber/how-to/install/).
+[Install the CLI](/how-to/install/).
 Install the GitHub CLI with support for `gh attestation verify`.
 
 The publisher must supply `manifest.json` and `guest.wasm` in one GitHub release.
@@ -98,8 +98,8 @@ The [sandbox guide](https://github.com/omnicaliber/omnicaliber/blob/main/wasm-sa
 also gives instructions for a runner without network access.
 
 To compile the plugin only once, check all the files in one command.
-For example, use `omnicaliber first.notes second.notes` for two notes.
-Each new command that runs the plugin [compiles it again](/omnicaliber/explanation/design-choices/#extension-execution).
+For example, use `omnicaliber check first.notes second.notes` for two notes.
+Each new command that runs the plugin [compiles it again](/explanation/design-choices/#extension-execution).
 
 With `sandbox_only` or `--sandbox-only`, the CLI rejects command plugins, named sources and configured executable paths.
 Built-in rules can still use host services.
@@ -112,13 +112,13 @@ Keep it disabled in CI.
 Put `guest.wasm` beside `manifest.json` in `dist`. Supply a test file explicitly.
 
 ```sh
-omnicaliber plugin test dist/manifest.json -- fixtures/sample.notes
+omnicaliber plugin test-component dist/manifest.json -- fixtures/sample.notes
 ```
 
 Check the digest on standard error. The CLI identifies the local build as unverified.
 It ignores project configuration and leaves the lock file and cache unchanged.
 To test the build with the project settings, use
-`omnicaliber --plugin-override notes-phrases=dist/manifest.json fixtures/sample.notes`.
+`omnicaliber check --plugin-override notes-phrases=dist/manifest.json fixtures/sample.notes`.
 Replace `notes-phrases` with the installed plugin ID.
 The same exports and limits must apply.
 

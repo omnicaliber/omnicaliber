@@ -1,6 +1,7 @@
 //! Library-owned whole-run results shared by native checks and worker adapters.
 // Cargo-pup 0.1.9 allowlists require ungrouped imports.
 
+use crate::artifacts::evidence::ArtifactRef;
 use crate::artifacts::evidence::Evidence;
 use crate::artifacts::evidence::Snapshot;
 use crate::execution::identity::Identities;
@@ -519,11 +520,56 @@ impl UnreadText {
         )
     }
 }
+/// Direct Markdown links from one complete inventory and source overlay.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct LinkChecks {
+    /// Project settings and roots used for extraction and lookup.
+    pub configuration: String,
+    /// Source identity in the inventory.
+    pub from: ArtifactRef,
+    /// Source bytes the extractor saw.
+    pub snapshot: String,
+    /// Number extracted before serialization, to detect incomplete lists.
+    pub count: usize,
+    /// Extracted links, including repeated destinations.
+    pub occurrences: Vec<LinkCheck>,
+}
+
+/// One local destination and the resolver's answer, if queried.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct LinkCheck {
+    /// Range of the link syntax in the source.
+    pub span: std::ops::Range<usize>,
+    /// Destination after Markdown decoding.
+    pub destination: String,
+    /// Images and ordinary links have different directory policies.
+    pub image: bool,
+    /// Lookup result before finding suppression.
+    pub outcome: LinkOutcome,
+}
+
+/// Evidence for comparing file links across inventories.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkOutcome {
+    /// No file at the requested destination.
+    Missing,
+    /// The file lacked the requested fragment.
+    MissingFragment,
+    /// The resolver checked the file and any requested fragment.
+    Verified(ArtifactRef),
+    /// No unique file result available for comparison.
+    Other,
+}
+
 /// Captured results for one artifact, retaining identity even when checks fail.
 #[derive(Clone, Debug, Serialize)]
 pub struct ArtifactReport {
     #[serde(skip)]
     has_directives: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    link_checks: Vec<LinkChecks>,
     /// Input path as supplied by the host.
     path: String,
     /// Effective policy for the original artifact scope.
@@ -780,6 +826,13 @@ impl RunReport {
 }
 
 impl ArtifactReport {
+    /// Inventory lookups retained for saved comparisons.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn link_checks(&self) -> &[LinkChecks] {
+        &self.link_checks
+    }
+
     /// An inline directive could hide evidence of a finding in this artifact.
     #[must_use]
     pub fn has_directives(&self) -> bool {
@@ -1108,6 +1161,12 @@ impl RunReport {
             }
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn record_links(&mut self, checks: LinkChecks) {
+        if let [artifact] = self.artifacts.as_mut_slice() {
+            artifact.link_checks.push(checks);
+        }
+    }
     /// Prefix every captured finding's derivations with the ones that produced
     /// its artifact; a finding over OCR text of an extracted image already
     /// records `image-ocr`.
@@ -1332,6 +1391,8 @@ impl ArtifactReport {
 
     fn absorb(&mut self, other: Self) {
         self.has_directives |= other.has_directives;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.link_checks.extend(other.link_checks);
         self.evaluation_identities
             .extend(other.evaluation_identities);
         self.snapshot = self.snapshot.take().or(other.snapshot);
@@ -1666,6 +1727,8 @@ impl ArtifactAccumulator {
         order_findings(&mut self.findings);
         ArtifactReport {
             has_directives: self.has_directives,
+            #[cfg(not(target_arch = "wasm32"))]
+            link_checks: Vec::new(),
             finding_policy: self.finding_policy,
             path: self.path,
             revision: self.revision,

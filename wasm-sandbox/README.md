@@ -146,7 +146,7 @@ cargo build -p omnicaliber-cli --bin omnicaliber
 wasm-sandbox/build-guest.sh
 cli=target/debug/omnicaliber
 bundle=wasm-sandbox/guest/dist
-"$cli" plugin test "$bundle/manifest.json" -- examples/plugins/sample.notes
+"$cli" plugin test-component "$bundle/manifest.json" -- examples/plugins/sample.notes
 ```
 
 Expect exit 1 and a `notes-phrases/avoid` finding on “tea” on line 2.
@@ -194,7 +194,7 @@ publisher, tag, asset IDs, digests, requested inputs, limits and grants.
 omnicaliber plugin add https://github.com/example/notes --export avoid,text
 omnicaliber plugin add https://github.com/example/notes --export avoid,text --approve "$REVIEW_SHA256"
 omnicaliber plugin inspect
-omnicaliber fixtures/sample.notes
+omnicaliber check fixtures/sample.notes
 ```
 
 Use `plugin update` to change the pin. Add `--tag v1.0.0` to both commands
@@ -219,7 +219,7 @@ Afterward linting rehashes the cached files without GitHub access. Revoke a
 release by removing its approval or changing the external pin.
 
 On a developer machine, set `allow_development` to true in the external policy
-to try `omnicaliber --plugin-override notes-phrases=dist/manifest.json fixtures/sample.notes`.
+to try `omnicaliber check --plugin-override notes-phrases=dist/manifest.json fixtures/sample.notes`.
 The next ordinary invocation uses the release. Keep development disabled in CI.
 For untrusted checkouts use sandbox-only mode, a trusted PATH and no provider
 credentials. This mode rejects command plugins, named sources and configured

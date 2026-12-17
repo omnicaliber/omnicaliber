@@ -5,16 +5,19 @@ description: Write a project rule as a Python worker and run it with the CLI.
 ---
 
 The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
-[Install the CLI](/omnicaliber/how-to/install/) shows how to
+[Install the CLI](/how-to/install/) shows how to
 install it.
-Rust and Python 3.14 or later are also necessary.
+Use Python 3.14 or later. The worker does not need Rust.
 
-For the optional `guidance` field, [build the CLI from source](/omnicaliber/how-to/build-cli/) on `main`.
-If your CLI rejects that field, omit its line from the manifest.
+Version 0.8.0 supports the optional `guidance` field in worker manifests.
+Version 0.7.0 rejects the manifest if it contains this field.
+Before you add it, update every pinned CLI to 0.8.0 or later, including local hooks and CI.
 
-Rust is necessary because the worker package is not published. You build the
-package from source. A rule can also use only the standard library of Python 3.10 or later.
-[Read the status of an architecture decision record (ADR)](/omnicaliber/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text)
+The examples use the commands from `main`. With 0.8.0, omit `check` after `omnicaliber`.
+Use `omnicaliber plugins test` in place of `omnicaliber plugin test-suite` with 0.8.0.
+
+A rule can also use only the standard library of Python 3.10 or later.
+[Read the status of an architecture decision record (ADR)](/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text)
 shows a rule that does not use the package.
 
 A worker is a program that contains your rules. The CLI starts the worker and
@@ -25,12 +28,25 @@ package reads the requests and writes the findings. This example rule finds each
 ## Write the rule
 
 1. Install the worker package in the virtual environment of your project.
-   Use the path of your clone of the repository. The command also builds the
-   Python SDK from Rust source:
+   Use the version that matches your CLI. For example, after version 0.9.0
+   is on PyPI, use one of these commands for CLI 0.9.0.
 
    ```sh
-   pip install /path/to/omnicaliber
+   python -m pip install "omnicaliber-worker==0.9.0"
+   # Or, in a uv project
+   uv add "omnicaliber-worker==0.9.0"
    ```
+
+   For an unpublished version, run these commands with uv from the same
+   source checkout as the CLI.
+
+   ```sh
+   python3 scripts/build_worker.py
+   python -m pip install dist/worker/*.whl
+   ```
+
+   The native `omnicaliber` package is separate. Install both if you use
+   the native API and write rules.
 
 2. Write the worker in `no_todo.py`. A rule is a function that gives
    findings. `prose_finding` uses the start and end of the text in `document.prose`.
@@ -111,7 +127,7 @@ package reads the requests and writes the findings. This example rule finds each
    ```
 
 The optional `guidance` field tells an agent how to prepare the file before
-it runs the check. See [When to write custom guidance](/omnicaliber/how-to/configure-rules/#when-to-write-custom-guidance).
+it runs the check. See [When to write custom guidance](/how-to/configure-rules/#when-to-write-custom-guidance).
 
 ## Run the rule
 
@@ -127,11 +143,11 @@ it runs the check. See [When to write custom guidance](/omnicaliber/how-to/confi
 
 2. Run the rule on your files. Give the path of a file or a directory. In a
    directory, the CLI finds the documents and code files that Git does not ignore. It
-   also obeys the [`exclude` array](/omnicaliber/reference/configuration/#excluded-files).
+   also obeys the [`exclude` array](/reference/configuration/#excluded-files).
    If the rule cannot check a type of file, the CLI reports the skip.
 
    ```sh
-   omnicaliber --config policy.json notes.md
+   omnicaliber check --config policy.json notes.md
    ```
 
 3. Read the findings. The CLI writes each finding, followed by the text that caused it.
@@ -152,6 +168,23 @@ it runs the check. See [When to write custom guidance](/omnicaliber/how-to/confi
 
    If the worker fails, the message includes the text that the worker wrote to
    standard error. This text can come from a different rule in the same worker.
+
+## Run a single file with uv
+
+To let uv install the worker for one script, add these lines at the start
+of `no_todo.py`. Replace the example version with a published version that
+matches your CLI.
+
+```python
+# /// script
+# requires-python = ">=3.14"
+# dependencies = ["omnicaliber-worker==0.9.0"]
+# ///
+```
+
+In `project.json`, set `command` to `["uv", "run", "--script", "./no_todo.py"]`.
+Run the same CLI check. The CLI starts uv, which reads the dependencies
+from the script.
 
 ## Check the name, the source, or the frontmatter
 
@@ -242,7 +275,7 @@ Run the worker on a Python file with an accent before the call.
 
 ```sh
 echo 'café = 1; print("😀")' > demo.py
-omnicaliber --config policy.json demo.py
+omnicaliber check --config policy.json demo.py
 ```
 
 The finding covers `print("😀")`. A node with missing or invalid coordinates
@@ -417,7 +450,7 @@ The data does not stay in memory for the next run:
 
 ## Test a rule
 
-`omnicaliber plugins test` runs a rule on example documents and compares the findings
+`omnicaliber plugin test-suite` runs a rule on example documents and compares the findings
 with the findings that you expect.
 
 In CLI 0.6.0 and later, each case selects its own `rule`. To update a 0.5.0
@@ -456,15 +489,13 @@ suite, move `rule` from the top level into every case.
 2. Run the tests:
 
    ```sh
-   omnicaliber plugins test no-todo.cases.json
+   omnicaliber plugin test-suite no-todo.cases.json
    ```
 
 The exit code is 1 when a case fails. A case also fails when the configuration does not
 enable the rule for its path.
 
-To skip loading `.env`, run `omnicaliber plugins test --no-env-file no-todo.cases.json`.
-In 0.6.0, putting `--no-env-file` before `plugins test` can cause the CLI to
-lint files and skip the suite.
+The suite runner does not load `.env`. Use `--no-cache` to bypass its network cache.
 
 For a rule that compares files, supply a `files` array of objects with `path` and `text`.
 Include the primary file's `path` in each expected finding.
@@ -475,7 +506,7 @@ shows how to use files as examples and how to test fixes.
 
 ### Assert the location and reason
 
-Use a [CLI built from main](/omnicaliber/how-to/build-cli/) and the
+Use a [CLI built from main](/how-to/build-cli/) and the
 worker package from the same checkout for these assertions.
 
 Each expected finding needs either a nonempty `substring` or `"whole_file": true`.
@@ -499,10 +530,18 @@ large document in less time. The rule does not change.
 1. Install the worker package with its `msgpack` extra:
 
    ```sh
-   pip install '/path/to/omnicaliber[msgpack]'
+   python -m pip install "omnicaliber-worker[msgpack]==0.9.0"
    ```
 
-2. Add `encoding` to the manifest in `project.json`:
+   If you run a single file with uv, change the dependency in the script
+   instead. Use the same version as before.
+
+   ```python
+   # dependencies = ["omnicaliber-worker[msgpack]==0.9.0"]
+   ```
+
+2. Add `encoding` to the manifest in `project.json`. Keep your existing
+   `command` if you use uv.
 
    <!-- example: examples/docs/python-worker/project-msgpack.json -->
 

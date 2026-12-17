@@ -17,7 +17,7 @@ def measure(cli: Path, fixture: test_cli.Replay) -> None:
     fixture.invoke(0, "plugin", "fetch", "--locked", "--from", str(fixture.assets))
     (fixture.host / "gh").unlink()
     env = dict(os.environ, OMNICALIBER_PLUGIN_POLICY=str(fixture.policy))
-    command = [cli, "--output-format", "json", "sample.notes"]
+    command = [cli, "check", "--output-format", "json", "sample.notes"]
     repeats = []
     print("run startup_ms compile_ms total_ms")
     for index in range(6):

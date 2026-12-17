@@ -6,7 +6,7 @@ description: Which OmniCaliber terms agree with other linters, which terms diffe
 
 This page compares OmniCaliber terms with the terms of other linters and formats.
 We compared the documentation of each tool on 2026-12-11.
-[Terms](/omnicaliber/reference/terms/) gives our definitions.
+[Terms](/reference/terms/) gives our definitions.
 
 We use the common term when its meaning agrees with ours.
 We use a different term when the common term would hide a difference that affects a result.

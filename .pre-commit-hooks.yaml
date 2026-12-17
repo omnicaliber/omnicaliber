@@ -2,7 +2,7 @@
 - id: omnicaliber
   name: omnicaliber
   description: Check changed documents, data files, and source code with OmniCaliber
-  entry: omnicaliber --force-exclude
+  entry: omnicaliber check --force-exclude
   # Runs the `omnicaliber` on PATH. To install a prebuilt CLI instead, use
   # https://github.com/omnicaliber/omnicaliber-pre-commit, which copies this hook.
   language: system

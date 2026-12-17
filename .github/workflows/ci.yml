@@ -98,10 +98,11 @@ jobs:
       - run: uv run --locked --only-group dev ruff format --check .
       - run: uv run --locked --only-group dev ty check
       - run: uv build --config-setting=build-args="--profile dev"
+      - run: python3 scripts/build_worker.py
       - run: uv sync --locked
-      - run: uv run --locked python -m unittest discover -s python/tests -v
+      - run: uv run --locked --with dist/worker/*.whl python -m unittest discover -s python/tests -v
       # The oldest supported Python. Testing the abi3 wheel from above avoids a second build.
-      - run: uv run --isolated --python 3.14 --locked --only-group dev --with dist/*.whl python -m unittest discover -s python/tests -v
+      - run: uv run --isolated --python 3.14 --locked --only-group dev --with dist/*.whl --with dist/worker/*.whl python -m unittest discover -s python/tests -v
 
   javascript:
     runs-on: ubuntu-24.04

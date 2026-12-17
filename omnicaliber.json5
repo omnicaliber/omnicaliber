@@ -197,7 +197,7 @@
             "url_reachability": {
               "ignore_patterns": [
                 "^https://github\\.com/omnicaliber/omnicaliber(?:[/?#]|$)",
-                "^https://omnicaliber\\.github\\.io/omnicaliber(?:[/?#]|$)"
+                "^https://www\\.omnicaliber\\.com(?:[/?#]|$)"
               ]
             }
           }

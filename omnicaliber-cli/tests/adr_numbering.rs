@@ -28,6 +28,7 @@ fn inventory(directory: &Path) -> Output {
 
 fn lint(source: &[u8]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(root())
         .args([
             "--config",

@@ -65,7 +65,7 @@ shall equal full cost and savings shall be zero. A zero-cost plan shall report
 zero percent savings. The existing `estimated_usd` total and ledger shall retain
 all selected work so users can inspect the full estimate.
 
-`--git-baseline REF` shall require `--plan`. It shall resolve REF to a commit
+`--estimate-reuse-from REF` shall require `--plan`. It shall resolve REF to a commit
 in the current repository before checking files and include that commit in the
 report. An invalid reference or unavailable Git repository shall fail. The
 planner shall compare current file bytes with the same path in that commit.
@@ -101,8 +101,8 @@ billing bound. These differences let users price a proposed incremental workflow
 independently of the execution cache and its current contents.
 
 ```sh
-omnicaliber --config examples/unslop-jev.json --budget examples/budget.json5 \
-  --plan --git-baseline HEAD docs/requirements/*.md
+omnicaliber check --config examples/unslop-jev.json --budget examples/budget.json5 \
+  --plan --estimate-reuse-from HEAD docs/requirements/*.md
 ```
 
 ## Accounting and admission
@@ -163,9 +163,9 @@ but would add another parsing contract without changing accounting behavior.
 ## Usage and evidence
 
 ```sh
-omnicaliber --config examples/ubiquitous-language.json \
+omnicaliber check --config examples/ubiquitous-language.json \
   --budget examples/budget.json5 --plan document.md
-omnicaliber --config examples/ubiquitous-language.json \
+omnicaliber check --config examples/ubiquitous-language.json \
   --budget examples/budget.json5 --accounting-report costs.json document.md
 ```
 

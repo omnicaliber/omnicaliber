@@ -104,6 +104,7 @@ fn command_backend_is_selectable_from_cli() {
     common::write_executable(&executable, &script);
     let bytes = b"\x89PNG\r\n\x1a\n";
     let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .parent()

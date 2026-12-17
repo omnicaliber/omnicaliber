@@ -9,8 +9,10 @@ across the Rust core, native bindings, standalone worker SDKs, and rule code.
 
 ## Supported Python versions
 
-The Python package, which includes the worker SDK, shall support Python 3.14 and
-later. The native module shall use the stable ABI of the oldest supported version,
+The native `omnicaliber` package and the standalone `omnicaliber-worker`
+package shall support Python 3.14 and later. Only the latter shall install
+`omnicaliber_worker` and expose the optional `msgpack` extra.
+Projects using both APIs must install both distributions. The native module shall use the stable ABI of the oldest supported version,
 so one wheel per platform serves every supported version of standard CPython.
 Free-threaded 3.14 cannot load that wheel. Python CI shall run the test suite on
 the development version in `.python-version`, then on the oldest supported version

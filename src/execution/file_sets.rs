@@ -372,8 +372,17 @@ impl Host {
         requested: &[Requested],
         selected: &[String],
     ) -> Result<DueFileSets, String> {
+        self.due_with_proposed(requested, selected, &[])
+    }
+
+    pub(super) fn due_with_proposed(
+        &self,
+        requested: &[Requested],
+        selected: &[String],
+        proposed: &[PathBuf],
+    ) -> Result<DueFileSets, String> {
         let mut due = DueFileSets::default();
-        for rule in self.file_sets(selected)? {
+        for rule in self.file_sets_with_proposed(selected, proposed)? {
             if rule.due(requested) {
                 due.rules.push(rule);
             } else if selected.is_empty() {

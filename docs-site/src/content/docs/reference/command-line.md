@@ -5,17 +5,29 @@ description: The exit codes, text output, and report status of the omnicaliber c
 ---
 
 This page gives the exit codes and output of `omnicaliber` for file checks.
-For all options, use `omnicaliber --help`.
+The examples use the commands from `main`.
+Run `omnicaliber --help` to list commands. Each command has its own `--help`.
+
+| Task           | Command                                              |
+| -------------- | ---------------------------------------------------- |
+| Rule IDs       | `omnicaliber rule list`                              |
+| Rule rationale | `omnicaliber rule explain ID`                        |
+| Active rules   | `omnicaliber describe FILE`                          |
+| Check files    | `omnicaliber check FILE...`                          |
+| Test suite     | `omnicaliber plugin test-suite SUITE`                |
+| Test component | `omnicaliber plugin test-component MANIFEST -- FILE` |
+
+Put options after the command. Use `omnicaliber check -- -draft.md` for a path that starts with a hyphen.
 
 ## Check files from a list
 
-In CLI 0.6.0 or later, use `--files-from FILE` when the names might exceed the command-line length
+Use `--files-from FILE` when the names might exceed the command-line length
 limit. The CLI checks the files in one run, so rules that compare files can
 run once across the set. Use `--files-from -` to read the list from stdin.
 
 ```sh
-omnicaliber --format text --files-from paths.txt
-find copy -type f -print0 | omnicaliber --format text --files-from - --null
+omnicaliber check --format text --files-from paths.txt
+find copy -type f -print0 | omnicaliber check --format text --files-from - --null
 ```
 
 Write one UTF-8 path per line (LF or CRLF). Use `--null` for NUL-separated
@@ -34,7 +46,23 @@ select different rules, so the CLI checks each link without this warning.
 An empty list, blank entry, missing file or directory gives exit code 2.
 Use `./-` for a file named `-`. The list replaces all path arguments,
 including `-` for a document on stdin. This option works only for a single
-check and cannot be combined with `--watch` or a subcommand.
+check and cannot be combined with `--watch` or another command.
+
+## Fail on discovery warnings
+
+Repeat `--error-on` to choose which warnings cause exit code 2.
+For example, run this command from the directory with your configuration file.
+
+```sh
+omnicaliber check --error-on skipped-symlink --error-on unmatched-override .
+```
+
+- `skipped-symlink` applies when a directory search or glob skips a symbolic link.
+  Another path to the same file can have different rules.
+- `unmatched-override` applies when an override pattern matches no checked file.
+  Pass the configuration directory or a parent directory. This choice conflicts with `--watch`.
+
+The CLI still reports findings for the files it checked.
 
 ## Exit codes
 
@@ -70,13 +98,12 @@ These conditions also apply:
   code 2. Use `--verbose` to see every rule the CLI skips.
 - **Excluded files.** With `--force-exclude`, the configuration can exclude all the
   files in the command. The CLI then checks no files and gives exit code 0.
-- **Overrides that match no file.** With `--error-on-unmatched-overrides`, a pattern
-  in `overrides` that matches no checked file causes exit code 2.
+- **Discovery warnings.** [Select warnings with `--error-on`](#fail-on-discovery-warnings) to make them cause exit code 2.
 - **Incorrect suppression comments.** A misspelled directive or an unknown rule ID in a
-  [suppression comment](/omnicaliber/reference/configuration/#suppression-comments)
+  [suppression comment](/reference/configuration/#suppression-comments)
   can cause exit code 2.
 
-[Check results and their limits](/omnicaliber/explanation/check-results/)
+[Check results and their limits](/explanation/check-results/)
 explains the difference between a finding and a check that does not complete.
 
 ## Rule selection
@@ -92,11 +119,72 @@ Version 0.6.0 added two fields to the default JSON output.
 
 For example, if you change only the severity of a default rule in `rules`,
 `origin` stays `default` and `configured_by` is `["rules"]`.
-See [Select rules for a file](/omnicaliber/how-to/configure-rules/#check-why-a-rule-runs).
+See [Select rules for a file](/how-to/configure-rules/#check-why-a-rule-runs).
+
+## Writing guidance
+
+Use `omnicaliber describe --output-format guidance document.md` to read writing instructions before editing a file.
+The report can show gaps in the instructions.
+
+On `main`, run `omnicaliber describe --check-guidance document.md` to catch those gaps in CI.
+Omit the path to check repository defaults. Pass paths to include their overrides.
+The command writes diagnostics to standard error and leaves standard output empty.
+Use it without `--output-format`.
+
+| Exit code | Meaning                                                                   |
+| --------- | ------------------------------------------------------------------------- |
+| 0         | Each active rule has an instruction or a description of what triggers it. |
+| 1         | At least one active rule lacks both.                                      |
+| 2         | An input, option or configuration error prevented a complete check.       |
+
+## Rule coverage
+
+With version 0.8.0, use `omnicaliber --rule-coverage document.md`.
+On `main`, use the explicit `check` command.
+
+`--rule-coverage` shows which rules ran on the requested files.
+For example, a rule can have no findings because no fields matched its selector.
+The summary counts that result as `empty`. A worker can finish with status
+`unknown` because the CLI cannot tell which targets the worker examined.
+
+```sh
+omnicaliber check --rule-coverage document.md
+```
+
+With `--output-format json`, the report includes `rule_coverage` by rule ID.
+Other formats send the summary to standard error. Use `--verbose` for skip details.
+
+## Save and compare runs
+
+`--save-run FILE` writes an unfiltered JSON report in addition to the usual output.
+It includes accepted findings and findings below the confidence threshold.
+
+Both `--save-run` and `--rule-coverage` require a single check.
+Neither works with `--watch` or `--plan`.
+
+With version 0.8.0, omit `check` in the first two commands.
+The `run-diff` command is the same in both versions.
+
+```sh
+omnicaliber check --save-run before.json document.md
+# Edit document.md.
+omnicaliber check --save-run after.json document.md
+omnicaliber run-diff before.json after.json
+```
+
+`run-diff` reads the two saved reports without running the checks again.
+Ordinary `--output-format json` reports lack the data for this comparison.
+On `main`, the text report skips unchanged coverage and explains uncertain findings.
+For example, if a check failed, a missing finding alone cannot confirm a fix.
+Use `run-diff OLD NEW --output-format json` for a JSON comparison.
+
+Exit code 0 means the comparison succeeded. Check both command outcomes
+and completion states because either saved run can have failed or stopped early.
+A missing, invalid or incompatible report gives exit code 2.
 
 ## URL check progress
 
-The [CLI built from main](/omnicaliber/how-to/build-cli/) writes a line
+The [CLI built from main](/how-to/build-cli/) writes a line
 to standard error every five seconds while URL checks are pending.
 
 ```text
@@ -110,7 +198,7 @@ findings below error severity.
 
 ## Watch mode
 
-`omnicaliber --watch docs` checks the files in `docs` and runs the checks again
+`omnicaliber check --watch docs` checks the files in `docs` and runs the checks again
 when an input or the configuration changes. The CLI selects files in directories
 and glob patterns only at the start. To include new input files, start the command again.
 
@@ -144,8 +232,11 @@ It requires `--budget`, which gives the path of a JSON5 file. The file gives the
 of each model and the source of that price:
 
 ```sh
-omnicaliber --plan --budget budget.json5 .
+omnicaliber check --plan --budget budget.json5 .
 ```
+
+Add `--estimate-reuse-from HEAD` to estimate savings if you could reuse results for files unchanged since that commit.
+The report still shows the full cost. You cannot combine `--plan` with `--baseline`.
 
 The optional `budget_usd` field in the file sets a spending limit for one run.
 The CLI uses estimates to decide whether to send each request. Actual
@@ -188,7 +279,7 @@ not change it to `failed`. Each notification has a `kind`:
 - `unmatched_override`: A pattern in `overrides` matches no checked file.
 - `skipped_symlink` gives the `path` and `reason` for each link skipped during
   directory or glob discovery. Text counts links with unchecked targets.
-  Use `--verbose` to list all skipped links or `--error-on-skipped-symlinks`
+  Use `--verbose` to list all skipped links or `--error-on skipped-symlink`
   to exit 2 even when another path reached the same file. To check a linked
   file, pass its path directly.
 - `discovery_error` names a path the CLI could not read during a directory or glob
@@ -216,16 +307,16 @@ echo ok > clean.md
 ln -s missing.md link.md
 
 exit_code=0
-omnicaliber --output-format json --error-on-skipped-symlinks '*.md' > links.json || exit_code=$?
+omnicaliber check --output-format json --error-on skipped-symlink '*.md' > links.json || exit_code=$?
 echo "$exit_code"
 
 exit_code=0
-printf 'clean.md\0missing.md\0' | omnicaliber --output-format json --files-from - --null > files.json || exit_code=$?
+printf 'clean.md\0missing.md\0' | omnicaliber check --output-format json --files-from - --null > files.json || exit_code=$?
 echo "$exit_code"
 
 printf 'one\ntwo\n' > long.md
 exit_code=0
-omnicaliber --output-format json long.md > lines.json || exit_code=$?
+omnicaliber check --output-format json long.md > lines.json || exit_code=$?
 echo "$exit_code"
 ```
 
@@ -252,7 +343,7 @@ In `files.json`, the input list explicitly named `missing.md`. The CLI tried
 to check it, so evaluation is partial and the gate reports an error. Look in
 that file's `failures` even if the command has no notifications.
 
-In the [CLI built from main](/omnicaliber/how-to/build-cli/), a worker
+In the [CLI built from main](/how-to/build-cli/), a worker
 can report an `inconclusive` result when it has insufficient evidence.
 The entry in `outcomes` gives the target and the reason.
 The corresponding entry in `failures` has the same `status`.
@@ -261,7 +352,7 @@ failure with status `failed`. The report keeps the valid findings.
 
 For a single check, mark the scan as failed if the report is missing,
 invalid or lacks `command`. Show the exit code and standard error. For
-example, `omnicaliber --config missing.json --output-format json clean.md`
+example, `omnicaliber check --config missing.json --output-format json clean.md`
 exits 2 before it writes a report.
 SDK, browser, MCP and watch reports can omit `command`. In that case the
 command status is unknown. See the

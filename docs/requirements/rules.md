@@ -57,7 +57,7 @@ the synchronous runner.
 Each rule definition shall declare its identity, locality, required analysis,
 provider requirements, typed options, documentation, and evaluator stage.
 Composition roots shall build an immutable registry from suite descriptors.
-Configuration selection and `--list-rules` shall use those descriptors;
+Configuration selection and `rule list` shall use those descriptors;
 selection shall have no fallback rule. Configured rules retain normalized
 options and their prepared evaluators. Execution shall check the declared
 requirements against the runner's available services and input before dispatch.
@@ -237,7 +237,7 @@ render the limitations after them and omit the heading when a rule declares
 none.
 
 The documentation shall be generated from those definitions so every
-surface renders the same text and cannot drift. The CLI `--explain <RULE>` command
+surface renders the same text and cannot drift. The CLI `rule explain <RULE>` command
 ([CLI spec](cli.md)) and the MCP `list_rules` tool
 ([MCP spec](mcp.md#list_rules)) render it, with MCP carrying documentation as tool
 output per [ADR 0017](../decisions/0017-local-mcp-server.md). Model-backed rules
@@ -262,7 +262,7 @@ SARIF `helpUri` and the language server's `codeDescription.href` shall link each
 first-party rule to its section of the
 [rule reference](../../docs-site/src/content/docs/reference/rules.md),
 for example
-`https://omnicaliber.github.io/omnicaliber/reference/rules/#omnicaliberno-em-dash`.
+`https://www.omnicaliber.com/reference/rules/#omnicaliberno-em-dash`.
 Rules from other owners shall have no link. `Metadata::documentation_url` shall be
 the only source of these URLs, and a browser test shall check that the built page
 has every anchor.
@@ -277,7 +277,7 @@ as the absolute URI of the rule's primary documentation, where "absolute" rules
 out a relative reference, not a fragment. LSP
 [defines `href`](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#codeDescription)
 as a URI with more information about the diagnostic. Each section is short and
-holds everything that `--explain` prints. Generate a page for each rule if
+holds everything that `rule explain` prints. Generate a page for each rule if
 sections grow to need examples or their own headings.
 
 The links have no version, so an old build can link to newer text. A rule's link
@@ -289,7 +289,7 @@ how other tools link their rules on 2026-12-11:
 | [Ruff](https://github.com/astral-sh/ruff/blob/main/crates/ruff_db/src/diagnostic/render/sarif.rs) | SARIF `helpUri` to a page for each rule, for the newest version  | Setting `helpUri`, with one address for the newest text | A page for each rule, for the reason above                                                                                               |
 | [markdownlint](https://github.com/DavidAnson/markdownlint/blob/v0.42.2/lib/rules.mjs)             | A page for each rule, at the release's Git tag                   | Nothing                                                 | The tag. We have no tagged releases yet. Reconsider it when they exist.                                                                  |
 | [ESLint](https://eslint.org/docs/latest/extend/custom-rules)                                      | `meta.docs.url`, which each rule's author sets                   | Keeping the link in rule metadata                       | A URL written by hand for each rule, because it can drift from the page. Plugin authors can't set one yet, so custom rules have no link. |
-| [ShellCheck](https://github.com/koalaman/shellcheck/blob/master/shellcheck.1.md)                  | By default, up to three wiki links at the end of terminal output | Nothing                                                 | Links in text output. The default layout stays short, and `--explain` prints the same text offline.                                      |
+| [ShellCheck](https://github.com/koalaman/shellcheck/blob/master/shellcheck.1.md)                  | By default, up to three wiki links at the end of terminal output | Nothing                                                 | Links in text output. The default layout stays short, and `rule explain` prints the same text offline.                                   |
 
 [Generated rule documentation](../../docs-site/src/content/docs/reference/rules.md) and the
 [documentation self-check](../../omnicaliber-cli/tests/applicability.rs) define and verify this
@@ -367,7 +367,7 @@ files, but it's a worker rule too.
 
 The registry catalog, `describe` JSON, the MCP `list_rules` and `describe`
 tools, and the generated rule reference shall give each rule's locality as
-`occurrence`, `document`, or `project`. `--explain` and `describe` text shall say
+`occurrence`, `document`, or `project`. `rule explain` and `describe` text shall say
 only when a rule can depend on other files.
 
 | Rule                                                              | Locality     | Inputs that can change the result                                                               |
@@ -657,7 +657,7 @@ field shall still fail. An inline JSON Schema in a rule's options keeps its own
 `$schema`, which selects the draft.
 
 The public site shall serve the schema at
-`https://omnicaliber.github.io/omnicaliber/schemas/omnicaliber.schema.json`.
+`https://www.omnicaliber.com/schemas/omnicaliber.schema.json`.
 It shall be the schema from the
 deployed revision, with no version in the URL.
 
@@ -933,7 +933,7 @@ override to standard error, with its position in `overrides` counted from zero.
   matches no checked file.
 
 The report is a warning and shall not change the exit status or the findings.
-With `--error-on-unmatched-overrides`, `check` shall exit 2 when it reports a
+With `--error-on unmatched-override`, `check` shall exit 2 when it reports a
 pattern. It shall still check the files, report their findings, and write the file
 that `--write-baseline` names. JSON and SARIF reports from `check` shall list
 each pattern as a [command notification](cli.md#command-outcome), at level `error`
@@ -1320,7 +1320,7 @@ tell the author to move `rule` into each case and keep `config` at the root.
 For an invalid expectation, the loader shall report the suite path, rule,
 case name, zero-based JSON path (such as `cases[1].expect[0]`) and reason.
 The case index identifies the case when its name is missing or blank.
-A load error gives `omnicaliber plugins test` exit status 2. If a finding
+A load error gives `omnicaliber plugin test-suite` exit status 2. If a finding
 differs from the expectation, the command shall show both the expected and
 actual findings and exit with status 1.
 
@@ -1424,7 +1424,7 @@ hide a change from a file finding to a span. The error shall name both choices.
 The [Python suite](../../examples/plugins/python-owner.cases.json) checks an
 empty mapping with `{"finding": "python-owner/check", "whole_file": true}`.
 Run it from the repository root with
-`target/debug/omnicaliber plugins test examples/plugins/python-owner.cases.json`.
+`target/debug/omnicaliber plugin test-suite examples/plugins/python-owner.cases.json`.
 For a duplicate handle in an inline set, use
 `{"finding": "people/duplicate", "path": "people/b.json", "whole_file": true, "code": "duplicate-handle"}`.
 
@@ -1435,7 +1435,7 @@ left over. A fixture whose adapter or check fails shall fail its case with the
 recorded failure detail rather than silently reporting no findings.
 
 The harness shall be reusable from the library (`execution::harness`) and
-surfaced as `omnicaliber plugins test SUITE...`, exiting non-zero when any
+surfaced as `omnicaliber plugin test-suite SUITE...`, exiting non-zero when any
 case fails. It tests a rule in isolation. A case with a `path` also exercises path
 overrides, but the suite does not certify which rules a whole run selects,
 applicability, or adapter wiring; the host-side
@@ -1825,7 +1825,7 @@ shows the complete selection.
 ## PDF policies
 
 The four [PDF rules](pdf.md) shall be opt-in, document-local checks available
-through configuration, overrides, and `--list-rules`. Their only setting shall
+through configuration, overrides, and `rule list`. Their only setting shall
 be `enabled`. Shared prose runners shall reject them.
 
 ## Worker plugins
@@ -1846,7 +1846,7 @@ environment. The host shall reject requests above 256 MiB of linear memory,
 The host and plugin workers shall communicate through the
 [Plugin Communication Protocol](../../UBIQUITOUS_LANGUAGE.md#extension-vocabulary).
 Plugins and their rules shall be declared in the same configuration format as
-built-in rules. [`omnicaliber FILE...`](cli.md#worker-rules-in-the-main-command)
+built-in rules. [`omnicaliber check FILE...`](cli.md#worker-rules-in-the-main-command)
 runs both kinds in one run, and [other hosts](#hosts-that-dont-run-workers) run
 only the built-in ones. See
 [ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md), including its
@@ -1921,6 +1921,11 @@ malformed braces make the instruction unavailable. Use plain text. The host
 rejects square and angle brackets to prevent embedded links, images and HTML.
 Keep examples and commands
 out of the instruction. Use the detailed settings for lists and objects.
+
+Worker manifests have no trigger fallback. Both an absent instruction and
+a template that fails with the effective options fail the
+[writing guidance check](cli.md#check-writing-guidance-in-ci) for a selected
+worker rule. A built-in rule can pass on its documented trigger alone.
 
 A worker rule shall use the common rule entry:
 
@@ -2951,7 +2956,7 @@ mapping. A non-literal fragment maps only when the edit covers it whole; an edit
 landing part-way into one is dropped rather than widened to the fragment's whole
 source envelope. A fix is atomic: its own edits shall not overlap.
 
-`omnicaliber --fix` shall apply the safe tier and rewrite changed files
+`omnicaliber check --fix` shall apply the safe tier and rewrite changed files
 in place; `--unsafe-fixes` shall additionally apply the unsafe tier; and
 `--fix-dry-run` shall print a diff and write nothing. `--unsafe-fixes` without
 `--fix` or `--fix-dry-run` shall be rejected. A run shall gate fixes to the
@@ -3945,7 +3950,7 @@ inputs, decision services, adapters, and reporters are not supported on this ent
 The usual identity, protocol version, exact package version pin, option-schema,
 selection, and ordered override validation shall apply to both execution entries.
 
-`Host::browser_plan` and `plugins browser-plan` shall resolve a configuration for one
+`Host::browser_plan` and `plugin browser-plan` shall resolve a configuration for one
 capture HTML path without executing plugin code or reading the page. The plan
 shall identify selected browser modules, native analyses and resolved options,
 and file-worker selections. The ordinary file runner shall reject live-page

@@ -9,7 +9,7 @@
       "line_links": true,
       "site_routes": [
         {
-          "prefix": "/omnicaliber/",
+          "prefix": "/",
           "source": "docs-site/src/content/docs"
         }
       ]

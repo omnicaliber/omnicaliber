@@ -44,12 +44,14 @@ use omnicaliber_core::rule_services::{RuleService, RuleServices};
 /// Options for the `mcp` subcommand.
 #[derive(clap::Args)]
 pub(crate) struct Options {
+    #[command(flatten)]
+    host: crate::HostArguments,
     /// Workspace root for resolving relative paths, where the search for
     /// configuration starts; defaults to the current directory.
     #[arg(long, value_name = "DIR")]
     root: Option<PathBuf>,
     /// Meter model calls against the USD ceiling in this JSON5
-    /// budget-assumptions file (the format the top-level `--budget` flag reads),
+    /// budget-assumptions file (the format `check --budget` reads),
     /// across every call in the session.
     ///
     /// Without it, as on the command line, model-backed rules that the
@@ -74,14 +76,14 @@ pub(crate) struct Options {
 }
 
 /// Serve the stdio MCP server until the client disconnects.
-pub(crate) async fn run(options: Options, args: &crate::Arguments) -> Result<u8, String> {
+pub(crate) async fn run(options: Options) -> Result<u8, String> {
     let workspace = crate::server_context::Workspace::load(options.root.as_deref())?;
     let workspace_root = workspace.root;
     let trusted = crate::server_context::TrustedFolders::new(
         &options.allow_config_commands,
         &workspace_root,
     )?;
-    let network = crate::network_at(args, &workspace_root)?;
+    let network = crate::network_at(&options.host.cache.network, &workspace_root)?;
     // One account for the session, so the budget is a cumulative ceiling over
     // `lint` and `fix` calls rather than a per-call limit (ADR 0020).
     let account = options
@@ -97,7 +99,7 @@ pub(crate) async fn run(options: Options, args: &crate::Arguments) -> Result<u8,
         })
         .transpose()?;
     let models = SessionModels::launch(
-        ModelAccess::new(args, workspace_root.clone(), account),
+        ModelAccess::new(&options.host, false, workspace_root.clone(), account),
         || {
             Ok(Providers::of(
                 &crate::read_config_from(None, &workspace_root)?.config,
@@ -786,7 +788,7 @@ impl LintServer {
                 .map(|raw| Ok(RunInput::file(&self.workspace_root, &validate_path(raw)?)))
                 .collect::<Result<Vec<_>, String>>()?;
             let arguments = run::named(&inputs);
-            let mut plan = RunPlan::new(
+            let (files, _) = RunPlan::describe_paths(
                 host,
                 PlanRequest {
                     inputs,
@@ -797,7 +799,7 @@ impl LintServer {
                     reject: Reject::Plan,
                 },
             )?;
-            let described = plan.describe()?.into_iter().zip(&params.paths);
+            let described = files.into_iter().zip(&params.paths);
             described
                 .map(|(file, raw)| FileRules {
                     path: Some(raw.clone()),

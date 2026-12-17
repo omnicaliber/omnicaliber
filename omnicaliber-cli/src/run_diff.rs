@@ -1,10 +1,12 @@
 //! Compare unfiltered evaluations without loading a project or running its rules.
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use omnicaliber_core::execution::run_results::RunReport;
+use omnicaliber_core::execution::run_results::{LinkCheck, LinkChecks, LinkOutcome, RunReport};
 use omnicaliber_core::finding_management::baseline::diagnostic_digest;
+use omnicaliber_core::references::ArtifactRef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -17,6 +19,8 @@ pub(crate) struct Options {
     #[arg(long, value_parser = ["text", "json"], default_value = "text")]
     output_format: String,
 }
+
+const REFERENCES: &str = "omnicaliber/references-exist";
 
 pub(crate) fn save(path: &Path, report: &RunReport, format: Option<&str>) -> Result<(), String> {
     let mut document = serde_json::to_value(report).map_err(|e| e.to_string())?;
@@ -36,6 +40,14 @@ pub(crate) fn save(path: &Path, report: &RunReport, format: Option<&str>) -> Res
             })
             .collect();
         record["local_rules"] = json!(local_rules);
+        if let [checks] = artifact.link_checks()
+            && artifact
+                .completed()
+                .iter()
+                .any(|id| id.as_str() == REFERENCES)
+        {
+            record["links"] = json!(checks);
+        }
         record["has_directives"] = json!(artifact.has_directives());
         for (i, finding) in artifact.findings().iter().enumerate() {
             record["findings"][i]["fingerprint"] = json!(diagnostic_digest(finding)?);
@@ -70,6 +82,7 @@ struct Command {
 #[derive(Deserialize)]
 struct Artifact {
     path: String,
+    links: Option<LinkChecks>,
     snapshot: Value,
     revision: Value,
     selected: Vec<String>,
@@ -90,6 +103,10 @@ struct Artifact {
 
 #[derive(Deserialize, Serialize)]
 struct Finding {
+    #[serde(skip_serializing, rename = "finding_code")]
+    code: Option<String>,
+    #[serde(skip_serializing)]
+    reference_type: Option<String>,
     rule_id: String,
     fingerprint: String,
     message: String,
@@ -164,7 +181,100 @@ struct Scope<'a> {
     file_set: bool,
     format_override: &'a Value,
     extraction: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<(&'a str, &'a ArtifactRef)>,
     gaps: Vec<&'static str>,
+}
+
+fn link_checks(artifact: &Artifact) -> Option<&LinkChecks> {
+    let links = artifact.links.as_ref()?;
+    (links.count == links.occurrences.len()
+        && !links.configuration.is_empty()
+        && !links.snapshot.is_empty()
+        && artifact.snapshot["digest"] == links.snapshot
+        && !links.from.project.is_empty()
+        && !links.from.path.is_empty()
+        && !links.from.revision.is_empty())
+    .then_some(links)
+}
+
+struct LinkIndex<'a> {
+    checks: &'a LinkChecks,
+    spans: BTreeMap<(usize, usize), &'a LinkCheck>,
+    destinations: BTreeMap<&'a str, Vec<&'a LinkCheck>>,
+}
+
+impl<'a> LinkIndex<'a> {
+    fn new(checks: &'a LinkChecks) -> Self {
+        let mut spans = BTreeMap::new();
+        let mut destinations = BTreeMap::<_, Vec<_>>::new();
+        for link in &checks.occurrences {
+            spans.insert((link.span.start, link.span.end), link);
+            destinations
+                .entry(link.destination.as_str())
+                .or_default()
+                .push(link);
+        }
+        Self {
+            checks,
+            spans,
+            destinations,
+        }
+    }
+
+    fn occurrence(&self, finding: &Finding) -> Option<&'a LinkCheck> {
+        let [fragment] = finding.fragments.as_slice() else {
+            return None;
+        };
+        if finding.reference_type.is_some()
+            || !finding.derivations.is_empty()
+            || fragment.evidence["representation"]["kind"] != "Source"
+            || fragment.evidence["representation"]["original"]["digest"] != self.checks.snapshot
+        {
+            return None;
+        }
+        let span = &fragment.evidence["span"];
+        let start = usize::try_from(span["start"].as_u64()?).ok()?;
+        let end = usize::try_from(span["end"].as_u64()?).ok()?;
+        self.spans.get(&(start, end)).copied()
+    }
+
+    fn resolution(&self, new: &Self, finding: &Finding) -> Option<&'static str> {
+        let link = self.occurrence(finding)?;
+        if finding.fragments[0].context_occurrences != 1
+            || self.destinations.get(link.destination.as_str())?.len() != 1
+            || !matches!(
+                (&link.outcome, finding.code.as_deref()),
+                (LinkOutcome::Missing, Some("missing"))
+                    | (LinkOutcome::MissingFragment, Some("missing-fragment"))
+            )
+        {
+            return None;
+        }
+        match new
+            .destinations
+            .get(link.destination.as_str())
+            .map(Vec::as_slice)
+        {
+            None if self.checks.snapshot != new.checks.snapshot => Some("removed"),
+            Some(
+                [
+                    LinkCheck {
+                        image,
+                        outcome: LinkOutcome::Verified(target),
+                        ..
+                    },
+                ],
+            ) if *image == link.image
+                && target.project == new.checks.from.project
+                && !target.path.is_empty()
+                && !target.revision.is_empty() =>
+            {
+                Some("target_verified")
+            }
+            _ => None,
+        }
+    }
 }
 
 fn scopes<'a>(run: &'a Run, artifacts: &[&'a Artifact], rule: &str) -> Vec<Scope<'a>> {
@@ -173,7 +283,14 @@ fn scopes<'a>(run: &'a Run, artifacts: &[&'a Artifact], rule: &str) -> Vec<Scope
         .filter(|a| a.selected.iter().any(|r| r == rule))
         .map(|a| {
             let mut gaps = Vec::new();
-            if !a.local_rules.iter().any(|id| id == rule) {
+            let project = if rule == REFERENCES {
+                link_checks(a).map(|links| (links.configuration.as_str(), &links.from))
+            } else {
+                None
+            };
+            if (rule == REFERENCES && project.is_none())
+                || (rule != REFERENCES && !a.local_rules.iter().any(|id| id == rule))
+            {
                 gaps.push("dependency scope extends beyond this artifact or is unknown");
             }
             if !a.snapshot["digest"].is_string() {
@@ -225,6 +342,7 @@ fn scopes<'a>(run: &'a Run, artifacts: &[&'a Artifact], rule: &str) -> Vec<Scope
                 file_set,
                 format_override: &run.format_override,
                 extraction,
+                project,
                 gaps,
             }
         })
@@ -239,6 +357,9 @@ fn scope_changes(old: &[Scope<'_>], new: &[Scope<'_>]) -> BTreeSet<&'static str>
         }
         if a.identity != b.identity {
             reasons.insert("evaluation identity changed");
+        }
+        if a.project != b.project {
+            reasons.insert("project or source identity changed");
         }
         if a.inputs != b.inputs {
             reasons.insert("dependencies changed");
@@ -262,6 +383,35 @@ fn scope_changes(old: &[Scope<'_>], new: &[Scope<'_>]) -> BTreeSet<&'static str>
         }
     }
     reasons
+}
+
+fn selection_gaps(
+    prev: &[Scope<'_>],
+    next: &[Scope<'_>],
+    b: &[&Artifact],
+    rule: &str,
+    reasons: &mut BTreeSet<&'static str>,
+) {
+    for (selection, missing) in [
+        (prev, "old rule selection missing"),
+        (next, "new rule selection missing"),
+    ] {
+        if selection.is_empty() {
+            reasons.insert(missing);
+        }
+        if selection
+            .iter()
+            .any(|s| s.identity.is_some_and(String::is_empty))
+        {
+            reasons.insert("empty evaluation identity");
+        }
+    }
+    if next.is_empty()
+        && b.iter()
+            .any(|artifact| artifact.skipped.iter().any(|skip| skip["rule"] == rule))
+    {
+        reasons.insert("skipped");
+    }
 }
 
 fn gaps(artifacts: &[&Artifact]) -> Vec<Value> {
@@ -299,10 +449,22 @@ struct Diff {
     new: Value,
     counts: Counts,
     coverage: Vec<Value>,
-    findings: Vec<Value>,
+    findings: Vec<FindingGroup>,
 }
 
-fn groups<'a>(artifacts: &[&'a Artifact], rule: &str) -> BTreeMap<String, Vec<&'a Finding>> {
+#[derive(Serialize)]
+struct FindingGroup {
+    #[serde(flatten)]
+    evidence: Value,
+    #[serde(skip)]
+    reason: Option<String>,
+}
+
+fn groups<'a>(
+    artifacts: &[&'a Artifact],
+    rule: &str,
+    links: Option<&LinkIndex<'_>>,
+) -> BTreeMap<String, Vec<&'a Finding>> {
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for f in artifacts
         .iter()
@@ -314,7 +476,11 @@ fn groups<'a>(artifacts: &[&'a Artifact], rule: &str) -> BTreeMap<String, Vec<&'
             .iter()
             .map(|frag| (&frag.path, &frag.source))
             .collect();
-        let key = json!([f.fingerprint, f.derivations, roles]).to_string();
+        // A reference definition can change outside the usage line's fingerprint.
+        let destination = links
+            .and_then(|index| index.occurrence(f))
+            .map(|link| &link.destination);
+        let key = json!([f.fingerprint, f.derivations, roles, destination]).to_string();
         groups.entry(key).or_default().push(f);
     }
     groups
@@ -366,9 +532,7 @@ impl Diff {
             for rule in rules {
                 let prev = scopes(old, a, rule);
                 let next = scopes(new, b, rule);
-                let comparable = old.tool_version == new.tool_version
-                    && prev == next
-                    && matches!(next.as_slice(),[s] if s.completed && s.gaps.is_empty() && s.identity.is_some_and(|id|!id.is_empty()));
+                let mut reasons = scope_changes(&prev, &next);
                 if prev != next
                     || next.iter().any(|s| {
                         !s.completed
@@ -384,10 +548,30 @@ impl Diff {
                     } else {
                         "rule_scope"
                     };
-                    let reasons = scope_changes(&prev, &next);
                     diff.coverage.push(json!({"kind":kind,"path":path,"rule":rule,"old":prev,"new":next,"reasons":reasons}));
                 }
-                diff.match_rule(path, groups(a, rule), groups(b, rule), comparable);
+                if old.tool_version != new.tool_version {
+                    reasons.insert("tool version changed");
+                }
+                selection_gaps(&prev, &next, b, rule, &mut reasons);
+                let links = match (a, b) {
+                    ([left], [right]) if reasons.is_empty() && rule == REFERENCES => {
+                        link_checks(left)
+                            .zip(link_checks(right))
+                            .map(|(a, b)| (LinkIndex::new(a), LinkIndex::new(b)))
+                    }
+                    _ => None,
+                };
+                if rule == REFERENCES && links.is_none() && reasons.is_empty() {
+                    reasons.insert("multiple source routes");
+                }
+                diff.match_rule(
+                    path,
+                    groups(a, rule, links.as_ref().map(|(old, _)| old)),
+                    groups(b, rule, links.as_ref().map(|(_, new)| new)),
+                    &reasons,
+                    links.as_ref(),
+                );
             }
         }
         diff
@@ -398,11 +582,18 @@ impl Diff {
         path: &str,
         old: BTreeMap<String, Vec<&Finding>>,
         mut new: BTreeMap<String, Vec<&Finding>>,
-        comparable: bool,
+        reasons: &BTreeSet<&str>,
+        links: Option<&(LinkIndex<'_>, LinkIndex<'_>)>,
     ) {
+        let local = reasons.is_empty() && links.is_none();
         for (key, prior) in old {
             let current = new.remove(&key).unwrap_or_default();
-            let state = match (prior.as_slice(), current.as_slice()) {
+            let resolution = match (links, prior.as_slice(), current.is_empty()) {
+                (Some((a, b)), [finding], true) => a.resolution(b, finding),
+                _ => None,
+            };
+            let comparable = local || resolution.is_some();
+            let (state, reason) = match (prior.as_slice(), current.as_slice()) {
                 (_, [])
                     if comparable
                         && prior.iter().flat_map(|f| &f.fragments).all(|frag| {
@@ -411,7 +602,7 @@ impl Diff {
                         }) =>
                 {
                     self.counts.resolved += prior.len();
-                    "resolved"
+                    ("resolved", None)
                 }
                 ([a], [b])
                     if a.fragments
@@ -429,26 +620,141 @@ impl Diff {
                         continue;
                     }
                     self.counts.changed += 1;
-                    "changed"
+                    ("changed", None)
                 }
                 _ => {
                     self.counts.uncertain += prior.len();
-                    "uncertain"
+                    let reason = if !current.is_empty() {
+                        format!(
+                            "ambiguous match ({} old, {} new, no unique correspondence)",
+                            prior.len(),
+                            current.len()
+                        )
+                    } else if links.is_some() {
+                        "cannot confirm removal or repair of a unique link".to_owned()
+                    } else if comparable {
+                        "derived fragment lacks unique context".to_owned()
+                    } else {
+                        format!(
+                            "cannot confirm absence ({})",
+                            reasons.iter().copied().collect::<Vec<_>>().join(", ")
+                        )
+                    };
+                    ("uncertain", Some(reason))
                 }
             };
-            self.findings.push(json!({"path":path,"state":state,"old":prior,"new":current,"comparable":comparable}));
+            let mut group = json!({"path":path,"state":state,"old":prior,"new":current,"comparable":comparable});
+            if let Some(reason) = resolution {
+                group["resolution"] = json!(reason);
+            }
+            self.findings.push(FindingGroup {
+                evidence: group,
+                reason,
+            });
         }
         for current in new.into_values() {
             self.counts.new += current.len();
-            self.findings.push(
-                json!({"path":path,"state":"new","old":[],"new":current,"comparable":comparable}),
-            );
+            self.findings.push(FindingGroup {
+                reason: None,
+                evidence: json!({"path":path,"state":"new","old":[],"new":current,"comparable":local}),
+            });
         }
     }
 }
 
+fn changed_rows<'a>(
+    old: &'a Value,
+    new: &'a Value,
+    key: &str,
+) -> BTreeMap<&'a str, [&'a Value; 2]> {
+    let mut rows = BTreeMap::new();
+    for (side, list) in [old, new].into_iter().enumerate() {
+        for row in list.as_array().into_iter().flatten() {
+            if let Some(name) = row[key].as_str() {
+                rows.entry(name).or_insert([&Value::Null; 2])[side] = row;
+            }
+        }
+    }
+    rows.retain(|_, [a, b]| a != b);
+    rows
+}
+
+fn render_file_sets(text: &mut String, entry: &Value) {
+    for (rule, [a, b]) in changed_rows(&entry["old"], &entry["new"], "rule") {
+        if a.is_null() || b.is_null() {
+            let action = if a.is_null() { "added" } else { "removed" };
+            let _ = writeln!(text, "file set rule {} {action}", json!(rule));
+        }
+        if a["failures"] != b["failures"] {
+            let _ = writeln!(
+                text,
+                "file set rule {} failures: {} -> {}",
+                json!(rule),
+                a["failures"],
+                b["failures"]
+            );
+        }
+        let names = [a, b]
+            .into_iter()
+            .filter_map(|v| v["sets"].as_object())
+            .flat_map(|sets| sets.keys())
+            .collect::<BTreeSet<_>>();
+        for name in names {
+            let left = &a["sets"][name];
+            let right = &b["sets"][name];
+            if left == right {
+                continue;
+            }
+            let _ = writeln!(text, "file set {} {}", json!(rule), json!(name));
+            for key in ["complete", "files", "exclude", "unlisted"] {
+                if left[key] != right[key] {
+                    let _ = writeln!(text, "  {key}: {} -> {}", left[key], right[key]);
+                }
+            }
+            render_members(text, &left["members"], &right["members"]);
+        }
+    }
+}
+
+fn render_members(text: &mut String, before: &Value, after: &Value) {
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut changed = Vec::new();
+    for (path, [old, new]) in changed_rows(before, after, "path") {
+        if old.is_null() {
+            added.push(path);
+        } else if new.is_null() {
+            removed.push(path);
+        } else {
+            changed.push(path);
+        }
+        if old["error"] != new["error"] {
+            let _ = writeln!(
+                text,
+                "  {} error: {} -> {}",
+                json!(path),
+                old["error"],
+                new["error"]
+            );
+        }
+    }
+    for (action, paths) in [("added", added), ("removed", removed), ("changed", changed)] {
+        const LIMIT: usize = 5;
+        if paths.is_empty() {
+            continue;
+        }
+        let _ = write!(text, "  {} {action}:", paths.len());
+        for path in paths.iter().take(LIMIT) {
+            let _ = write!(text, " {}", json!(path));
+        }
+        if paths.len() > LIMIT {
+            let _ = write!(text, " ({} omitted)", paths.len() - LIMIT);
+        }
+        text.push('\n');
+    }
+}
+
 fn render(diff: &Diff) -> String {
-    use std::fmt::Write as _;
     let c = &diff.counts;
     let mut text = format!(
         "{} new, {} resolved, {} changed, {} unchanged, {} uncertain\n",
@@ -471,26 +777,8 @@ fn render(diff: &Diff) -> String {
             let _ = writeln!(text, "  {}", note["message"]);
         }
     }
-    for entry in &diff.coverage {
-        if let Some(reasons) = entry.get("reasons") {
-            let _ = writeln!(
-                text,
-                "{} {} {} {}",
-                entry["kind"], entry["path"], entry["rule"], reasons
-            );
-            continue;
-        }
-        let _ = writeln!(
-            text,
-            "{} {} {}: {} -> {}",
-            entry["kind"].as_str().unwrap_or_default(),
-            entry["path"],
-            entry["rule"].as_str().unwrap_or_default(),
-            entry["old"],
-            entry["new"]
-        );
-    }
-    for group in &diff.findings {
+    for finding in &diff.findings {
+        let group = &finding.evidence;
         for side in ["old", "new"] {
             for f in group[side].as_array().into_iter().flatten() {
                 let frag = &f["fragments"][0];
@@ -509,10 +797,78 @@ fn render(diff: &Diff) -> String {
                     f["low_confidence"],
                     f["confidence"]
                 );
+                if let Some(resolution) = group["resolution"].as_str() {
+                    let _ = writeln!(text, "  link resolution: {resolution}");
+                }
+                if let Some(reason) = &finding.reason {
+                    let _ = writeln!(text, "  {reason}");
+                }
             }
         }
     }
+    render_coverage(&mut text, &diff.coverage);
     text
+}
+
+fn render_coverage(text: &mut String, coverage: &[Value]) {
+    for entry in coverage {
+        if entry["kind"] == "file_sets" {
+            render_file_sets(text, entry);
+            continue;
+        }
+        if let Some(routes) = entry.get("routes")
+            && routes[0] != routes[1]
+        {
+            let _ = writeln!(
+                text,
+                "{} {} routes: {} -> {}",
+                entry["kind"].as_str().unwrap_or_default(),
+                entry["path"],
+                routes[0],
+                routes[1]
+            );
+        }
+        if entry["old"] == entry["new"] {
+            continue;
+        }
+        if let Some(reasons) = entry.get("reasons") {
+            let _ = writeln!(
+                text,
+                "{} {} {} {}",
+                entry["kind"].as_str().unwrap_or_default(),
+                entry["path"],
+                entry["rule"],
+                reasons
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            continue;
+        }
+        for side in ["old", "new"] {
+            for gap in entry[side].as_array().into_iter().flatten() {
+                for (kind, detail) in gap.as_object().into_iter().flatten() {
+                    let _ = write!(text, "{side} {} {kind}", entry["path"]);
+                    if let Some(rule) = detail.get("rule").or_else(|| detail.get("extension")) {
+                        let _ = write!(text, " {rule}");
+                    }
+                    for field in ["input", "target", "status"] {
+                        if let Some(value) = detail.get(field) {
+                            let _ = write!(text, " {field}={value}");
+                        }
+                    }
+                    let message = detail
+                        .get("reason")
+                        .or_else(|| detail.get("message"))
+                        .unwrap_or(detail);
+                    let _ = writeln!(text, " {message}");
+                }
+            }
+        }
+    }
 }
 
 pub(crate) fn run(options: &Options) -> Result<u8, String> {

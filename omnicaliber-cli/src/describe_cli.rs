@@ -37,7 +37,12 @@ pub(crate) struct Options {
     /// Report only these rules; repeat or separate IDs with commas.
     #[arg(long = "rule", value_name = "ID", value_delimiter = ',', value_parser = clap::builder::NonEmptyStringValueParser::new())]
     selected: Vec<String>,
-    /// Serialization: json (default), text, markdown, or guidance.
+    /// Report guidance gaps on stderr without printing the rules. Conflicts with --output-format.
+    ///
+    /// Exit 1 if any active rule lacks both a usable instruction and a trigger.
+    #[arg(long, conflicts_with = "output_format")]
+    check_guidance: bool,
+    /// Choose how to display the effective rules.
     #[arg(long, value_enum, default_value_t = DescribeFormat::Json)]
     output_format: DescribeFormat,
     /// Describe every file as this format, as when checking with `--format`.
@@ -54,14 +59,10 @@ pub(crate) struct Options {
 
 /// Resolve the effective ruleset for each requested path and emit it.
 pub(crate) fn run(options: Options) -> Result<u8, String> {
-    let Options {
-        config: explicit,
-        selected,
-        output_format,
-        format,
-        no_ignore,
-        files: requested,
-    } = options;
+    let requested = options.files;
+    let selected = options.selected;
+    let explicit = options.config.as_deref();
+    let format = options.format.as_deref();
     // `describe` inspects paths, not content, so there is no stdin to read; the
     // MCP surface rejects "-" for the same reason.
     if requested.iter().any(|path| crate::inputs::is_stdin(path)) {
@@ -73,7 +74,7 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
         root,
         notice,
         path: config_path,
-    } = crate::read_config_from(explicit.as_deref(), &cwd)?;
+    } = crate::read_config_from(explicit, &cwd)?;
     if crate::sandbox::external_only()? {
         config.sandbox_only()?;
     }
@@ -88,7 +89,7 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
         config.clone(),
         omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
     )?
-    .with_format(format.as_deref());
+    .with_format(format);
     // No paths means the repository default set: base rules, no path overrides.
     // It depends on no input, so it needs no plan.
     let mut status = 0;
@@ -106,7 +107,7 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
         let crate::discovery::Discovery { inputs, errors, .. } = crate::discovery::resolve(
             &requested,
             &crate::discovery::Filters {
-                respect_ignore: !no_ignore,
+                respect_ignore: !options.no_ignore,
                 accepts: &crate::discovery::lintable(config.format_extensions()),
                 exclusions: config.exclusions(),
                 literal_only: false,
@@ -126,7 +127,8 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
             } else {
                 Vec::new()
             };
-        let mut plan = RunPlan::new(
+        let settings = host.run_settings()?;
+        let (files, skips) = RunPlan::describe_paths(
             host,
             PlanRequest {
                 inputs,
@@ -137,29 +139,53 @@ pub(crate) fn run(options: Options) -> Result<u8, String> {
                 reject: Reject::Plan,
             },
         )?;
-        let files = plan.describe()?;
-        for line in plan.skips().summary() {
+        for line in skips.summary() {
             eprintln!("{line}");
         }
         for entry in &unmatched {
             eprintln!("{}", entry.line());
         }
-        Description::new(plan.host().run_settings()?, files)
+        Description::new(settings, files)
     };
+    if options.check_guidance {
+        return Ok(status.max(check_guidance(&document)));
+    }
     let path = config_path
         .as_deref()
         .map(|p| p.strip_prefix(&cwd).unwrap_or(p));
-    let rendered = match output_format {
+    let rendered = match options.output_format {
         DescribeFormat::Json => {
             serde_json::to_string_pretty(&document).map_err(|error| error.to_string())?
         }
-        DescribeFormat::Guidance => guidance::render(&document, !selected.is_empty(), path)?,
+        DescribeFormat::Guidance => {
+            guidance::render(&document, !selected.is_empty(), path, explicit, format)?
+        }
         DescribeFormat::Text => render_text(&document),
         DescribeFormat::Markdown => render_markdown(&document),
     };
     let mut out = io::stdout().lock();
     writeln!(out, "{rendered}").map_err(|error| error.to_string())?;
     Ok(status)
+}
+
+fn check_guidance(document: &Description) -> u8 {
+    let mut status = 0;
+    for file in &document.files {
+        for rule in &file.rules {
+            if rule.guidance.is_some() || rule.summary.is_some() {
+                continue;
+            }
+            let reason = if rule.has_guidance_template {
+                "guidance template is invalid or cannot resolve with effective options"
+            } else {
+                "manifest has no guidance"
+            };
+            let path = omnicaliber_core::reporting::escape_line(path_label(file));
+            eprintln!("{path}: {}: {reason}", rule.id);
+            status = 1;
+        }
+    }
+    status
 }
 
 /// A path label for display; the repository default set has no path.

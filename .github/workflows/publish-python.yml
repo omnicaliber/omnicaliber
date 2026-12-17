@@ -1,0 +1,87 @@
+name: Publish Python worker
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-worker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+          enable-cache: false
+      - name: Build from the published tag and download its CLI
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          test "$GITHUB_REF" = "refs/tags/$TAG"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/$TAG^{commit}")"
+          git merge-base --is-ancestor HEAD origin/main
+          python3 scripts/build_worker.py --tag "$TAG"
+          commit=$(git rev-parse HEAD)
+          archive="omnicaliber-${TAG#v}-x86_64-unknown-linux-gnu"
+          cd "$RUNNER_TEMP"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "$archive.tar.gz" -p SHA256SUMS
+          sha256sum --ignore-missing -c SHA256SUMS | grep -Fx "$archive.tar.gz: OK"
+          tar -xOf "$archive.tar.gz" "$archive/BUILD.json" |
+            jq -e --arg commit "$commit" '.commit == $commit'
+          tar -xzf "$archive.tar.gz" "$archive/omnicaliber"
+          mv "$archive/omnicaliber" ./omnicaliber
+      - name: Build the worker and a local CLI for a manual rehearsal
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          python3 scripts/build_worker.py
+          cargo build --locked -p omnicaliber-cli --bin omnicaliber
+          cp target/debug/omnicaliber "$RUNNER_TEMP/"
+      - run: bash scripts/test-worker-package.sh "$RUNNER_TEMP/omnicaliber"
+      - run: uv publish --dry-run dist/worker/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker
+          path: dist/worker/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: >-
+      github.event_name == 'release' && github.event.action == 'published' &&
+      !github.event.release.draft && github.repository == 'omnicaliber/omnicaliber' &&
+      !github.event.repository.fork && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: worker
+          path: dist
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+          enable-cache: false
+      - name: Verify any earlier uploads before sending either file
+        run: |
+          uv publish --dry-run --check-url https://pypi.org/simple dist/*
+          uv publish --trusted-publishing always --check-url https://pypi.org/simple dist/*

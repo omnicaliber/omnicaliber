@@ -41,7 +41,7 @@ MARKDOWN
 ${JSON.stringify(inventory, null, 2)}
 JSON
   echo '{"rules":{"omnicaliber/references-exist":{}}}' > omnicaliber.json
-  omnicaliber --project project.json ${input}
+  omnicaliber check --project project.json ${input}
 )`;
 }
 
@@ -132,7 +132,7 @@ export const walkthroughs = {
     requirement:
       'Run from the repository root with Python 3.10 or later and the CLI on PATH.',
     command:
-      'cd examples/file-sets && omnicaliber plugins test rules.cases.json',
+      'cd examples/file-sets && omnicaliber plugin test-suite rules.cases.json',
     path: 'examples/file-sets/rules.cases.json',
   },
   text: {
@@ -153,7 +153,7 @@ export const walkthroughs = {
     ],
     requirement:
       'Needs a Git checkout with the base revision fetched, so the browser does not run it. The browser examples run the existence and value checks.',
-    command: 'omnicaliber --base main server/events.py',
+    command: 'omnicaliber check --base main server/events.py',
     path: 'docs/requirements/rules.md',
   },
   records: {
@@ -177,7 +177,7 @@ export const walkthroughs = {
     requirement:
       'Local deterministic checks. No model or API key required. Python workers also expose strict date conversion; custom Rust rules can check records and collections.',
     command:
-      'cargo run -p omnicaliber-cli -- --config examples/structured-bounds.json examples/structured/bounds.jsonl',
+      'cargo run -p omnicaliber-cli -- check --config examples/structured-bounds.json examples/structured/bounds.jsonl',
     path: 'examples/structured/README.md',
   },
   documents: {
@@ -202,7 +202,7 @@ export const walkthroughs = {
     requirement:
       'Runs in the native host. PDF text and page rendering use Poppler; DOCX prose needs a configured extractor. Model-based page review requires a provider and budget.',
     command:
-      'cargo run -p omnicaliber-cli -- --no-env-file --config examples/pdf/publication.json examples/pdf/release-draft.pdf',
+      'cargo run -p omnicaliber-cli -- check --no-env-file --config examples/pdf/publication.json examples/pdf/release-draft.pdf',
     path: 'examples/pdf/README.md',
   },
   scans: {
@@ -227,7 +227,7 @@ export const walkthroughs = {
     requirement:
       'Runs locally with Poppler and Tesseract on PATH. No model or API key required.',
     command:
-      'cargo run -p omnicaliber-cli -- --no-env-file --config examples/pdf/scanned.json --output-format json examples/pdf/scanned.pdf',
+      'cargo run -p omnicaliber-cli -- check --no-env-file --config examples/pdf/scanned.json --output-format json examples/pdf/scanned.pdf',
     path: 'examples/pdf/README.md',
   },
   images: {
@@ -251,7 +251,7 @@ export const walkthroughs = {
     requirement:
       'OCR uses a local Tesseract installation by default. Visual review sends PNG pixels to the configured provider. The command below plans the checks without making model calls.',
     command:
-      'cargo run -p omnicaliber-cli -- --config examples/conceptual-type-facet.json --rule omnicaliber/image-visual-jev --plan --budget examples/budget.json5 examples/embedded-images/pie-chart.docx',
+      'cargo run -p omnicaliber-cli -- check --config examples/conceptual-type-facet.json --rule omnicaliber/image-visual-jev --plan --budget examples/budget.json5 examples/embedded-images/pie-chart.docx',
     path: 'examples/embedded-images/README.md',
   },
   audio: {
@@ -291,7 +291,7 @@ export const walkthroughs = {
     requirement:
       'Requires a transcript command that prints the documented JSON; none is bundled. Your command may use a hosted transcription service. Metadata checks use the Rust API and ffprobe; see examples/audio-lint.rs.',
     command:
-      'cargo run -p omnicaliber-cli -- --config audio.json /path/to/recording.wav',
+      'cargo run -p omnicaliber-cli -- check --config audio.json /path/to/recording.wav',
     path: 'docs/requirements/audio.md',
   },
   relationships: {
@@ -314,7 +314,7 @@ export const walkthroughs = {
     requirement:
       'Runs a Python worker rule. Extraction needs Xberg for DOCX and Poppler for PDF, and the comparison needs OPENROUTER_API_KEY. Set the paths in the configuration for your files. Native Rust rules can compare files too.',
     command:
-      'omnicaliber --config examples/plugins/compare-docx-pdf-policy.json --budget examples/budget.json5 /path/to/statement.docx',
+      'omnicaliber check --config examples/plugins/compare-docx-pdf-policy.json --budget examples/budget.json5 /path/to/statement.docx',
     path: 'examples/plugins/compare-prose.md',
   },
   todos: {
@@ -335,7 +335,7 @@ export const walkthroughs = {
     requirement:
       'Needs OPENROUTER_API_KEY for the local gate and PARALLEL_API_KEY for the web-grounded verifier. A verdict is reused for seven days by default. The browser example runs the gate only and lists verification as not run.',
     command:
-      'omnicaliber --config examples/todo-conditions/policy.json examples/todo-conditions/compat-notes.md',
+      'omnicaliber check --config examples/todo-conditions/policy.json examples/todo-conditions/compat-notes.md',
     path: 'docs/requirements/todo-conditions.md',
   },
 };

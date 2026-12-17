@@ -13,7 +13,7 @@ OmniCaliber checks its own workflows with the first rule, from
 `rules.py` needs Python 3.10 or later on `PATH`. Run these commands from this directory:
 
 ```sh
-omnicaliber workflows/build.yml
+omnicaliber check workflows/build.yml
 ```
 
 ```text
@@ -27,7 +27,7 @@ standard error that it skipped `project/flag-has-entry`, because the workflow is
 To run both rules, name the directory:
 
 ```sh
-omnicaliber .
+omnicaliber check .
 ```
 
 `project.json` names each set and the input that the rule reads. `omnicaliber.json` gives
@@ -37,7 +37,7 @@ has the details.
 
 ## Test both rules in one suite
 
-Run `omnicaliber plugins test rules.cases.json` here. In [the suite](rules.cases.json),
+Run `omnicaliber plugin test-suite rules.cases.json` here. In [the suite](rules.cases.json),
 each case names its own `rule`. The first two cases check workflow versions.
 The third checks a feature flag against its registry. Each rule needs a case
 with an empty `expect`.

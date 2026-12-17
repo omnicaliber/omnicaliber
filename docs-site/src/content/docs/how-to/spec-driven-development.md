@@ -5,11 +5,14 @@ description: Check the status of specifications and decision records, and the re
 ---
 
 The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/omnicaliber/how-to/install/) shows how to put
+[Install the CLI](/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`.
 
-For the optional `guidance` field, [build the CLI from source](/omnicaliber/how-to/build-cli/) on `main`.
-If your CLI rejects that field, omit its line from the manifest.
+Version 0.8.0 supports the optional `guidance` field in worker manifests.
+Version 0.7.0 rejects the manifest if it contains this field.
+Before you add it, update every pinned CLI to 0.8.0 or later, including local hooks and CI.
+
+The examples use the commands from `main`. With 0.8.0, omit `check` after `omnicaliber`.
 
 In spec-driven development, a project keeps its specifications and architecture
 decision records (ADRs) with its code. This configuration checks these
@@ -62,7 +65,7 @@ two JSON files in its root directory.
    ```
 
    In an ADR, the value of `superseded_by` must have quotation marks, for example
-   `"0002"`. The schema in step 2 accepts only a string. [Check references to decision records](/omnicaliber/how-to/project-links/#check-references-to-decision-records)
+   `"0002"`. The schema in step 2 accepts only a string. [Check references to decision records](/how-to/project-links/#check-references-to-decision-records)
    gives the meaning of each field.
 
 2. Make `omnicaliber.json`. Each item in `overrides` applies to one type of
@@ -232,7 +235,7 @@ These documents contain four errors. If you use your own documents, go to
 1. Check the directory that contains the ADRs and specifications:
 
    ```sh
-   omnicaliber docs
+   omnicaliber check docs
    ```
 
    For the example documents, the command gives these errors and exit code 1:
@@ -253,7 +256,7 @@ These documents contain four errors. If you use your own documents, go to
 
    The missing `issue` has no text to highlight, so the finding points to the
    start of the mapping. If you add `"additionalProperties": false` to a
-   schema, the [CLI built from main](/omnicaliber/how-to/build-cli/)
+   schema, the [CLI built from main](/how-to/build-cli/)
    highlights a single unexpected key. If one error lists several keys,
    the finding points to the start of the mapping.
 
@@ -269,7 +272,7 @@ These documents contain four errors. If you use your own documents, go to
    The command gives no findings and exit code 0.
 
 Exit code 2 shows that a check did not complete. It is not a pass.
-[Exit codes](/omnicaliber/reference/command-line/#exit-codes) gives
+[Exit codes](/reference/command-line/#exit-codes) gives
 the meaning of each code.
 
 ## Change the policy
@@ -286,7 +289,7 @@ If many of your documents have findings, you can accept the findings in a baseli
 1. Write the baseline:
 
    ```sh
-   omnicaliber --write-baseline baseline.json docs
+   omnicaliber check --write-baseline baseline.json docs
    ```
 
    If a check does not complete, the CLI does not write the file.
@@ -294,7 +297,7 @@ If many of your documents have findings, you can accept the findings in a baseli
 2. Use the baseline in each subsequent run:
 
    ```sh
-   omnicaliber --baseline baseline.json docs
+   omnicaliber check --baseline baseline.json docs
    ```
 
    The command gives only the findings that are not in the baseline.
@@ -513,7 +516,7 @@ necessary. These steps continue the example, after you correct its errors.
    ```
 
 5. In `docs/specs/storage.md`, change `ADR-0002` to `ADR-0001`. Then run
-   `omnicaliber docs`.
+   `omnicaliber check docs`.
 
    The command gives this error and exit code 1:
 
@@ -561,7 +564,7 @@ The rule has these limits. In each condition, the exit code can be 0:
   `[the old format](docs/adr/0001-text-file.md)`.
 - The rule reads the ADRs only when you check a document that is not in `docs/adr`.
 
-[Write a rule in Python](/omnicaliber/how-to/python-rule/) gives more
+[Write a rule in Python](/how-to/python-rule/) gives more
 information about project rules.
 
 ## Conditions that the configuration does not check
@@ -579,20 +582,20 @@ problem only when a document refers to that number. The run then gives exit code
 or 2.
 
 To check a condition in one document, you can
-[write a rule in Python](/omnicaliber/how-to/python-rule/) or
-[in JavaScript](/omnicaliber/how-to/javascript-rule/).
+[write a rule in Python](/how-to/python-rule/) or
+[in JavaScript](/how-to/javascript-rule/).
 
 ## Add related checks
 
 Before you use the reference rules in continuous integration, or CI, read their
-[limits](/omnicaliber/how-to/project-links/#limits).
+[limits](/how-to/project-links/#limits).
 
 - To find a path to a code file that does not exist,
-  [check file paths in inline code](/omnicaliber/how-to/project-links/#check-file-paths-in-inline-code).
+  [check file paths in inline code](/how-to/project-links/#check-file-paths-in-inline-code).
 - To make a value in a specification agree with the code,
-  [keep a value the same in two files](/omnicaliber/how-to/sync-values/).
+  [keep a value the same in two files](/how-to/sync-values/).
 - To find work that a closed issue no longer prevents,
-  [find TODO comments that you can do now](/omnicaliber/how-to/todo-conditions/).
+  [find TODO comments that you can do now](/how-to/todo-conditions/).
 - To run the checks for each change,
-  [use the rules in CI](/omnicaliber/how-to/project-links/#use-the-rules-in-ci)
-  or [check files before each commit](/omnicaliber/how-to/pre-commit/).
+  [use the rules in CI](/how-to/project-links/#use-the-rules-in-ci)
+  or [check files before each commit](/how-to/pre-commit/).

@@ -5,7 +5,7 @@ description: Find links, decision record references, and file paths that have no
 ---
 
 The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/omnicaliber/how-to/install/) shows how to put
+[Install the CLI](/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`.
 
 Two rules compare the references in a file with the files in your project:
@@ -69,7 +69,7 @@ two JSON files in its root directory.
 4. Check the file:
 
    ```sh
-   omnicaliber README.md
+   omnicaliber check README.md
    ```
 
    The command gives this error and exit code 1:
@@ -91,7 +91,7 @@ two JSON files in its root directory.
 
    The command gives no findings and exit code 0.
 
-To check all the files in the directory, use `omnicaliber .`. The CLI then shows a
+To check all the files in the directory, use `omnicaliber check .`. The CLI then shows a
 message that the rule does not apply to the JSON files. This command also checks
 the comments in code files. It does not check files that Git ignores.
 
@@ -144,7 +144,7 @@ different anchors for headings. Thus you must tell the rule which style to use.
 4. Check the file:
 
    ```sh
-   omnicaliber README.md
+   omnicaliber check README.md
    ```
 
    The command gives this error and exit code 1:
@@ -169,7 +169,7 @@ has that line.
 ## Check links to published pages
 
 Suppose your site serves `/guide/install/` from `docs/install.md`.
-[Build the CLI from main](/omnicaliber/how-to/build-cli/) to check
+[Build the CLI from main](/how-to/build-cli/) to check
 the link against the Markdown source before you publish.
 
 1. Add `site_routes` to the `local` project in `project.json`. The project
@@ -186,7 +186,7 @@ the link against the Markdown source before you publish.
    ```
 
 2. Create `docs/install.md` and change the link in `README.md` to
-   `[installation guide](/guide/install/)`. Run `omnicaliber README.md`.
+   `[installation guide](/guide/install/)`. Run `omnicaliber check README.md`.
 
 The link passes if exactly one of `docs/install.md` and
 `docs/install/index.md` exists. If both exist, the target is ambiguous.
@@ -346,7 +346,7 @@ the CLI how to find these references and the records that they identify.
 5. Check the file:
 
    ```sh
-   omnicaliber design.md
+   omnicaliber check design.md
    ```
 
    The command gives these errors and exit code 1:
@@ -362,8 +362,8 @@ the CLI how to find these references and the records that they identify.
      "ADR-0003"
    ```
 
-   With a [CLI built from main](/omnicaliber/how-to/build-cli/), run
-   `omnicaliber --output-format json design.md`. The finding for `ADR-0003`
+   With a [CLI built from main](/how-to/build-cli/), run
+   `omnicaliber check --output-format json design.md`. The finding for `ADR-0003`
    has `"reference_type": "adr"` and `"finding_code": "missing"`.
    Use the first field to identify the pattern and the second to group failures
    by cause. Ordinary Markdown links and images omit `reference_type`.
@@ -439,7 +439,7 @@ reference type for them.
 4. Check the file:
 
    ```sh
-   omnicaliber CONTRIBUTING.md
+   omnicaliber check CONTRIBUTING.md
    ```
 
    The command gives this error and exit code 1:
@@ -552,7 +552,7 @@ rules in CI:
   gives its status only in its text, the rule does not give a finding. This also
   occurs if the record uses a different field name. The CLI does not tell you that
   the field is absent. To read the status from the text,
-  [add a project rule](/omnicaliber/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text).
+  [add a project rule](/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text).
 - **Ignored files.** A directory in the command does not give files that Git
   ignores, `.txt` files, or files of an unknown type. The CLI does not tell you
   about these files.
@@ -562,16 +562,16 @@ correct, but the check is not complete.
 
 ## Use the rules in CI
 
-1. Install an exact version of the CLI. [Select a version](/omnicaliber/how-to/install/#select-a-version)
+1. Install an exact version of the CLI. [Select a version](/how-to/install/#select-a-version)
    explains the version numbers.
 
-2. Run `omnicaliber .` from the directory that contains `omnicaliber.json`.
+2. Run `omnicaliber check .` from the directory that contains `omnicaliber.json`.
 
 3. Make the job fail if the exit code is not 0.
-   [Exit codes](/omnicaliber/reference/command-line/#exit-codes)
+   [Exit codes](/reference/command-line/#exit-codes)
    gives the meaning of each code.
 
 The rules reference gives more limits for
-[`omnicaliber/references-exist`](/omnicaliber/reference/rules/#omnicaliberreferences-exist)
+[`omnicaliber/references-exist`](/reference/rules/#omnicaliberreferences-exist)
 and
-[`omnicaliber/stale-adr-reference`](/omnicaliber/reference/rules/#omnicaliberstale-adr-reference).
+[`omnicaliber/stale-adr-reference`](/reference/rules/#omnicaliberstale-adr-reference).

@@ -108,5 +108,5 @@ test('an engine crash fails one file and the next file still runs', async ({page
 test('the exported command lets the extension select the reader', async ({page}) => {
   await useCodeChecks(page);
   await page.locator('#exports > summary').click();
-  await expect(page.locator('#cli')).toHaveText("omnicaliber --config omnicaliber.json -- 'limits.rs'");
+  await expect(page.locator('#cli')).toHaveText("omnicaliber check --config omnicaliber.json -- 'limits.rs'");
 });

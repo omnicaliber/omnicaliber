@@ -39,7 +39,7 @@ test('co-change is a native walkthrough with recorded output', async ({page}) =>
   const card = page.locator('.walkthrough');
   await expect(card).toContainText('Update both sides of a linked block.');
   await expect(card).toContainText("but `docs/events.md#event-list` didn't");
-  await expect(card.locator('.example-command')).toHaveText('omnicaliber --base main server/events.py');
+  await expect(card.locator('.example-command')).toHaveText('omnicaliber check --base main server/events.py');
 });
 
 test('block consistency is unavailable without an AI provider', async ({page}) => {

@@ -79,6 +79,7 @@ fn cli_timeout_preserves_completed_findings_from_later_files() {
     std::fs::write(&image, b"\x89PNG\r\n\x1a\n").unwrap();
     std::fs::write(&markdown, "hello—world").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .parent()

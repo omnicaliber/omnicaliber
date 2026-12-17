@@ -5,9 +5,9 @@ findings. The API example exits 1 because of its schema errors. The dataset
 example exits 0 because its findings are only warnings and notes.
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/structured-api.json examples/structured/api.yaml
-cargo run --locked -p omnicaliber-cli -- \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/structured-dataset.json examples/structured/conversations.jsonl
 ```
 
@@ -40,7 +40,7 @@ findings with the exact `\u2014` source bytes.
 Run both deterministic checks with:
 
 ```sh
-cargo run -p omnicaliber-cli -- --config examples/structured-bounds.json examples/structured/bounds.jsonl
+cargo run -p omnicaliber-cli -- check --config examples/structured-bounds.json examples/structured/bounds.jsonl
 ```
 
 The first record passes; the second reports both reversed intervals and exits 1.
@@ -101,7 +101,7 @@ budget and cache settings.
 Check SKU values across a JSONL file:
 
 ```sh
-cargo run -p omnicaliber-cli -- --config examples/structured-unique.json examples/structured/products.jsonl
+cargo run -p omnicaliber-cli -- check --config examples/structured-unique.json examples/structured/products.jsonl
 ```
 
 This exits 1 with one duplicate group: the first SKU-A is primary evidence and
@@ -141,7 +141,7 @@ Self-lint checks ADR numbers using a generated inventory:
 
 ```bash
 set -o pipefail
-uv run --locked --only-group dev python scripts/adr_inventory.py | cargo run -p omnicaliber-cli -- --config examples/adr-numbering.json --no-env-file --format jsonl -
+uv run --locked --only-group dev python scripts/adr_inventory.py | cargo run -p omnicaliber-cli -- check --config examples/adr-numbering.json --no-env-file --format jsonl -
 ```
 
 The generator reads numbered Markdown filenames from `docs/decisions`, including

@@ -139,11 +139,6 @@ wheels = [
 name = "omnicaliber"
 source = { editable = "." }
 
-[package.optional-dependencies]
-msgpack = [
-    { name = "msgpack" },
-]
-
 [package.dev-dependencies]
 dev = [
     { name = "grimp" },
@@ -154,8 +149,6 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "msgpack", marker = "extra == 'msgpack'", specifier = ">=1.2" }]
-provides-extras = ["msgpack"]
 
 [package.metadata.requires-dev]
 dev = [

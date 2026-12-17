@@ -5,7 +5,7 @@ description: Technical terms used in this documentation.
 ---
 
 This list gives the meaning of each technical noun in this documentation.
-[Terms in other tools](/omnicaliber/explanation/terms-in-other-tools/)
+[Terms in other tools](/explanation/terms-in-other-tools/)
 compares these terms with the terms of other linters.
 
 ## Rules and checks

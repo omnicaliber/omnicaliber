@@ -28,9 +28,9 @@ inputs on both sides of the boundary.
 
 ```sh
 omnicaliber --version
-omnicaliber --list-rules
+omnicaliber rule list
 omnicaliber describe billing/a.md support/a.md
-omnicaliber --explain omnicaliber/preferred-terms
+omnicaliber rule explain omnicaliber/preferred-terms
 ```
 
 Check the effective options, severity and exclusions. Reuse an existing check

@@ -70,19 +70,22 @@ use omnicaliber_core::{
     texts::Texts,
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum DiscoveryWarning {
+    /// Any symlink skipped during directory or glob discovery, even if another path reaches its target.
+    SkippedSymlink,
+    /// An override pattern matches no checked file. Pass the configuration directory or a parent. Conflicts with --watch.
+    UnmatchedOverride,
+}
+
 /// Check documents, data, images, and audio with the configured rules.
 #[derive(Parser)]
 #[command(
-    name = "omnicaliber",
-    subcommand_negates_reqs = true,
-    args_conflicts_with_subcommands = true,
-    version,
     after_help = "Without --config, reads the nearest omnicaliber.json or omnicaliber.json5 in the current
 directory or a parent, up to the root of the Git work tree. If one directory has both,
 use --config to choose one.
 Otherwise runs omnicaliber/front-matter-truncated-value, omnicaliber/no-em-dash,
 omnicaliber/suppression-reason, and omnicaliber/unused-suppression. Frequency checking requires a configured limit.
-Use --list-rules to list rule IDs and --explain <RULE> to print a rule's documentation.
 A configuration can enable plugin rules, adapters, extractors, and a reporter. Each
 runs a program that the configuration names, with your permissions and environment.
 Findings carry a severity (error, warning, info); only error-severity findings
@@ -94,8 +97,6 @@ Exit codes: 0 no error-severity findings, 1 error-severity findings, 2 input/con
     reason = "independent CLI flags, not a state machine"
 )]
 struct Arguments {
-    #[command(subcommand)]
-    command: Option<plugin_cli::Command>,
     /// Reject command plugins, auxiliary sources and configured executable paths.
     #[arg(long)]
     sandbox_only: bool,
@@ -115,9 +116,9 @@ struct Arguments {
     /// Estimate selected remote work without API calls or credentials. Requires --budget.
     #[arg(long, requires = "budget", conflicts_with_all = ["baseline", "write_baseline", "accounting_report"])]
     plan: bool,
-    /// Estimate savings if files unchanged from this Git commit can be reused.
+    /// With --plan, estimate savings from reusing files unchanged since this Git commit.
     #[arg(long, requires = "plan", value_name = "REF")]
-    git_baseline: Option<String>,
+    estimate_reuse_from: Option<String>,
     /// Report `omnicaliber-sync` blocks that changed since the merge-base of
     /// HEAD and this Git revision while their targets didn't (co-change).
     #[arg(long, value_name = "REF", value_parser = clap::builder::NonEmptyStringValueParser::new())]
@@ -125,14 +126,8 @@ struct Arguments {
     /// Write the run ledger as JSON, including partial failures.
     #[arg(long, requires = "budget", value_name = "FILE.json")]
     accounting_report: Option<PathBuf>,
-    /// Read credentials from this dotenv file instead of .env; MCP paths use --root.
-    #[arg(long, global = true, conflicts_with = "no_env_file")]
-    env_file: Option<PathBuf>,
-    /// Ignore dotenv files; read credentials only from the process environment.
-    #[arg(long, global = true)]
-    no_env_file: bool,
     #[command(flatten)]
-    cache: CacheArguments,
+    host: HostArguments,
     /// Run only these enabled rules; repeat or separate IDs with commas.
     #[arg(long = "rule", value_name = "ID", value_delimiter = ',', value_parser = clap::builder::NonEmptyStringValueParser::new())]
     selected: Vec<String>,
@@ -140,12 +135,6 @@ struct Arguments {
     /// project-relationship rules, such as omnicaliber/references-exist.
     #[arg(long, value_name = "FILE.json")]
     project: Option<PathBuf>,
-    /// List built-in rule IDs and exit.
-    #[arg(long)]
-    list_rules: bool,
-    /// Print a rule's documentation (trigger, rationale, and fix) and exit.
-    #[arg(long, value_name = "RULE", conflicts_with = "list_rules")]
-    explain: Option<String>,
     /// Also report findings below their rule's confidence threshold. These are
     /// shown for review only and never affect the exit status.
     #[arg(long)]
@@ -182,7 +171,7 @@ struct Arguments {
     #[arg(long)]
     verbose: bool,
     /// Summarize rule coverage for this run on stderr or in the JSON report.
-    #[arg(long, conflicts_with_all = ["enabled", "plan", "list_rules", "explain"])]
+    #[arg(long, conflicts_with_all = ["enabled", "plan"])]
     rule_coverage: bool,
     /// When expanding directory and glob inputs, do not read .gitignore or
     /// .ignore files. Symlinks and version-control directories are still skipped.
@@ -192,55 +181,61 @@ struct Arguments {
     /// in hooks that pass changed files by name.
     #[arg(long)]
     force_exclude: bool,
-    /// Exit with status 2 for any symlink skipped during directory or glob
-    /// discovery, even if another path reaches its target.
+    /// Exit 2 for this discovery warning. Repeat to select both.
     ///
-    /// The gate can stay clean because discovery skips the link before checks
-    /// run. In CI, use the exit status. In saved JSON, check command.outcome
-    /// for "failed" and keep findings from checked files. See
-    /// <https://omnicaliber.github.io/omnicaliber/reference/command-line/#read-a-json-report-in-ci>
-    #[arg(long)]
-    error_on_skipped_symlinks: bool,
-    /// Exit with status 2 when an override's `files` pattern matches no checked
-    /// file, instead of only warning. Requires a directory input that contains
-    /// the configuration's directory.
-    #[arg(long, conflicts_with = "enabled")]
-    error_on_unmatched_overrides: bool,
+    /// Discovery can skip a link before checks run, so the gate can stay clean.
+    /// In JSON, check command.outcome for "failed" and keep findings from checked files. See
+    /// <https://www.omnicaliber.com/reference/command-line/#read-a-json-report-in-ci>
+    #[arg(long, value_enum, value_name = "WARNING")]
+    error_on: Vec<DiscoveryWarning>,
     /// Maximum files checked in parallel; defaults to available CPUs, capped at 8.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=256))]
     jobs: Option<u16>,
     #[command(flatten)]
     watch: WatchArguments,
     /// Read literal file paths, one per line, from FILE or - for stdin.
-    #[arg(long, value_name = "FILE", conflicts_with_all = ["files", "enabled", "list_rules", "explain"])]
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["files", "enabled"])]
     files_from: Option<PathBuf>,
     /// Separate paths in --files-from with NUL bytes instead of newlines.
-    #[arg(long, requires = "files_from", conflicts_with_all = ["files", "enabled", "list_rules", "explain"])]
+    #[arg(long, requires = "files_from", conflicts_with_all = ["files", "enabled"])]
     null: bool,
     /// Markdown, MDX, JSON, JSONL, CSV, YAML, HTML, SVG, EML, PDF, DOCX, PNG, JPEG, or audio (WAV, MP3, M4A, FLAC, OGG) files; use - to read stdin once.
-    #[arg(value_name = "FILE", required_unless_present_any = ["list_rules", "explain", "files_from"])]
+    #[arg(value_name = "FILE", required_unless_present = "files_from")]
     files: Vec<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct HostArguments {
+    /// Read credentials from this dotenv file instead of .env; MCP paths use --root.
+    #[arg(long, conflicts_with = "no_env_file")]
+    env_file: Option<PathBuf>,
+    /// Ignore dotenv files; read credentials only from the process environment.
+    #[arg(long)]
+    no_env_file: bool,
+    #[command(flatten)]
+    cache: CacheArguments,
 }
 
 /// Controls for persisted remote judgments and URL observations.
 #[derive(Clone, clap::Args)]
-struct CacheArguments {
+struct NetworkArguments {
     /// Bypass decision and URL caching, including concurrent request coalescing.
-    #[arg(long, global = true)]
+    #[arg(long)]
     no_cache: bool,
     /// Cache directory, relative to the working directory or the MCP workspace root.
-    #[arg(
-        long,
-        global = true,
-        default_value = ".omnicaliber-cache",
-        value_name = "DIR"
-    )]
+    #[arg(long, default_value = ".omnicaliber-cache", value_name = "DIR")]
     cache_dir: PathBuf,
+}
+
+#[derive(Clone, clap::Args)]
+struct CacheArguments {
+    #[command(flatten)]
+    network: NetworkArguments,
     /// Maximum age of cached decisions in seconds, up to one year.
-    #[arg(long, global = true, default_value_t = 1_209_600, value_parser = clap::value_parser!(u64).range(1..=31_536_000))]
+    #[arg(long, default_value_t = 1_209_600, value_parser = clap::value_parser!(u64).range(1..=31_536_000))]
     cache_ttl_seconds: u64,
     /// Change this value to invalidate answers after a model alias changes.
-    #[arg(long, global = true, default_value = "default", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    #[arg(long, default_value = "default", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     cache_namespace: String,
 }
 
@@ -248,7 +243,7 @@ struct CacheArguments {
 #[derive(clap::Args)]
 struct WatchArguments {
     /// Re-run the per-file checks whenever an input, the config, or a file that it names changes.
-    #[arg(long = "watch", conflicts_with_all = ["plan", "accounting_report", "git_baseline", "write_baseline"])]
+    #[arg(long = "watch", conflicts_with_all = ["plan", "accounting_report", "estimate_reuse_from", "write_baseline"])]
     enabled: bool,
     /// Coalesce a burst of filesystem events for this many milliseconds before re-running.
     #[arg(long = "watch-debounce-ms", requires = "enabled", default_value_t = 250, value_parser = clap::value_parser!(u64).range(0..=60_000))]
@@ -298,7 +293,7 @@ fn print_rule_explanation(id: &str) -> Result<(), String> {
         .get(id)
         .ok_or_else(|| {
             format!(
-                "unknown rule: {id}; run --list-rules to see the built-in IDs, or `omnicaliber \
+                "unknown rule: {id}; run `omnicaliber rule list` to see the built-in IDs, or `omnicaliber \
                  describe` to see the plugin rules that a configuration enables"
             )
         })?
@@ -333,71 +328,68 @@ fn print_rule_explanation(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Handle the rule-documentation queries that print and exit without reading
-/// input files. Returns `None` when the run should proceed to checking files.
-fn rule_query(args: &Arguments) -> Option<Result<u8, String>> {
-    if args.list_rules {
-        return Some(print_builtin_rules().map(|()| 0));
+async fn run(command: plugin_cli::Command) -> Result<u8, String> {
+    use plugin_cli::{Command, PluginCommand};
+    if !matches!(
+        command,
+        Command::Check(_)
+            | Command::Plugin(PluginCommand::Component(_))
+            | Command::Describe(_)
+            | Command::Rule(_)
+    ) && sandbox::external_only()?
+    {
+        return Err("subcommand unavailable under sandbox-only policy".into());
     }
-    if let Some(id) = args.explain.as_deref() {
-        return Some(print_rule_explanation(id).map(|()| 0));
-    }
-    None
-}
-
-async fn run_subcommand(command: plugin_cli::Command, args: &Arguments) -> Result<u8, String> {
     match command {
-        plugin_cli::Command::Plugin(options) => sandbox::run(options).await,
-        plugin_cli::Command::ComponentHost => sandbox::serve().await,
-        plugin_cli::Command::RunDiff(options) => run_diff::run(&options),
-        plugin_cli::Command::BaselineDiff(options) => baseline_diff::run(&options),
-        plugin_cli::Command::Plugins(options) => {
-            Box::pin(plugin_cli::run(options, network(args)?)).await
+        Command::Check(args) => check(*args, None).await,
+        Command::Plugin(PluginCommand::Component(sandbox::Command::TestComponent {
+            manifest,
+            files,
+            output_format,
+        })) => {
+            if files.iter().any(|file| !file.is_file()) {
+                return Err("plugin test-component requires named fixture files".into());
+            }
+            // Use the same defaults as check. Fixtures are always literal paths.
+            let mut args = Arguments::try_parse_from(
+                ["check", "--no-env-file", "--"]
+                    .into_iter()
+                    .map(std::ffi::OsString::from)
+                    .chain(files.into_iter().map(PathBuf::into_os_string)),
+            )
+            .map_err(|error| error.to_string())?;
+            args.output_format = output_format;
+            args.local_test = true;
+            check(args, Some(manifest)).await
         }
-        plugin_cli::Command::Mcp(options) => mcp::run(options, args).await,
-        plugin_cli::Command::Describe(options) => describe_cli::run(options),
-        plugin_cli::Command::Suggest(options) => suggest::run(options).await,
-        plugin_cli::Command::Server(options) => lsp::run(options).await,
+        Command::Plugin(options) => plugin_cli::run(options).await,
+        Command::Rule(plugin_cli::RuleCommand::List) => print_builtin_rules().map(|()| 0),
+        Command::Rule(plugin_cli::RuleCommand::Explain { id }) => {
+            print_rule_explanation(&id).map(|()| 0)
+        }
+        Command::ComponentHost => sandbox::serve().await,
+        Command::RunDiff(options) => run_diff::run(&options),
+        Command::BaselineDiff(options) => baseline_diff::run(&options),
+        Command::Mcp(options) => mcp::run(options).await,
+        Command::Describe(options) => describe_cli::run(options),
+        Command::Suggest(options) => suggest::run(options).await,
+        Command::Server(options) => lsp::run(options).await,
     }
 }
 
 impl Arguments {
     fn resolve_git_baseline(&self) -> Result<Option<git_plan::GitBaseline>, String> {
-        self.git_baseline
+        self.estimate_reuse_from
             .as_deref()
             .map(git_plan::GitBaseline::resolve)
             .transpose()
     }
 }
 
-async fn run(mut args: Arguments) -> Result<u8, String> {
-    let test = match args.command.take() {
-        Some(plugin_cli::Command::Plugin(sandbox::Command::Test {
-            manifest,
-            files,
-            output_format,
-        })) => {
-            if files.iter().any(|file| !file.is_file()) {
-                return Err("plugin test requires named fixture files".into());
-            }
-            args.files = files;
-            args.output_format = output_format;
-            args.local_test = true;
-            args.no_env_file = true;
-            Some(manifest)
-        }
-        Some(command) => {
-            if !matches!(
-                command,
-                plugin_cli::Command::Plugin(_) | plugin_cli::Command::Describe(_)
-            ) && sandbox::external_only()?
-            {
-                return Err("subcommand unavailable under sandbox-only policy".into());
-            }
-            return Box::pin(run_subcommand(command, &args)).await;
-        }
-        None => None,
-    };
+async fn check(mut args: Arguments, test: Option<PathBuf>) -> Result<u8, String> {
+    if args.watch.enabled && args.error_on.contains(&DiscoveryWarning::UnmatchedOverride) {
+        return Err("--error-on unmatched-override cannot be combined with --watch".into());
+    }
     args.sandbox_only |=
         sandbox::external_only()? || args.local_test || args.plugin_override.is_some();
     args.installation = sandbox::resolve(test.as_deref(), args.plugin_override.as_deref())
@@ -410,9 +402,6 @@ async fn run(mut args: Arguments) -> Result<u8, String> {
 
 async fn lint(mut args: Arguments) -> Result<u8, String> {
     let network = network(&args)?;
-    if let Some(result) = rule_query(&args) {
-        return result;
-    }
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let selected = prepare_check(&mut args, &cwd)?;
     validate_fix(&args, &selected.inputs)?;
@@ -571,8 +560,11 @@ fn finalize(
 ) -> Result<omnicaliber_core::execution::sdk::FinalizedRun, String> {
     discovery_notes.print(args, Some(&report));
     let generate_baseline = args.write_baseline.is_some();
-    let mut notifications =
-        command_notifications(unmatched, args.error_on_unmatched_overrides, interrupted);
+    let mut notifications = command_notifications(
+        unmatched,
+        args.error_on.contains(&DiscoveryWarning::UnmatchedOverride),
+        interrupted,
+    );
     let incomplete = discovery_notes.failed();
     notifications.extend(discovery_notes.notifications);
     let mut finalized = omnicaliber_core::execution::sdk::finish_report(
@@ -1192,7 +1184,12 @@ async fn prepare_run(
             reject: Reject::Plan,
         },
     )?;
-    let access = model_services::ModelAccess::new(args, PathBuf::from("."), account.cloned());
+    let access = model_services::ModelAccess::new(
+        &args.host,
+        args.plan,
+        PathBuf::from("."),
+        account.cloned(),
+    );
     let needs = model_services::Needs::of(plan.host(), plan.selections(), &access)?;
     let models = access.connect(&providers, needs, cache).await?;
     Ok(PreparedRun { plan, models })
@@ -1286,7 +1283,7 @@ impl DiscoveryNotes {
         if self.links.is_empty() {
             return;
         }
-        if args.verbose || args.error_on_skipped_symlinks {
+        if args.verbose || args.error_on.contains(&DiscoveryWarning::SkippedSymlink) {
             for note in &self.notifications {
                 if matches!(note.condition, Condition::SkippedSymlink { .. }) {
                     eprintln!("{}", note.message);
@@ -1383,7 +1380,7 @@ fn prepare_inputs(args: &Arguments, cwd: &std::path::Path) -> Result<PreparedInp
         discovery_notes = DiscoveryNotes::new(
             discovered.errors,
             discovered.links,
-            args.error_on_skipped_symlinks,
+            args.error_on.contains(&DiscoveryWarning::SkippedSymlink),
         );
         discovered.inputs
     } else {
@@ -1392,9 +1389,9 @@ fn prepare_inputs(args: &Arguments, cwd: &std::path::Path) -> Result<PreparedInp
             .map(|argument| inputs::from_argument(cwd, argument))
             .collect()
     };
-    if args.error_on_unmatched_overrides && !whole_project {
+    if args.error_on.contains(&DiscoveryWarning::UnmatchedOverride) && !whole_project {
         return Err(
-            "--error-on-unmatched-overrides requires a directory input that contains the configuration's directory"
+            "--error-on unmatched-override requires a directory input that contains the configuration's directory"
                 .into(),
         );
     }
@@ -1506,16 +1503,16 @@ pub(crate) use omnicaliber_core::execution::run::Network;
 
 /// Build the CLI's network services with explicit cache policy.
 fn network(args: &Arguments) -> Result<Network, String> {
-    network_at(args, std::path::Path::new("."))
+    network_at(&args.host.cache.network, std::path::Path::new("."))
 }
 
 /// Network services whose caches live under `root`. Both share the decision
 /// database; `--no-cache` disables both caches.
-fn network_at(args: &Arguments, root: &std::path::Path) -> Result<Network, String> {
+fn network_at(args: &NetworkArguments, root: &std::path::Path) -> Result<Network, String> {
     use omnicaliber_core::issue_state::{GitHubTransport, IssueCacheStorage, IssueStates};
     use omnicaliber_core::url_fetch::{CacheStorage, HttpFetcher, UrlRetrieval};
-    let database = root.join(&args.cache.cache_dir).join("decisions.sqlite3");
-    let (urls, issues) = if args.cache.no_cache {
+    let database = root.join(&args.cache_dir).join("decisions.sqlite3");
+    let (urls, issues) = if args.no_cache {
         (CacheStorage::Disabled, IssueCacheStorage::Disabled)
     } else {
         (
@@ -1541,19 +1538,12 @@ fn main() -> ExitCode {
         eprintln!("cannot assemble rule registry: {error}");
         return ExitCode::from(2);
     }
-    // Clap treats every word after a leading option as a possible lint path
-    // under args_conflicts_with_subcommands. Only reorder this exact prefix.
-    let mut command_line: Vec<_> = std::env::args_os().collect();
-    if let [_, flag, group, action, ..] = command_line.as_slice()
-        && flag == "--no-env-file"
-        && group == "plugins"
-        && action == "test"
-    {
-        command_line[1..4].rotate_left(1);
-    }
-    let args = Arguments::parse_from(command_line);
-    // `check` and `suggest` handle Ctrl-C themselves.
-    let interrupts = !matches!(args.command, None | Some(plugin_cli::Command::Suggest(_)));
+    let args = plugin_cli::Command::parse();
+    // Check and suggest handle Ctrl-C themselves.
+    let interrupts = !matches!(
+        args,
+        plugin_cli::Command::Check(_) | plugin_cli::Command::Suggest(_)
+    );
     if let Err(error) = signals::contain_programs(interrupts) {
         eprintln!("cannot listen for signals: {error}");
         return ExitCode::from(2);
@@ -1635,6 +1625,96 @@ fn read_config(args: &Arguments) -> Result<(Config, PathBuf), String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn reviewed_command_surface() {
+        fn visit(command: &clap::Command, path: &str, rows: &mut Vec<String>) {
+            if command
+                .get_subcommands()
+                .any(|sub| sub.get_name() != "help")
+                && path != "omnicaliber"
+            {
+                assert!(
+                    matches!(command.get_name(), "plugin" | "rule"),
+                    "review new command group {path} for overlap"
+                );
+            }
+            assert!(command.get_all_aliases().next().is_none(), "{path}");
+            assert!(
+                command.get_short_flag().is_none() && command.get_long_flag().is_none(),
+                "{path}"
+            );
+            let mut options = Vec::new();
+            let mut parts = vec![path.to_owned()];
+            for arg in command.get_arguments() {
+                let id = arg.get_id();
+                assert!(
+                    !arg.is_global_set(),
+                    "{path} {id} must be scoped to its consumers"
+                );
+                assert!(
+                    arg.get_all_aliases().is_none() && arg.get_all_short_aliases().is_none(),
+                    "{path} {id}"
+                );
+                if matches!(
+                    arg.get_action(),
+                    clap::ArgAction::Help | clap::ArgAction::Version
+                ) {
+                    continue;
+                }
+                assert!(arg.get_short().is_none(), "{path} {id}");
+                if let Some(name) = arg.get_long() {
+                    let mut option = name.to_owned();
+                    for (index, value) in arg.get_possible_values().iter().enumerate() {
+                        option.push(if index == 0 { '=' } else { '|' });
+                        option.push_str(value.get_name());
+                    }
+                    options.push(option);
+                } else {
+                    parts.push(format!("<{id}>"));
+                }
+            }
+            options.sort_unstable();
+            parts.extend(options);
+            rows.push(parts.join(" "));
+            for sub in command
+                .get_subcommands()
+                .filter(|sub| sub.get_name() != "help")
+            {
+                visit(sub, &format!("{path} {}", sub.get_name()), rows);
+            }
+        }
+
+        let mut command = <plugin_cli::Command as clap::CommandFactory>::command();
+        command.build();
+        let mut rows = Vec::new();
+        visit(&command, command.get_name(), &mut rows);
+        rows.sort();
+        // Review additions against the nearest existing operation before updating this list.
+        assert_eq!(
+            rows.join("\n"),
+            r"omnicaliber
+omnicaliber baseline-diff <old> <new> output-format=text|json
+omnicaliber check <files> accounting-report base baseline budget cache-dir cache-namespace cache-ttl-seconds config env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override project quiet rule rule-coverage sandbox-only save-run show-low-confidence unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds write-baseline
+omnicaliber component-host
+omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
+omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root
+omnicaliber plugin
+omnicaliber plugin add <repository> approve export tag
+omnicaliber plugin browser-plan <capture> config rule
+omnicaliber plugin fetch from locked
+omnicaliber plugin inspect
+omnicaliber plugin test-component <manifest> <files> output-format=text|json|sarif
+omnicaliber plugin test-suite <suites> cache-dir no-cache
+omnicaliber plugin update <repository> approve export tag
+omnicaliber rule
+omnicaliber rule explain <id>
+omnicaliber rule list
+omnicaliber run-diff <old> <new> output-format=text|json
+omnicaliber server allow-config-commands root
+omnicaliber suggest <files> budget cache cache-namespace config env-file generation-config max-candidates model no-env-file no-ignore output-format=text|json plan rule"
+        );
+    }
+
     /// User-facing help must not cite design records or tracker issues; terminal
     /// readers cannot follow them. Keep those references in code comments.
     #[test]
@@ -1659,7 +1739,7 @@ mod tests {
                 visit(sub, &name, failures);
             }
         }
-        let mut command = <Arguments as clap::CommandFactory>::command();
+        let mut command = <plugin_cli::Command as clap::CommandFactory>::command();
         command.build();
         let mut failures = Vec::new();
         visit(&mut command, "omnicaliber", &mut failures);

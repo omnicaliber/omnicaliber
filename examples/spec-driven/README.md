@@ -11,11 +11,11 @@ From the repository root:
 
 ```sh
 cargo build --locked -p omnicaliber-cli
-target/debug/omnicaliber --config examples/spec-driven/policy.json \
+target/debug/omnicaliber check --config examples/spec-driven/policy.json \
   examples/spec-driven/clean.md
-target/debug/omnicaliber --config examples/spec-driven/policy.json \
+target/debug/omnicaliber check --config examples/spec-driven/policy.json \
   examples/spec-driven/broken.md
-target/debug/omnicaliber --config examples/spec-driven/policy.json \
+target/debug/omnicaliber check --config examples/spec-driven/policy.json \
   examples/spec-driven/malformed.md
 ```
 
@@ -29,9 +29,9 @@ Check architecture references separately using the existing CLI.
 `references.json` as its project inputs:
 
 ```sh
-target/debug/omnicaliber --config examples/spec-driven/references-check.json \
+target/debug/omnicaliber check --config examples/spec-driven/references-check.json \
   examples/spec-driven/clean.md
-target/debug/omnicaliber --config examples/spec-driven/references-check.json \
+target/debug/omnicaliber check --config examples/spec-driven/references-check.json \
   examples/spec-driven/broken.md
 ```
 

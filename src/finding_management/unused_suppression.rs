@@ -3,7 +3,7 @@
 //! The bookkeeping lives in [`Suppressions`];
 //! this is the surfacing layer the research recommends (Ruff's `RUF100`,
 //! `RuboCop`'s `RedundantCopDisableDirective`): a built-in rule ID so the result
-//! inherits severity, `--explain`, and autofix instead of a bespoke engine flag.
+//! inherits severity, `rule explain`, and autofix instead of a bespoke engine flag.
 //! Each capability calls this at its seam, once every other rule has run against
 //! the shared suppression instance, so every fired directive is already recorded.
 use std::collections::HashSet;

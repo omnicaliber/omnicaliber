@@ -449,6 +449,7 @@ fn a_failed_reporter_falls_back_to_text_and_fails_the_run() {
     fixture.worker("if r['operation'] == 'report':\n    raise RuntimeError('reporter exploded')\nresult = {'findings': [{'location': {'kind': 'prose', 'span': {'start': 0, 'end': 1}}, 'message': 'retained'}]}");
     let command = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command.arg("check");
         command
             .args(["--config"])
             .arg(fixture.0.join("policy.json"));
@@ -529,6 +530,7 @@ fn ctrl_c_stops_runs_that_use_only_built_in_rules() {
         )
         .unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(directory.path())
             .args(["--jobs", "1", mode, "first.md"])
             .args(&files)
@@ -605,6 +607,7 @@ fn check_cli_cancellation(reporting: bool) {
         marker.to_str().unwrap()
     ));
     let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .args(["--jobs", "1", "--config"])
         .arg(fixture.0.join("policy.json"))
         .args(paths)
@@ -673,6 +676,7 @@ fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
     );
     let command = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command.arg("check");
         command.current_dir(&fixture.0).args([
             "--config",
             "policy.json",
@@ -717,6 +721,7 @@ fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
             .all(|finding| finding["accepted"] == true)
     );
     let native = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&fixture.0)
         .args([
             "--no-env-file",
@@ -755,6 +760,7 @@ fn baseline_generation_uses_final_fix_results_and_ignores_display_filters() {
     fs::write(fixture.0.join("a.md"), "bad text").unwrap();
     fixture.worker("result = {'findings': [{'message': 'replace bad', 'location': {'kind': 'prose', 'span': {'start': 0, 'end': 3}}, 'fix': {'safety': 'safe', 'edits': [{'span': {'start': 0, 'end': 3}, 'replacement': 'good'}]}}]} if r['prose']['text'].startswith('bad') else {'findings': []}");
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&fixture.0)
         .args([
             "--config",
@@ -781,6 +787,7 @@ fn baseline_generation_uses_final_fix_results_and_ignores_display_filters() {
 
     fs::write(fixture.0.join("a.md"), "bad text").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&fixture.0)
         .args([
             "--config",
@@ -814,6 +821,7 @@ fn semantic_selection_requires_budget_but_local_selection_does_not() {
     let input = examples().join("proposal-supported.json");
     for mode in [vec!["--rule", "omnicaliber/json-schema"], vec![]] {
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .args(["--config"])
             .arg(&config)
             .args(&mode)
@@ -842,6 +850,7 @@ fn surviving_worker_findings_keep_baseline_acceptance_across_fix_modes() {
     for (write_fix, read_fix) in [(false, true), (true, false)] {
         for (write, fix) in [(true, write_fix), (false, read_fix)] {
             let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+            command.arg("check");
             command
                 .current_dir(&fixture.0)
                 .args(["--config", "policy.json"]);
@@ -973,6 +982,7 @@ fn fix_writeback_preserves_intervening_changes_and_independent_results() {
             "marker = pathlib.Path('changed')\nif not marker.exists():\n    p = pathlib.Path('a.md')\n    {action}\n    marker.touch()\nresult = {{'findings': [{{'message': 'replace bad', 'location': {{'kind': 'prose', 'span': {{'start': 0, 'end': 3}}}}, 'fix': {{'safety': 'safe', 'edits': [{{'span': {{'start': 0, 'end': 3}}, 'replacement': 'good'}}]}}}}]}} if r['prose']['text'].startswith('bad') else {{'findings': [{{'message': 'review result', 'location': {{'kind': 'prose', 'span': {{'start': 0, 'end': 4}}}}}}]}}"
         ));
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&fixture.0)
             .args(["--config", "policy.json", "--fix", "a.md", "b.md"])
             .output()

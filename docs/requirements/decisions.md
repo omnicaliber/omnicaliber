@@ -212,7 +212,7 @@ violation; describing Vale's use of "style" is allowed.
 Run it with `OPENROUTER_API_KEY` available:
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/ubiquitous-language.json docs/requirements/rules.md
 ```
 

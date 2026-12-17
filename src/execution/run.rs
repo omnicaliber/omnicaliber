@@ -152,6 +152,33 @@ impl RunPlan {
     /// inputs, and a format that the caller named for the run but that nothing
     /// defines.
     pub fn new(host: Host, request: PlanRequest<'_>) -> Result<Self, String> {
+        Self::plan(host, request, &[])
+    }
+
+    /// Describe literal paths as if the missing files had been created.
+    /// Only return the projection so the caller cannot execute a hypothetical plan.
+    ///
+    /// # Errors
+    /// Rejects invalid plans and inputs that no format or file set can read.
+    pub fn describe_paths(
+        host: Host,
+        request: PlanRequest<'_>,
+    ) -> Result<(Vec<FileDescription>, Applicability), String> {
+        let proposed: Vec<_> = request
+            .inputs
+            .iter()
+            .filter_map(RunInput::path)
+            .filter(|path| {
+                path.symlink_metadata()
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            })
+            .map(own_path)
+            .collect();
+        let mut plan = Self::plan(host, request, &proposed)?;
+        Ok((plan.describe()?, plan.skips))
+    }
+
+    fn plan(host: Host, request: PlanRequest<'_>, proposed: &[PathBuf]) -> Result<Self, String> {
         let PlanRequest {
             inputs,
             arguments,
@@ -161,7 +188,7 @@ impl RunPlan {
             reject,
         } = request;
         let due = arguments
-            .map(|arguments| host.due_file_sets(arguments, selected))
+            .map(|arguments| host.due_with_proposed(arguments, selected, proposed))
             .transpose()?
             .unwrap_or_default();
         let mut skips = Applicability::for_run(&due);

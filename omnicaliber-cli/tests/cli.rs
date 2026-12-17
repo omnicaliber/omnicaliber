@@ -58,6 +58,10 @@ fn run_with_input(command: &mut tokio::process::Command, input: &[u8]) -> Output
 }
 
 fn run(args: &[&str], input: &[u8]) -> Output {
+    invoke_cli(&[&["check"][..], args].concat(), input)
+}
+
+fn invoke_cli(args: &[&str], input: &[u8]) -> Output {
     run_with_input(
         tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .current_dir(workspace_root())
@@ -211,6 +215,7 @@ fn rule_coverage_distinguishes_empty_skipped_checked_and_incomplete() {
     let id = "omnicaliber/no-em-dash";
     let scan = |paths: &[&str], code| {
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command.arg("check");
         command
             .current_dir(root)
             .args([
@@ -463,7 +468,7 @@ fn selection_and_multiple_files() {
     );
     assert_eq!(run(&["--help"], b"").status.code(), Some(0));
     assert!(
-        String::from_utf8(run(&["--list-rules"], b"").stdout)
+        String::from_utf8(invoke_cli(&["rule", "list"], b"").stdout)
             .unwrap()
             .contains("omnicaliber/em-dash-frequency")
     );
@@ -476,6 +481,7 @@ fn discovers_configuration_in_working_directory() {
     std::fs::write(directory.join("omnicaliber.json"), r#"{"rules":{}}"#).unwrap();
     std::fs::write(directory.join("input.md"), "one—two").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&directory)
         .arg("input.md")
         .output()
@@ -483,6 +489,7 @@ fn discovers_configuration_in_working_directory() {
     assert_eq!(output.status.code(), Some(0));
     std::fs::write(directory.join("omnicaliber.json"), "invalid json").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&directory)
         .arg("input.md")
         .output()
@@ -493,17 +500,20 @@ fn discovers_configuration_in_working_directory() {
 
 #[test]
 fn clap_help_version_and_option_validation() {
+    let root = String::from_utf8(invoke_cli(&["--help"], b"").stdout).unwrap();
+    assert!(root.contains("check FILE") && root.contains("rule explain"));
+    assert!(!root.contains("--fix"));
     let help = run(&["--help"], b"");
     assert_eq!(help.status.code(), Some(0));
     let help = String::from_utf8(help.stdout).unwrap();
-    for option in ["--config", "--rule", "--list-rules", "--version"] {
+    for option in ["--config", "--rule", "--fix"] {
         assert!(help.contains(option));
     }
-    let (_, strict) = help.split_once("--error-on-skipped-symlinks").unwrap();
+    let (_, strict) = help.split_once("--error-on <WARNING>").unwrap();
     let strict = strict.split("--").next().unwrap();
     assert!(strict.contains("command.outcome"));
     assert!(strict.contains("#read-a-json-report-in-ci"));
-    let version = run(&["--version"], b"");
+    let version = invoke_cli(&["--version"], b"");
     assert_eq!(version.status.code(), Some(0));
     assert!(
         String::from_utf8(version.stdout)
@@ -511,6 +521,11 @@ fn clap_help_version_and_option_validation() {
             .contains(env!("CARGO_PKG_VERSION"))
     );
     for args in [
+        vec!["--error-on", "all", "."],
+        vec!["--error-on-skipped-symlinks", "."],
+        vec!["--error-on-unmatched-overrides", "."],
+        vec!["--git-baseline", "HEAD", "."],
+        vec!["--estimate-reuse-from", "HEAD", "."],
         vec!["--rule=", "-"],
         vec!["--rule=omnicaliber/no-em-dash,", "-"],
         vec!["--config", "--rule", "omnicaliber/no-em-dash", "-"],
@@ -555,6 +570,7 @@ fn dotenv_is_local_explicit_and_overridden_by_shell() {
     .unwrap();
     let invoke = |args: &[&str], shell_key: Option<&str>| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        cmd.arg("check");
         cmd.current_dir(&directory)
             .env_remove("OPENROUTER_API_KEY")
             .args(args)
@@ -581,6 +597,7 @@ fn dotenv_is_local_explicit_and_overridden_by_shell() {
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&directory)
         .arg("input.md")
         .output()
@@ -600,6 +617,7 @@ fn baseline_matches_evidence_and_preserves_previous_file_on_errors() {
     std::fs::create_dir_all(&directory).unwrap();
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&directory)
             .args(args)
             .output()
@@ -690,6 +708,7 @@ fn baselines_leave_out_files_without_findings() {
     };
     let invoke = |option: &str| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(directory.path())
             .args([option, "baseline.json", "."])
             .output()
@@ -732,6 +751,7 @@ fn baseline_generation_respects_suppressions_and_aggregate_evidence() {
     .unwrap();
     let invoke = |option: &str| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&directory)
             .args([option, "baseline.json", "input.md"])
             .output()
@@ -791,15 +811,9 @@ fn plugins_test_distinguishes_invalid_expectations_from_mismatches() {
     ]});
     let run = |suite: &serde_json::Value, status| {
         std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
-        discovery_output(
+        command_output(
             root,
-            &[
-                "--no-env-file",
-                "plugins",
-                "test",
-                "--no-cache",
-                "cases.json",
-            ],
+            &["plugin", "test-suite", "--no-cache", "cases.json"],
             status,
         )
     };
@@ -825,7 +839,7 @@ fn plugins_test_distinguishes_invalid_expectations_from_mismatches() {
 }
 
 #[test]
-fn plugins_test_runs_with_no_env_file_before_or_after_the_command() {
+fn suite_command_takes_precedence_over_matching_paths() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     std::fs::write(root.join("invalid.json"), "{}").unwrap();
@@ -844,45 +858,39 @@ fn plugins_test_runs_with_no_env_file_before_or_after_the_command() {
 
     for with_paths in [false, true] {
         if with_paths {
-            for name in ["plugins", "test"] {
+            for name in ["plugin", "test-suite"] {
                 std::fs::create_dir(root.join(name)).unwrap();
                 std::fs::write(root.join(name).join("input.md"), "ok").unwrap();
             }
         }
-        for prefix in [
-            ["--no-env-file", "plugins", "test"],
-            ["plugins", "test", "--no-env-file"],
-        ] {
-            let invoke = |suite, status| {
-                let mut args = prefix.to_vec();
-                args.push(suite);
-                discovery_output(root, &args, status)
-            };
-            let invalid = invoke("invalid.json", 2);
-            let error = String::from_utf8(invalid.stderr).unwrap();
-            assert!(error.contains("missing field `config`"), "{error}");
+        let invoke = |suite, status| command_output(root, &["plugin", "test-suite", suite], status);
+        let invalid = invoke("invalid.json", 2);
+        let error = String::from_utf8(invalid.stderr).unwrap();
+        assert!(error.contains("missing field `config`"), "{error}");
 
-            let valid = invoke("valid.json", 0);
-            let output = String::from_utf8(valid.stdout).unwrap();
-            assert!(
-                output.contains("ok omnicaliber/no-em-dash :: clean"),
-                "{output}"
-            );
-        }
+        let valid = invoke("valid.json", 0);
+        let output = String::from_utf8(valid.stdout).unwrap();
+        assert!(
+            output.contains("ok omnicaliber/no-em-dash :: clean"),
+            "{output}"
+        );
     }
 }
 
 #[test]
-fn plugins_and_test_after_double_dash_are_lint_paths() {
+fn only_check_treats_command_names_as_lint_paths() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    for name in ["plugins", "test"] {
+    for name in ["plugin", "test-suite"] {
         std::fs::create_dir(root.join(name)).unwrap();
         std::fs::write(root.join(name).join("input.md"), "a—b").unwrap();
     }
-    let result = discovery_output(root, &["--no-env-file", "--", "plugins", "test"], 0);
+    let unknown = command_output(root, &["test-suite"], 2);
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("unrecognized subcommand"));
+    assert_eq!(unknown.stdout, b"");
+    let result = discovery_output(root, &["plugin", "test-suite"], 0);
     let output = String::from_utf8(result.stdout).unwrap();
-    for name in ["plugins", "test"] {
+    for name in ["plugin", "test-suite"] {
         assert!(output.contains(&format!("{name}/input.md")), "{output}");
     }
 }
@@ -914,7 +922,7 @@ fn schema_rule_highlights_the_unexpected_key_in_cli_and_rule_tests() {
          "text": "---\nname: example\ndescription: ok\n---\n", "expect": []}
     ]});
     std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
-    discovery_output(root, &["plugins", "test", "cases.json"], 0);
+    command_output(root, &["plugin", "test-suite", "cases.json"], 0);
 }
 
 #[test]
@@ -941,7 +949,7 @@ fn schema_rule_reports_yaml_locations_and_input_failures() {
         Some(2)
     );
     assert!(
-        String::from_utf8(run(&["--list-rules"], b"").stdout)
+        String::from_utf8(invoke_cli(&["rule", "list"], b"").stdout)
             .unwrap()
             .contains("omnicaliber/front-matter-schema")
     );
@@ -963,6 +971,7 @@ fn schema_selection_excludes_metadata_from_prose_and_continues_after_parse_error
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&directory)
         .args(["broken.md", "valid.md"])
         .output()
@@ -977,6 +986,7 @@ fn schema_selection_excludes_metadata_from_prose_and_continues_after_parse_error
             .contains("broken.md:")
     );
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&directory)
         .args(["--rule", "omnicaliber/no-em-dash", "valid.md"])
         .output()
@@ -1020,6 +1030,7 @@ fn json5_discovery_and_scoped_rules_from_another_working_directory() {
     std::fs::write(project.join("other.md"), "one—two").unwrap();
     let execute = |cwd: &std::path::Path, args: &[&std::path::Path]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(cwd)
             .args(args)
             .output()
@@ -1105,6 +1116,7 @@ fn unmatched_remote_override_does_not_load_credentials() {
     .unwrap();
     std::fs::write(directory.join("local.md"), "clean").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&directory)
         .args(["--env-file", "missing.env", "local.md"])
         .env_remove("OPENROUTER_API_KEY")
@@ -1162,6 +1174,7 @@ fn html_extension_mixed_inputs_and_baselines() {
     std::fs::write(directory.join("note.md"), "markdown—aside").unwrap();
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&directory)
             .args(args)
             .output()
@@ -1267,6 +1280,7 @@ fn svg_extension_and_baseline() {
     .unwrap();
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&directory)
             .args(args)
             .output()
@@ -1327,6 +1341,7 @@ fn image_cli_runs_ocr_and_reports_pixels() {
         let path = root.join(format!("sample.{extension}"));
         std::fs::write(&path, signature).unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(workspace_root())
             .arg(&path)
             .env("PATH", &root)
@@ -1338,6 +1353,7 @@ fn image_cli_runs_ocr_and_reports_pixels() {
         assert!(output.contains("pixels x=10 y=20 width=80 height=15"));
         assert!(output.contains("OCR confidence=91.00"));
         let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .arg(&path)
             .env("PATH", root.join("missing"))
             .output()
@@ -1354,6 +1370,7 @@ fn image_cli_runs_ocr_and_reports_pixels() {
         "#!/bin/sh\n/bin/cat >/dev/null\necho 'bad image' >&2\nexit 1\n",
     );
     let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .arg(root.join("sample.PNG"))
         .env("PATH", &root)
         .output()
@@ -1412,7 +1429,7 @@ fn html_seo_configuration_findings_and_unsupported_formats() {
         );
     }
     assert!(
-        String::from_utf8(run(&["--list-rules"], b"").stdout)
+        String::from_utf8(invoke_cli(&["rule", "list"], b"").stdout)
             .unwrap()
             .contains("omnicaliber/html-title-length")
     );
@@ -1501,6 +1518,7 @@ echo '{"width":100,"height":100,"words":[{"text":"one—two","bounds":{"x":0,"y"
         &serde_json::json!({"extractors": {"image-ocr": {"backend": "command", "command": "./ocr"}}}),
     );
     let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&root)
         .arg("--config")
         .arg(config)
@@ -1528,6 +1546,7 @@ fn parallel_baselines_match_serial_and_fail_atomically() {
     }
     for jobs in ["1", "4"] {
         let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&root)
             .args([
                 "--jobs",
@@ -1545,6 +1564,7 @@ fn parallel_baselines_match_serial_and_fail_atomically() {
     let serial = std::fs::read(root.join("1.json")).unwrap();
     assert_eq!(serial, std::fs::read(root.join("4.json")).unwrap());
     let matched = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&root)
         .args(["--jobs", "4", "--baseline", "1.json", "one.md", "two.html"])
         .output()
@@ -1552,6 +1572,7 @@ fn parallel_baselines_match_serial_and_fail_atomically() {
     assert_eq!(matched.status.code(), Some(0), "{matched:?}");
     assert_eq!(matched.stdout, b"");
     let failed = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&root)
         .args([
             "--jobs",
@@ -1582,6 +1603,7 @@ fn broken_stdout_exits_while_another_worker_waits_for_stdin() {
     )
     .unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&root)
         .args(["--jobs", "2", "input.md", "-"])
         .stdin(Stdio::piped())
@@ -1701,13 +1723,14 @@ fn standalone_schema_formats_locations_and_failures() {
 
 #[test]
 fn ubiquitous_language_is_listed_and_empty_input_needs_no_remote_request() {
-    let listed = run(&["--list-rules"], b"");
+    let listed = invoke_cli(&["rule", "list"], b"");
     assert!(
         String::from_utf8(listed.stdout)
             .unwrap()
             .contains("omnicaliber/ubiquitous-language-jev")
     );
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(workspace_root())
         .args(["--config", "examples/ubiquitous-language.json", "-"])
         .env("OPENROUTER_API_KEY", "unused-test-key")
@@ -1823,10 +1846,11 @@ fn git_plan_reports_hypothetical_savings_for_unchanged_files() {
     let project = workspace_root();
     let plan = |reference: &str, jobs: &str| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&root)
             .args([
                 "--plan",
-                "--git-baseline",
+                "--estimate-reuse-from",
                 reference,
                 "--jobs",
                 jobs,
@@ -1941,6 +1965,7 @@ fn decision_cache_bypass_avoids_storage_even_for_remote_rules() {
     let cache = root.join("cache");
     let command = |bypass: bool| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        cmd.arg("check");
         cmd.current_dir(workspace_root());
         cmd.args([
             "--config",
@@ -2028,6 +2053,7 @@ fn visual_png_planning_skips_ocr_and_unsupported_formats() {
     .unwrap();
     let invoke = |format: &str| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(workspace_root())
             .args([
                 "--config",
@@ -2105,6 +2131,7 @@ fn ndjson_detection_and_failed_jsonl_do_not_overwrite_baselines() {
     std::fs::write(root.join("input.NDJSON"), "{\"title\":3}\nbroken\n").unwrap();
     std::fs::write(root.join("baseline.json"), "keep this file").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&root)
         .args([
             "--config",
@@ -2202,6 +2229,7 @@ fn email_extensions_overrides_mixed_inputs_and_baselines() {
     .unwrap();
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&directory)
             .args(args)
             .output()
@@ -2412,6 +2440,7 @@ fn watch_reruns_the_pipeline_on_edits() {
     std::fs::write(&doc, "clean prose here\n").unwrap();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&dir)
         .args(["--watch", "--watch-debounce-ms", "50", "doc.md"])
         .stdin(Stdio::null())
@@ -2485,7 +2514,7 @@ fn watch_kills_in_flight_ocr_on_a_superseding_edit() {
 
     // Native backends can omit events for identical-byte atomic replacements.
     // Polling isolates the cancellation contract from that event-delivery behavior.
-    let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber")).arg("check")
         .current_dir(&dir)
         .args([
             "--watch",
@@ -2561,6 +2590,7 @@ fn min_severity_and_quiet_filter_display_without_changing_the_gate() {
         std::fs::write(directory.join("omnicaliber.json"), config).unwrap();
         std::fs::write(directory.join("input.md"), "one—two—three\n").unwrap();
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&directory)
             .args(args)
             .arg("input.md")
@@ -2708,7 +2738,7 @@ fn output_format_is_a_view_and_never_changes_the_exit_code() {
 
 #[test]
 fn explain_prints_rule_documentation() {
-    let output = run(&["--explain", "omnicaliber/no-em-dash"], b"");
+    let output = invoke_cli(&["rule", "explain", "omnicaliber/no-em-dash"], b"");
     assert_eq!(output.status.code(), Some(0));
     let text = String::from_utf8(output.stdout).unwrap();
     // The three sections a rule doc always carries.
@@ -2720,14 +2750,14 @@ fn explain_prints_rule_documentation() {
     assert!(text.contains("AI-writing tell"));
     assert!(!text.contains("can depend on other files"));
 
-    let output = run(&["--explain", "omnicaliber/sync"], b"");
+    let output = invoke_cli(&["rule", "explain", "omnicaliber/sync"], b"");
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("can depend on other files"), "{text}");
 }
 
 #[test]
 fn explain_rejects_unknown_rule() {
-    let output = run(&["--explain", "not-a-rule"], b"");
+    let output = invoke_cli(&["rule", "explain", "not-a-rule"], b"");
     assert_eq!(output.status.code(), Some(2));
     assert!(
         String::from_utf8(output.stderr)
@@ -2746,6 +2776,7 @@ fn aggregate_output_is_deterministically_ordered_across_files() {
     std::fs::write(directory.join("a.md"), "alpha — one").unwrap();
     let invoke = || {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .args([
                 "--rule",
                 "omnicaliber/no-em-dash",
@@ -2779,24 +2810,30 @@ fn aggregate_output_is_deterministically_ordered_across_files() {
 }
 
 #[test]
-fn explain_needs_no_input_files_and_conflicts_with_list_rules() {
-    // No file arguments are required alongside --explain.
-    assert_eq!(
-        run(&["--explain", "omnicaliber/svg-visual-jev"], b"")
-            .status
-            .code(),
-        Some(0)
-    );
-    // --explain and --list-rules are mutually exclusive.
-    assert_eq!(
-        run(
-            &["--explain", "omnicaliber/no-em-dash", "--list-rules"],
-            b""
-        )
-        .status
-        .code(),
-        Some(2)
-    );
+fn commands_reject_mixed_operations_and_unused_options() {
+    for args in [
+        &["rule", "list", "--fix", "missing.md"][..],
+        &["rule", "list", "--write-baseline", "report.json"],
+        &["rule", "explain", "omnicaliber/no-em-dash", "missing.md"],
+        &["--fix", "rule", "list"],
+        &["--no-cache", "describe"],
+        &["describe", "--no-cache"],
+        &["server", "--env-file", "missing.env"],
+        &["plugin", "test", "manifest.json"],
+        &["--list-rules"],
+        &["plugins", "test", "suite.json"],
+        &["README.md"],
+        &["checks", "README.md"],
+        &["--explain", "omnicaliber/no-em-dash"],
+    ] {
+        let output = invoke_cli(args, b"");
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Usage:"),
+            "{args:?}"
+        );
+    }
 }
 
 #[test]
@@ -2835,6 +2872,7 @@ fn discovers_directories_globs_and_ignores() {
 
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&directory)
             .args(args)
             .output()
@@ -2941,14 +2979,14 @@ fn configuration_excludes_files_from_discovery_only() {
         )
         .unwrap();
     };
-    let invoke = |cwd: &str, args: &[&str]| {
+    let execute = |cwd: &str, args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .current_dir(root.join(cwd))
-            .arg("--no-env-file")
             .args(args)
             .output()
             .unwrap()
     };
+    let invoke = |cwd: &str, args: &[&str]| execute(cwd, &[&["check"][..], args].concat());
     let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
     // Every spelling of a directory pattern covers its contents.
     for exclude in [
@@ -2983,7 +3021,7 @@ fn configuration_excludes_files_from_discovery_only() {
     }
 
     // `describe` reports the same files.
-    let described = text(&invoke("", &["describe", "."]).stdout);
+    let described = text(&execute("", &["describe", "."]).stdout);
     assert!(described.contains("docs/a.md"), "{described}");
     assert!(!described.contains("fixtures"), "{described}");
 
@@ -3047,6 +3085,7 @@ fn force_exclude_applies_to_named_files() {
     .unwrap();
     let invoke = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(root)
             .args(["--no-env-file", "--force-exclude"])
             .args(args)
@@ -3170,6 +3209,7 @@ fn directory_inputs_accept_a_piped_configuration() {
     std::fs::write(directory.path().join("a.md"), "a—b").unwrap();
     let output = run_with_input(
         tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(directory.path())
             .args(["--no-env-file", "--config", "/dev/stdin", "."]),
         br#"{"rules":{"omnicaliber/no-em-dash":{"severity":"error"}}}"#,
@@ -3178,6 +3218,10 @@ fn directory_inputs_accept_a_piped_configuration() {
 }
 
 fn discovery_output(root: &std::path::Path, args: &[&str], status: i32) -> Output {
+    command_output(root, &[&["check"][..], args].concat(), status)
+}
+
+fn command_output(root: &std::path::Path, args: &[&str], status: i32) -> Output {
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
     command.current_dir(root).args(args).kill_on_drop(true);
     let output = tokio::runtime::Builder::new_current_thread()
@@ -3207,8 +3251,8 @@ fn discovery_does_not_enter_excluded_directories() {
     if std::fs::read_dir(&locked).is_ok() {
         return; // Root ignores permissions, so there is nothing to observe.
     }
-    for args in [&["."][..], &["**/*.md"], &["describe", "."]] {
-        let output = discovery_output(root, args, 2);
+    for args in [["check", "."], ["check", "**/*.md"], ["describe", "."]] {
+        let output = command_output(root, &args, 2);
         assert!(String::from_utf8_lossy(&output.stderr).contains("vendor/locked"));
         assert!(String::from_utf8_lossy(&output.stdout).contains("a.md"));
     }
@@ -3238,7 +3282,7 @@ fn discovery_reports_skipped_symlinks_without_checking_their_contents() {
     std::fs::write(root.join("source"), "first\nsecond\n").unwrap();
     std::fs::write(root.join("bundle/ok.md"), "ok\n").unwrap();
     std::os::unix::fs::symlink("../source", root.join("bundle/link.md")).unwrap();
-    let strict = "--error-on-skipped-symlinks";
+    let strict = "--error-on=skipped-symlink";
     let parse = |args: &[&str], status| {
         let output = discovery_output(root, args, status);
         serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
@@ -3303,7 +3347,7 @@ fn discovery_counts_only_unchecked_targets_but_strict_checks_every_link_path() {
         String::from_utf8(discovery_output(root, args, status).stderr).unwrap()
     };
     assert_eq!(stderr(&["--no-env-file", "."], 0), "");
-    assert!(stderr(&["--error-on-skipped-symlinks", "."], 2).contains("CLAUDE.md"));
+    assert!(stderr(&["--error-on=skipped-symlink", "."], 2).contains("CLAUDE.md"));
     std::fs::write(root.join(".ignore"), "ignored.md\n").unwrap();
     std::fs::write(root.join("other.unknown"), "ok").unwrap();
     symlink(".", root.join("folder")).unwrap();
@@ -3327,7 +3371,7 @@ fn discovery_counts_only_unchecked_targets_but_strict_checks_every_link_path() {
 
 #[cfg(unix)]
 #[test]
-fn discovery_strict_symlinks_preserve_unmatched_overrides() {
+fn discovery_promotes_only_selected_warnings() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     std::fs::write(
@@ -3337,26 +3381,31 @@ fn discovery_strict_symlinks_preserve_unmatched_overrides() {
     .unwrap();
     std::fs::write(root.join("ok.md"), "ok").unwrap();
     std::os::unix::fs::symlink("ok.md", root.join("alias.md")).unwrap();
-    let output = discovery_output(
-        root,
-        &[
-            "--error-on-skipped-symlinks",
-            "--error-on-unmatched-overrides",
-            "--output-format",
-            "json",
-            ".",
-        ],
-        2,
-    );
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    let notes = report["command"]["notifications"].as_array().unwrap();
-    for kind in ["unmatched_override", "skipped_symlink"] {
-        assert!(
-            notes
-                .iter()
-                .any(|n| n["kind"] == kind && n["level"] == "error"),
-            "{notes:?}"
-        );
+    for (warnings, link, pattern) in [
+        (vec!["skipped-symlink"], "error", "warning"),
+        (vec!["unmatched-override"], "warning", "error"),
+        (
+            vec!["skipped-symlink", "unmatched-override"],
+            "error",
+            "error",
+        ),
+    ] {
+        let mut args = vec!["--output-format", "json"];
+        for warning in warnings {
+            args.extend(["--error-on", warning]);
+        }
+        args.push(".");
+        let output = discovery_output(root, &args, 2);
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let notes = report["command"]["notifications"].as_array().unwrap();
+        for (kind, level) in [("unmatched_override", pattern), ("skipped_symlink", link)] {
+            assert!(
+                notes
+                    .iter()
+                    .any(|n| n["kind"] == kind && n["level"] == level),
+                "{args:?}: {notes:?}"
+            );
+        }
     }
 }
 
@@ -3369,6 +3418,7 @@ async fn discovery_watch_counts_links_to_failed_inputs() {
     std::fs::write(root.join("bad.md"), [0xff]).unwrap();
     std::os::unix::fs::symlink("bad.md", root.join("alias.md")).unwrap();
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(root)
         .args(["--watch", "."])
         .stderr(std::process::Stdio::piped())
@@ -3493,6 +3543,7 @@ fn fix_applies_tier_gated_fixes_and_reports_survivors() {
     .unwrap();
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&directory)
             .args(args)
             .output()
@@ -3551,6 +3602,7 @@ fn fix_dry_run_previews_without_writing() {
                      The quick brown fox jumps over the lazy dog.\n";
     std::fs::write(directory.join("a.md"), duplicate).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&directory)
         .args(["--fix-dry-run", "--unsafe-fixes", "a.md"])
         .output()
@@ -3586,6 +3638,7 @@ fn fix_never_touches_a_suppressed_finding() {
                       The quick brown fox jumps over the lazy dog.\n";
     std::fs::write(directory.join("s.md"), suppressed).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&directory)
         .args(["--fix", "--unsafe-fixes", "s.md"])
         .output()
@@ -3615,6 +3668,7 @@ fn fix_with_a_baseline_resolves_without_regenerating_it() {
     .unwrap();
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&directory)
             .args(args)
             .output()
@@ -3677,6 +3731,7 @@ fn fix_with_write_baseline_records_the_post_fix_state() {
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&directory)
         .args([
             "--fix",
@@ -3713,6 +3768,7 @@ fn fix_rejects_unhonorable_flag_combinations() {
     std::fs::write(directory.join("i.png"), b"not really a png").unwrap();
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&directory)
             .args(args)
             .output()
@@ -3979,6 +4035,7 @@ fn url_progress_counts_final_results_and_keeps_json_clean() {
 
     let check = |extra: &[&str]| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(root.path())
             .args(["--config", "config.json", "--output-format", "json"])
             .args(extra)
@@ -4082,6 +4139,7 @@ fn preferred_terms_fixes_markdown_and_html_and_rechecks() {
         std::fs::write(directory.join(name), source).unwrap();
         let invoke = |args: &[&str]| {
             Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .arg("check")
                 .current_dir(&directory)
                 .args(args)
                 .output()
@@ -4130,6 +4188,7 @@ fn local_decisions_need_no_dotenv_or_api_key_and_report_failures() {
     .unwrap();
     let result = run_with_input(
         tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .args([
                 "--config",
                 config.to_str().unwrap(),
@@ -4176,6 +4235,7 @@ fn scoped_terminology_fixes_only_authorized_regions() {
         let path = directory.join(name);
         std::fs::write(&path, source).unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&directory)
             .args(["--no-env-file", "--fix", "--unsafe-fixes", name])
             .output()
@@ -4258,6 +4318,7 @@ fn shared_json_retains_completed_files_beside_input_failures() {
     std::fs::write(directory.join("a.md"), "a — b").unwrap();
     for fix in [false, true] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command.arg("check");
         command.current_dir(&directory).args([
             "--rule",
             "omnicaliber/no-em-dash",
@@ -4314,6 +4375,7 @@ fn fix_write_failure_preserves_findings_and_continues_other_files() {
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(directory.path())
         .args(["--fix", "--unsafe-fixes", "a.md", "b.md"])
         .output()
@@ -4367,6 +4429,7 @@ fn fix_checks_links_against_the_fixed_text_of_other_files() {
         ] {
             let directory = renamed_heading();
             let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .arg("check")
                 .current_dir(directory.path())
                 .args([mode, "--unsafe-fixes"])
                 .args(files)
@@ -4388,6 +4451,7 @@ fn fix_writes_nothing_when_the_project_inputs_are_invalid() {
     let directory = renamed_heading();
     std::fs::write(directory.path().join("references.json"), "{}").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(directory.path())
         .args(["--fix", "--unsafe-fixes", "docs/guide.md"])
         .output()
@@ -4424,6 +4488,7 @@ echo '{"duration":4.0,"provider":"fixture/v1","cues":[{"text":"wait—what","sta
     std::fs::create_dir(&audio).unwrap();
     std::fs::write(audio.join("episode.mp3"), b"ID3 audio").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .arg("--config")
         .arg(&config)
         .args([
@@ -4460,6 +4525,7 @@ echo '{"duration":4.0,"provider":"fixture/v1","cues":[{"text":"wait—what","sta
     assert_eq!(artifact["outcomes"][0]["target"], "coverage");
     assert_eq!(artifact["outcomes"][0]["status"], "inconclusive");
     let verbose = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .arg("--config")
         .arg(&config)
         .args([
@@ -4481,6 +4547,7 @@ echo '{"duration":4.0,"provider":"fixture/v1","cues":[{"text":"wait—what","sta
         "{errors}"
     );
     let sarif = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .arg("--config")
         .arg(&config)
         .args([
@@ -4511,6 +4578,7 @@ fn malformed_input_fails_only_when_a_rule_reads_it_or_nothing_is_skipped() {
     let invoke = |config: &str, args: &[&str]| {
         std::fs::write(root.join("config.json5"), config).unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(root)
             .args(["--no-env-file", "--config", "config.json5"])
             .args(args)
@@ -4583,6 +4651,7 @@ fn skip_summary_counts_discovered_files_and_keeps_named_details() {
     let notes = |paths: &[&str]| {
         let output = runtime.block_on(async {
             let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+            command.arg("check");
             command
                 .current_dir(root)
                 .args(["--no-env-file", "--config", "rules.json5"])
@@ -4635,6 +4704,7 @@ fn rules_that_cannot_check_a_file_are_skipped_and_reported() {
     let root = directory.path();
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(root)
             .args(["--no-env-file"])
             .args(args)
@@ -4854,6 +4924,7 @@ fn suppressions_need_a_reason_unless_the_configuration_says_otherwise() {
     let root = directory.path();
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(root)
             .args(["--no-env-file"])
             .args(args)
@@ -4908,6 +4979,7 @@ fn a_rule_that_names_a_route_from_the_format_is_not_skipped() {
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(root)
         .args(["--no-env-file", "--config", "rules.json", "page.docx"])
         .output()
@@ -4928,6 +5000,7 @@ fn discovery_leaves_out_the_run_s_baseline() {
     std::fs::write(root.join("docs/rules.json"), "{}").unwrap();
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(root)
             .args(["--no-env-file"])
             .args(args)
@@ -4979,7 +5052,7 @@ fn a_subdirectory_run_uses_the_project_configuration() {
 
     // The run says that it found no configuration, with or without Git.
     std::fs::create_dir(root.join(".git")).unwrap();
-    for args in [&["page.md"][..], &["describe", "page.md"]] {
+    for args in [&["check", "page.md"][..], &["describe", "page.md"]] {
         let output = command(args);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         let message = stderr(&output);
@@ -4995,7 +5068,7 @@ fn a_subdirectory_run_uses_the_project_configuration() {
             "overrides":[{"files":["docs/drafts/**"],"rules":{"omnicaliber/no-em-dash":{"severity":"info"}}}]}"#,
     )
     .unwrap();
-    let output = command(&["."]);
+    let output = command(&["check", "."]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let text = stdout(&output);
     assert!(text.contains("page.md:1:4: error: "), "{text}");
@@ -5031,6 +5104,7 @@ fn watch_reports_and_uses_the_configuration_that_becomes_active() {
     std::fs::write(docs.join("page.md"), "one\u{2014}two\n").unwrap();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&docs)
         .args(["--watch", "--watch-debounce-ms", "50", "page.md"])
         .stdin(Stdio::null())
@@ -5095,6 +5169,7 @@ fn readable_text_names_related_files_and_never_repeats_a_whole_file() {
     }
     let command = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(root)
             .args(["--config", "config.json"])
             .args(args)
@@ -5122,6 +5197,7 @@ fn unread_text_is_reported_without_changing_the_gate() {
     std::fs::write(root.path().join("a.md"), source).unwrap();
     let invoke = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(root.path())
             .args(args)
             .arg("a.md")
@@ -5179,6 +5255,7 @@ fn unread_email_addresses_make_the_run_incomplete() {
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(root.path())
         .args([
             "--config",
@@ -5205,6 +5282,7 @@ fn run_json(
 ) -> (Option<i32>, serde_json::Value, String) {
     let output = run_with_input(
         tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(directory)
             .args(["--output-format", "json"])
             .args(args),
@@ -5346,6 +5424,7 @@ fn watch_rejects_a_baseline_input_outside_the_working_directory() {
     let (_project, work) = overridden_project();
     std::fs::write(work.join("baseline.json"), r#"{"version":4,"entries":{}}"#).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&work)
         .args(["--watch", "--baseline", "baseline.json", "../docs/a.md"])
         .stdin(Stdio::null())
@@ -5396,6 +5475,82 @@ fn a_repeated_file_is_planned_once() {
     assert_eq!(planned(&[&first, &second]), 4);
 }
 
+#[cfg(unix)]
+#[test]
+fn describe_guidance_commands_reuse_the_selected_policy_and_format() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let config = "team's $spec rules.json";
+    let file = "trial.txt";
+    for (name, text) in [
+        (
+            "omnicaliber.json",
+            r#"{"rules":{"omnicaliber/references-exist":{"enabled":false}}}"#,
+        ),
+        (
+            config,
+            r#"{"project":"project.json","rules":{"omnicaliber/references-exist":{}}}"#,
+        ),
+        (
+            "project.json",
+            r#"{"projects":[{"name":"local","root":".","revision":"test"}]}"#,
+        ),
+        (file, "[broken](missing.md)\n"),
+    ] {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    let binary = env!("CARGO_BIN_EXE_omnicaliber");
+    let invoke = |args: &[&str]| {
+        run_with_input(
+            tokio::process::Command::new(binary)
+                .current_dir(root)
+                .args(args),
+            b"",
+        )
+    };
+    let default = invoke(&["check", "--format", "markdown", file]);
+    assert!(default.status.success(), "{default:?}");
+    let report = invoke(&[
+        "describe",
+        "--output-format",
+        "guidance",
+        "--config",
+        config,
+        "--format",
+        "markdown",
+        file,
+    ]);
+    assert!(report.status.success(), "{report:?}");
+    let guidance = String::from_utf8(report.stdout).unwrap();
+    for (action, code) in [("describe", 0), ("check", 1)] {
+        let prefix = format!("omnicaliber {action} ");
+        let command = guidance
+            .split('`')
+            .find(|part| part.starts_with(&prefix))
+            .unwrap();
+        let args = command
+            .strip_prefix("omnicaliber ")
+            .unwrap()
+            .strip_suffix(" PATH")
+            .unwrap();
+        let output = run_with_input(
+            tokio::process::Command::new("sh").current_dir(root).args([
+                "-c",
+                &format!(r#"exec "$0" {args} "$1""#),
+                binary,
+                file,
+            ]),
+            b"",
+        );
+        assert_eq!(output.status.code(), Some(code), "{command}: {output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("omnicaliber/references-exist"), "{stdout}");
+        if action == "check" {
+            assert!(stdout.contains("missing.md"), "{stdout}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn describe_guidance_scopes_rules_and_refreshes_a_separate_fragment() {
     let directory = tempfile::tempdir().unwrap();
@@ -5430,6 +5585,8 @@ async fn describe_guidance_scopes_rules_and_refreshes_a_separate_fragment() {
         String::from_utf8(result.stdout).unwrap()
     };
     let base = generate(&[]).await;
+    assert!(base.contains("`omnicaliber describe PATH`"), "{base}");
+    assert!(base.contains("`omnicaliber check PATH`"), "{base}");
     assert!(
         base.contains("Repository defaults") && base.contains("80 title characters"),
         "{base}"
@@ -5492,11 +5649,21 @@ async fn describe_guidance_matches_each_file_and_locates_the_effective_schema() 
     use serde_json::{Value, json};
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
+    let schema = json!({
+        "type": "object",
+        "required": ["name", "description"],
+        "properties": {
+            "description": {"type":"string", "minLength":1, "maxLength":500, "pattern":"PRIVATE"},
+            "summary": {"type":"string", "maxLength":80, "description":"PRIVATE", "examples":["PRIVATE"], "default":"PRIVATE"}
+        },
+        "additionalProperties": false
+    });
     let policy = common::only(json!({
         "rules": {
             "omnicaliber/max-lines": {"options": {"max": 100}},
             "omnicaliber/heading-increment": {},
-            "omnicaliber/front-matter-schema": {"options": {"schema": {"required": ["title"]}}}
+            "omnicaliber/front-matter-schema": {"options": {"schema": {"required": ["title"]}}},
+            "omnicaliber/json-schema": {"options":{"schema":schema}}
         },
         "overrides": [
             {"files": ["docs/*.md"], "rules": {
@@ -5504,6 +5671,9 @@ async fn describe_guidance_matches_each_file_and_locates_the_effective_schema() 
                     "$defs": {"page": {"required": ["PRIVATE"]}}, "$ref": "#/$defs/page"
                 }}},
                 "omnicaliber/max-lines": {"options": {"max": 50}}
+            }},
+            {"files": ["docs/new.md"], "rules": {
+                "omnicaliber/front-matter-schema": {"options":{"schema":schema}}
             }},
             {"files": ["docs/new.md"], "rules": {
                 "omnicaliber/front-matter-schema": {"severity": "warning"},
@@ -5527,6 +5697,7 @@ async fn describe_guidance_matches_each_file_and_locates_the_effective_schema() 
             "docs",
             "docs/new.md",
             "other.html",
+            "data.json",
         ]);
         let result = tokio::time::timeout(std::time::Duration::from_secs(15), cmd.output())
             .await
@@ -5543,7 +5714,7 @@ async fn describe_guidance_matches_each_file_and_locates_the_effective_schema() 
         "{output}"
     );
     let files = report["files"].as_array().unwrap();
-    assert_eq!(files.len(), 4);
+    assert_eq!(files.len(), 5);
     for file in files {
         let path = file["path"].as_str().unwrap();
         let matching = output
@@ -5578,7 +5749,22 @@ async fn describe_guidance_matches_each_file_and_locates_the_effective_schema() 
                 matching.contains(&format!("**{gate}** `{id}`. {instruction}")),
                 "{path}: {matching}"
             );
-            if id == "omnicaliber/front-matter-schema" {
+            if matches!(
+                id,
+                "omnicaliber/front-matter-schema" | "omnicaliber/json-schema"
+            ) {
+                let bounded = matches!(path, "docs/new.md" | "data.json");
+                assert_eq!(
+                    matching.contains("`description` (required, string of 1 to 500 characters)"),
+                    bounded,
+                    "{matching}"
+                );
+                assert_eq!(
+                    matching.contains("`summary` (if present, string of at most 80 characters)"),
+                    bounded
+                );
+                assert_eq!(matching.contains("`title` (required)"), path == "a.md");
+                assert_eq!(matching.contains("Schema details omitted."), path != "a.md");
                 let pointer = format!("{}/schema", rule["options_pointer"].as_str().unwrap());
                 assert!(matching.contains(&format!("`omnicaliber.json` at `{pointer}`")));
                 assert_eq!(

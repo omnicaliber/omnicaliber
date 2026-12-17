@@ -227,12 +227,21 @@ fn literal_start(glob: &str) -> PathBuf {
 #[must_use]
 pub fn own_path(path: &Path) -> PathBuf {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    match (absolute.parent(), absolute.file_name()) {
-        (Some(parent), Some(name)) => parent
-            .canonicalize()
-            .map_or_else(|_| absolute.clone(), |parent| parent.join(name)),
-        _ => absolute,
+    // A proposed path can have several missing directories. Resolve the existing
+    // prefix before matching the rest against project-relative patterns.
+    for directory in absolute.ancestors().skip(1) {
+        match directory.canonicalize() {
+            Ok(resolved) => {
+                if let Ok(suffix) = absolute.strip_prefix(directory) {
+                    return resolved.join(suffix);
+                }
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => break,
+        }
     }
+    absolute
 }
 
 /// The paths that identify a file: its own, then the one that it leads to.
@@ -247,6 +256,14 @@ impl Host {
     /// # Errors
     /// Rejects an invalid rule identity.
     pub fn file_sets(&self, selected: &[String]) -> Result<Vec<FileSetRule>, String> {
+        self.file_sets_with_proposed(selected, &[])
+    }
+
+    pub(crate) fn file_sets_with_proposed(
+        &self,
+        selected: &[String],
+        proposed: &[PathBuf],
+    ) -> Result<Vec<FileSetRule>, String> {
         let texts = self.texts();
         let inline = texts.is_inline().then(|| texts.paths());
         self.config
@@ -265,7 +282,7 @@ impl Host {
                 };
                 let mut remaining = MAX_MEMBERS;
                 for (name, set) in sets {
-                    let Ok(listed) = list(&self.root, set, remaining, inline.as_deref()) else {
+                    let Ok(listed) = list(&self.root, set, remaining, inline.as_deref(), proposed) else {
                         rule.problem = Some(format!(
                             "the rule's sets have more than {MAX_MEMBERS} files; narrow `files` or add `exclude`"
                         ));
@@ -309,6 +326,7 @@ fn list(
     set: &CompiledSet,
     limit: usize,
     inline: Option<&[PathBuf]>,
+    proposed: &[PathBuf],
 ) -> Result<Listed, Full> {
     let resolved = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut walk = Walk {
@@ -343,6 +361,13 @@ fn list(
                 walk.read_ignore_file(&directory, &directory.join(".gitignore"));
             }
             walk.directory(Path::new(""))?;
+        }
+        for path in proposed {
+            if let Ok(relative) = path.strip_prefix(&resolved) {
+                let outer = walk.ignores.len();
+                walk.proposed(relative)?;
+                walk.ignores.truncate(outer);
+            }
         }
     }
     let Walk { found, gaps, .. } = walk;
@@ -471,6 +496,47 @@ impl Walk<'_> {
         if let Ok(ignore) = builder.build() {
             self.ignores.push(ignore);
         }
+    }
+
+    /// A new file has no directory entry. Follow the same ignore rules down
+    /// its parent chain, including when the last directories are also new.
+    fn proposed(&mut self, relative: &Path) -> Result<(), Full> {
+        for part in relative.components() {
+            let std::path::Component::Normal(name) = part else {
+                return Ok(());
+            };
+            if VERSION_CONTROL.iter().any(|known| name == *known) {
+                return Ok(());
+            }
+        }
+        if self
+            .set
+            .patterns
+            .iter()
+            .any(|pattern| pattern.literal() && pattern.matches(relative))
+        {
+            return self.file(relative);
+        }
+        if !self.globs.iter().any(|pattern| pattern.matches(relative)) {
+            return Ok(());
+        }
+        let mut directory = PathBuf::new();
+        self.read_ignore_file(self.resolved, &self.resolved.join(".gitignore"));
+        for name in relative.parent().into_iter().flatten() {
+            directory.push(name);
+            let path = self.resolved.join(&directory);
+            if self.ignored(&directory, true)
+                || self.excludes_directory(&directory)
+                || path.is_symlink()
+            {
+                return Ok(());
+            }
+            self.read_ignore_file(&path, &path.join(".gitignore"));
+        }
+        if !self.ignored(relative, false) {
+            self.file(relative)?;
+        }
+        Ok(())
     }
 
     /// Add the members below one directory that nothing excludes.
@@ -662,7 +728,13 @@ mod tests {
         fn list(&self, below: &str, set: serde_json::Value, limit: usize) -> Result<Listed, Full> {
             let root = self.0.path().join(below);
             let set = serde_json::from_value(set).unwrap();
-            list(&root, &CompiledSet::new(&set, &root).unwrap(), limit, None)
+            list(
+                &root,
+                &CompiledSet::new(&set, &root).unwrap(),
+                limit,
+                None,
+                &[],
+            )
         }
 
         fn members(&self, set: serde_json::Value) -> Vec<String> {

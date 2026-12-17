@@ -131,6 +131,21 @@ fn server(replacement: &'static str) -> (String, std::thread::JoinHandle<Value>)
 }
 
 #[test]
+fn decision_cache_options_cannot_silently_create_a_proposal_cache() {
+    let fixture = Fixture::new("http://127.0.0.1:1");
+    for args in [
+        &["--plan", "--no-cache"][..],
+        &["--plan", "--cache-dir", "other"],
+        &["--plan", "--cache-ttl-seconds", "5"],
+    ] {
+        let output = fixture.run(args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&output.stderr).contains(args[1]));
+        assert!(!fixture.0.join(".omnicaliber-cache").exists());
+    }
+}
+
+#[test]
 fn generates_review_only_suggestion_and_revalidates_cache_without_writing_source() {
     let (endpoint, server) = server("Café opens at eight, not nine.\n");
     let fixture = Fixture::new(&endpoint);

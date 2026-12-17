@@ -14,7 +14,7 @@ findings and exits non-zero.
 ## Deterministic rules over Vega-Lite specs
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/charts/vega-lite-policy.json \
   examples/charts/vega-lite-pie.json \
   examples/charts/vega-lite-truncated-bar.json \
@@ -35,7 +35,7 @@ without a title exits 2, because the selector matches nothing in that file.
 ## Deterministic rules over Chart.js specs
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/charts/chartjs-policy.json \
   examples/charts/chartjs-pie.json \
   examples/charts/chartjs-truncated-bar.json
@@ -55,7 +55,7 @@ and SVG visual rules use. It needs installed fonts to render the text and an
 `OPENROUTER_API_KEY` for the provider.
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/charts/chart-visual.json \
   examples/charts/bar-chart.svg
 ```
@@ -74,7 +74,7 @@ Classifying a whole image as a pie is a single, reliable question, unlike the
 general chart detection and axis extraction left as future work.
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/charts/chart-visual.json \
   examples/charts/pie-chart.svg
 ```

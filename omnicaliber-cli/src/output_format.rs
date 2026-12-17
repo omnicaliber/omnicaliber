@@ -575,9 +575,7 @@ mod tests {
                 assert!(help.contains(text));
             }
             let name = rule.id().strip_prefix("omnicaliber/").unwrap();
-            let url = format!(
-                "https://omnicaliber.github.io/omnicaliber/reference/rules/#omnicaliber{name}"
-            );
+            let url = format!("https://www.omnicaliber.com/reference/rules/#omnicaliber{name}");
             assert_eq!(descriptor["helpUri"], url);
             let markdown = descriptor["help"]["markdown"].as_str().unwrap();
             assert!(markdown.contains(&markdown_text(docs.fix)), "{markdown}");

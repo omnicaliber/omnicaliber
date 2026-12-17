@@ -7,7 +7,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-const FLAG: &str = "--error-on-unmatched-overrides";
+const FLAG: &str = "--error-on=unmatched-override";
 
 fn project(overrides: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
@@ -30,6 +30,10 @@ fn project(overrides: &str) -> tempfile::TempDir {
 
 /// The exit status, standard output, and standard error.
 fn run(directory: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+    invoke(directory, &[&["check"][..], args].concat())
+}
+
+fn invoke(directory: &Path, args: &[&str]) -> (Option<i32>, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .current_dir(directory)
         .args(args)
@@ -64,7 +68,7 @@ overrides[4] applies to no checked file: \"docs/old/**\" matches no checked file
     assert!(out.contains("docs/a.md:"), "{out}");
 
     // `describe` resolves the same overrides, and its document stays valid.
-    let (code, out, error) = run(directory.path(), &["describe", "."]);
+    let (code, out, error) = invoke(directory.path(), &["describe", "."]);
     assert_eq!(code, Some(0), "{error}");
     assert_eq!(error, expected);
     serde_json::from_str::<serde_json::Value>(&out).unwrap();
@@ -75,13 +79,13 @@ fn only_inputs_that_contain_the_project_are_evidence() {
     let directory = project("{files: ['nope/**'], rules: {}}");
     let root = directory.path();
     for args in [
-        &["docs/a.md"][..],
-        &["docs"],
-        &["**/*.md"],
+        &["check", "docs/a.md"][..],
+        &["check", "docs"],
+        &["check", "**/*.md"],
         &["describe"],
         &["describe", "docs"],
     ] {
-        assert_eq!(run(root, args).2, "", "{args:?}");
+        assert_eq!(invoke(root, args).2, "", "{args:?}");
     }
     // From a subdirectory, `..` is the project.
     let (_, _, error) = run(

@@ -5,8 +5,10 @@ description: Make a configuration file and use it to check a file.
 ---
 
 The command-line interface, or CLI, is necessary for this procedure.
-[Install the CLI](/omnicaliber/how-to/install/) shows how to put
+[Install the CLI](/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`.
+
+The examples use the commands from `main`. With 0.8.0, omit `check` after `omnicaliber`.
 
 ## Make the configuration file
 
@@ -25,7 +27,7 @@ the `omnicaliber` program on your `PATH`.
 
 Since version 0.5.0, this configuration disables `omnicaliber/no-em-dash` and enables
 `omnicaliber/repeated-sentence`. The other
-[default rules](/omnicaliber/reference/configuration/#rule-selection)
+[default rules](/reference/configuration/#rule-selection)
 stay enabled.
 
 In version 0.4.0, the `rules` object replaces the default rules.
@@ -37,14 +39,14 @@ With this configuration, only `omnicaliber/repeated-sentence` runs in 0.4.0.
    in the same directory.
 
    ```sh
-   omnicaliber --config my-rules.json document.md
+   omnicaliber check --config my-rules.json document.md
    ```
 
 2. Read the findings and errors.
 
 For automatic configuration selection, use the filename `omnicaliber.json` in
 the root directory of your project.
-[Configuration](/omnicaliber/reference/configuration/) gives the rules for file
+[Configuration](/reference/configuration/) gives the rules for file
 selection and the two em dash rules.
 
 ## Check why a rule runs
@@ -67,8 +69,8 @@ first entry in your `overrides` array.
 
 ## When to write custom guidance
 
-Before you edit a file, check what an agent will read. Use the command-line
-interface from the main branch for this example. You can name a new file.
+The published CLI supports `describe --output-format guidance` from version 0.8.0.
+Before you edit a file, check what an agent will read. You can name a new file.
 
 ```sh
 omnicaliber describe --config my-rules.json --output-format guidance document.md
@@ -81,7 +83,12 @@ title element. A custom message would repeat the same information.
 Write a short instruction when it adds a limit, a condition or a way to
 prevent the problem. For example, tell the writer to check other workflows
 before choosing a version of a GitHub Action. A worker has no built-in
-description. Put the instruction in the worker manifest beside `options_schema`.
+description.
+
+Version 0.8.0 supports the optional `guidance` field in worker manifests.
+Version 0.7.0 rejects the manifest if it contains this field.
+Before you add it, update every pinned CLI to 0.8.0 or later, including local hooks and CI.
+Put the instruction in the worker manifest beside `options_schema`.
 For a built-in rule, set `RuleDefinition::GUIDANCE`.
 
 For a numeric `max` option, write `Use at most {number:max} lines.`

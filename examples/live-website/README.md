@@ -72,7 +72,7 @@ The command does not combine Rust diagnostics into the accessibility JSON file.
 To save the prose and HTML results as JSON without navigating again:
 
 ```sh
-./target/debug/omnicaliber --config examples/live-website/prose.json \
+./target/debug/omnicaliber check --config examples/live-website/prose.json \
   --output-format json website-mixed/rendered.html > website-mixed/content-report.json
 ```
 
@@ -142,7 +142,7 @@ the example's error severity. Consistent alternatives produce no finding.
 Re-evaluate saved pairs with the same ordinary rule selection and reporting:
 
 ```sh
-./target/debug/omnicaliber --format website --rule omnicaliber/image-alt-jev \
+./target/debug/omnicaliber check --format website --rule omnicaliber/image-alt-jev \
   --config examples/live-website/semantic.json --budget examples/budget.json5 \
   --accounting-report website-unrelated-alt/model-accounting.json \
   --output-format json website-unrelated-alt/image-alt-contexts.json \

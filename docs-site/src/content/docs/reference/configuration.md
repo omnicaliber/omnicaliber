@@ -38,7 +38,7 @@ does not read the value.
 
 ```json
 {
-  "$schema": "https://omnicaliber.github.io/omnicaliber/schemas/omnicaliber.schema.json",
+  "$schema": "https://www.omnicaliber.com/schemas/omnicaliber.schema.json",
   "rules": {
     "omnicaliber/no-em-dash": { "enabled": true }
   }
@@ -90,7 +90,7 @@ and for other files that the CLI skips. To prevent this, give these files by
 name together with the directory.
 
 The warning does not change the exit code. With the
-`--error-on-unmatched-overrides` option, the exit code is 2. This option needs a
+`--error-on unmatched-override` option, the exit code is 2. This option needs a
 directory that contains the configuration file. You cannot use it with `--watch`.
 
 JSON and SARIF reports also contain each pattern and the reason. In JSON, read
@@ -186,7 +186,7 @@ This configuration in `omnicaliber.json` checks that each ID occurs only one tim
 }
 ```
 
-The command `omnicaliber services.yaml` gives an error for the two items:
+The command `omnicaliber check services.yaml` gives an error for the two items:
 
 ```text
 services.yaml:1:7: error: omnicaliber/unique-values: $.id has the same value in 2 records
@@ -338,8 +338,8 @@ gives the conditions.
 These rules run locally. No model provider or API key is necessary.
 This table gives information about only the two em dash rules.
 
-[Select rules for a file](/omnicaliber/how-to/configure-rules/) gives the
-procedure. [Rules](/omnicaliber/reference/rules/) gives the list of all
+[Select rules for a file](/how-to/configure-rules/) gives the
+procedure. [Rules](/reference/rules/) gives the list of all
 first-party rules. The
 [rule specification](https://github.com/omnicaliber/omnicaliber/blob/main/docs/requirements/rules.md)
 gives the full contract.

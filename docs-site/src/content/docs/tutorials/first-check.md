@@ -12,7 +12,7 @@ repository access is necessary.
 
 ## Check the example
 
-1. Open the [browser playground](/omnicaliber/playground/) in a new tab. <!-- omnicaliber-disable-line omnicaliber/references-exist: Pages copies the playground from a separate build. -->
+1. Open the [browser playground](/playground/) in a new tab. <!-- omnicaliber-disable-line omnicaliber/references-exist: Pages copies the playground from a separate build. -->
 2. In "Example", select "Explore the overlay".
 3. Select "Reset example".
 4. Select "Findings".
@@ -42,5 +42,5 @@ points to the source text.
 The status shows "Completed · clean". The selected rules give no findings.
 This result applies only to those rules.
 
-The lesson is completed. [Check results and their limits](/omnicaliber/explanation/check-results/)
+The lesson is completed. [Check results and their limits](/explanation/check-results/)
 explains what the result means.

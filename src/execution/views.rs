@@ -18,7 +18,8 @@ use super::{
     input::{InputDocument, failed_input, one_front_matter_failure, parse_text, unreadable},
     linked_source::{self, LinkedInputs},
     run_results::{
-        ArtifactAccumulator, Failure, OutcomeStatus, RunReport, SkippedRule, TargetOutcome,
+        ArtifactAccumulator, Failure, LinkCheck, LinkChecks, LinkOutcome, OutcomeStatus, RunReport,
+        SkippedRule, TargetOutcome,
     },
     source_text::{self, StageResult, share_directives},
     worker_stage::ViewDirectives,
@@ -39,7 +40,10 @@ use crate::{
     formats::{Derivation, Format, Route, Service, View},
     ocr::OcrBackend,
     plugins::{AdaptedView, Host},
-    references::{ArtifactRef, ReferenceIndex, ReferenceOverlay},
+    references::{
+        ArtifactRef, DocumentResolver, ReferenceIndex, ReferenceKind, ReferenceOverlay,
+        ReferenceResolver, Resolution,
+    },
     relationships::supersession::SupersessionOverlay,
     rule_id::RuleId,
     rules::Rule,
@@ -132,6 +136,8 @@ pub struct ProjectInputs<'a> {
     pub target: Option<&'a ArtifactRef>,
     /// Lookup and reference extraction over the declared inventory.
     pub index: &'a ReferenceIndex,
+    /// Identity of the project declarations and resolved roots.
+    pub configuration: &'a str,
     /// Declared whole supersession among typed records, when configured.
     pub supersession: Option<&'a SupersessionOverlay>,
 }
@@ -1238,6 +1244,30 @@ fn record_gaps(
     }
 }
 
+// Keep the answer the check used. A second lookup could read different target bytes.
+struct ObservedResolver<'a> {
+    resolver: DocumentResolver<'a>,
+    answers: std::cell::RefCell<BTreeMap<String, LinkOutcome>>,
+}
+
+impl ReferenceResolver for ObservedResolver<'_> {
+    fn resolve(&self, reference: &ReferenceKind, from: &ArtifactRef) -> Resolution {
+        let result = self.resolver.resolve(reference, from);
+        if let ReferenceKind::File(destination) = reference {
+            let outcome = match &result {
+                Resolution::Missing(_) => LinkOutcome::Missing,
+                Resolution::MissingFragment(_) => LinkOutcome::MissingFragment,
+                Resolution::Resolved(target) => LinkOutcome::Verified(target.clone()),
+                _ => LinkOutcome::Other,
+            };
+            self.answers
+                .borrow_mut()
+                .insert(destination.clone(), outcome);
+        }
+        result
+    }
+}
+
 /// Run a text document with the project relationships its Markdown view yields.
 async fn lint_document(
     document: &InputDocument<'_>,
@@ -1252,7 +1282,10 @@ async fn lint_document(
                 project,
                 from,
                 ReferenceOverlay::new(markdown.source(), project.index.extract(markdown, from)),
-                project.index.within(from, markdown.source()),
+                ObservedResolver {
+                    resolver: project.index.within(from, markdown.source()),
+                    answers: std::cell::RefCell::default(),
+                },
             )
         }),
         _ => None,
@@ -1269,14 +1302,51 @@ async fn lint_document(
         )
         .map(Ok)
         .or_else(|| request.project.and_then(Result::err).map(Err));
-    document
+    let mut report = document
         .lint(
             rules,
             run_services(services, relationships),
             request.selection,
             cancel,
         )
-        .await
+        .await;
+    if request.format == Format::Markdown
+        && let Some((project, from, references, resolver)) = project
+        && rules.iter().any(|r| {
+            matches!(
+                r.executor(),
+                super::rule_executor::Executor::ProjectRelationships(_)
+            )
+        })
+    {
+        let answers = resolver.answers.into_inner();
+        let occurrences: Vec<_> = references
+            .occurrences()
+            .iter()
+            .filter_map(|reference| {
+                let ReferenceKind::File(destination) = &reference.kind else {
+                    return None;
+                };
+                Some(LinkCheck {
+                    span: reference.span.clone(),
+                    destination: destination.clone(),
+                    image: reference.image,
+                    outcome: answers
+                        .get(destination)
+                        .cloned()
+                        .unwrap_or(LinkOutcome::Other),
+                })
+            })
+            .collect();
+        report.record_links(LinkChecks {
+            configuration: project.configuration.to_owned(),
+            from: from.clone(),
+            snapshot: references.snapshot().digest().to_owned(),
+            count: occurrences.len(),
+            occurrences,
+        });
+    }
+    report
 }
 
 fn run_services<'a>(

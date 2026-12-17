@@ -80,9 +80,10 @@ test-rust: javascript-deps
 # Python binding tests on the pinned Python, then on 3.14 with the built wheel.
 test-python:
     uv build --clear --config-setting=build-args="--profile dev"
+    python3 scripts/build_worker.py
     uv sync --locked
-    uv run --locked python -m unittest discover -s python/tests -v
-    uv run --isolated --python 3.14 --locked --only-group dev --with dist/*.whl python -m unittest discover -s python/tests -v
+    uv run --locked --with dist/worker/*.whl python -m unittest discover -s python/tests -v
+    uv run --isolated --python 3.14 --locked --only-group dev --with dist/*.whl --with dist/worker/*.whl python -m unittest discover -s python/tests -v
 
 # TypeScript tests under Node and Bun.
 test-ts: javascript-build
@@ -136,7 +137,7 @@ comment-plugin-check:
 # Opt-in semantic comment checks on a sample or explicit files; $0.10 cap.
 code-comments-semantic *files:
     mkdir -p target
-    PYTHONPATH="{{justfile_directory()}}/python" cargo run --locked --quiet --package omnicaliber-cli --bin omnicaliber -- \
+    PYTHONPATH="{{justfile_directory()}}/python" cargo run --locked --quiet --package omnicaliber-cli --bin omnicaliber -- check \
       --config plugins/code-comments/semantic-policy.json \
       --budget plugins/code-comments/budget.json \
       --accounting-report target/comment-semantic-accounting.json \

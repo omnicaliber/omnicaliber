@@ -364,6 +364,7 @@ impl Fixture {
     fn run(&self, text: &str, extra: &[&str]) -> std::process::Output {
         std::fs::write(self.0.join("local/README.md"), text).unwrap();
         std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(&self.0)
             .args(["--project", "references.json", "--config", "rules.json"])
             .args(extra)
@@ -437,6 +438,7 @@ fn cli_indexes_unlinted_targets_and_preserves_gate_semantics() {
     std::fs::create_dir_all(fixture.0.join("local/empty")).unwrap();
     std::fs::write(fixture.0.join("overlap.json"), r#"{"projects":[{"name":"local","root":"local","revision":"a"},{"name":"nested","root":"local/empty","revision":"a"}]}"#).unwrap();
     let overlap = std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&fixture.0)
         .args(["--project", "overlap.json", "local/README.md"])
         .output()
@@ -479,6 +481,7 @@ fn cli_reports_the_rule_incomplete_without_an_inventory_entry() {
     let fixture = Fixture::new("incomplete");
     std::fs::write(fixture.0.join("outside.md"), "[file](absent.md)").unwrap();
     let outside = std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&fixture.0)
         .args(["--project", "references.json", "--config", "rules.json"])
         .arg("outside.md")
@@ -491,6 +494,7 @@ fn cli_reports_the_rule_incomplete_without_an_inventory_entry() {
             .contains("none of their projects contains this document")
     );
     let unloaded = std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&fixture.0)
         .args(["--config", "rules.json", "outside.md"])
         .output()
@@ -503,6 +507,7 @@ fn cli_reports_the_rule_incomplete_without_an_inventory_entry() {
     );
     std::fs::write(fixture.0.join("page.html"), "<a href=\"absent.html\">x</a>").unwrap();
     let html = std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&fixture.0)
         .args(["--project", "references.json", "--config", "rules.json"])
         .arg("page.html")
@@ -544,6 +549,7 @@ fn run_with_entry(
     )
     .unwrap();
     std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&fixture.0)
         .args(["--no-env-file", "--no-cache", "--config", "rules.json"])
         .args(["--project", "project.json"])
@@ -1897,6 +1903,7 @@ fn run_code(name: &str, file: &str, source: &str, extra: &[&str]) -> (Option<i32
     let fixture = Fixture::new(name);
     std::fs::write(fixture.0.join("local").join(file), source).unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(&fixture.0)
         .args(["--project", "references.json", "--config", "rules.json"])
         .args(extra)

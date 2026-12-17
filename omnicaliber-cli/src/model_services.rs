@@ -17,7 +17,7 @@ use omnicaliber_core::{
     rule_services::RuleService,
 };
 
-use crate::{Arguments, CacheArguments, env_api_key_at};
+use crate::{CacheArguments, HostArguments, env_api_key_at};
 
 /// The providers that a configuration names.
 #[derive(Clone, PartialEq, Eq)]
@@ -149,14 +149,19 @@ pub(crate) struct ModelAccess {
 }
 
 impl ModelAccess {
-    pub(crate) fn new(args: &Arguments, root: PathBuf, account: Option<Account>) -> Self {
+    pub(crate) fn new(
+        args: &HostArguments,
+        planning: bool,
+        root: PathBuf,
+        account: Option<Account>,
+    ) -> Self {
         Self {
             root,
             env_file: args.env_file.clone(),
             no_env_file: args.no_env_file,
             cache: args.cache.clone(),
             account,
-            planning: args.plan,
+            planning,
         }
     }
 
@@ -225,11 +230,11 @@ impl ModelAccess {
         cache: &mut Option<DecisionCache>,
     ) -> Result<OpenRouter, String> {
         let provider = providers.decisions.clone().build(key)?;
-        if !self.cache.no_cache && !self.planning && cache.is_none() {
+        if !self.cache.network.no_cache && !self.planning && cache.is_none() {
             *cache = Some(
                 DecisionCache::open(
                     self.root
-                        .join(&self.cache.cache_dir)
+                        .join(&self.cache.network.cache_dir)
                         .join("decisions.sqlite3"),
                     std::time::Duration::from_secs(self.cache.cache_ttl_seconds),
                     &self.cache.cache_namespace,

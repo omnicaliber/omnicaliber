@@ -34,6 +34,7 @@ impl Fixture {
             patch,
         );
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command.arg("check");
         command
             .current_dir(&self.0)
             .args([
@@ -270,6 +271,7 @@ fn ocr_over_rendered_pages_traces_findings_to_their_page() {
         }),
     );
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .args([
             "--no-env-file",
             "--rule",
@@ -416,6 +418,7 @@ echo '{"version":1,"method":"test extractor","coverage":"embedded_images","image
             );
         }
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command.arg("check");
         command
             .args([
                 "--no-env-file",

@@ -78,11 +78,23 @@ impl TargetSource for Roots {
 /// The project inventory that references and project relationships resolve against.
 pub struct ReferenceInputs {
     index: ReferenceIndex,
+    configuration: String,
     targets: BTreeMap<PathBuf, ArtifactRef>,
     supersession: Option<SupersessionOverlay>,
     /// Why the inventory can't support any conclusion, when an entry is missing
     /// from it.
     unavailable: Option<String>,
+}
+
+fn configuration_digest(source: &str, roots: &BTreeMap<String, PathBuf>) -> String {
+    let root_paths: Vec<_> = roots
+        .values()
+        .map(|root| root.as_os_str().as_encoded_bytes())
+        .collect();
+    crate::execution::identity::digest(
+        "project-inputs-v1",
+        &serde_json::json!([source, root_paths]),
+    )
 }
 
 impl ReferenceInputs {
@@ -205,6 +217,7 @@ impl ReferenceInputs {
             .transpose()
             .map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(Self {
+            configuration: configuration_digest(&source, &roots),
             index,
             targets,
             supersession,
@@ -235,6 +248,7 @@ impl ReferenceInputs {
             target: path
                 .and_then(|path| resolved_path(path).ok())
                 .and_then(|path| self.targets.get(&path)),
+            configuration: &self.configuration,
             index: &self.index,
             supersession: self.supersession.as_ref(),
         }

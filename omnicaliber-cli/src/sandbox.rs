@@ -38,7 +38,7 @@ pub(crate) enum Command {
     /// Print the pin, grants and cache verification status without executing code.
     Inspect,
     /// Run an unsigned local component against named fixtures.
-    Test {
+    TestComponent {
         manifest: PathBuf,
         #[arg(long, value_enum)]
         output_format: Option<crate::OutputFormat>,
@@ -367,7 +367,7 @@ async fn manage(command: Command) -> Result<u8> {
             println!("{}", serde_json::to_string_pretty(&details)?);
             bytes.context("run omnicaliber plugin fetch --locked")?;
         }
-        Command::Test { .. } => bail!("local tests need fixtures"),
+        Command::TestComponent { .. } => bail!("local tests need fixtures"),
     }
     Ok(0)
 }

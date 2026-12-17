@@ -152,7 +152,7 @@ what runs without one.
   and its documentation: `summary` (what triggers a
   finding), `rationale` (why it matters), `fix` (how to address it), and
   `limitations` (omitted when the rule declares none). The
-  documentation is the same catalog source the CLI `--explain` renders (see the
+  documentation is the same catalog source the CLI `rule explain` renders (see the
   [rule-documentation contract](rules.md#rule-documentation)) and travels as tool
   output, not as an MCP resource, per
   [ADR 0017](../decisions/0017-local-mcp-server.md).
@@ -167,7 +167,9 @@ what runs without one.
 - `describe` shall accept optional `paths`: workspace-relative file paths,
   validated exactly as `lint` validates them (absolute, `..`, and `-` rejected;
   globs not expanded). A path need not exist, so an agent may read the rules
-  before writing the file. An omitted or empty list shall report the repository
+  before writing the file. For missing paths, use the same file-set membership
+  rules as [CLI describe](cli.md#describe-the-effective-ruleset).
+  An omitted or empty list shall report the repository
   default set (base rules, no path overrides). It shall accept optional `rules`
   to restrict the reported rule IDs.
 - `describe` shall return a `version` (the integer document-schema version, a
@@ -343,4 +345,4 @@ the alternatives.
 
 The server described in [ADR 0017](../decisions/0017-local-mcp-server.md)
 could return SARIF results and expose `list_policies`. The existing `list_rules`
-tool and CLI `--explain` command already provide per-rule documentation.
+tool and CLI `rule explain` command already provide per-rule documentation.

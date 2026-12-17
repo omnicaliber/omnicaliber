@@ -10,7 +10,7 @@ From the repository root:
 
 ```sh
 cargo run --locked --example docx-extractor -- examples/docx/sample.docx > /tmp/docx.json
-cargo run --locked -p omnicaliber-cli -- \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/docx-prose.json /tmp/docx.json
 ```
 

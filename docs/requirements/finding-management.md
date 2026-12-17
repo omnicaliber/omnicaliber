@@ -205,7 +205,7 @@ no way to turn it off, as in Biome, because whether to require reasons is the pr
 own policy.
 
 **A rule.** We follow ESLint's plugin, Clippy, and StyleCop. A rule already has a
-severity, path overrides, baselines, and `--explain`. We reject a separate option like
+severity, path overrides, baselines, and `rule explain`. We reject a separate option like
 Stylelint's, which would need its own version of each.
 
 **A directive without a reason.** It still works, as in ESLint. We reject
@@ -1121,8 +1121,9 @@ whether a clean artifact lost coverage.
   extraction evaluations. Explicit revisions require successful extraction and
   complete absence coverage. An artifact failure, unresolved target, unread
   text, skip of the rule, missing dependency, inline directive or a file-set
-  rule prevents the claim. Require a built-in rule with known local scope.
-  Project and worker rules can depend on context outside the artifact.
+  rule prevents the claim. Require a built-in rule with known local scope
+  or the link evidence below. Other project and worker rules lack proof
+  about dependencies outside the artifact.
   Derived evidence also requires unique fragment contexts. These conservative limits can leave genuine fixes
   uncertain. Other artifacts can still establish resolutions.
 - Resolution means the evidence disappeared under comparable checks. It
@@ -1130,3 +1131,54 @@ whether a clean artifact lost coverage.
   findings before capture, so treat even unrelated directives on that artifact
   as possible interference. See the
   [study of suppressions](https://arxiv.org/abs/2311.07482).
+
+### When a broken link disappears
+
+For `omnicaliber/references-exist`, require one route per source and the
+[complete Markdown link overlay and lookup results](references.md#findings-and-completeness)
+from both checks. Match the project declarations, resolved roots, source
+namespace, project-relative path and declared revision. Each overlay must
+describe its own source snapshot. Match one old `missing` or `missing-fragment`
+finding to a direct link or image by its exact source span and lookup result.
+For comparable links, include the decoded destination in the grouping key.
+A reference definition can change while the usage line stays the same.
+Require unique context and a unique decoded destination, even when two labels
+differ. Keep configured patterns, derived views and ambiguous matches uncertain.
+
+- Report `removed` when the source bytes changed and the new overlay contains
+  no occurrence of that destination. Deleting the link or replacing it with
+  another destination qualifies. A broken replacement still counts as new.
+  This says nothing about whether the old target exists.
+- Report `target_verified` when the destination occurs once in the new overlay
+  with the same link or image role and the resolver identified a file, including
+  any requested fragment. Creating the file can therefore resolve a finding
+  without changing the source. A directory answer alone doesn't qualify.
+
+A changed label can break fingerprint matching while the same destination
+still fails. Keep the previous finding uncertain in that case. A change
+elsewhere in the inventory proves nothing by itself. The resolver's answer
+for this destination accounts for the dependency even if unrelated files
+also changed. Missing evidence or an inventory gap leaves the result uncertain.
+The brief requires evidence for absence. Preserve other findings even when
+this check can't support that claim.
+
+### Why require lookup evidence?
+
+[Qodana](https://www.jetbrains.com/help/qodana/baseline.html) calls absent
+problems resolved and warns that edits can defeat matching. Adopt its saved
+comparison, but reject absence alone as proof. A baseline of problems can't
+show that a clean source was still in scope.
+[SARIF baseline states](https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/sarif-v2.1.0-os.html)
+describe detection relative to a previous run. Adapt its fingerprints for
+identity and split absent results by evidence. Neither a fingerprint nor
+the absent state certifies extraction coverage or a successful lookup.
+
+GitHub code scanning [matches alerts by rule, path and fingerprint](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support).
+An alert can be [fixed in one configuration and open in another](https://docs.github.com/en/code-security/how-tos/manage-security-alerts/manage-code-scanning-alerts/resolve-alerts).
+Follow that distinction by requiring comparable selections. Reject closing
+the old finding on a path change because the old source may have dropped
+out of scope. Even matching configurations can't identify a repaired target.
+For that, follow [Lychee's lookup statuses](https://docs.rs/lychee-lib/latest/lychee_lib/enum.Status.html),
+which separate success from exclusion, timeout and unsupported checks.
+A successful lookup alone can't identify an old occurrence or prove deletion,
+so pair it with the source overlay.

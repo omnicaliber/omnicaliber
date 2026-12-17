@@ -9,7 +9,7 @@ OmniCaliber checks documents with deterministic checks and optional model checks
 This mirror contains the Rust core and CLI, Python and JavaScript
 bindings, browser bindings, example rules, and developer documentation.
 
-Open the [documentation](https://omnicaliber.github.io/omnicaliber/) and
+Open the [documentation](https://www.omnicaliber.com/) and
 select **Browser playground** to try OmniCaliber without installing it.
 
 ## Install
@@ -67,8 +67,9 @@ Run these commands from the repository root:
 ```sh
 cargo test --locked --workspace
 uv build --config-setting=build-args="--profile dev"
+python3 scripts/build_worker.py
 uv sync --locked
-uv run --locked python -m unittest discover -s python/tests -v
+uv run --locked --with dist/worker/*.whl python -m unittest discover -s python/tests -v
 npm --prefix javascript ci
 npm --prefix javascript run build
 npm --prefix javascript test

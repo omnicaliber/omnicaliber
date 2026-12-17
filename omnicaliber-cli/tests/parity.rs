@@ -173,7 +173,7 @@ fn omnicaliber(root: &Path, args: &[&str]) -> Command {
 }
 
 fn command_line(root: &Path, args: &[&str]) -> Said {
-    let args = [&["--output-format", "json"], args].concat();
+    let args = [&["check", "--output-format", "json"], args].concat();
     let output = omnicaliber(root, &args).output().unwrap();
     let error = String::from_utf8_lossy(&output.stderr);
     let report = serde_json::from_slice(&output.stdout);
@@ -181,7 +181,7 @@ fn command_line(root: &Path, args: &[&str]) -> Said {
 }
 
 fn watch(root: &Path, paths: &[&str]) -> Said {
-    let args = [&["--watch", "--output-format", "json"], paths].concat();
+    let args = [&["check", "--watch", "--output-format", "json"], paths].concat();
     let (_running, reports) = stream(omnicaliber(root, &args));
     Said::in_report(&reports.recv_timeout(Duration::from_secs(60)).unwrap())
 }
@@ -209,7 +209,7 @@ fn rule_tests(root: &Path, path: &str, said: &Said) {
             {"rule": rule, "name": "silent", "format": "md", "text": "", "expect": []},
         ]});
         fs::write(root.join("cases.json"), suite.to_string()).unwrap();
-        let output = omnicaliber(root, &["plugins", "test", "cases.json"])
+        let output = omnicaliber(root, &["plugin", "test-suite", "cases.json"])
             .output()
             .unwrap();
         let printed = String::from_utf8(output.stdout).unwrap();
@@ -361,7 +361,7 @@ fn every_host_reports_a_file_set_rule_that_fails() {
         {"rule": ACTIONS, "name": "a", "path": "ci/a.yml", "text": workflow("v5"), "expect": []}
     ]});
     fs::write(root.join("cases.json"), suite.to_string()).unwrap();
-    let tests = omnicaliber(root, &["plugins", "test", "cases.json"])
+    let tests = omnicaliber(root, &["plugin", "test-suite", "cases.json"])
         .output()
         .unwrap();
     let printed = String::from_utf8(tests.stdout).unwrap();
@@ -389,7 +389,7 @@ fn every_host_reports_a_link_to_a_heading_that_a_fix_renames() {
         assert!(found[0].2.contains("how-to-utilize-it"), "{found:?}");
 
         // `--fix` prints text only.
-        let fix = ["--fix", "--unsafe-fixes", paths[0], paths[1]];
+        let fix = ["check", "--fix", "--unsafe-fixes", paths[0], paths[1]];
         let output = omnicaliber(root, &fix).output().unwrap();
         let printed = String::from_utf8(output.stdout).unwrap();
         assert_eq!(printed.matches(REFERENCES).count(), 1, "{printed}");

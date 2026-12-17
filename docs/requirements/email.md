@@ -103,7 +103,7 @@ image-alt policies are profile choices, not universal delivery requirements.
 
 ## Hosts and evidence
 
-Configuration, selection, path overrides, `--list-rules`, text reporting and
+Configuration, selection, path overrides, `rule list`, text reporting and
 baselines shall recognize the email rule IDs. Other formats shall reject email
 rules explicitly. Email shall reject HTML/SVG-specific rules, schemas, remote
 judgments and reference checks. Existing Python and JavaScript document

@@ -121,6 +121,10 @@ impl Project {
         self.write("worker.py", &common::worker("team", body));
     }
     fn run(&self, args: &[&str]) -> Run {
+        self.invoke(&[&["check"][..], args].concat())
+    }
+
+    fn invoke(&self, args: &[&str]) -> Run {
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .current_dir(self.path())
             .env_remove("OPENROUTER_API_KEY")
@@ -421,6 +425,7 @@ fn fixing_keeps_a_bare_directive_that_a_model_rule_might_use() {
         r#"{"source": "test", "budget_usd": 0, "models": {}}"#,
     );
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(project.path())
         .env("OPENROUTER_API_KEY", "unused")
         .args(["--fix", "--budget", "budget.json", "a.md"])
@@ -674,6 +679,7 @@ fn workers_read_stdin_and_named_formats() {
     }
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .current_dir(project.path())
         .arg("-")
         .stdin(Stdio::piped())
@@ -706,7 +712,7 @@ fn describe_reports_worker_rules_and_run_settings_without_starting_them() {
         "reporter": {"id": "team/summary", "options": {}},
     });
     let project = Project::new(&config, "open('started', 'w')\nresult = {}");
-    let run = project.run(&["describe", "a.md"]);
+    let run = project.invoke(&["describe", "a.md"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     let report = run.report();
     let rules = report["files"][0]["rules"].as_array().unwrap();
@@ -741,10 +747,10 @@ fn describe_reports_worker_rules_and_run_settings_without_starting_them() {
             "- **`team/check`** (warning, advisory). Supplied by plugin team 1.0.0.",
         ),
     ] {
-        let run = project.run(&["describe", "--output-format", format, "a.md"]);
+        let run = project.invoke(&["describe", "--output-format", format, "a.md"]);
         assert!(run.stdout.contains(expected), "{}", run.stdout);
     }
-    let guidance = project.run(&["describe", "--output-format", "guidance", "a.md"]);
+    let guidance = project.invoke(&["describe", "--output-format", "guidance", "a.md"]);
     assert_eq!(guidance.code, Some(0), "{}", guidance.stderr);
     assert!(
         guidance
@@ -753,7 +759,7 @@ fn describe_reports_worker_rules_and_run_settings_without_starting_them() {
         "{}",
         guidance.stdout
     );
-    let explained = project.run(&["--explain", "team/check"]);
+    let explained = project.invoke(&["rule", "explain", "team/check"]);
     assert_eq!(explained.code, Some(2));
     assert!(
         explained.stderr.contains("omnicaliber describe"),
@@ -1057,6 +1063,7 @@ fn path_settings_apply_through_a_symlink_to_the_project() {
     ] {
         let run = |file: &str| {
             let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .arg("check")
                 .current_dir(outside.path())
                 .arg("--config")
                 .arg(from.join("omnicaliber.json"))
@@ -1111,6 +1118,7 @@ fn a_signal_stops_what_a_worker_started() {
         );
         project.write("a.md", "Text.\n");
         let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .current_dir(project.path())
             .arg("a.md")
             .stdout(std::process::Stdio::null())
@@ -1174,6 +1182,7 @@ async fn fix_removes_a_directive_prohibited_by_both_source_and_worker_rules() {
         "<!-- omnicaliber-disable omnicaliber/max-lines team/check: fixture -->\nText.\n",
     );
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    command.arg("check");
     command
         .current_dir(project.path())
         .args(["--fix", "a.md"])
@@ -1242,5 +1251,67 @@ async fn describe_worker_guidance_uses_only_typed_options_offline() {
         assert!(rejected.contains("### All matched files\n\n- **Required** `team/check`. No writing guidance available."), "{rejected}");
         assert!(!rejected.contains("pixel") && !rejected.contains("Use 9 words."));
     }
+    assert!(!project.path().join("started").exists());
+}
+
+#[tokio::test]
+async fn check_guidance_uses_effective_rules_without_starting_workers() {
+    let project = Project::new(
+        &json!({
+            "rules": {
+                "team/check": {"severity": "warning", "options": {"max": 9}},
+                "team/code": {"enabled": false},
+                "omnicaliber/html-description-required": {}
+            },
+            "overrides": [
+                {"files": ["short.md"], "rules": {"team/check": {"options": {}}}},
+                {"files": ["skip.md"], "rules": {"team/check": {"enabled": false}, "omnicaliber/no-em-dash": {}}}
+            ]
+        }),
+        FLAG_BAD,
+    );
+    let mut manifest: Value = serde_json::from_str(&project.read("plugin.json")).unwrap();
+    manifest["rules"]["check"]["options_schema"] = json!({"type": "object"});
+    project.write("plugin.json", &manifest.to_string());
+    let check = async |args: &[&str], code: i32| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command
+            .current_dir(project.path())
+            .kill_on_drop(true)
+            .args(["describe", "--check-guidance"])
+            .args(args);
+        let result = tokio::time::timeout(std::time::Duration::from_secs(15), command.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
+        assert!(result.stdout.is_empty(), "{result:?}");
+        String::from_utf8(result.stderr).unwrap()
+    };
+    let missing = check(&[], 1).await;
+    assert!(
+        missing.contains("repository default: team/check: manifest has no guidance"),
+        "{missing}"
+    );
+    assert!(!missing.contains("team/code"));
+    check(&["--rule", "omnicaliber/html-description-required"], 0).await;
+    check(&["skip.md"], 0).await;
+    check(&["--rule", "team/code"], 2).await;
+    check(&["--output-format", "guidance"], 2).await;
+    manifest["rules"]["check"]["guidance"] = json!("Use at most {number:max} words.");
+    project.write("plugin.json", &manifest.to_string());
+    check(&[], 0).await;
+    let unresolved = check(&["new.md", "short.md"], 1).await;
+    assert!(
+        unresolved.contains("short.md: team/check: guidance template"),
+        "{unresolved}"
+    );
+    assert!(!unresolved.contains("new.md: team/check"));
+    let partial = check(&["missing-dir/*.md", "short.md"], 2).await;
+    assert!(partial.contains("missing-dir"), "{partial}");
+    assert!(
+        partial.contains("short.md: team/check: guidance template"),
+        "{partial}"
+    );
     assert!(!project.path().join("started").exists());
 }

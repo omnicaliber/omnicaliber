@@ -156,6 +156,7 @@ fn cli_composes_prose_and_native_redaction_findings_with_pdf_locations() {
     let backend = command(directory.path(), &format!("cat <<'OUTPUT'\n{xml}\nOUTPUT"));
     let config = pdf_text_config(directory.path(), &backend);
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .arg("--config")
         .arg(config)
         .args([
@@ -202,6 +203,7 @@ fn cli_composes_prose_and_native_redaction_findings_with_pdf_locations() {
         );
     }
     let verbose = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .arg("--config")
         .arg(pdf_text_config(directory.path(), &backend))
         .args([
@@ -216,6 +218,7 @@ fn cli_composes_prose_and_native_redaction_findings_with_pdf_locations() {
     let text = String::from_utf8_lossy(&verbose.stdout);
     assert!(text.contains("producer: builtin; via pdf-text"), "{text}");
     let readable = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .arg("--config")
         .arg(pdf_text_config(directory.path(), &backend))
         .args(["--no-env-file", "--rule", "omnicaliber/prose-placeholder"])
@@ -241,6 +244,7 @@ fn cli_reports_extraction_warnings_and_keeps_independent_findings() {
     ] {
         let backend = command(directory.path(), &body);
         let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .arg("check")
             .arg("--config")
             .arg(pdf_text_config(directory.path(), &backend))
             .args([
@@ -262,6 +266,7 @@ fn cli_reports_extraction_warnings_and_keeps_independent_findings() {
 fn native_checks_do_not_invoke_the_text_backend() {
     let directory = TestDir::new();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .arg("--config")
         .arg(pdf_text_config(
             directory.path(),
@@ -387,6 +392,7 @@ fn whole_page_visual_planning_uses_rendered_pages_without_native_text_extraction
         ),
     );
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        .arg("check")
         .args(["--no-env-file", "--no-cache", "--plan", "--budget"])
         .arg(example("../budget.json5"))
         .arg("--config")

@@ -95,6 +95,10 @@ impl Project {
 
     /// Exit status, stdout, and stderr.
     fn run(&self, arguments: &[&str], input: &str) -> (Option<i32>, String, String) {
+        self.invoke(&[&["check"][..], arguments].concat(), input)
+    }
+
+    fn invoke(&self, arguments: &[&str], input: &str) -> (Option<i32>, String, String) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .current_dir(self.path())
             .args(arguments)
@@ -421,9 +425,10 @@ fn unknown_extensions_fail_and_other_files_still_report() {
     assert!(error.contains("unknown file extension `.tex`"), "{error}");
 
     // Describing the file takes the same option as checking it.
-    let (status, _, error) = project.run(&["describe", "a.tex"], "");
+    let (status, _, error) = project.invoke(&["describe", "a.tex"], "");
     assert_eq!(status, Some(2), "{error}");
-    let (status, output, error) = project.run(&["describe", "--format", "markdown", "a.tex"], "");
+    let (status, output, error) =
+        project.invoke(&["describe", "--format", "markdown", "a.tex"], "");
     assert_eq!(status, Some(0), "{error}");
     assert!(output.contains("omnicaliber/no-em-dash"), "{output}");
 

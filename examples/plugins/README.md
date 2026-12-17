@@ -19,7 +19,7 @@ filesystem, network, or environment access.
 
 ```sh
 cargo build --locked -p omnicaliber-cli && cargo build --locked --example plugin_rule
-target/debug/omnicaliber --config examples/plugins/policy.json \
+target/debug/omnicaliber check --config examples/plugins/policy.json \
   examples/plugins/sample.md examples/plugins/sample.html examples/plugins/sample.notes
 ```
 
@@ -38,15 +38,15 @@ work without running adapters, rules, or the reporter. Planning needs a
 `--budget` file, even when no rule calls a model.
 
 ```sh
-target/debug/omnicaliber --config examples/plugins/policy.json \
+target/debug/omnicaliber check --config examples/plugins/policy.json \
   --output-format text examples/plugins/sample.html
 target/debug/omnicaliber describe --config examples/plugins/policy.json \
   examples/plugins/sample.notes
-target/debug/omnicaliber --config examples/plugins/policy.json \
+target/debug/omnicaliber check --config examples/plugins/policy.json \
   --plan --budget examples/budget.json5 examples/plugins/sample.md
-target/debug/omnicaliber --config examples/plugins/policy.json \
+target/debug/omnicaliber check --config examples/plugins/policy.json \
   examples/plugins/clean.md
-target/debug/omnicaliber --config examples/plugins/rust-policy.json \
+target/debug/omnicaliber check --config examples/plugins/rust-policy.json \
   examples/plugins/sample.md examples/plugins/sample.html examples/plugins/sample.notes
 ```
 
@@ -64,7 +64,7 @@ matching. It needs Node.js 24.12 or later on `PATH` and no installed
 packages.
 
 ```sh
-target/debug/omnicaliber --config examples/plugins/js-policy.json \
+target/debug/omnicaliber check --config examples/plugins/js-policy.json \
   examples/plugins/sample.md examples/plugins/sample.html examples/plugins/sample.notes
 ```
 
@@ -126,8 +126,8 @@ ownership fields. Both manifests request `data`. Run either suite from the repos
 root with Python 3.10 or later or Node.js 24.12 or later.
 
 ```sh
-target/debug/omnicaliber plugins test examples/plugins/python-owner.cases.json
-target/debug/omnicaliber plugins test examples/plugins/typescript-owner.cases.json
+target/debug/omnicaliber plugin test-suite examples/plugins/python-owner.cases.json
+target/debug/omnicaliber plugin test-suite examples/plugins/typescript-owner.cases.json
 ```
 
 Both workers flag the key in `owner: Platform`. For `{"owner": ""}`, they also
@@ -186,7 +186,7 @@ several source fragments; it must not become a contiguous replacement.
 
 ## Test a rule
 
-`plugins test` runs a rule-test suite: a sidecar JSON case table that drives a
+`plugin test-suite` runs a rule-test suite: a sidecar JSON case table that drives a
 worker's `check` through the real adapter and asserts its findings
 ([ADR 0012](../../docs/decisions/0012-rule-testing-harness.md)). A suite names a
 `config` and lists `cases`. Each case names its qualified `rule` and supplies a
@@ -225,9 +225,9 @@ suites need only `python3` and `node`.
 
 ```sh
 cargo build --locked -p omnicaliber-cli && cargo build --locked --example plugin_rule
-target/debug/omnicaliber plugins test examples/plugins/phrases.cases.json
-target/debug/omnicaliber plugins test examples/plugins/rust-phrases.cases.json
-target/debug/omnicaliber plugins test examples/plugins/js-phrases.cases.json
+target/debug/omnicaliber plugin test-suite examples/plugins/phrases.cases.json
+target/debug/omnicaliber plugin test-suite examples/plugins/rust-phrases.cases.json
+target/debug/omnicaliber plugin test-suite examples/plugins/js-phrases.cases.json
 ```
 
 Each case prints `ok` or `FAIL` with the rule and case name; a failure reports
@@ -262,7 +262,7 @@ on the fixed source. `phrases-fix.cases.json` configures the phrase rule with a
 `replacement` and asserts the fixed output:
 
 ```sh
-target/debug/omnicaliber plugins test examples/plugins/phrases-fix.cases.json
+target/debug/omnicaliber plugin test-suite examples/plugins/phrases-fix.cases.json
 ```
 
 ## Fix findings
@@ -275,9 +275,9 @@ fixes are never applied. `fix-policy.json` enables the phrase rule with a
 
 ```sh
 echo 'Please utilise the tool.' > /tmp/draft.md
-target/debug/omnicaliber --config examples/plugins/fix-policy.json \
+target/debug/omnicaliber check --config examples/plugins/fix-policy.json \
   --fix-dry-run /tmp/draft.md
-target/debug/omnicaliber --config examples/plugins/fix-policy.json \
+target/debug/omnicaliber check --config examples/plugins/fix-policy.json \
   --fix /tmp/draft.md
 ```
 
@@ -442,7 +442,7 @@ facts. It requires only Python's standard library and never reads the artifact.
 Run both consumers with the same policy:
 
 ```sh
-target/debug/omnicaliber --config examples/plugins/facts-policy.json \
+target/debug/omnicaliber check --config examples/plugins/facts-policy.json \
   --output-format text examples/plugins/headings.html examples/plugins/dates.json
 ```
 
@@ -495,7 +495,7 @@ from one product record. Both projections call their local field `value`; the
 input names `regular` and `sale` keep their evidence separate.
 
 ```sh
-cargo run -p omnicaliber-cli -- plugins \
+cargo run -p omnicaliber-cli -- check \
   --config examples/plugins/sale-price-policy.json examples/plugins/product.json
 ```
 
@@ -534,7 +534,7 @@ capability.
 effective/expiry dates. No worker code or manifest edits are needed per layout.
 
 ```sh
-cargo run -p omnicaliber-cli -- plugins \
+cargo run -p omnicaliber-cli -- check \
   --config examples/plugins/configured-dates-policy.json \
   examples/plugins/campaign.json examples/plugins/subscription.yaml
 ```
@@ -554,7 +554,7 @@ an earlier build. An approval may also expire before the planned deployment.
 in its options.
 
 ```sh
-cargo run -p omnicaliber-cli -- plugins \
+cargo run -p omnicaliber-cli -- check \
   --config examples/plugins/release-readiness-policy.json \
   examples/plugins/release.json
 ```
@@ -580,7 +580,7 @@ one market after marketplace fees and fulfillment costs. `planning/marketplace-m
 checks each configured market against its own margin floor.
 
 ```sh
-cargo run -p omnicaliber-cli -- plugins \
+cargo run -p omnicaliber-cli -- check \
   --config examples/plugins/marketplace-margin-policy.json \
   examples/plugins/marketplace.json
 ```
@@ -707,7 +707,7 @@ date. Two rules use the same release and environment facts. In the fixture, the
 EU environment tested an older build and its approval expires too early.
 
 ```sh
-cargo run -p omnicaliber-cli -- plugins \
+cargo run -p omnicaliber-cli -- check \
   --config examples/plugins/code-first-deployment-policy.json \
   examples/plugins/release.json
 ```
@@ -724,7 +724,7 @@ margin floor; another checks the negotiated fee ceiling. Both use the same
 market facts. The EU fixture violates both constraints.
 
 ```sh
-cargo run -p omnicaliber-cli -- plugins \
+cargo run -p omnicaliber-cli -- check \
   --config examples/plugins/code-first-commerce-policy.json \
   examples/plugins/marketplace.json
 ```
@@ -741,7 +741,7 @@ too early; its audit also expires before delivery. Independent rules reuse the
 order and supplier facts.
 
 ```sh
-cargo run -p omnicaliber-cli -- plugins \
+cargo run -p omnicaliber-cli -- check \
   --config examples/plugins/code-first-supplier-policy.json \
   examples/plugins/suppliers.json
 ```
@@ -772,7 +772,7 @@ file, and JSON results retain dependencies even when a check passes.
 
 ```sh
 export PYTHONPATH="$PWD/python${PYTHONPATH:+:$PYTHONPATH}"
-cargo run -p omnicaliber-cli -- plugins \
+cargo run -p omnicaliber-cli -- check \
   --config examples/plugins/multi-artifact-policy.json \
   examples/plugins/offer.json
 ```
@@ -797,10 +797,10 @@ accounting, alternatives, and why a hash alone cannot preserve evidence.
 price-floor worker. Both use one report and baseline:
 
 ```sh
-PYTHONPATH=python cargo run -p omnicaliber-cli -- plugins \
+PYTHONPATH=python cargo run -p omnicaliber-cli -- check \
   --config examples/plugins/mixed-policy.json --output-format json \
   --write-baseline accepted.json examples/plugins/offer.json
-PYTHONPATH=python cargo run -p omnicaliber-cli -- plugins \
+PYTHONPATH=python cargo run -p omnicaliber-cli -- check \
   --config examples/plugins/mixed-policy.json --output-format json \
   --baseline accepted.json examples/plugins/offer.json
 ```
@@ -823,7 +823,7 @@ both sources; unsupported or ambiguous promises leave the check incomplete.
 Preview selected coverage without credentials or paid calls:
 
 ```sh
-cargo run --locked -p omnicaliber-cli -- plugins \
+cargo run --locked -p omnicaliber-cli -- check \
   --config examples/plugins/proposal-policy.json --plan \
   examples/plugins/proposal-contradiction.json
 ```
@@ -833,7 +833,7 @@ Replace the synthetic prices in `proposal-budget.json5` with your provider's
 prices before running this paid command:
 
 ```sh
-PYTHONPATH=python cargo run --locked -p omnicaliber-cli -- plugins \
+PYTHONPATH=python cargo run --locked -p omnicaliber-cli -- check \
   --config examples/plugins/proposal-policy.json \
   --budget examples/plugins/proposal-budget.json5 \
   --accounting-report /tmp/proposal-accounting.json --output-format json \

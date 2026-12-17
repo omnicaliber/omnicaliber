@@ -134,9 +134,17 @@ impl Project {
     }
 
     fn command(&self, args: &[&str]) -> Command {
+        self.cli(&[&["check"][..], args].concat())
+    }
+
+    fn cli(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
         command.current_dir(self.0.path()).args(args);
         command
+    }
+
+    fn invoke(&self, args: &[&str]) -> Run {
+        finish(self.cli(args))
     }
 
     fn run(&self, args: &[&str]) -> Run {
@@ -687,7 +695,7 @@ fn planning_and_describe_show_the_sets_without_starting_the_worker() {
     assert_eq!(set["files"], json!(["*.md"]), "{}", plan.stdout);
     assert_eq!(set["members"][0]["path"], "a.md");
 
-    let described = project.run(&["describe", "a.md"]).report();
+    let described = project.invoke(&["describe", "a.md"]).report();
     let rule = &described["files"][0]["rules"][0];
     assert_eq!(rule["id"], "project/check", "{described}");
     assert_eq!(rule["locality"], "project");
@@ -707,7 +715,7 @@ fn describe_lists_a_file_set_rule_for_the_paths_that_need_it() {
     project.write("readme.md", "Text.\n");
     let files = ["readme.md", "ci/d.unknown", "ci/a.yml"];
     let args = [&["describe"], &files[..]].concat();
-    let command = project.run(&args);
+    let command = project.invoke(&args);
     let note = format!("readme.md: skipped {ACTIONS}: checks sets of files");
     assert!(command.stderr.contains(&note), "{}", command.stderr);
     let command = command.report();
@@ -731,6 +739,80 @@ fn describe_lists_a_file_set_rule_for_the_paths_that_need_it() {
         assert_eq!(listed[2].0, "ci/a.yml");
         assert!(listed[2].1.contains(&&json!(ACTIONS)), "{described}");
     }
+}
+
+#[test]
+fn describe_includes_planned_members_but_respects_exclusions_and_ignores() {
+    let project = Project::example();
+    project.configure(&json!({
+        ACTIONS: {"sets": {"workflows": {"files": ["ci/**/*.yml"], "exclude": ["ci/skip.yml"]}}}
+    }));
+    project.write("ci/.gitignore", "ignored/\nlocal.yml\n");
+    let paths = [
+        "ci/new/jobs.yml",
+        "ci/skip.yml",
+        "ci/ignored/a.yml",
+        "ci/local.yml",
+        "other.yml",
+    ];
+    let command = project.invoke(&[&["describe"][..], &paths].concat());
+    let mut server = Server::start(project.0.path());
+    let tool = server.call("describe", &json!({"paths": paths}));
+    for result in [command.report(), tool] {
+        let matched: Vec<_> = result["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|file| {
+                file["rules"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|rule| rule["id"] == ACTIONS)
+            })
+            .map(|file| file["path"].as_str().unwrap())
+            .collect();
+        assert_eq!(matched, [paths[0]]);
+    }
+    let guidance = project.invoke(&[
+        "describe",
+        "--rule",
+        ACTIONS,
+        "--output-format",
+        "guidance",
+        paths[0],
+    ]);
+    assert_eq!(guidance.code, Some(0), "{}", guidance.stderr);
+    assert!(guidance.stdout.contains(ACTIONS));
+    assert!(!project.0.path().join(paths[0]).exists());
+    let check = project.run(&["--rule", ACTIONS, paths[0]]);
+    assert_eq!(check.code, Some(2), "{}", check.stderr);
+    assert!(
+        check.stderr.contains("checks sets of files"),
+        "{}",
+        check.stderr
+    );
+}
+
+#[test]
+fn describe_resolves_a_planned_directory_from_a_subdirectory() {
+    let project = Project::example();
+    project.configure(&json!({
+        ACTIONS: {"sets": {"workflows": {"files": ["ci/**/*.yml"]}}}
+    }));
+    project.write("docs/readme.md", "");
+    let mut command = project.cli(&[
+        "describe",
+        "--config",
+        "../omnicaliber.json",
+        "--rule",
+        ACTIONS,
+        "../ci/new/jobs.yml",
+    ]);
+    command.current_dir(project.0.path().join("docs"));
+    let result = finish(command);
+    assert_eq!(result.code, Some(0), "{}", result.stderr);
+    assert_eq!(result.report()["files"][0]["rules"][0]["id"], ACTIONS);
 }
 
 #[test]
@@ -898,7 +980,7 @@ fn a_rule_test_replaces_one_member() {
         "cases.json",
         json!({"config": "omnicaliber.json", "cases": cases}).to_string(),
     );
-    let run = project.run(&["plugins", "test", "cases.json"]);
+    let run = project.invoke(&["plugin", "test-suite", "cases.json"]);
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     for (name, status) in [
         ("same version", "FAIL"),
@@ -938,7 +1020,7 @@ fn a_fixture_keeps_its_place_from_another_directory() {
     project.write("cases.json", suite.to_string());
     let root = project.0.path();
     let name = Path::new(root.file_name().unwrap()).join("cases.json");
-    let mut command = project.command(&["plugins", "test", name.to_str().unwrap()]);
+    let mut command = project.cli(&["plugin", "test-suite", name.to_str().unwrap()]);
     command.current_dir(root.parent().unwrap());
     let run = finish(command);
     for line in [
@@ -980,7 +1062,7 @@ fn a_rule_test_reads_a_member_with_an_unknown_extension() {
         "cases.json",
         json!({"config": "omnicaliber.json", "cases": cases}).to_string(),
     );
-    let run = project.run(&["plugins", "test", "cases.json"]);
+    let run = project.invoke(&["plugin", "test-suite", "cases.json"]);
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     for (name, status) in [
         ("old", "ok"),
@@ -1021,7 +1103,7 @@ fn a_rule_test_reads_a_member_with_an_unknown_extension() {
         "cases.json",
         json!({"config": "omnicaliber.json", "cases": cases}).to_string(),
     );
-    let run = project.run(&["plugins", "test", "cases.json"]);
+    let run = project.invoke(&["plugin", "test-suite", "cases.json"]);
     for (name, status) in [
         ("ci/a.yml 1", "ok"),
         ("ci/d.unknown 1", "ok"),
@@ -1173,6 +1255,7 @@ fn local_actions_need_no_version() {
 fn the_example_reports_its_mistakes() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/file-sets");
     let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    command.arg("check");
     command
         .current_dir(root)
         .args(["--output-format", "json", "."]);
@@ -1501,7 +1584,7 @@ fn inline_sets_ignore_disk_and_match_the_primary_path_in_a_shared_suite() {
     ]});
     let run = |suite: &Value| {
         project.write("cases.json", suite.to_string());
-        project.run(&["plugins", "test", "cases.json"])
+        project.invoke(&["plugin", "test-suite", "cases.json"])
     };
     let clean = run(&suite);
     assert_eq!(clean.code, Some(0), "{} {}", clean.stdout, clean.stderr);
@@ -1546,7 +1629,7 @@ fn inline_members_stay_distinct_across_directory_symlinks() {
     ]});
     project.write("cases.json", suite.to_string());
     let check = || {
-        let run = project.run(&["plugins", "test", "cases.json"]);
+        let run = project.invoke(&["plugin", "test-suite", "cases.json"]);
         assert_eq!(run.code, Some(0), "{} {}", run.stdout, run.stderr);
     };
     check();
@@ -1770,7 +1853,7 @@ else:
         ]})
         .to_string(),
     );
-    let run = project.run(&["plugins", "test", "cases.json"]);
+    let run = project.invoke(&["plugin", "test-suite", "cases.json"]);
     assert_eq!(run.code, Some(1), "{} {}", run.stderr, run.stdout);
     for expected in [
         "ok project/check :: primary",

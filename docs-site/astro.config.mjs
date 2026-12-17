@@ -2,8 +2,7 @@ import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 
 export default defineConfig({
-  site: 'https://omnicaliber.github.io',
-  base: '/omnicaliber',
+  site: 'https://www.omnicaliber.com',
   trailingSlash: 'always',
   integrations: [
     starlight({

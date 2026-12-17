@@ -14,7 +14,7 @@ inventory script.
 From the repository root:
 
 ```sh
-cargo run -p omnicaliber-cli -- \
+cargo run -p omnicaliber-cli -- check \
   --config examples/plugins/code-comments-policy.json src/references.rs
 ```
 
@@ -92,11 +92,11 @@ the existing status, cache, cancellation, and transport-failure policies.
   its supplied code context.
 
 ```sh
-cargo run -p omnicaliber-cli -- \
+cargo run -p omnicaliber-cli -- check \
   --config plugins/code-comments/semantic-policy.json \
   --budget plugins/code-comments/budget.json --plan src/references.rs
 # Requires configured provider credentials and a budget with current prices:
-cargo run -p omnicaliber-cli -- \
+cargo run -p omnicaliber-cli -- check \
   --config plugins/code-comments/semantic-policy.json \
   --budget plugins/code-comments/budget.json --output-format json src/references.rs
 ```

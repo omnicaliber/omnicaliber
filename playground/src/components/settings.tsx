@@ -5,7 +5,7 @@ import { LocalAIHelp } from './local-ai-status';
 export function ExportSettings({ model }: { model: Playground }) {
   const filename = `'${model.file.name.replaceAll("'", String.raw`'\''`)}'`;
   // The extension selects the reader, as it does in the page.
-  const cli = `omnicaliber --config omnicaliber.json${model.baseline ? ' --baseline baseline.json' : ''} -- ${filename}`;
+  const cli = `omnicaliber check --config omnicaliber.json${model.baseline ? ' --baseline baseline.json' : ''} -- ${filename}`;
   const remote = model.settings.enabled.some((id) =>
     model.requiresProvider(id),
   );

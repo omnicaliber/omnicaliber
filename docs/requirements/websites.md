@@ -96,7 +96,7 @@ an incomplete manifest after output directory creation succeeds.
 
 Without `--lint`, the command shall only capture artifacts. `--lint PATH`
 requires `--config` naming a configuration. The host shall resolve that
-configuration before opening the browser, using `plugins browser-plan` against the
+configuration before opening the browser, using `plugin browser-plan` against the
 future saved HTML path. Ordinary `--rule` selections use qualified identities,
 including `omnicaliber/no-em-dash`, `omnicaliber/image-alt-jev`, and `axe-core/image-alt`.
 Omitting selections runs the enabled rules after ordered path overrides.
@@ -107,7 +107,7 @@ rule in the configuration or with `--rule` fails before capture.
 
 The plan shall partition rules by their required inputs. Live-page modules run
 inside the capture session. Worker rules consume retained HTML through
-`omnicaliber --config FILE [--budget FILE] --rule ID`. Native prose/HTML rules consume saved HTML; image rules
+`omnicaliber check --config FILE [--budget FILE] --rule ID`. Native prose/HTML rules consume saved HTML; image rules
 consume matching saved PNG/JPEG or SVG artifacts. Selecting an image analysis
 without any matching captured artifact shall fail. The native image-alt analysis
 consumes paired occurrences. Capture failures prevent ordinary HTML/image lint;
@@ -246,7 +246,7 @@ checks with native prose and HTML rules on a locally served website.
 ## Semantic image-alt correspondence
 
 `omnicaliber/image-alt-jev` shall be an opt-in built-in rule, selected through ordinary
-configuration and `--rule`, documented by `--explain`, and exposed by `describe`.
+configuration and `--rule`, documented by `rule explain`, and exposed by `describe`.
 Its declared analysis is `image-alt`, supplied by captured website occurrences.
 The browser host shall resolve effective rule selections using the shared plugin plan and
 capture these facts when selected rules require them. It shall not introduce a

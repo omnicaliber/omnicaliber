@@ -81,7 +81,7 @@ pub struct FileDescription {
 
 /// One conceptual-type namespace's routing, as `describe` reports it: the
 /// derived candidate set, the deterministic signals that win over the model, the
-/// score gate, and which type activates which rule. This is the `--explain`
+/// score gate, and which type activates which rule. This is the `rule explain`
 /// trace for facet routing: a front-matter `type:` or path rule visibly wins
 /// over a model guess (ADR 0026).
 #[derive(Debug, Serialize)]
@@ -212,6 +212,9 @@ pub struct RuleDescription {
     /// Why the host can't run this rule. The rule fails if it's selected.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
+    /// Whether the author supplied a template, even if expansion failed.
+    #[serde(skip)]
+    pub has_guidance_template: bool,
     /// Author instruction expanded against the effective settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guidance: Option<String>,
@@ -259,6 +262,7 @@ impl RuleDescription {
             projections: None,
             sets: None,
             unavailable: None,
+            has_guidance_template: rule.descriptor().guidance.is_some(),
             guidance: guidance(rule.descriptor().guidance, rule.options()),
             summary: Some(docs.summary.to_owned()),
             rationale: Some(docs.rationale.to_owned()),

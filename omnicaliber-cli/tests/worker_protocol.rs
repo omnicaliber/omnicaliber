@@ -116,6 +116,7 @@ impl Project {
 
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command.arg("check");
         command.current_dir(self.0.path()).args(args);
         command
     }

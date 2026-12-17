@@ -72,7 +72,7 @@ fn trusting(root: &Path) -> Client {
 }
 
 #[test]
-fn local_server_accepts_host_options_without_credentials_or_cache_writes() {
+fn local_server_resolves_relative_workspace_without_cache_writes() {
     let launch = tempfile::tempdir().unwrap();
     let root = launch.path().join("workspace");
     std::fs::create_dir(&root).unwrap();
@@ -81,14 +81,7 @@ fn local_server_accepts_host_options_without_credentials_or_cache_writes() {
         json!({"rules": {"omnicaliber/no-em-dash": {"severity": "warning"}}}).to_string(),
     )
     .unwrap();
-    let options = [
-        "--cache-dir",
-        "cache",
-        "--root",
-        "workspace",
-        "--env-file",
-        "missing.env",
-    ];
+    let options = ["--root", "workspace"];
     let mut client = Client::launch(&root, &options, launch.path());
     client.open("draft.md", "a — b");
     let items = client.diagnostics("draft.md");
@@ -99,8 +92,8 @@ fn local_server_accepts_host_options_without_credentials_or_cache_writes() {
         "{items:?}"
     );
     client.shut_down();
-    assert!(!root.join("cache").exists());
-    assert!(!launch.path().join("cache").exists());
+    assert!(!root.join(".omnicaliber-cache").exists());
+    assert!(!launch.path().join(".omnicaliber-cache").exists());
 }
 
 #[test]
