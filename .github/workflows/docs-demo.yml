@@ -62,6 +62,7 @@ jobs:
       - run: npm --prefix obsidian ci
       - run: npm --prefix obsidian run build
       - run: npm --prefix obsidian run check
+      - run: npx --prefix obsidian playwright install --with-deps chromium
       - run: npm --prefix obsidian test
       - name: Assemble documentation, playground, and configuration schema
         run: |
