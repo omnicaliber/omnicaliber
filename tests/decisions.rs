@@ -2691,3 +2691,48 @@ async fn image_alt_rule_retains_findings_beside_uncertainty_and_missing_pixels()
     worker.join().unwrap();
     assert_eq!(requests.lock().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn trace_separates_writes_hits_and_failures_without_content() {
+    let directory = CacheDirectory::new();
+    let path = directory.0.join("trace");
+    let cache = directory
+        .open("test")
+        .await
+        .with_trace(&path, [7; 32])
+        .unwrap();
+    assert!(cache.clone().with_trace(&path, [7; 32]).is_err());
+    let (url, _, worker) = server(vec![
+        (
+            200,
+            "",
+            json!({"answers":{"test":{"type":"noul","noul":0.95}},"usage":{"cost":0.25}}),
+        ),
+        (401, "", json!({})),
+    ]);
+    let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url)
+        .unwrap()
+        .with_cache(cache)
+        .with_account(account(10.0, false))
+        .unwrap();
+    for text in ["private sentence", "private sentence", "other"] {
+        let result = client.decide(json!(text), &questions()).await;
+        assert_eq!(result.is_ok(), text != "other");
+    }
+    worker.join().unwrap();
+    let raw = std::fs::read_to_string(path).unwrap();
+    for value in ["test-key", "private sentence", "difficult", "0.95", &url] {
+        assert!(!raw.contains(value));
+    }
+    let rows: Vec<Value> = raw
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 7);
+    assert_eq!(rows[1]["key"], rows[3]["key"]);
+    assert_ne!(rows[1]["key"], rows[5]["key"]);
+    assert_eq!(rows[2]["outcome"], "write");
+    assert_eq!(rows[2]["usd"], 0.25);
+    assert_eq!(rows[4]["outcome"], "hit");
+    assert_eq!(rows[6]["outcome"], "failure");
+}

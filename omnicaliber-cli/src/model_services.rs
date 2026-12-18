@@ -143,6 +143,7 @@ pub(crate) struct ModelAccess {
     env_file: Option<PathBuf>,
     no_env_file: bool,
     cache: CacheArguments,
+    trace: Option<(PathBuf, PathBuf)>,
     account: Option<Account>,
     /// Estimates requests without sending them, so it needs no credential.
     planning: bool,
@@ -160,9 +161,15 @@ impl ModelAccess {
             env_file: args.env_file.clone(),
             no_env_file: args.no_env_file,
             cache: args.cache.clone(),
+            trace: None,
             account,
             planning,
         }
+    }
+
+    pub(crate) fn with_trace(mut self, trace: Option<(PathBuf, PathBuf)>) -> Self {
+        self.trace = trace;
+        self
     }
 
     pub(crate) const fn account(&self) -> Option<&Account> {
@@ -231,16 +238,25 @@ impl ModelAccess {
     ) -> Result<OpenRouter, String> {
         let provider = providers.decisions.clone().build(key)?;
         if !self.cache.network.no_cache && !self.planning && cache.is_none() {
-            *cache = Some(
-                DecisionCache::open(
-                    self.root
-                        .join(&self.cache.network.cache_dir)
-                        .join("decisions.sqlite3"),
-                    std::time::Duration::from_secs(self.cache.cache_ttl_seconds),
-                    &self.cache.cache_namespace,
-                )
-                .await?,
-            );
+            let opened = DecisionCache::open(
+                self.root
+                    .join(&self.cache.network.cache_dir)
+                    .join("decisions.sqlite3"),
+                std::time::Duration::from_secs(self.cache.cache_ttl_seconds),
+                &self.cache.cache_namespace,
+            )
+            .await?;
+            *cache = Some(if let Some((path, salt)) = &self.trace {
+                let bytes = std::fs::read(salt).map_err(|_| "cannot read trace salt")?;
+                opened.with_trace(
+                    path,
+                    bytes
+                        .try_into()
+                        .map_err(|_| "trace salt must contain 32 bytes")?,
+                )?
+            } else {
+                opened
+            });
         }
         self.metered(provider, cache.as_ref())
     }

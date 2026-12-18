@@ -851,25 +851,63 @@ impl OpenRouter {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(cache) = &self.cache {
             let key = cache.key(cache_endpoint, &cache_body);
-            let (grounded, reused, origin) = cache
-                .decide(key, context, || async {
-                    self.request(context, body.clone(), questions)
-                        .await
-                        .map_err(|error| ExecutionError::from_request(error, context))
-                })
-                .await?;
-            if !grounded_matches(questions, &grounded) {
-                return Err("invalid decision cache answer set".into());
-            }
-            if reused && let Some(account) = &self.account {
-                account.cache_hit(context, origin)?;
-            }
-            return Ok(DecisionOutcome::Evaluated(grounded));
+            return self.lookup(cache, key, context, &body, questions).await;
         }
         self.request(context, body, questions)
             .await
             .map(DecisionOutcome::Evaluated)
             .map_err(|error| ExecutionError::from_request(error, context))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn lookup(
+        &self,
+        cache: &crate::decision_cache::DecisionCache,
+        key: String,
+        context: &RequestContext,
+        body: &serde_json::Value,
+        questions: &BTreeMap<String, Question>,
+    ) -> Result<DecisionOutcome<Grounded>, ExecutionError> {
+        let observation = if let Some(trace) = &cache.trace {
+            let eligible =
+                !self.dialect.web_grounded() && questions.values().all(|q| q.options().is_none());
+            Some((trace, trace.begin(context, &key, eligible)?))
+        } else {
+            None
+        };
+        let result = cache
+            .decide(key, context, || async {
+                self.request(context, body.clone(), questions)
+                    .await
+                    .map_err(|error| ExecutionError::from_request(error, context))
+            })
+            .await
+            .and_then(|entry| {
+                if grounded_matches(questions, &entry.0) {
+                    Ok(entry)
+                } else {
+                    Err("invalid decision cache answer set".into())
+                }
+            });
+        if let Some((trace, id)) = observation {
+            let outcome = match &result {
+                Ok((_, true, _)) => "hit",
+                Ok(_) => "write",
+                Err(_) => "failure",
+            };
+            let cost = match (&self.account, outcome) {
+                (Some(account), "write") => account.reported_cost(context.request_id)?,
+                _ => None,
+            };
+            if let Err(error) = trace.finish(id, outcome, cost) {
+                return Err(trace_failure(result.err(), error));
+            }
+        }
+        let (grounded, reused, origin) = result?;
+        if reused && let Some(account) = &self.account {
+            account.cache_hit(context, origin)?;
+        }
+        Ok(DecisionOutcome::Evaluated(grounded))
     }
 
     async fn request(
@@ -1084,10 +1122,30 @@ fn contains_image(value: &serde_json::Value) -> bool {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn trace_failure(original: Option<ExecutionError>, error: String) -> ExecutionError {
+    let Some(mut failure) = original else {
+        return error.into();
+    };
+    failure.message = format!("{} ({error})", failure.message);
+    failure
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[allow(clippy::expect_used, reason = "test fixtures")]
-mod identity_tests {
+mod provider_tests {
     use super::*;
+
+    #[test]
+    fn trace_failure_preserves_provider_error_and_origin() {
+        let context = RequestContext::new("file", "rule");
+        let original = ExecutionError::from_request("provider unavailable".into(), &context);
+        let error = trace_failure(Some(original), "cannot write decision trace".into());
+        assert_eq!(error.origin.as_deref(), Some(&context));
+        assert!(error.message.contains("provider unavailable"));
+        assert!(error.message.contains("cannot write decision trace"));
+    }
+
     #[test]
     fn endpoint_and_model_identify_a_provider_but_its_key_does_not() {
         let provider = |key, endpoint, model: &str| {

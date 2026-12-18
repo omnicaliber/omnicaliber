@@ -21,14 +21,14 @@ If your computer does not have one, [use your own CLI](#use-your-own-cli).
    ```yaml
    repos:
      - repo: https://github.com/omnicaliber/omnicaliber-pre-commit
-       rev: vVERSION
+       rev: v0.9.0
        hooks:
          - id: omnicaliber
    ```
 
-2. Replace `VERSION` with a version from the
-   [list of tags](https://github.com/omnicaliber/omnicaliber-pre-commit/tags). Keep
-   the `v`. The tag selects the version of the CLI.
+2. For a different CLI version, select a tag from the
+   [list of tags](https://github.com/omnicaliber/omnicaliber-pre-commit/tags). Set
+   `rev` to that tag. Keep the `v`.
 
 3. Install the Git hook:
 
@@ -46,6 +46,20 @@ The first run downloads the CLI and compares it with a SHA-256 hash. Subsequent
 runs use the same copy. They do not use an `omnicaliber` program on your `PATH`.
 
 To change the version of the CLI, change `rev`.
+
+## Run a Python rule
+
+The hook installs the CLI. For a rule that uses the Python worker package,
+use the version that matches the CLI.
+For CLI 0.9.0, use Python 3.14 or later with `omnicaliber-worker==0.9.0`.
+[Add the dependency to the script](/how-to/python-rule/#run-a-single-file-with-uv)
+and set the worker command in the manifest. Make sure Git can find `uv` on `PATH`.
+The hook can then run the rule without an active virtual environment.
+
+The Python example uses `policy.json`. To use that file, add
+`args: ["--config", "policy.json"]` under `- id: omnicaliber`.
+To use your existing configuration instead, copy the plugin and rule
+entries into `omnicaliber.json` or `omnicaliber.json5` at the project root.
 
 ## Read the result
 

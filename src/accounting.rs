@@ -271,6 +271,29 @@ impl Account {
         });
         Ok(id)
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn reported_cost(&self, request_id: u64) -> Result<Option<f64>, String> {
+        let ledger = self.ledger.lock().map_err(|_| "accounting lock poisoned")?;
+        let mut attempts = ledger
+            .entries
+            .iter()
+            .rev()
+            .filter(|entry| entry.context.request_id == request_id);
+        let Some(last) = attempts.next() else {
+            return Ok(None);
+        };
+        let mut cost = last.reported_usd;
+        let mut attempt = last.attempt;
+        while attempt > 0 {
+            let Some(previous) = attempts.next() else {
+                return Ok(None);
+            };
+            cost = cost.zip(previous.reported_usd).map(|(a, b)| a + b);
+            attempt = previous.attempt;
+        }
+        Ok(cost)
+    }
+
     pub(crate) fn settle(&self, id: usize, response: Option<&Value>) -> Result<(), String> {
         let mut ledger = self.ledger.lock().map_err(|_| "accounting lock poisoned")?;
         let entry = &mut ledger.entries[id];

@@ -26,6 +26,8 @@ pub mod config;
 pub mod decision_cache;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod decision_cassette;
+#[cfg(not(target_arch = "wasm32"))]
+mod decision_trace;
 pub mod decisions;
 pub mod describe;
 #[cfg(not(target_arch = "wasm32"))]

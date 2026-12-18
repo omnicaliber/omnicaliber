@@ -9,7 +9,7 @@ the command-line interface, or CLI. It writes review comments on the lines that 
 pull request adds.
 
 You must have permission to add workflows to a GitHub repository. The CLI is also
-necessary on your computer. Use CLI version 0.8.0 for the commands in this guide.
+necessary on your computer. Use CLI version 0.9.0 for the commands in this guide.
 [Install the CLI](/how-to/install/) shows how to put the
 `omnicaliber` program on your `PATH`. The workflow in this guide downloads the CLI
 for GitHub Actions, because the action does not install it.
@@ -44,7 +44,7 @@ for GitHub Actions, because the action does not install it.
              persist-credentials: false
          - name: Install the CLI
            env:
-             VERSION: "0.8.0"
+             VERSION: "0.9.0"
            run: |
              cd "$RUNNER_TEMP"
              name="omnicaliber-$VERSION-x86_64-unknown-linux-gnu"
@@ -58,7 +58,7 @@ for GitHub Actions, because the action does not install it.
            id: check
            run: |
              status=0
-             omnicaliber --output-format sarif . > findings.sarif || status=$?
+             omnicaliber check --output-format sarif . > findings.sarif || status=$?
              echo "exit-code=$status" >> "$GITHUB_OUTPUT"
          - name: Show the findings
            uses: omnicaliber/omnicaliber/github@COMMIT
@@ -81,7 +81,7 @@ for GitHub Actions, because the action does not install it.
    of your repository:
 
    ```sh
-   omnicaliber .
+   omnicaliber check .
    ```
 
    If the CLI cannot read a file that a rule checks, it exits with code 2 and the
@@ -123,7 +123,7 @@ findings that are in your files at this time, use a baseline:
 1. Write the baseline. Use the same paths as the workflow:
 
    ```sh
-   omnicaliber --write-baseline baseline.json .
+   omnicaliber check --write-baseline baseline.json .
    ```
 
 2. Add `--baseline baseline.json` to the `omnicaliber` command in the workflow.
@@ -136,7 +136,7 @@ A directory search can fail after the CLI finds some files.
 The CLI reports findings for those files and exits with code 2.
 Correct the search error before you make a baseline.
 
-If your job must fail for every skipped symbolic link, add `--error-on-skipped-symlinks` to the check command.
+If your job must fail for every skipped symbolic link, add `--error-on skipped-symlink` to the check command.
 To check a linked file, give its path directly to the CLI.
 
 ## Check pull requests from forks

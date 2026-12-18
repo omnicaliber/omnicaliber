@@ -1698,6 +1698,13 @@ shall default to 1,209,600 and accept integers from one through 31,536,000.
 `--cache-namespace` shall default to `default`; a changed value shall force misses.
 `--no-cache` shall bypass cache initialization, reads, writes, and coalescing.
 
+Only `check` accepts `--decision-trace FILE` and `--trace-salt FILE`. Supply
+both together. They conflict with `--no-cache`, `--plan` and `--watch`.
+When the decision cache opens, the CLI reads 32 random bytes from the salt
+file and creates a [private trace](decisions.md#decision-cache-measurements).
+An existing output file or a salt of the wrong length fails initialization.
+Local checks that never open the cache produce no trace.
+
 Lint and [MCP](mcp.md#transport-and-invocation) accept the shared cache and
 dotenv options. MCP resolves relative paths against its workspace root.
 `plugin test-suite` accepts only `--no-cache` and `--cache-dir` for network

@@ -315,6 +315,120 @@ and rationale. Competitor research describes
 source evidence. [Cache implementation](../../src/decision_cache.rs) and
 [provider tests](../../tests/decisions.rs) provide implementation evidence.
 
+### Decision cache measurements
+
+`DecisionCache::with_trace` enables a local JSON Lines trace. Generate a
+fresh salt with `openssl rand -out study.salt 32`. Keep it and the traces
+outside the repository. Use the same salt for every run in a study. The
+salt allows someone to test guesses about request content. Even without it,
+readers can link repeated requests, document labels and times across jobs.
+
+The header records the study identifier, cache opening time and TTL in
+seconds. Each lookup records a start time, an ID, salted digests of the
+request key and artifact label, and whether the answer format supports
+sharing. Completion records the ID, time and outcome. A successful write
+includes the sum of provider charges when the account has a reported cost
+for every attempt. Missing charges stay unknown. Trace errors surface to
+the caller. If a lookup and its trace write both fail, the diagnostic
+retains both messages and the original request attribution. A cancelled
+lookup can leave a start without a completion.
+The trace omits prompts, answers, credentials, raw paths and provider errors.
+
+#### Which tracing practices we follow
+
+- **Follow** [Bazel's execution log comparison](https://bazel.build/remote/cache-remote)
+  for investigating reuse across runs. Compare exact request identities.
+  A pair of hit counts cannot tell us whether two runners missed on the
+  same request.
+- **Follow** the separation between local collection and upload in
+  [Go telemetry](https://go.dev/doc/telemetry). **Reject** default local
+  collection for these traces. A lookup history links activity across jobs.
+  Each CLI invocation requires explicit opt-in through the
+  [trace options](cli.md#caching-options). The tracer has no upload path.
+- **Follow** the option to omit inputs and outputs in
+  [LangSmith](https://docs.langchain.com/langsmith/mask-inputs-outputs).
+  **Reject** writing payloads for later redaction. Build each record from
+  the fields above. [Bunker](https://static.usenix.org/events/nsdi09/tech/full_papers/miklas/miklas_html/index.html)
+  shows why even timing can help identify events in a transformed trace.
+  Treat study files as pseudonymous. Share only reviewed aggregates.
+- **Reject** collecting host and user identifiers, even with the option
+  to obscure them as [Develocity](https://docs.develocity.ai/gradle/4.6/gradle-plugin/) allows.
+  A cache alias identifies storage across jobs without naming its owner.
+- **Reject** [per-trace sampling](https://docs.langchain.com/langsmith/sample-traces)
+  for this comparison. Dropping the job that wrote an entry can turn a
+  later hit into an apparent miss. **Defer** sampling by stable key as in
+  [SHARDS](https://www.usenix.org/conference/fast15/technical-sessions/presentation/waldspurger)
+  until we can measure its effect on cost estimates and batch counts.
+- **Follow** the distinction in
+  [Caching with Delayed Hits](https://doi.org/10.1145/3387514.3405883)
+  between joining an outstanding fetch and finding an answer ready.
+  Replay infers coalescing when a recorded hit starts during an earlier
+  fetch for that key in the same job. Concurrent writes remain separate.
+  A lower fetch count alone establishes no latency improvement.
+- **Defer** capacity comparisons like those in
+  [libCacheSim](https://github.com/1a1a11a/libCacheSim). This experiment
+  measures reuse under access and expiry rules. Eviction could reduce it.
+
+#### Compare runs offline
+
+Run `omnicaliber check --decision-trace run.jsonl --trace-salt study.salt`
+with the usual files and configuration. Choose a fresh output path per job.
+Use synchronized clocks and separate empty cache directories for fresh
+runners. The checks can incur provider charges. Replay makes no network calls.
+
+Run `python3 scripts/decision_reuse.py jobs.json` with a JSON array like this
+one. Trace paths resolve relative to the manifest.
+
+```json
+[
+  {
+    "trace": "run.jsonl",
+    "cache": "runner-a",
+    "runner": "ci",
+    "scope": "project-a-route-1",
+    "reader": true,
+    "writer": true,
+    "snapshot": [1800000000000000, 1800000001000000]
+  },
+  {
+    "trace": "next.jsonl",
+    "cache": "runner-b",
+    "runner": "ci",
+    "scope": "project-a-route-1",
+    "reader": true,
+    "writer": false
+  }
+]
+```
+
+Reuse a cache ID only for jobs that share local storage. Change the local
+cache namespace when a route changes behind the same endpoint. Set the scope to
+a pseudonym for a verified project, deployment and routing policy, or
+`null` when unknown. Record access per job and split runs when it changes.
+The simulator trusts these inputs. Only CI writers can publish. A
+`device` can read shared decisions. Grounded and choice requests stay local.
+
+Replay starts cold. A job can use a completed local write, subject to both
+the original and current TTL. Shared reads require an earlier authorized
+write in the same scope. The optional snapshot pair gives capture and
+publication times in Unix microseconds. A snapshot contains the restored
+entries and eligible writes from that job through capture. An authorized CI
+reader restores the latest snapshot published before its cache opened.
+
+The report counts outcomes for the full study and separately for week two.
+It counts avoided fetches against recorded writes, including retries in
+the reported cost. Failures, incomplete lookups and hits without a known
+source remain separate. The fetch reduction fraction uses local misses as
+the denominator. It stays null if either policy has unresolved hits.
+For example, a shared entry may expire before the local write it displaced
+would have expired. The trace cannot price or time the extra fetch a later
+lookup might need. Avoided fetches and charges count gross savings only.
+Replay measures age from write completion, holds request timing fixed and
+ignores capacity eviction. Ideal batches deduplicate eligible local misses per
+job and artifact label, with a default limit of 250 keys per batch.
+Use `--batch-size` to change the limit. Actual batches can be smaller
+because of byte limits, deadlines or requests discovered during evaluation.
+
 ## Rust execution APIs
 
 Public lint runners return the [shared run contract](rules.md#shared-public-execution-results).

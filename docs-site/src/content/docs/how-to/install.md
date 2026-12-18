@@ -160,8 +160,10 @@ GitHub shows each release as a prerelease:
 A version that ends in `-rc.1` or a higher number is a test build of the next
 release. Use it only to test that release.
 
-The CLI and the Python and npm packages use the same version number. The Python and
-npm packages are not published yet. The Obsidian plugin has its own version number.
+For [Python rules](/how-to/python-rule/), install `omnicaliber-worker` from PyPI.
+Select the version that matches your CLI. The worker package does not install the CLI.
+The native Python and npm packages use the same version number and require a source build.
+The Obsidian plugin has its own version number.
 
 Use an exact version in continuous integration, or CI. The GitHub address
 `releases/latest` does not include prereleases.

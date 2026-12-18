@@ -8,8 +8,10 @@ OmniCaliber is a command-line interface, or CLI. Python and JavaScript
 projects use the same CLI as other projects. Python and JavaScript code can add
 rules for a project, and can check text in a program.
 
-There are no PyPI or npm packages yet. Build the Python and JavaScript parts from
-a clone of the repository.
+For [Python rules](/how-to/python-rule/), install `omnicaliber-worker` from PyPI.
+Use the same version as the CLI. The worker requires Python 3.14 or later.
+Build the native Python package and the JavaScript package from source
+if you [check text in a program](/how-to/run-from-code/).
 
 ## Check the project's documents
 

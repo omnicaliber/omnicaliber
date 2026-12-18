@@ -43,6 +43,7 @@ pub struct DecisionCache {
     path: Arc<PathBuf>,
     namespace: String,
     ttl: i64,
+    pub(crate) trace: Option<Arc<crate::decision_trace::Trace>>,
     memory: Cache<String, Stored>,
     clock: Arc<dyn Fn() -> Result<i64, String> + Send + Sync>,
 }
@@ -108,11 +109,22 @@ impl DecisionCache {
             namespace: namespace.into(),
             clock,
             ttl: i64::try_from(ttl.as_secs()).map_err(|_| "invalid cache TTL")?,
+            trace: None,
             memory: Cache::builder()
                 .max_capacity(10_000)
                 .time_to_live(ttl)
                 .build(),
         })
+    }
+
+    /// Record pseudonymous lookups using a random salt shared only within one study.
+    /// # Errors
+    /// Fails if the destination exists or the header cannot be written.
+    pub fn with_trace(mut self, path: &Path, salt: [u8; 32]) -> Result<Self, String> {
+        self.trace = Some(Arc::new(crate::decision_trace::Trace::create(
+            path, salt, self.ttl,
+        )?));
+        Ok(self)
     }
 
     pub(crate) fn key(&self, endpoint: &str, body: &serde_json::Value) -> String {

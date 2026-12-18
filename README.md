@@ -20,6 +20,19 @@ supported platforms, checksums, and what a version number promises. To run
 OmniCaliber before each commit, use the
 [pre-commit hook](docs-site/src/content/docs/how-to/pre-commit.md), which installs the CLI.
 
+## Write a Python rule
+
+Install the CLI and Python 3.14 or later. For CLI 0.9.0, run this command
+in the virtual environment of your project.
+
+```sh
+python -m pip install "omnicaliber-worker==0.9.0"
+```
+
+The [Python worker](https://pypi.org/project/omnicaliber-worker/) runs rules
+for the CLI without a Rust build. [Write a rule in Python](docs-site/src/content/docs/how-to/python-rule.md)
+shows how to configure and test the rule.
+
 ## Add skills to your agent
 
 Install the CLI first. The [history skill](skills/omnicaliber-history/SKILL.md)

@@ -9,12 +9,8 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 install it.
 Use Python 3.14 or later. The worker does not need Rust.
 
-Version 0.8.0 supports the optional `guidance` field in worker manifests.
-Version 0.7.0 rejects the manifest if it contains this field.
-Before you add it, update every pinned CLI to 0.8.0 or later, including local hooks and CI.
-
-The examples use the commands from `main`. With 0.8.0, omit `check` after `omnicaliber`.
-Use `omnicaliber plugins test` in place of `omnicaliber plugin test-suite` with 0.8.0.
+The examples use CLI 0.9.0 and `omnicaliber-worker` 0.9.0.
+Use `omnicaliber --version` to check the CLI version.
 
 A rule can also use only the standard library of Python 3.10 or later.
 [Read the status of an architecture decision record (ADR)](/how-to/spec-driven-development/#read-the-status-of-an-adr-from-its-text)
@@ -28,8 +24,8 @@ package reads the requests and writes the findings. This example rule finds each
 ## Write the rule
 
 1. Install the worker package in the virtual environment of your project.
-   Use the version that matches your CLI. For example, after version 0.9.0
-   is on PyPI, use one of these commands for CLI 0.9.0.
+   Select the [package version on PyPI](https://pypi.org/project/omnicaliber-worker/) that matches your CLI.
+   For CLI 0.9.0, use one of these commands.
 
    ```sh
    python -m pip install "omnicaliber-worker==0.9.0"
@@ -242,8 +238,6 @@ one document for the next document.
 
 ## Report a Python call
 
-Use the worker package from `main` for this example and the regex example below.
-
 Python's abstract syntax tree (AST) gives a line number and a byte column for
 each end of a call. Use `document.ast_span(node)` to get the character indexes
 that `source_finding` and `Edit` take. Parse the exact text in `document.source`.
@@ -409,9 +403,8 @@ processes.
 The [file-set example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md)
 also has a rule with two sets.
 
-To check how a guide spells a path, use the CLI and worker package from
-`main`. Set `"requires": ["references"]` on the Markdown or MDX set and
-pass `--project` a project file with `reference_types`. Each match includes
+To check how a guide spells a path, set `"requires": ["references"]` on the Markdown or MDX set.
+Pass `--project` a project file with `reference_types`. Each match includes
 the full spelling, its UTF-8 byte range, the configured type and the result
 of resolving the target. The [installation path example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#check-installation-paths)
 shows how two commands can name the same file through different paths.
@@ -505,9 +498,6 @@ The [test reference](https://github.com/omnicaliber/omnicaliber/blob/main/exampl
 shows how to use files as examples and how to test fixes.
 
 ### Assert the location and reason
-
-Use a [CLI built from main](/how-to/build-cli/) and the
-worker package from the same checkout for these assertions.
 
 Each expected finding needs either a nonempty `substring` or `"whole_file": true`.
 For example, `{"finding": "project/validate", "whole_file": true}` checks that

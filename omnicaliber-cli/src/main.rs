@@ -191,6 +191,12 @@ struct Arguments {
     /// Maximum files checked in parallel; defaults to available CPUs, capped at 8.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=256))]
     jobs: Option<u16>,
+    /// Record pseudonymous cache lookups in a new file for offline replay.
+    #[arg(long, value_name="FILE", requires="trace_salt", conflicts_with_all=["no_cache","plan","enabled"])]
+    decision_trace: Option<PathBuf>,
+    /// File containing 32 random bytes shared across the traces being compared.
+    #[arg(long, value_name = "FILE", requires = "decision_trace")]
+    trace_salt: Option<PathBuf>,
     #[command(flatten)]
     watch: WatchArguments,
     /// Read literal file paths, one per line, from FILE or - for stdin.
@@ -1189,7 +1195,8 @@ async fn prepare_run(
         args.plan,
         PathBuf::from("."),
         account.cloned(),
-    );
+    )
+    .with_trace(args.decision_trace.clone().zip(args.trace_salt.clone()));
     let needs = model_services::Needs::of(plan.host(), plan.selections(), &access)?;
     let models = access.connect(&providers, needs, cache).await?;
     Ok(PreparedRun { plan, models })
@@ -1694,7 +1701,7 @@ mod tests {
             rows.join("\n"),
             r"omnicaliber
 omnicaliber baseline-diff <old> <new> output-format=text|json
-omnicaliber check <files> accounting-report base baseline budget cache-dir cache-namespace cache-ttl-seconds config env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override project quiet rule rule-coverage sandbox-only save-run show-low-confidence unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds write-baseline
+omnicaliber check <files> accounting-report base baseline budget cache-dir cache-namespace cache-ttl-seconds config decision-trace env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override project quiet rule rule-coverage sandbox-only save-run show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds write-baseline
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root
