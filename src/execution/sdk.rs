@@ -298,7 +298,7 @@ pub fn resolve_report(
     }
 }
 
-/// Preserve comparisons, accepting findings only on fully evaluated artifacts.
+/// Preserve comparisons, accepting exact matches from completed checks.
 /// # Errors
 /// Rejects invalid evidence or incompatible explicit revision records.
 pub fn apply_baseline(

@@ -1,0 +1,7 @@
+{
+  "structured": { "front_matter_fields": ["title"] },
+  "rules": {
+    "omnicaliber/no-em-dash": {},
+    "omnicaliber/front-matter-truncated-value": {}
+  }
+}

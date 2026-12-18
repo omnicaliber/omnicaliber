@@ -5,7 +5,7 @@ use regex::Regex;
 
 use omnicaliber_syntax::{Embedded, holds_text};
 
-use super::ProseView;
+use super::{FrontMatterValue, ProseView};
 use crate::artifacts::html::{
     self,
     fragment::{self, Select},
@@ -23,8 +23,50 @@ static ADMONITION: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap_or_else(|error| panic!("invalid built-in admonition pattern: {error}"))
 });
 
+fn front_matter(document: &Document<'_>, view: &mut ProseBuilder<'_>) {
+    if document.prose_fields.is_empty() {
+        return;
+    }
+    let Some(FrontMatterValue::Mapping(fields)) =
+        document.front_matter().map(|data| &data.root.value)
+    else {
+        return;
+    };
+    for (key, value) in fields {
+        let Some(name) = key.as_str() else { continue };
+        if !document.prose_fields.contains(name) {
+            continue;
+        }
+        let Some(text) = value.as_str() else {
+            view.unread(
+                value.span.clone(),
+                format!("front matter field {name:?} must be a string"),
+            );
+            continue;
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let span = value.span.clone();
+        let raw = super::front_matter::without_properties(&document.source()[span.clone()]);
+        let start = span.end - raw.len();
+        let evidence = match raw.as_bytes() {
+            [b'"', .., b'"'] | [b'\'', .., b'\''] if &raw[1..raw.len() - 1] == text => {
+                start + 1..span.end - 1
+            }
+            _ if raw == text && !raw.starts_with('*') => start..span.end,
+            _ => span,
+        };
+        if let Err(error) = view.push(text, evidence) {
+            view.unread(value.span.clone(), error.to_string());
+        }
+        view.block_break();
+    }
+}
+
 pub(super) fn extract(document: &Document<'_>) -> ProseView {
     let mut view = ProseBuilder::new(document.source());
+    front_matter(document, &mut view);
     let mut excluded = Vec::with_capacity(document.nodes().len());
     // Each node's latest child so far, to find the block before a code block.
     let mut latest: Vec<Option<NodeId>> = vec![None; document.nodes().len()];

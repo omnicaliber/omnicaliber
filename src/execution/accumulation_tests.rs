@@ -197,6 +197,30 @@ fn baseline_updates_are_atomic_and_recompute_policy() {
 }
 
 #[test]
+fn incomplete_checks_neither_inherit_acceptance_nor_resolve_missing_findings() {
+    use crate::finding_management::baseline::Baseline;
+    let mut complete = capture(&["test/check"]);
+    complete.record(&id("test/check"), [Ok(finding())]);
+    let baseline = Baseline::from_report(&run(complete)).unwrap();
+
+    for present in [true, false] {
+        let mut partial = capture(&["test/check"]);
+        if present {
+            partial.push_finding(&id("test/check"), finding());
+        }
+        let mut report = run(partial);
+        baseline.apply(&mut report).unwrap();
+        let artifact = &report.artifacts()[0];
+        let comparison = artifact.comparison().as_ref().unwrap();
+        assert!(!comparison.previous[0].resolved);
+        if present {
+            assert!(!comparison.matches[0].accepted);
+            assert!(!artifact.findings()[0].accepted());
+        }
+    }
+}
+
+#[test]
 fn baseline_cannot_hide_uncertainty() {
     use crate::finding_management::baseline::Baseline;
     let mut complete = capture(&["test/check"]);

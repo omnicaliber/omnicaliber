@@ -335,7 +335,7 @@ impl Session {
         let args = &self.args;
         let account = self.budget.as_ref().map(Budget::account).transpose()?;
         let super::PreparedRun { plan, models } =
-            super::prepare_run(args, &self.inputs, None, account, &self.cache).await?;
+            super::prepare_run(args, &self.inputs, None, account, &self.cache, None).await?;
         let host = plan.host();
         let adapted = |input: &RunInput| {
             host.configuration()

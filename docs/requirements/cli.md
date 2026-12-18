@@ -453,6 +453,79 @@ and [ADR 0032](../decisions/0032-machine-readable-output.md).
 - In [watch mode](#watch-mode), `json` and `sarif` shall write one complete
   document for each reported cycle.
 
+### Inspect dependencies of a check
+
+`omnicaliber check --dependency-report FILE` shall write a separate report
+after a single check, including clean and incomplete results. The destination
+must be a new file, separate from inputs and other outputs. The CLI shall
+create it after evaluation so it cannot satisfy a missing link. A `.json`
+suffix selects JSON. Other names select text. The option conflicts with
+`--watch` and `--plan`. Both filters require the report option.
+
+- `--dependency-rule ID` matches the exact rule ID.
+- `--dependency-target PATH` matches the path as printed in the run. A
+  matching member selects the whole comparison, since another member can
+  change its result.
+
+The filters intersect. They shall leave execution, worker and model calls,
+findings, acceptance and exit status unchanged. Failure to write the report
+is a command error. The host shall use the plan and the recorded run without
+reopening inputs or asking a worker to explain itself.
+
+JSON contains an array sorted by `rule` and `target`. A comparison has a
+null target. No matches produce an empty array. Each row gives the check's
+`complete` flag and distinct `inputs` sorted by role, path, origin, usage,
+state and optional input or set name. Completion describes the evaluation.
+For workers, `worker_reads: "unknown"` applies even to a successful check.
+A Python worker can call `is_file()` on an image without telling the host.
+
+| Role                       | Origin and use                                                                                                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `document`, `worker_input` | The host records the checked document and named sources for evaluation.                                                                                                                     |
+| `member`, `unlisted`       | The host records files for comparison and gaps in discovery. Membership alone doesn't add the member's bytes to the rule identity.                                                          |
+| `command`                  | The host records paths from the plugin command during identity capture. Their contents count toward the baseline. A program found on `PATH` counts by name only and has no file entry here. |
+| `implementation`           | A rule declaration or the fallback determines which helper files count toward the baseline by content.                                                                                      |
+| `reference`                | For `omnicaliber/references-exist`, the host reports the local Markdown destination and the resolution or fragment result.                                                                  |
+| `lookup`                   | The host records each project-relative path it checked for existence. The project name qualifies the path. Watch mode monitors these paths.                                                 |
+
+For example, suppose `blog/internal-links` lists `links.py` and its sibling
+lists `series.py`. Only the first helper contributes to the link rule's
+identity. If the link rule omits its list, the fallback takes every helper
+that any export still declares, even a disabled one. That includes
+`series.py` and loses `links.py` if nobody else lists it. Restarting a worker
+can affect both rules. See [rules in one worker](finding-management.md#rules-in-one-worker).
+
+A site route can lead to two lookups, one for a page and another for its
+directory index. A path outside the project can fail resolution without
+any lookup. Changing a heading can break a fragment while the file still
+exists. The report shall distinguish these results. An unresolved
+lookup stays unknown. An unreadable input lacks a capture. A member can
+have captured bytes and still be incomplete if collection failed. The report
+covers these file roles only. It omits model settings, adapter internals,
+arbitrary reads and the contents of the project inventory. It shall exclude
+source text, messages, credentials, command arguments other than identified
+files, and link queries and fragments.
+
+#### How other tools explain dependencies
+
+The open-source [Bazel action query](https://bazel.build/query/aquery)
+lets a developer narrow the output to relevant actions and see their inputs.
+We follow that grouping and offer text and JSON. We omit its command-line
+display because a worker argument can contain a credential.
+
+[Develocity Build Scans](https://docs.gradle.com/develocity/get-started/)
+compare task inputs to explain unexpected cache reuse or misses. We follow
+the commercial tool's focus on the inputs that affect reuse. We don't
+require a second run or an uploaded scan. An author can spot an accidental
+fallback on the first clean check.
+
+Mokhov, Mitchell and Peyton Jones distinguish static dependencies from
+those discovered during execution in
+Build Systems à la Carte.
+We keep declarations separate from host observations. We reject using this
+report as a verifying trace for skipping work. A private worker read can
+change the answer while every reported file stays the same.
+
 ### Rule coverage for one run
 
 `--rule-coverage` shall summarize the final check on the requested inputs.
@@ -1130,10 +1203,9 @@ skipped without them.
 
 ## Front-matter validation
 
-The CLI parses YAML frontmatter in Markdown when it selects
-`omnicaliber/front-matter-truncated-value` (on by default) or
-`omnicaliber/front-matter-schema`. MDX always parses frontmatter.
-Metadata is excluded from the Markdown body and other prose rules in that run.
+The CLI parses YAML frontmatter in Markdown and MDX independently of rule
+selection. Prose covers the body by default. Use `structured.front_matter_fields`
+to [include titles and summaries](markdown.md#prose-in-frontmatter).
 Malformed metadata is an input error with exit code 2; other files still run. The
 file shall have one failure, with a line and column, however many built-in and
 worker rules need the metadata or a [conceptual type](rules.md#conceptual-types)
@@ -2277,7 +2349,7 @@ output shall escape what could change the terminal or imitate another finding:
 - JSON under `--verbose` shall escape the same characters as `\uXXXX`, so it parses to
   the original value.
 
-The text output of `suggest` and `plugin test-suite` shall follow the same rules. The diff
+The text output of `suggest`, `test` and `plugin test-suite` shall follow the same rules. The diff
 that `--fix-dry-run` prints shall keep the original bytes, because it is a patch.
 
 Shortening and escaping shall affect only what is printed. Baselines shall match on the
@@ -2508,6 +2580,21 @@ optimization totals shall be null too. No total may count an unknown cost as zer
 `--fix` and `--fix-dry-run` shall apply worker and built-in fixes in the same
 passes, under the same tiers and conflict rules. Rules that call models shall run
 once, after the last pass.
+
+## Project policy tests
+
+Run `omnicaliber test SUITE [--budget FILE]` to
+[test the full project policy](rules.md#project-policy-tests). Only run trusted
+suites. The configuration can call remote services and run programs with
+your permissions and environment. Cases share the optional budget and use
+process credentials without reading dotenv files. With `--budget`, print one
+ledger to standard error after all cases, including failures. The sandbox-only
+policy rejects this command.
+
+Report each case name and fixture path. On failure show the expected and
+actual lines by rule or explain why the check failed. Continue with later
+cases. Exit 0 when all pass, 1 for unmet expectations and 2 for invalid input
+or an incomplete run. Exit 2 takes precedence.
 
 ## Plugin author commands
 

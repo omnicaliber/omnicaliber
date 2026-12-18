@@ -124,6 +124,11 @@ class CollectedSet:
 
 
 @dataclass
+class DependencyDeclaration:
+    values: dict[str, str | None]
+
+
+@dataclass
 class Edit:
     span: Span
     replacement: str
@@ -224,6 +229,7 @@ class MappedText:
 class Adapted:
     snapshot: Any
     fragments: list[MappedText | None]
+    dependencies: DependencyDeclaration | None = None
 
 
 @dataclass
@@ -515,6 +521,7 @@ class ExtractedComments:
     snapshot: Snapshot
     comments: list[CodeComment]
     errors: list[str]
+    dependencies: DependencyDeclaration | None = None
 
 
 @dataclass
@@ -684,6 +691,7 @@ class Finding:
 @dataclass
 class Checked:
     findings: list[Finding]
+    dependencies: DependencyDeclaration | None = None
     errors: list[str] | None = None
     targets_examined: int | None = None
 

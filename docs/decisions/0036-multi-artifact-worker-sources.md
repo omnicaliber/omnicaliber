@@ -79,7 +79,7 @@ state. We borrow shared ownership and limited retention, without adopting its
 incremental database. That syntax article explicitly describes a 2020 design;
 it is rationale, not a claim about today's exact cache settings.
 
-[Pants filesystem digests](https://www.pantsbuild.org/stable/docs/writing-plugins/the-rules-api/file-system)
+[Pants filesystem digests](https://www.pantsbuild.org/2.33/docs/writing-plugins/the-rules-api/file-system)
 reference immutable content in a content-addressed store. They support the
 alternative of persistent captures, rather than proving our in-memory choice.
 [Bazel Skyframe](https://bazel.build/reference/skyframe) motivates explicit
@@ -91,7 +91,7 @@ trusted executables, so declared protocol inputs are not a filesystem sandbox.
 | Comparison                                                               | Documented control                                                                                     | Interpretation here                                                                                                         |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
 | [Bazel](https://bazel.build/reference/command-line-reference)            | `--jobs` and named `--local_resources`, with expressions such as `memory=HOST_RAM*.5`                  | Admit work against resources as well as a job count. The expression is an example, not the default.                         |
-| [Pants 2.33](https://www.pantsbuild.org/stable/reference/global-options) | 256,000,000,000-byte file store / 16 shards = 16,000,000,000-byte per-file ceiling; 4 GiB pantsd limit | Disk-store capacity and daemon memory are separate. Neither establishes a small universal input-file cutoff.                |
+| [Pants 2.33](https://www.pantsbuild.org/2.33/reference/global-options)   | 256,000,000,000-byte file store / 16 shards = 16,000,000,000-byte per-file ceiling; 4 GiB pantsd limit | Disk-store capacity and daemon memory are separate. Neither establishes a small universal input-file cutoff.                |
 | [rust-analyzer](https://rust-analyzer.github.io/book/configuration.html) | 128 retained syntax trees by default; configurable per-query caches; automatic thread count            | Bound derived-state retention separately from source ownership.                                                             |
 | [Biome](https://biomejs.dev/reference/configuration/#filesmaxsize)       | Configurable 1,048,576-byte `files.maxSize`; larger files skipped with warnings                        | We reject this as a fixed source cutoff for general artifacts. Keep small-projection limits independent of input-file size. |
 

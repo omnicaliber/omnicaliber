@@ -14,7 +14,54 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) type CommandFiles = std::sync::Mutex<BTreeMap<String, BTreeSet<PathBuf>>>;
+
+/// Files in the worker part of a rule's baseline identity.
+pub struct WorkerDependencies {
+    /// Command paths seen while identifying this plugin during the run.
+    pub command: BTreeSet<PathBuf>,
+    /// Helpers selected by the same declaration policy as the baseline.
+    pub helpers: BTreeSet<PathBuf>,
+    /// The rule left its list empty, so every export's declarations count.
+    pub fallback: bool,
+}
+
 impl Host {
+    /// Retain command file names during identity capture for later inspection.
+    #[must_use]
+    pub fn with_dependency_report(mut self) -> Self {
+        self.commands = Some(CommandFiles::default());
+        self
+    }
+
+    pub(crate) const fn inspecting_dependencies(&self) -> bool {
+        self.commands.is_some()
+    }
+
+    /// Inspect a worker without probing the filesystem again.
+    #[must_use]
+    pub fn worker_dependencies(&self, id: &str) -> Option<WorkerDependencies> {
+        let worker = self.plugins.rule_worker(id).ok()?;
+        let rule = self.rule_definition(id).ok()?;
+        let command = self
+            .commands
+            .as_ref()?
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&worker.manifest.id)
+            .cloned()
+            .unwrap_or_default();
+        Some(WorkerDependencies {
+            command,
+            helpers: worker
+                .declared_files(Some(rule))
+                .into_iter()
+                .map(|name| worker.directory.join(name))
+                .collect(),
+            fallback: rule.implementation_files.is_empty(),
+        })
+    }
+
     /// Revision of the programs each rule runs for this file, for comparison
     /// within one run. It covers programs found on `PATH`, unlike
     /// [`Self::evaluation_identities`]. Declared inputs compare their own
@@ -156,14 +203,24 @@ impl Host {
         Ok(facts)
     }
 
-    /// The configured adapter or extractor that supplies `capability` from a
-    /// file, or null when core supplies it.
+    /// Settings that change what the reader supplies for this capability.
     fn producer_facts(
         &self,
         path: &Path,
         capability: &str,
         cancellation: &Cancellation,
     ) -> Result<Value, String> {
+        if capability == "prose"
+            && matches!(
+                Format::from_extension(&self.extension(path)),
+                Some(Format::Markdown | Format::Mdx)
+            )
+        {
+            let fields = self.front_matter_fields(path)?;
+            if !fields.is_empty() {
+                return Ok(json!({"front_matter_fields": fields}));
+            }
+        }
         let selection = match capability {
             "omnicaliber/code-dependencies@1" | "omnicaliber/code-diagnostics@1" => {
                 self.settings().adapters.get(capability)
@@ -228,8 +285,16 @@ impl Host {
 
     /// A plugin's version and command, without its other rules or adapters.
     pub(super) fn plugin_facts(&self, worker: &Worker, cancellation: &Cancellation) -> Value {
-        let digests: Vec<_> = worker
-            .files_named_by_path()
+        let paths = worker.files_named_by_path();
+        if let Some(commands) = &self.commands {
+            commands
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(worker.manifest.id.clone())
+                .or_default()
+                .extend(paths.iter().cloned());
+        }
+        let digests: Vec<_> = paths
             .iter()
             // An unreadable program fails its rules in the run's own comparison.
             .map(|file| self.digests.digest(file, cancellation).ok())

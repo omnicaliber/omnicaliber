@@ -155,8 +155,19 @@ impl Host {
                     self.ground(id, finding, source, &captured, view, inputs)
                 })
                 .await;
+            let producer = self.document_producer(path, inputs, facts);
             for ((id, _), result) in rules.into_iter().zip(checked) {
                 let result = result.map(|mut result| {
+                    if let Some(primary) = facts
+                        .dependencies
+                        .get_mut(id)
+                        .and_then(|map| map.get_mut("primary"))
+                    {
+                        primary.evaluation = Some(serde_json::json!({
+                            "document_rule": result.dependencies,
+                            "producer": producer,
+                        }));
+                    }
                     result.findings.extend(errors.iter().cloned().map(Err));
                     result
                 });
@@ -164,6 +175,28 @@ impl Host {
             }
         }
         results
+    }
+
+    fn document_producer(
+        &self,
+        path: &Path,
+        inputs: DocumentInputs,
+        facts: &crate::plugins::FactCache,
+    ) -> Value {
+        let adapter = if inputs.prose {
+            self.settings().formats.get(&self.extension(path))
+        } else {
+            None
+        };
+        adapter.map_or_else(
+            || serde_json::json!("host"),
+            |selection| {
+                serde_json::json!({
+                    "id": selection.id,
+                    "dependencies": facts.adapter_dependencies,
+                })
+            },
+        )
     }
 
     /// Run one rule that reads declared or planned facts.

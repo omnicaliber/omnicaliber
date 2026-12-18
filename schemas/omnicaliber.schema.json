@@ -7763,6 +7763,13 @@
           },
           "type": "array"
         },
+        "front_matter_fields": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "record_id": {
           "type": [
             "string",

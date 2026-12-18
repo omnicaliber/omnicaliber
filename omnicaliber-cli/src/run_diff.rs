@@ -34,8 +34,23 @@ pub(crate) fn save(
     document["rule_coverage"] = json!(coverage);
     document["saved_run"] = json!(1);
     document["tool_version"] = json!(env!("CARGO_PKG_VERSION"));
+    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     for (index, artifact) in report.artifacts().iter().enumerate() {
         let record = &mut document["artifacts"][index];
+        // Workers receive absolute paths even when the CLI reports relative paths.
+        for (id, inputs) in artifact.inputs() {
+            if let Some(primary) = inputs.get("primary")
+                && primary
+                    .evaluation
+                    .as_ref()
+                    .is_some_and(|e| e.get("document_rule").is_some())
+                && (cwd.join(artifact.path()) == Path::new(&primary.path)
+                    || crate::baseline::file_key(&cwd, Path::new(&primary.path))
+                        .is_ok_and(|key| key == *artifact.path()))
+            {
+                record["inputs"][id]["primary"]["path"] = json!(artifact.path());
+            }
+        }
         let local_rules: Vec<_> = artifact
             .selected()
             .iter()
@@ -188,6 +203,8 @@ struct Scope<'a> {
     completed: bool,
     identity: Option<&'a String>,
     inputs: Option<&'a BTreeMap<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worker: Option<&'a Value>,
     file_set: bool,
     format_override: &'a Value,
     extraction: Value,
@@ -287,6 +304,54 @@ impl<'a> LinkIndex<'a> {
     }
 }
 
+fn declaration_gap(declaration: &Value, missing: &'static str) -> Option<&'static str> {
+    let Some(values) = declaration["values"].as_object() else {
+        return Some(missing);
+    };
+    values
+        .iter()
+        .any(|(name, value)| name.is_empty() || !value.is_string())
+        .then_some("unknown worker dependency value")
+}
+
+fn document_evidence<'a>(
+    artifact: &'a Artifact,
+    inputs: Option<&'a BTreeMap<String, Value>>,
+    gaps: &mut Vec<&'static str>,
+) -> Option<&'a Value> {
+    let inputs = inputs?;
+    let primary = inputs.get("primary")?;
+    let evidence = &primary["evaluation"];
+    let declaration = evidence.get("document_rule")?;
+    if inputs.len() != 1
+        || primary["source"] != "primary"
+        || primary["path"] != artifact.path
+        || !primary["error"].is_null()
+        || primary["snapshot"] != artifact.snapshot
+        || artifact.snapshot["digest"]
+            .as_str()
+            .is_none_or(str::is_empty)
+        || !artifact.snapshot["byte_length"].is_u64()
+    {
+        gaps.push("invalid worker primary input");
+    }
+    gaps.extend(declaration_gap(
+        declaration,
+        "missing worker dependency declaration",
+    ));
+    let producer = &evidence["producer"];
+    if producer != "host" {
+        if producer["id"].as_str().is_none_or(str::is_empty) {
+            gaps.push("missing worker adapter identity");
+        }
+        gaps.extend(declaration_gap(
+            &producer["dependencies"],
+            "missing adapter dependency declaration",
+        ));
+    }
+    Some(evidence)
+}
+
 fn scopes<'a>(run: &'a Run, artifacts: &[&'a Artifact], rule: &str) -> Vec<Scope<'a>> {
     artifacts
         .iter()
@@ -298,8 +363,16 @@ fn scopes<'a>(run: &'a Run, artifacts: &[&'a Artifact], rule: &str) -> Vec<Scope
             } else {
                 None
             };
+            let mut inputs = a.inputs.get(rule);
+            let worker = document_evidence(a, inputs, &mut gaps);
+            if worker.is_some() {
+                // Each primary snapshot matches its own run. Only external inputs must stay fixed.
+                inputs = None;
+            }
             if (rule == REFERENCES && project.is_none())
-                || (rule != REFERENCES && !a.local_rules.iter().any(|id| id == rule))
+                || (rule != REFERENCES
+                    && worker.is_none()
+                    && !a.local_rules.iter().any(|id| id == rule))
             {
                 gaps.push("dependency scope extends beyond this artifact or is unknown");
             }
@@ -318,7 +391,6 @@ fn scopes<'a>(run: &'a Run, artifacts: &[&'a Artifact], rule: &str) -> Vec<Scope
             if a.skipped.iter().any(|s| s["rule"] == rule) {
                 gaps.push("skipped");
             }
-            let inputs = a.inputs.get(rule);
             if inputs.is_some_and(|map| {
                 map.values()
                     .any(|i| !i["error"].is_null() || i["snapshot"].is_null())
@@ -349,6 +421,7 @@ fn scopes<'a>(run: &'a Run, artifacts: &[&'a Artifact], rule: &str) -> Vec<Scope
                 completed: a.completed.iter().any(|r| r == rule),
                 identity: a.evaluation_identities.get(rule),
                 inputs,
+                worker,
                 file_set,
                 format_override: &run.format_override,
                 extraction,
@@ -370,6 +443,9 @@ fn scope_changes(old: &[Scope<'_>], new: &[Scope<'_>]) -> BTreeSet<&'static str>
         }
         if a.project != b.project {
             reasons.insert("project or source identity changed");
+        }
+        if a.worker != b.worker {
+            reasons.insert("worker dependency declaration or value changed");
         }
         if a.inputs != b.inputs {
             reasons.insert("dependencies changed");

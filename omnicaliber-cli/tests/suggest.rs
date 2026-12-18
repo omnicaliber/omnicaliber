@@ -393,3 +393,28 @@ fn a_directive_without_a_reason_gets_no_request_and_blocks_none() {
         "{value}"
     );
 }
+
+#[test]
+fn selected_front_matter_stays_visible_when_only_the_body_can_be_edited() {
+    let (endpoint, server) = server("A clear sentence.");
+    let fixture = Fixture::new(&endpoint);
+    fixture.write("input.md", "---\nTitle: one — two\n---\nA — sentence.\n");
+    fixture.json("rules.json", &json!({
+        "rules": {"omnicaliber/no-em-dash": {}},
+        "overrides": [{"files":["input.md"],"rules":{},"structured":{"front_matter_fields":["Title"]}}]
+    }));
+    let report = result(&fixture.run(&[]), 2);
+    let file = &report["files"][0];
+    assert_eq!(file["findings"].as_array().unwrap().len(), 2, "{report}");
+    assert!(
+        file["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("editable paragraph")
+    );
+    assert_eq!(
+        file["suggestions"][0]["validation"]["status"], "passed",
+        "{report}"
+    );
+    server.join().unwrap();
+}

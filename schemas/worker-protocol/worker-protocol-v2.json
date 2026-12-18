@@ -635,6 +635,29 @@
       ],
       "description": "Render a completed run report. The report payload is opaque."
     },
+    "DependencyDeclaration": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "type": "object",
+          "properties": {},
+          "description": "Comparison values by stable name. A null value means unknown.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "values"
+      ]
+    },
     "Edit": {
       "type": "object",
       "properties": {
@@ -773,6 +796,10 @@
     "Checked": {
       "type": "object",
       "properties": {
+        "dependencies": {
+          "$ref": "#/$defs/DependencyDeclaration",
+          "description": "Complete external comparison keys. An empty record declares document locality."
+        },
         "errors": {
           "type": "array",
           "items": {
@@ -992,6 +1019,10 @@
     "Adapted": {
       "type": "object",
       "properties": {
+        "dependencies": {
+          "$ref": "#/$defs/DependencyDeclaration",
+          "description": "Complete external comparison keys. An empty record declares document locality."
+        },
         "snapshot": {},
         "fragments": {
           "type": "array",
@@ -2799,6 +2830,10 @@
     "ExtractedComments": {
       "type": "object",
       "properties": {
+        "dependencies": {
+          "$ref": "#/$defs/DependencyDeclaration",
+          "description": "Complete external comparison keys. An empty record declares document locality."
+        },
         "snapshot": {
           "$ref": "#/$defs/Snapshot"
         },

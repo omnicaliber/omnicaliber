@@ -14,7 +14,8 @@ Run `omnicaliber --help` to list commands. Each command has its own `--help`.
 | Rule rationale | `omnicaliber rule explain ID`                        |
 | Active rules   | `omnicaliber describe FILE`                          |
 | Check files    | `omnicaliber check FILE...`                          |
-| Test suite     | `omnicaliber plugin test-suite SUITE`                |
+| Project policy | `omnicaliber test SUITE`                             |
+| One rule       | `omnicaliber plugin test-suite SUITE`                |
 | Test component | `omnicaliber plugin test-component MANIFEST -- FILE` |
 
 Put options after the command. Use `omnicaliber check -- -draft.md` for a path that starts with a hyphen.
@@ -200,6 +201,86 @@ omnicaliber check --rule-coverage document.md
 With `--output-format json`, the report includes `rule_coverage` by rule ID.
 Other formats send the summary to standard error. Use `--verbose` for skip details.
 
+## Test the project policy
+
+With the [CLI built from main](/how-to/build-cli/), run `omnicaliber test suite.json`.
+The CLI checks each example with all the rules for its path.
+Use `plugin test-suite` to [test one rule](/how-to/python-rule/#test-a-rule) in isolation.
+
+To try the **Markdown · Check the title, skip the note** playground example locally,
+save this configuration as `omnicaliber.json` in an empty directory.
+It selects the [title for prose checks](/reference/configuration/#markdown-frontmatter).
+
+<!-- example: examples/docs/frontmatter/omnicaliber.json -->
+
+```json
+{
+  "structured": { "front_matter_fields": ["title"] },
+  "rules": {
+    "omnicaliber/no-em-dash": {},
+    "omnicaliber/front-matter-truncated-value": {}
+  }
+}
+```
+
+Save `suite.json` beside it. The second case changes only the title.
+Both cases should pass when you run `omnicaliber test suite.json`.
+
+<!-- example: examples/docs/frontmatter/suite.json -->
+
+```json
+{
+  "config": "omnicaliber.json",
+  "cases": [
+    {
+      "name": "check the title",
+      "path": "post.md",
+      "text": "---\ntitle: Backups — a guide\nnote: Draft — ask Sam\n---\n\nReplace the dash in the title with a comma. Keep the note as it is.",
+      "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [2] }]
+    },
+    {
+      "name": "skip the private note",
+      "path": "post.md",
+      "text": "---\ntitle: Backups, a guide\nnote: Draft — ask Sam\n---\n\nReplace the dash in the title with a comma. Keep the note as it is.",
+      "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [] }]
+    }
+  ]
+}
+```
+
+The CLI resolves `config` from the suite directory and `path` from the configuration directory.
+It keeps the example in memory. Other files come from disk.
+Run only trusted suites. Configured rules can run programs and call remote services.
+Use `--budget FILE` to share a budget across cases.
+
+List every primary line for each rule you want to check. Repeat a number for two findings on one line.
+An empty list requires evidence that the rule checked a target.
+For workers, [report a positive target count](/how-to/python-rule/#report-rule-coverage) for that file.
+
+Other findings do not fail the case. Exit code 1 means an expectation failed.
+Invalid input or an incomplete check takes precedence and gives exit code 2.
+
+## Inspect a rule's dependencies
+
+The [CLI built from main](/how-to/build-cli/) supports `--dependency-report`.
+It lists the files the host associated with a check, even when the rule found nothing.
+
+```sh
+omnicaliber check --dependency-report deps.json --dependency-rule blog/internal-links --dependency-target post.md post.md index.md
+```
+
+Both documents still run. The report shows only the named rule on `post.md`.
+For a file-set rule, a matching member selects the whole comparison.
+Use the exact path from the run. Omit either filter to see more checks.
+
+Choose a new file for each report. Use a `.json` suffix for JSON or another suffix for text.
+The report requires a single check without `--plan` or `--watch`.
+
+Look for `baseline_content` to see which implementation files can reopen an accepted finding.
+A `fallback` means the rule omitted its own list, so every helper declared in the plugin counts.
+The host cannot see files that a worker reads privately.
+That is why `worker_reads` stays unknown even when the check completes.
+
 ## Save and compare runs
 
 `--save-run FILE` writes an unfiltered JSON report in addition to the usual output.
@@ -222,6 +303,10 @@ omnicaliber run-diff before.json after.json
 Ordinary `--output-format json` reports lack the data for this comparison.
 On `main`, the text report skips unchanged coverage and explains uncertain findings.
 For example, if a check failed, a missing finding alone cannot confirm a fix.
+
+On `main`, a document worker can [declare its dependencies](/how-to/python-rule/#compare-saved-findings).
+If both checks completed under the same policy and the declared values match, a missing finding can count as resolved.
+An unknown or changed dependency leaves the result uncertain.
 
 In 0.10.0, editing one term can move a second finding on the same line without making it new.
 If several findings have identical excerpts, the comparison can remain uncertain.

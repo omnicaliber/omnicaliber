@@ -1061,7 +1061,7 @@ fn schema_rule_reports_yaml_locations_and_input_failures() {
 }
 
 #[test]
-fn schema_selection_excludes_metadata_from_prose_and_continues_after_parse_errors() {
+fn body_only_prose_with_or_without_schema_and_continues_after_parse_errors() {
     let directory = std::env::temp_dir().join(format!("omnicaliber-schema-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(
@@ -1097,13 +1097,9 @@ fn schema_selection_excludes_metadata_from_prose_and_continues_after_parse_error
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .matches("omnicaliber/no-em-dash:")
-            .count(),
-        2
-    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout.matches("omnicaliber/no-em-dash:").count(), 1);
+    assert!(stdout.contains("valid.md:4:"));
     std::fs::remove_dir_all(directory).unwrap();
 }
 
@@ -6076,5 +6072,293 @@ fn schema_suite_matches_only_the_offending_yaml_record() {
     ] {
         suite["cases"][0]["expect"][0] = expectation;
         run(&suite, status);
+    }
+}
+
+mod dependency_report {
+    use super::{Output, run_with_input};
+    use serde_json::{Value, json};
+    use std::{fs, path::Path};
+
+    fn check(root: &Path, args: &[&str]) -> Output {
+        run_with_input(
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(root)
+                .args(["check", "--output-format", "json"])
+                .args(args),
+            b"",
+        )
+    }
+
+    fn read(root: &Path) -> Value {
+        serde_json::from_slice(&fs::read(root.join("deps.json")).unwrap()).unwrap()
+    }
+
+    fn blog(root: &Path) -> Value {
+        let rule = json!({"requires":["prose"],"options_schema":{"type":"object"}});
+        let mut manifest = json!({"id":"blog","protocol":2,"version":"1.0.0",
+            "command":["python3","./worker.py","--key=secret"],
+            "rules":{"internal-links":rule,"series":rule}});
+        manifest["rules"]["internal-links"]["implementation_files"] = json!(["links.py"]);
+        manifest["rules"]["series"]["implementation_files"] = json!(["series.py"]);
+
+        fs::write(
+            root.join("omnicaliber.json"),
+            super::common::only(json!({
+                "plugins":[{"manifest":"plugin.json","version":"1.0.0"}],
+                "rules":{"blog/internal-links":{},"blog/series":{}}
+            }))
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join("worker.py"),
+            super::common::worker(
+                "blog",
+                r"
+pathlib.Path('private.jpg').is_file()
+open('calls','a').write('x')
+finding = {'message':'secret message','location':{'kind':'prose','span':{'start':0,'end':3}}}
+result = {'findings':[finding] if r['export'].endswith('internal-links') else []}
+",
+            ),
+        )
+        .unwrap();
+        for path in ["links.py", "series.py", "a.md", "b.md"] {
+            fs::write(root.join(path), "secret contents").unwrap();
+        }
+        manifest
+    }
+
+    #[test]
+    fn baseline_inputs_follow_the_export_and_filters_only_change_the_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut manifest = blog(root);
+        let save = |m: &Value| fs::write(root.join("plugin.json"), m.to_string()).unwrap();
+        save(&manifest);
+        let baseline = check(root, &["--write-baseline", "base.json", "a.md", "b.md"]);
+        assert!(baseline.status.success(), "{baseline:?}");
+        fs::write(root.join("series.py"), "changed").unwrap();
+        let run = |extra: &[&str]| {
+            fs::write(root.join("calls"), "").unwrap();
+            let output = check(
+                root,
+                &[&["--baseline", "base.json", "a.md", "b.md"][..], extra].concat(),
+            );
+            assert_eq!(
+                fs::read_to_string(root.join("calls")).unwrap(),
+                "xxxx",
+                "{output:?}"
+            );
+            output
+        };
+        let ordinary = run(&[]);
+        assert!(ordinary.status.success(), "{ordinary:?}");
+        let flags = [
+            "--dependency-report",
+            "deps.json",
+            "--dependency-target",
+            "a.md",
+            "--dependency-rule",
+            "blog/internal-links",
+        ];
+        let inspected = run(&flags);
+        assert_eq!(ordinary.status, inspected.status);
+        assert_eq!(ordinary.stdout, inspected.stdout);
+        let rows = read(root);
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["target"], "a.md");
+        assert_eq!(rows[0]["worker_reads"], "unknown");
+        let data = rows.to_string();
+        for absent in ["secret", "series.py", "private.jpg"] {
+            assert!(!data.contains(absent), "{data}");
+        }
+        for present in ["links.py", "worker.py", "declaration", "baseline_content"] {
+            assert!(data.contains(present), "{data}");
+        }
+        fs::remove_file(root.join("deps.json")).unwrap();
+        fs::write(root.join("links.py"), "changed").unwrap();
+        assert_eq!(run(&flags).status.code(), Some(1));
+        assert_eq!(rows, read(root));
+        fs::remove_file(root.join("deps.json")).unwrap();
+        manifest["rules"]["internal-links"]
+            .as_object_mut()
+            .unwrap()
+            .remove("implementation_files");
+        save(&manifest);
+        run(&flags);
+        let fallback = read(root).to_string();
+        assert!(
+            fallback.contains("fallback") && fallback.contains("series.py"),
+            "{fallback}"
+        );
+        run(&[
+            "--dependency-report",
+            "deps.txt",
+            "--dependency-rule",
+            "blog/series",
+        ]);
+        let text = fs::read_to_string(root.join("deps.txt")).unwrap();
+        assert!(
+            text.contains("blog/series a.md complete")
+                && text.contains("blog/series b.md complete"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn missing_links_survive_an_incomplete_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("project.json"),r#"{"projects":[{"name":"local","root":".","revision":"worktree","heading_anchors":"gfm","site_routes":[{"prefix":"/docs/","source":"."}]}]}"#).unwrap();
+        fs::write(
+            root.join("omnicaliber.json"),
+            super::common::only(json!({"rules":{"omnicaliber/references-exist":{}}})).to_string(),
+        )
+        .unwrap();
+        fs::write(root.join("a.md"),"[outside](../outside.md) [guide](guide.md#install) [page](/docs/help/) [secret](gone.md?token=secret) [bad](bad.md#title) [site](https://user:secret@example.org)").unwrap();
+        fs::write(root.join("bad.md"), [0xff]).unwrap();
+        fs::write(root.join("guide.md"), "# Install").unwrap();
+        let run = || {
+            check(
+                root,
+                &[
+                    "--project",
+                    "project.json",
+                    "--dependency-report",
+                    "deps.json",
+                    "a.md",
+                ],
+            )
+        };
+        let output = run();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let rows = read(root);
+        assert_eq!(rows[0]["complete"], false, "{rows}");
+        assert!(!rows.to_string().contains("secret"));
+        let inputs = rows[0]["inputs"].as_array().unwrap();
+        let watched = |path: &str| {
+            inputs
+                .iter()
+                .any(|i| i["usage"] == "watch_existence" && i["path"] == path)
+        };
+        assert!(watched("gone.md") && watched("help/index.md"), "{rows}");
+        assert!(!watched("../outside.md") && !watched("/docs/help/"));
+        assert!(
+            inputs
+                .iter()
+                .any(|i| i["path"] == "gone.md" && i["state"] == "missing")
+        );
+        assert!(inputs.iter().any(|i| i["path"] == "guide.md"
+            && i["usage"] == "fragment"
+            && i["state"] == "present"));
+        fs::write(root.join("guide.md"), "# Introduction").unwrap();
+        fs::remove_file(root.join("deps.json")).unwrap();
+        assert_eq!(run().status.code(), Some(2));
+        assert!(
+            read(root)[0]["inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["path"] == "guide.md" && i["state"] == "missing_fragment")
+        );
+    }
+
+    #[test]
+    fn member_filter_keeps_the_whole_incomplete_comparison() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("plugin.json"),json!({
+            "protocol":2,"id":"project","version":"1.0.0","command":["python3","./worker.py"],
+            "rules":{"check":{"sets":{"all":{"requires":["source"]}},"options_schema":{"type":"object"}}}
+        }).to_string()).unwrap();
+        fs::write(
+            root.join("worker.py"),
+            super::common::worker(
+                "project",
+                "result = {'facts': []} if r['operation']=='collect' else {'findings': []}",
+            ),
+        )
+        .unwrap();
+        fs::write(
+            root.join("omnicaliber.json"),
+            super::common::only(json!({
+                "plugins":[{"manifest":"plugin.json","version":"1.0.0"}],
+                "rules":{"project/check":{"sets":{"all":{"files":["*.md"]}}}}
+            }))
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(root.join("a.md"), "hello").unwrap();
+        fs::write(root.join("b.md"), [0xff]).unwrap();
+        let output = check(
+            root,
+            &[
+                "--dependency-report",
+                "deps.json",
+                "--dependency-target",
+                "a.md",
+                "a.md",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let rows = read(root);
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
+        assert_eq!(rows[0]["complete"], false, "{rows}");
+        let inputs = rows[0]["inputs"].as_array().unwrap();
+        for (path, state) in [("a.md", "read"), ("b.md", "incomplete")] {
+            assert!(
+                inputs
+                    .iter()
+                    .any(|i| i["role"] == "member" && i["path"] == path && i["state"] == state),
+                "{rows}"
+            );
+        }
+    }
+
+    #[test]
+    fn format_failure_keeps_the_intended_rule_and_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("a.unknown"), "secret").unwrap();
+        let output = check(
+            root,
+            &[
+                "--dependency-report",
+                "deps.json",
+                "--dependency-rule",
+                "omnicaliber/no-em-dash",
+                "a.unknown",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let rows = read(root);
+        assert_eq!(rows[0]["target"], "a.unknown", "{rows}");
+        assert_eq!(rows[0]["inputs"][0]["state"], "unreadable");
+        assert_eq!(rows[0]["complete"], false);
+    }
+
+    #[test]
+    fn report_never_overwrites_a_document_or_shares_an_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("post.md");
+        fs::write(&path, "original").unwrap();
+        for args in [
+            vec!["--dependency-report", "./post.md", "post.md"],
+            vec![
+                "--dependency-report",
+                "deps.json",
+                "--save-run",
+                "./deps.json",
+                "post.md",
+            ],
+        ] {
+            let output = check(root, &args);
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+            assert!(!root.join("deps.json").exists());
+        }
     }
 }

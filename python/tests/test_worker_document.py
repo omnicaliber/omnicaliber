@@ -287,6 +287,25 @@ class RespondTests(unittest.TestCase):
             self.assertNotIn("targets_examined", result)
         self.assertIs(indexes[0], indexes[1])
 
+    def test_dependencies_belong_to_one_export(self):
+        worker = Worker(
+            "test",
+            "1",
+            {
+                "local": DocumentRule(lambda doc, _: doc.declare_dependencies({})),
+                "silent": DocumentRule(lambda *_: None),
+                "clock": DocumentRule(
+                    lambda doc, _: doc.declare_dependencies({"year": "2026"})
+                ),
+            },
+        )
+        replies = list(worker.respond(request(1, ["local", "silent", "clock"])))
+        self.assertEqual(replies[0]["result"]["dependencies"], {"values": {}})
+        self.assertNotIn("dependencies", replies[1]["result"])
+        self.assertEqual(
+            replies[2]["result"]["dependencies"]["values"], {"year": "2026"}
+        )
+
     def test_target_counts_belong_to_one_export(self):
         worker = Worker(
             "test",

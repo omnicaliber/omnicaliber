@@ -47,7 +47,8 @@ Enter the skill name and its example request together.
 | --------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `$omnicaliber-history`      | Find corrections that occur more than once in the last 50 Git commits. Show examples before you make changes. |
 | `$omnicaliber-policy`       | Write and test a rule that requires "invoice" in billing guides. Permit "ticket" in support guides.           |
-| `$omnicaliber-policy-audit` | Check whether the billing and support rules agree on each file. Do not change files.                          |
+| `$omnicaliber-policy-audit` | Check whether the billing and support rules agree on each file without changing any files.                    |
+| `$omnicaliber-regression`   | Record a regression test for this finding and a similar example that should pass.                             |
 
 If a skill is missing, check for `SKILL.md` directly in its directory.
 For example, look for `.agents/skills/omnicaliber-policy-audit/SKILL.md`.

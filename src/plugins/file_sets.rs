@@ -362,6 +362,9 @@ fn list(
             }
             walk.directory(Path::new(""))?;
         }
+        // Proposed members have no on-disk metadata. An executable fixture plan
+        // requires their contents in memory before discovery.
+        walk.inline = true;
         for path in proposed {
             if let Ok(relative) = path.strip_prefix(&resolved) {
                 let outer = walk.ignores.len();

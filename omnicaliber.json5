@@ -147,6 +147,9 @@
       "files": [
         "docs-site/src/content/docs/**/*.md"
       ],
+      "structured": {
+        "front_matter_fields": ["title", "description"]
+      },
       "rules": {
         "omnicaliber/front-matter-schema": {
           "severity": "error",

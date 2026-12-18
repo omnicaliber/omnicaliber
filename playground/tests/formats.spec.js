@@ -50,6 +50,28 @@ test('uploads are read by extension, like the CLI', async ({page}) => {
   }
 });
 
+test('the frontmatter example checks only the selected title and exports that selection', async ({page}) => {
+  await page.goto('./');
+  const examples = page.locator('#examples');
+  const editor = page.locator('#editor');
+  const config = page.locator('#configuration');
+  await examples.selectOption('frontmatter');
+  await expect(editor).toHaveValue(/Draft — ask Sam/);
+  await run(page);
+  await expect(page.locator('#errors')).toBeEmpty();
+  await expect(page.locator('.finding')).toHaveCount(1);
+  await expect(page.locator('.finding')).toContainText('Line 2');
+  await page.locator('#exports > summary').click();
+  expect(JSON.parse(await config.textContent()).structured).toEqual({front_matter_fields: ['title']});
+
+  await editor.fill((await editor.inputValue()).replace(' — a guide', ', a guide'));
+  await run(page);
+  await expect(page.locator('#status')).toHaveText('No findings');
+  await examples.selectOption('document-policy');
+  await expect(editor).toHaveValue(/On-call guide/);
+  expect(JSON.parse(await config.textContent()).structured).toBeUndefined();
+});
+
 test('document policy highlights a rejected key separately from an invalid value', async ({page}) => {
   await page.goto('./');
   await page.locator('#examples').selectOption('document-policy');

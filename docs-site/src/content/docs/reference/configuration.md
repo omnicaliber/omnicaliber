@@ -128,6 +128,25 @@ Some rules cannot check some types of file. Use `--verbose` to see which
 rules the CLI skips and why. If `--rule` selects a rule that cannot check
 any of the files, the CLI gives an error.
 
+## Markdown frontmatter
+
+With the [CLI built from main](/how-to/build-cli/), prose rules check only the body of Markdown and MDX files by default.
+In 0.10.0, adding a rule that reads Markdown frontmatter could change which text a prose rule checked.
+Review your field selection before upgrading.
+To include titles and summaries, add this setting alongside `rules`:
+
+```json
+{ "structured": { "front_matter_fields": ["title", "summary"] } }
+```
+
+Use the exact names of top-level YAML keys. For example, use `Title` if
+your files use a capital T. The CLI reads each selected string once.
+Workers and models that receive prose also receive these strings.
+
+A schema check can require fields. A selected value of another type appears as unread.
+Malformed frontmatter makes the check incomplete.
+Use a [project policy test](/reference/command-line/#test-the-project-policy) to verify the selection.
+
 ## Structured records
 
 Some rules check records in JSON, JSONL, YAML, and CSV files. For example,

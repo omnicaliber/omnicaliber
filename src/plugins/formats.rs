@@ -176,7 +176,7 @@ impl Host {
             } else {
                 self.adapt(selection, source, cancellation)
                     .await
-                    .map(AdaptedView::Prose)
+                    .map(|(view, _)| AdaptedView::Prose(view))
             }?;
             if self.adapter_revision(selection, cancellation)? != before {
                 return Err("the adapter changed while it ran; run the check again".into());

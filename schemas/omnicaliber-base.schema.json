@@ -436,6 +436,13 @@
           },
           "default": []
         },
+        "front_matter_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
         "record_id": {
           "type": [
             "string",

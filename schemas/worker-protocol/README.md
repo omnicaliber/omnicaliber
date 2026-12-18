@@ -104,6 +104,11 @@ Count each subject tested once per call, regardless of how many findings it prod
 Use zero for no targets and omit the field for an unknown count.
 For the limits and the Python API, see [how workers count targets](../../docs/requirements/rules.md#how-workers-count-targets).
 
+To support `run-diff`, return a [dependency declaration](../../docs/requirements/rules.md#declaring-worker-dependencies)
+on each document check and prose adapter result. Use
+`"dependencies": {"values": {}}` for a document-only check.
+Omitting the field leaves the scope unknown.
+
 ## Structural capabilities
 
 Exports requiring `omnicaliber/fact-inputs@1` receive `InputCheckRequest` with

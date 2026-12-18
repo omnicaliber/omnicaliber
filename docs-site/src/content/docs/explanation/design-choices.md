@@ -161,7 +161,7 @@ Remote model calls require asynchronous execution, deadlines, cancellation, and
 spending controls. OmniCaliber supplies these through host-managed decisions
 and permits asynchronous work in workers.
 
-[Pants rules](https://www.pantsbuild.org/stable/docs/writing-plugins/the-rules-api/concepts)
+[Pants rules](https://www.pantsbuild.org/2.33/docs/writing-plugins/the-rules-api/concepts)
 inform this division of responsibility: authors write ordinary code while the
 engine manages execution. Callers must handle partial results and charges when
 remote work fails or stops.

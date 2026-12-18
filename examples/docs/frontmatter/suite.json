@@ -1,0 +1,17 @@
+{
+  "config": "omnicaliber.json",
+  "cases": [
+    {
+      "name": "check the title",
+      "path": "post.md",
+      "text": "---\ntitle: Backups — a guide\nnote: Draft — ask Sam\n---\n\nReplace the dash in the title with a comma. Keep the note as it is.",
+      "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [2] }]
+    },
+    {
+      "name": "skip the private note",
+      "path": "post.md",
+      "text": "---\ntitle: Backups, a guide\nnote: Draft — ask Sam\n---\n\nReplace the dash in the title with a comma. Keep the note as it is.",
+      "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [] }]
+    }
+  ]
+}

@@ -73,7 +73,11 @@ The optional `structured` object shall accept:
 | `record_id`     | absent  | JSONPath selecting exactly one nonempty string ID per record.                               |
 | `require_match` | `false` | Fail if no record is selected, or if any record lacks a match for any field selector.       |
 
-Selectors shall use `serde_json_path` 0.7 syntax, including quoted names,
+For Markdown and MDX, `structured.front_matter_fields` lists the exact
+top-level keys to [include in prose](markdown.md#prose-in-frontmatter).
+It defaults to `[]`. Record selectors and `require_match` apply only to records.
+
+Record and field selectors shall use `serde_json_path` 0.7 syntax, including quoted names,
 indices, wildcards, descendants, unions, and filters. This does not promise
 Spectral's JSONPath extensions. Configuration compilation shall validate every
 selector, including disabled or unmatched override entries. An override's

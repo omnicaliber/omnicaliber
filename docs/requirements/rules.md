@@ -453,15 +453,15 @@ synchronous API has no persistent cache. Remote runners use the separate
 Checked on 2026-12-12. [ADR 0059](../decisions/0059-project-rule-locality.md)
 records how each tool declares the dependency and what the declaration changes.
 
-| Tool                                                                                                                                                                                                                                                              | We follow                                                                                             | We reject, and why                                                                                                                                                  |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Semgrep](https://docs.semgrep.dev/semgrep-code/semgrep-pro-engine-intro)                                                                                                                                                                                         | Each cross-file rule says so, with `interfile: true`.                                                 | A separate engine for those rules, and falling back to single-file analysis when a scan exceeds its limits. A rule without the files it needs must report an error. |
-| [Android Lint](https://android.googlesource.com/platform/tools/base/+/refs/heads/mirror-goog-studio-main/lint/libs/lint-api/src/main/java/com/android/tools/lint/detector/api/Scope.kt)                                                                           | A declared scope decides which checks can run on one edited file.                                     | Separate scopes for each file type. `Analysis` already names the format.                                                                                            |
-| [golangci-lint](https://github.com/golangci/golangci-lint/blob/main/pkg/goanalysis/runners_cache.go)                                                                                                                                                              | Assume the widest dependency when nothing narrower is proven. Worker rules are `Project`.             | Invalidating every rule's results when any dependency changes. Rules that read one file don't need it.                                                              |
-| [RuboCop](https://github.com/rubocop/rubocop/blob/master/lib/rubocop/cop/base.rb)                                                                                                                                                                                 | A rule can have dependencies that its cache key must include.                                         | The `nil` default of `external_dependency_checksum`. A cop that forgets to override it gets stale results.                                                          |
-| [Biome](https://biomejs.dev/linter/domains/), [Oxlint](https://oxc.rs/docs/guide/usage/linter/multi-file-analysis)                                                                                                                                                | Users can see which rules need the project.                                                           | Marking a rule domain or a plugin instead of the rule.                                                                                                              |
-| [typescript-eslint](https://typescript-eslint.io/troubleshooting/faqs/eslint), [ESLint](https://eslint.org/docs/latest/use/command-line-interface#--cache)                                                                                                        | Nothing.                                                                                              | `requiresTypeChecking` is only documentation, and `--cache` ignores dependencies between files, so typed rules can report stale results.                            |
-| [Nx](https://nx.dev/docs/reference/inputs), [Turborepo](https://turborepo.com/docs/reference/configuration), [Bazel](https://bazel.build/concepts/dependencies), [Pants](https://www.pantsbuild.org/stable/docs/using-pants/key-concepts/targets-and-build-files) | Name the files that work depends on. Sync directives, project roots, and worker `sources` already do. | Glob patterns in the rule definition. A directive can link any file, and reference roots belong to each project. A cache should use the files that a run recorded.  |
+| Tool                                                                                                                                                                                                                                                            | We follow                                                                                             | We reject, and why                                                                                                                                                  |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Semgrep](https://docs.semgrep.dev/semgrep-code/semgrep-pro-engine-intro)                                                                                                                                                                                       | Each cross-file rule says so, with `interfile: true`.                                                 | A separate engine for those rules, and falling back to single-file analysis when a scan exceeds its limits. A rule without the files it needs must report an error. |
+| [Android Lint](https://android.googlesource.com/platform/tools/base/+/refs/heads/mirror-goog-studio-main/lint/libs/lint-api/src/main/java/com/android/tools/lint/detector/api/Scope.kt)                                                                         | A declared scope decides which checks can run on one edited file.                                     | Separate scopes for each file type. `Analysis` already names the format.                                                                                            |
+| [golangci-lint](https://github.com/golangci/golangci-lint/blob/main/pkg/goanalysis/runners_cache.go)                                                                                                                                                            | Assume the widest dependency when nothing narrower is proven. Worker rules are `Project`.             | Invalidating every rule's results when any dependency changes. Rules that read one file don't need it.                                                              |
+| [RuboCop](https://github.com/rubocop/rubocop/blob/master/lib/rubocop/cop/base.rb)                                                                                                                                                                               | A rule can have dependencies that its cache key must include.                                         | The `nil` default of `external_dependency_checksum`. A cop that forgets to override it gets stale results.                                                          |
+| [Biome](https://biomejs.dev/linter/domains/), [Oxlint](https://oxc.rs/docs/guide/usage/linter/multi-file-analysis)                                                                                                                                              | Users can see which rules need the project.                                                           | Marking a rule domain or a plugin instead of the rule.                                                                                                              |
+| [typescript-eslint](https://typescript-eslint.io/troubleshooting/faqs/eslint), [ESLint](https://eslint.org/docs/latest/use/command-line-interface#--cache)                                                                                                      | Nothing.                                                                                              | `requiresTypeChecking` is only documentation, and `--cache` ignores dependencies between files, so typed rules can report stale results.                            |
+| [Nx](https://nx.dev/docs/reference/inputs), [Turborepo](https://turborepo.com/docs/reference/configuration), [Bazel](https://bazel.build/concepts/dependencies), [Pants](https://www.pantsbuild.org/2.33/docs/using-pants/key-concepts/targets-and-build-files) | Name the files that work depends on. Sync directives, project roots, and worker `sources` already do. | Glob patterns in the rule definition. A directive can link any file, and reference roots belong to each project. A cache should use the files that a run recorded.  |
 
 The ADR also lists [mistakes that build tools document](../decisions/0059-project-rule-locality.md#mistakes-to-avoid),
 such as undeclared reads and patterns that miss a file, and how this contract
@@ -1299,6 +1299,82 @@ Findings should point to the title, field, or index entry at fault. A project
 should be able to adopt these rules without renumbering old records, and to
 exempt templates and reserved numbers.
 
+## Project policy tests
+
+Use `omnicaliber test suite.json` to check what the project enforces after a
+configuration change or an upgrade. Use
+[`plugin test-suite`](#rule-testing-harness-for-plugin-authors) to isolate one
+rule, check its messages or test its fixes. Selecting only the prose rule
+would miss a bug that appears when a second rule reads frontmatter.
+
+For example, suppose the project enables `omnicaliber/no-em-dash` and
+`omnicaliber/front-matter-truncated-value`. An override for
+`content/articles/*.md` includes `Title` in `structured.front_matter_fields`.
+Save this suite beside the configuration.
+
+```json
+{
+  "config": "omnicaliber.json5",
+  "cases": [
+    {
+      "name": "flag a dash in the title",
+      "path": "content/articles/example.md",
+      "text": "---\nTitle: Hello — world\nSlug: hello-world\n---\n\nSome text.",
+      "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [2] }]
+    },
+    {
+      "name": "allow a comma in the title",
+      "path": "content/articles/example.md",
+      "text": "---\nTitle: Hello, world\nSlug: hello-world\n---\n\nSome text.",
+      "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [] }]
+    }
+  ]
+}
+```
+
+The runner shall resolve `config` from the suite directory and each literal
+`path` from the configuration directory. Absolute fixture paths and parent
+steps are invalid. Each case supplies one text file in memory. The host shall
+never write the fixture to its path, even when the file already exists. Other
+members of a comparison come from the checkout. Programs that open files
+directly still see the files on disk.
+
+Each suite needs at least one case. Give each case a unique name and at
+least one expectation. The host shall run the rules that `check` would select
+for that path, with the same overrides, parsers and workers. Only after the
+run shall it compare findings for each named rule on the fixture. List a rule
+once. Include every one-based primary line, repeating a line for multiple
+findings. Order and display filters have no effect. Other findings do not
+fail the case. An incomplete run fails it even if the failed rule has no
+expectation.
+
+An empty `lines` array requires nonblank text, a completed check with no
+findings and [evidence of a target](cli.md#rule-coverage-for-one-run).
+A disabled, skipped or empty rule cannot pass.
+A worker must report a positive `targets_examined` for the file. The host
+cannot verify that count independently. A count for a whole comparison
+cannot establish coverage of one member.
+
+### Choices from comparable tools
+
+- [ESLint](https://eslint.org/docs/latest/integrate/nodejs-api#-eslintlinttextcode-options)
+  uses `filePath` to apply the file's configuration to supplied text. We
+  follow that behavior and require the path. Without a path, a test could
+  bypass the override it was meant to exercise.
+- [OPA](https://www.openpolicyagent.org/docs/policy-testing) names tests and
+  substitutes input with `with`. We keep the policy intact and substitute
+  the document. We omit function mocks because replacing a worker could hide
+  a broken interaction with the host.
+- [Semgrep](https://semgrep.dev/docs/writing-rules/testing-rules) pairs
+  `ruleid` and `ok` annotations with source lines. We keep the explicit
+  positive and negative expectations. We put them outside the text because a
+  comment before the opening delimiter can change how Markdown parses
+  frontmatter. A clean assertion covers the whole fixture so an unexpected
+  finding on another line still fails.
+
+[CLI integration tests](../../omnicaliber-cli/tests/worker_run.rs) exercise
+the title override alongside a worker and check the evidence for silence.
+
 ## Rule-testing harness for plugin authors
 
 Plugin authors shall have a host-side harness that drives a worker's `check`
@@ -1923,6 +1999,83 @@ only the built-in ones. See
 | A pinned plugin enables no rules                                                            | ESLint and Oxlint examples, which list each rule                                                                               | [Vale](https://docs.vale.sh/topics/styles)'s `BasedOnStyles`, which enables a whole style. Our plugins can hold unrelated rules, and some spend a model budget.                                                                   |
 | Exact versions for local manifests                                                          | Our own choice, from [ADR 0008](../decisions/0008-worker-plugins.md)                                                           | TFLint's practice of omitting `version` for local plugins, because a new version should be an explicit change.                                                                                                                    |
 
+### Worker threat model
+
+A malicious plugin could read credentials from the environment, send private
+prose to a server or overwrite project files. A command worker runs with the
+user's permissions. Run one only if you trust its code. For third-party code,
+the [component sandbox](../decisions/0010-sandboxed-plugin-tier.md) limits
+what the plugin can read and where it can send data. The host controls which
+inputs it supplies and enforces resource limits independently of the plugin's
+claims. A dependency declaration never grants access.
+
+A component sees the content the host sends it. It can repeat that content
+in a finding, so treat reports as sensitive when sharing them. Isolation
+can't guarantee accurate findings or an honest account of how the plugin
+reached them.
+
+For analysis, we trust authors to describe what affects their rules. Omitting
+a dependency can hide a change, leave a stale warning or make a finding look
+resolved. Declaring the exact time when only the year matters can trigger
+needless work and extra charges. We accept those accuracy and cost risks.
+
+A command worker can misstate or omit the cost of calls it makes directly.
+We accept that risk. Treat any amount it reports as an estimate the host
+can't verify. To bound direct charges, give the worker a dedicated key
+with a provider-enforced hard spending cap and keep other credentials
+out of its reach. A command worker can use any other key it can read.
+
+For [host-managed decisions](#host-managed-decisions), the worker requests
+a judgment through a callback. The runner makes the model call and
+[accounts for each attempt](accounting.md#semantic-worker-calls), including
+retries. Missing usage stays unknown. The runner's budget uses estimates
+and covers only the calls it makes. A callback doesn't prevent a command
+worker from also making direct calls.
+
+### Declaring worker dependencies
+
+A document rule can tell [run-diff](finding-management.md#verifying-a-worker-fix)
+what affects its answers. Return `dependencies` on every `check` result,
+including clean checks. Command workers and components use the same field.
+A worker that supplies the prose must make its own declaration on the
+`adapt` or `extract-comments@1` result.
+
+Use `{"dependencies": {"values": {}}}` when the document and the inputs
+already in the evaluation identity suffice. In Python call
+`document.declare_dependencies({})` once during the check. Omit the field
+if the dependency scope is unknown. A target count cannot replace it.
+
+Otherwise give each additional dependency a stable, nonempty name and
+a string representing the value used during this check. Include indirect
+inputs such as helper libraries and state retained between requests.
+Use `null` when a value is unknown. The host trusts this account under
+the [worker threat model](#worker-threat-model).
+
+```json
+{
+  "findings": [],
+  "dependencies": {
+    "values": {
+      "file:allow": "absent",
+      "env:MODE": "unset",
+      "clock:year:UTC": "2026",
+      "exceptions:revision": "r17"
+    }
+  }
+}
+```
+
+Choose the precision the rule needs. A copyright check may depend on
+the UTC year. An expiry check might depend on whether a deadline passed.
+Distinguish a missing file from a failed lookup and an unset variable
+from an empty one. Values appear in reports. Never include credentials.
+Use an opaque revision or mark the value unknown.
+
+The host records both declarations under the primary input's `evaluation`
+for each rule. The rule's evaluation identity includes the prose adapter's
+implementation and options. Watch mode still reruns checks. Named-input
+and file-set workers don't support this declaration.
+
 ### How workers count targets
 
 A rule may return `targets_examined` in its `check`, `check-inputs@1` or
@@ -2270,7 +2423,8 @@ shall send one response for each rule, in order, as it finishes.
   other files next to it. It shall read the document itself from `source`, because
   the host can check text that isn't on disk.
 - Markdown, HTML, other formats with prose, and configured adapters shall supply
-  `prose`. Any text file shall supply `source`, including source code, JSON, and
+  `prose`. Markdown and MDX workers get the same [selected fields and body](markdown.md#prose-in-frontmatter)
+  as built-in prose rules. Any text file shall supply `source`, including source code, JSON, and
   YAML. Adapters shall echo the original snapshot and provide validated source
   fragments through `ProseBuilder`. Adapter interpretation remains trusted. Valid
   coordinates don't prove that the adapter read the format correctly.
@@ -2342,7 +2496,8 @@ worker needs no YAML parser and can't disagree with the host about a file.
   [encoding](#message-encodings): malformed YAML, an unclosed block, a block that
   isn't a mapping, a repeated key, a key that isn't a string, an unsupported tag,
   infinity, NaN, an integer over 64 bits, and nesting or aliases over the parser's
-  limits. The plugin's other rules shall still run.
+  limits. Malformed frontmatter also fails rules that need `prose`. Rules that
+  need only `source` shall still run.
 - A file that starts with `---` as a thematic break shall fail those rules too,
   because the host can't tell it from frontmatter that is broken. A rule that checks
   the `---` lines themselves should require `source`.

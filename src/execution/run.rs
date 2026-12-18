@@ -164,7 +164,31 @@ impl RunPlan {
         host: Host,
         request: PlanRequest<'_>,
     ) -> Result<(Vec<FileDescription>, Applicability), String> {
-        let proposed: Vec<_> = request
+        let proposed = Self::missing_paths(&request);
+        let mut plan = Self::plan(host, request, &proposed)?;
+        Ok((plan.describe()?, plan.skips))
+    }
+
+    /// Include new fixture files when discovering the members of a comparison.
+    ///
+    /// # Errors
+    /// Rejects invalid plans and missing fixture contents.
+    pub fn for_fixture(
+        host: Host,
+        request: PlanRequest<'_>,
+        texts: &Texts,
+    ) -> Result<Self, String> {
+        let proposed = Self::missing_paths(&request);
+        for input in &request.inputs {
+            if input.path().and_then(|path| texts.get(path)).is_none() {
+                return Err(format!("{}: missing fixture text", input.display()));
+            }
+        }
+        Self::plan(host.with_texts(texts.clone()), request, &proposed)
+    }
+
+    fn missing_paths(request: &PlanRequest<'_>) -> Vec<PathBuf> {
+        request
             .inputs
             .iter()
             .filter_map(RunInput::path)
@@ -173,9 +197,7 @@ impl RunPlan {
                     .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
             })
             .map(own_path)
-            .collect();
-        let mut plan = Self::plan(host, request, &proposed)?;
-        Ok((plan.describe()?, plan.skips))
+            .collect()
     }
 
     fn plan(host: Host, request: PlanRequest<'_>, proposed: &[PathBuf]) -> Result<Self, String> {
@@ -226,7 +248,7 @@ impl RunPlan {
                     members.insert(place, input);
                     continue;
                 }
-                TargetRules::Unreadable(_, ids) => skips.unreadable(ids),
+                TargetRules::Unreadable(_, ids) => skips.unreadable(&input, ids),
             };
             planned.push(SelectedInput {
                 input,

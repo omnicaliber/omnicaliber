@@ -133,3 +133,45 @@ fn escaped_literal_and_nested_values_keep_yaml_semantics() {
     assert_eq!(alternate.as_str(), Some("Hello"));
     assert_eq!(document.source_text(alternate.span.clone()), Some("*copy"));
 }
+
+#[test]
+fn prose_uses_decoded_string_fields_in_separate_blocks() {
+    let source = "---\nsummary: >-\n  First\n  part\ntitle: \"A \\u2014 B\"\nTitle: 23\nSummary: [skip]\nother: {title: skip}\n---\nBody";
+    let document = Document::parse_with_front_matter(source).unwrap();
+    assert_eq!(document.prose().text().trim(), "Body");
+    let fields = ["summary".to_owned(), "title".to_owned()].into();
+    let document = document.with_front_matter_fields(&fields);
+    assert_eq!(
+        document.parse_alike(source).unwrap().prose().text(),
+        document.prose().text()
+    );
+    let prose = document.prose();
+    assert_eq!(prose.unread(), []);
+    let blocks: Vec<_> = prose
+        .blocks()
+        .map(|range| prose.text()[range].trim())
+        .collect();
+    assert_eq!(blocks, ["First part", "A — B", "Body"]);
+    let found = prose.find("—").unwrap();
+    assert_eq!(
+        document.source_text(found[0].spans[0].clone()),
+        Some("\"A \\u2014 B\"")
+    );
+}
+
+#[test]
+fn yaml_properties_keep_literal_offsets_and_aliases_keep_their_spelling() {
+    let source = "---\nTitle: &name a — b\nSummary: !!str \"a — b\"\nAlias: *name\n---\n";
+    let fields = ["Title".to_owned(), "Summary".to_owned(), "Alias".to_owned()].into();
+    let document = Document::parse_with_front_matter(source)
+        .unwrap()
+        .with_front_matter_fields(&fields);
+    let cited: Vec<_> = document
+        .prose()
+        .find("—")
+        .unwrap()
+        .iter()
+        .map(|occurrence| document.source_text(occurrence.spans[0].clone()).unwrap())
+        .collect();
+    assert_eq!(cited, ["—", "—", "*name"]);
+}

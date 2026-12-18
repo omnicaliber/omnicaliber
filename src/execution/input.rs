@@ -5,7 +5,7 @@ use crate::{
     artifacts::{email, evidence::Snapshot, html, image, pdf, structured, svg, text::TextSource},
     cancellation::Cancellation,
     formats::Format,
-    rules::{Rule, catalog::Analysis},
+    rules::Rule,
 };
 
 /// An input whose loading and parsing are complete.
@@ -37,7 +37,7 @@ pub enum InputDocument<'a> {
 pub fn parse_text<'a>(
     format: Format,
     source: &'a str,
-    rules: &[Rule],
+    front_matter_fields: &std::collections::BTreeSet<String>,
 ) -> Result<InputDocument<'a>, String> {
     match format {
         Format::Email => email::Document::parse(source).map(InputDocument::Email),
@@ -59,20 +59,11 @@ pub fn parse_text<'a>(
         Format::Html => html::Document::parse(source)
             .map(InputDocument::Html)
             .map_err(|error| error.to_string()),
-        Format::Markdown => {
-            let document = if rules
-                .iter()
-                .any(|rule| rule.metadata().analysis() == Analysis::MarkdownMetadata)
-            {
-                markdown::Document::parse_with_front_matter(source)
-                    .map_err(|error| error.to_string())?
-            } else {
-                markdown::Document::parse(source)
-            };
-            Ok(InputDocument::Markdown(document))
-        }
+        Format::Markdown => markdown::Document::parse_with_front_matter(source)
+            .map(|doc| InputDocument::Markdown(doc.with_front_matter_fields(front_matter_fields)))
+            .map_err(|error| error.to_string()),
         Format::Mdx => markdown::Document::parse_mdx(source)
-            .map(InputDocument::Markdown)
+            .map(|doc| InputDocument::Markdown(doc.with_front_matter_fields(front_matter_fields)))
             .map_err(|error| error.to_string()),
         Format::Pdf
         | Format::Docx

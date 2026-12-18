@@ -245,6 +245,10 @@ shall apply to the supported subset.
 
 The page shall preload an example and offer one example dropdown labeled by
 format and purpose, one file uploader with drag-and-drop, and a shared file queue.
+The frontmatter example shall use the first case and field selection from the
+[CLI suite](../../examples/docs/frontmatter/suite.json). Its exported configuration
+shall preserve the selection. Loading another example shall reset it.
+
 It shall accept at most 10 files. UTF-8 text and structured records shall be limited
 to 256 KiB per file; binary inputs shall be limited to 10 MiB. The extension
 shall select the same reader as in the CLI. `.md` and `.markdown` files are

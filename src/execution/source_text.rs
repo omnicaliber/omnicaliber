@@ -414,7 +414,7 @@ fn document_comments(format: Format, source: &str) -> Vec<SourceComment> {
     if !view_reads_directives(format) {
         return Vec::new();
     }
-    match parse_text(format, source, &[]) {
+    match parse_text(format, source, &std::collections::BTreeSet::new()) {
         Ok(InputDocument::Markdown(document)) => document.comments(),
         Ok(InputDocument::Html(document)) => document.structure().comments().into_iter().collect(),
         Ok(InputDocument::Svg(document)) => document.comments(),

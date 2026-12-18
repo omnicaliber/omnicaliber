@@ -316,7 +316,17 @@ For a worker with several rules, list each rule's modules and data files in
 `implementation_files` relative to the manifest. Include shared dependencies
 in every rule that uses them. A rule without a list depends on all files
 declared by the plugin. The host cannot discover undeclared imports.
-See [baseline matching](../../docs/requirements/finding-management.md#rules-in-one-worker).
+Use `omnicaliber check --dependency-report deps.json post.md` to see which
+files the host associates with each check. Choose a new report path.
+
+For `run-diff`, a document rule can also report inputs that vary between
+runs. For example, a rule that checks the copyright year can return
+`"dependencies": {"values": {"year": "2026"}}` alongside `findings`.
+In Python, call `document.declare_dependencies({"year": str(year)})` once
+per check, including when the year is correct. Use an empty mapping if
+the document and configured inputs suffice. Omit the declaration if you
+cannot account for every input. The host trusts the values and saves them
+in reports, so keep credentials out.
 
 Manifest paths resolve relative to the configuration file. Executable paths containing
 a slash resolve relative to the manifest directory; bare names use `PATH`.

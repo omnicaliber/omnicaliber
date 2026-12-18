@@ -22,11 +22,11 @@ OmniCaliber before each commit, use the
 
 ## Write a Python rule
 
-Install the CLI and Python 3.14 or later. For CLI 0.9.0, run this command
+Install the CLI and Python 3.14 or later. For CLI 0.10.0, run this command
 in the virtual environment of your project.
 
 ```sh
-python -m pip install "omnicaliber-worker==0.9.0"
+python -m pip install "omnicaliber-worker==0.10.0"
 ```
 
 The [Python worker](https://pypi.org/project/omnicaliber-worker/) runs rules
@@ -39,6 +39,8 @@ Install the CLI first. The [history skill](skills/omnicaliber-history/SKILL.md)
 finds repeated corrections and calls the [policy skill](skills/omnicaliber-policy/SKILL.md)
 to write and test checks. The [audit skill](skills/omnicaliber-policy-audit/SKILL.md)
 checks whether rules agree and catch the problems they should.
+Use the [regression skill](skills/omnicaliber-regression/SKILL.md) to turn
+a finding into a test and a closely related example that should pass.
 
 With Git and Node.js installed, run this command in your project.
 

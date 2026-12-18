@@ -60,7 +60,7 @@ pub struct Applicability {
     /// File-set rules whose sets hold none of the inputs, to report when no checked
     /// file records the skip.
     skipped_by_run: Vec<RuleId>,
-    unreadable: Vec<Vec<String>>,
+    unreadable: Vec<(String, Vec<String>)>,
 }
 
 impl Applicability {
@@ -75,14 +75,21 @@ impl Applicability {
 
     /// The selection for a file whose format is unknown. Its check fails, so the
     /// run can't pass.
-    pub fn unreadable(&mut self, ids: Vec<String>) -> Selected {
-        self.unreadable.push(ids);
+    pub(super) fn unreadable(&mut self, input: &RunInput, ids: Vec<String>) -> Selected {
+        self.unreadable.push((input.key().into(), ids));
         Selected::default()
     }
 
     /// Rule IDs selected before format detection failed, once per affected input.
     pub fn unreadable_rules(&self) -> impl Iterator<Item = &String> {
-        self.unreadable.iter().flatten()
+        self.unreadable.iter().flat_map(|(_, ids)| ids)
+    }
+
+    /// Input names and their intended rules when format detection failed.
+    pub fn unreadable_inputs(&self) -> impl Iterator<Item = (&str, &[String])> {
+        self.unreadable
+            .iter()
+            .map(|(path, ids)| (path.as_str(), ids.as_slice()))
     }
 
     /// Note the rules that can't check `input`, and return those that can.

@@ -28,11 +28,15 @@ uv run --locked --only-group dev python scripts/adr_inventory.py | \
 echo "ADR inventory check: ${SECONDS}s" >&2
 SECONDS=0
 
+cargo run --locked --quiet --package omnicaliber-cli --bin omnicaliber -- test scripts/project.cases.json
+cargo run --locked --quiet --package omnicaliber-cli --bin omnicaliber -- test examples/docs/frontmatter/suite.json
+
 # The public mirror omits the two indexes and the publication inventory.
 if [[ -f scripts/publication/inventory.json ]]; then
   internal_check() {
     uv run --locked --only-group dev cargo run --locked --quiet --package omnicaliber-cli --bin omnicaliber -- "$@"
   }
+  internal_check test scripts/conventions.cases.json
   internal_check plugin test-suite scripts/unslop.cases.json scripts/agent-instructions.cases.json
   internal_check check --no-env-file --config lint-conventions.json \
     README.md AGENTS.md '.agents/skills/**/SKILL.md' 'skills/**/*.md' 'docs/*.md' \

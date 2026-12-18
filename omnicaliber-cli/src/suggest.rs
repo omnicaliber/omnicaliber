@@ -297,7 +297,8 @@ async fn process_file(
     }
     let rules = crate::only_builtin(config.select(Some(path), &options.selected)?)?.builtin;
     // Unsupported checks fail individually; their failures block generation below.
-    let document = parse(&report.source, syntax)?;
+    let fields = config.structured(Some(path))?.front_matter_fields;
+    let document = parse(&report.source, syntax)?.with_front_matter_fields(&fields);
     let (findings, failures) = check(format, &document, &rules);
     report.errors.extend(failures);
     report.findings = findings
@@ -316,8 +317,7 @@ async fn process_file(
         .map(|r| r.id().to_owned())
         .chain(std::iter::once("proposal-block-structure".into()))
         .collect();
-    let rule_config =
-        json!({"revision": 2, "rules": config.describe(Some(path), &options.selected)?});
+    let rule_config = json!({"revision": 2, "front_matter_fields": fields, "rules": config.describe(Some(path), &options.selected)?});
     let structure = structure(&document);
     for finding in &findings {
         if *remaining == 0 {
@@ -361,7 +361,7 @@ async fn process_file(
             }
             Ok(client) => tokio::select! {
                 result = client.propose(&context, &request, cancel, |text| {
-                    let parsed = parse(text, syntax)?;
+                    let parsed = document.parse_alike(text).map_err(|error| error.to_string())?;
                     if structure != self::structure(&parsed) { return Err("replacement changed the document structure".into()); }
                     validated(format, &parsed, &rules)
                 }) => result,

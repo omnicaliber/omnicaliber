@@ -1,3 +1,5 @@
+import titlePolicy from '../../examples/docs/frontmatter/omnicaliber.json';
+import titleSuite from '../../examples/docs/frontmatter/suite.json';
 import docxSample from '../../examples/docx/sample.docx?url&no-inline';
 import chartSample from '../../examples/embedded-images/pie-chart.png?no-inline';
 import worldTodos from '../../examples/todo-conditions/compat-notes.md?raw';
@@ -16,6 +18,7 @@ export const samples = {
     Object.entries(examples).map(([id, sample]) => [id, sample.label]),
   ),
   'suppression-typo': 'Markdown · Misspelled suppression comment',
+  frontmatter: 'Markdown · Check the title, skip the note',
   'document-policy': 'Markdown · Front matter, headings, addresses, and length',
   mdx: 'MDX · Prose inside components',
   records: 'JSONL · Invalid dates and numeric bounds',
@@ -264,6 +267,15 @@ export async function loadExample(
     }
     return {
       files: [{ name: `${id}.md`, kind: 'text', source: sample.source }],
+      settings,
+    };
+  }
+  if (id === 'frontmatter') {
+    const article = titleSuite.cases[0];
+    settings.enabled = Object.keys(titlePolicy.rules);
+    settings.structured = titlePolicy.structured;
+    return {
+      files: [{ name: article.path, kind: 'text', source: article.text }],
       settings,
     };
   }

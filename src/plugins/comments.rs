@@ -106,9 +106,14 @@ impl Host {
             let extraction = self
                 .cached_comments(path, source, cache, cancellation)
                 .await?;
-            Ok((prose(source, &extraction)?, extraction.errors))
+            let view = prose(source, &extraction)?;
+            cache.adapter_dependencies = extraction.dependencies;
+            Ok((view, extraction.errors))
         } else {
-            Ok((self.prose(path, source, cancellation).await?, Vec::new()))
+            Ok((
+                self.prose(path, source, cache, cancellation).await?,
+                Vec::new(),
+            ))
         }
     }
 
@@ -195,6 +200,7 @@ pub(crate) fn wire(
         end: range.end as u64,
     };
     protocol::ExtractedComments {
+        dependencies: None,
         comments: extraction
             .comments
             .iter()

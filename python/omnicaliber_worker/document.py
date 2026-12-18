@@ -68,6 +68,22 @@ class Document(_TargetCount):
 
     def __init__(self, request: Mapping) -> None:
         self._request = request
+        self._dependencies: dict[str, str | None] | None = None
+
+    def declare_dependencies(self, values: Mapping[str, str | None]) -> None:
+        """Declare all external comparison values. Use {} for document-only rules."""
+        if self._dependencies is not None:
+            raise ValueError("declare_dependencies can only be called once")
+        if any(
+            not isinstance(name, str)
+            or not name
+            or (value is not None and not isinstance(value, str))
+            for name, value in values.items()
+        ):
+            raise ValueError(
+                "dependencies require nonempty names and string or null values"
+            )
+        self._dependencies = dict(values)
 
     @property
     def path(self) -> str | None:
@@ -301,6 +317,7 @@ class DocumentRule:
     def result(self, document: Document, options: dict) -> dict:
         # Exports run sequentially and share the document's cached text indexes.
         document._examined = None
+        document._dependencies = None
         findings = []
         try:
             for finding in self.check(document, options) or ():
@@ -315,4 +332,7 @@ class DocumentRule:
                 "errors": [f"{type(error).__name__}: {error}"],
                 **document._coverage(),
             }
-        return {"findings": findings, **document._coverage()}
+        result = {"findings": findings, **document._coverage()}
+        if document._dependencies is not None:
+            result["dependencies"] = {"values": document._dependencies}
+        return result

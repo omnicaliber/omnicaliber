@@ -7,7 +7,6 @@ use omnicaliber_browser::{
 };
 use omnicaliber_core::{
     accounting::{Account, Assumptions},
-    artifacts::structured::Selection,
     cancellation::Cancellation,
     config::Config,
     decisions::{
@@ -94,7 +93,7 @@ async fn cli(
     let config: Config =
         serde_json::from_value(config.clone()).map_err(|error| error.to_string())?;
     let rules = config.select(&registry, &[])?;
-    let selection = Selection::default().compile()?;
+    let selection = config.structured.compile()?;
     let files = Beside(files);
     lint_file(
         FileRequest {
@@ -161,7 +160,15 @@ async fn compare_beside(
     rules: &Value,
     files: &BTreeMap<String, String>,
 ) -> Result<Results, String> {
-    let config = policy(rules);
+    compare_config(path, source, policy(rules), files).await
+}
+
+async fn compare_config(
+    path: &str,
+    source: &str,
+    config: Value,
+    files: &BTreeMap<String, String>,
+) -> Result<Results, String> {
     let native = cli(path, source, &config, files).await?;
     let expected = results(&serde_json::to_value(&native).map_err(|error| error.to_string())?)?;
     let text = config.to_string();
@@ -497,5 +504,17 @@ async fn linked_source_rules_match_the_cli() -> Result<(), String> {
     let found = compare_beside("a.mdx", "<Tab>\n", &rules, &files).await?;
     assert!(found.0.is_empty(), "{found:?}");
     assert_eq!(found.1.len(), 1, "{found:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn front_matter_fields_are_explicit() -> Result<(), String> {
+    let mut config = policy(&json!({"omnicaliber/no-em-dash":{}}));
+    config["structured"] = json!({"front_matter_fields":["description"]});
+    let source = "---\ntitle: a — b\ndescription: c — d\n---\nbody — text";
+    for path in ["post.md", "post.mdx"] {
+        let found = compare_config(path, source, config.clone(), &BTreeMap::new()).await?;
+        assert_eq!(found.0.len(), 2, "{found:?}");
+    }
     Ok(())
 }

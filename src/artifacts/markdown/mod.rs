@@ -9,6 +9,7 @@ mod source;
 
 use crate::artifacts::text::{ProseArtifact, SourceComment, SourceIndex, TextSource};
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 pub use crate::artifacts::prose::{
@@ -215,6 +216,7 @@ pub struct Document<'a> {
     source: &'a str,
     syntax: Syntax,
     front_matter: Option<FrontMatter>,
+    prose_fields: BTreeSet<String>,
     nodes: Vec<Node<'a>>,
     definitions: Vec<ReferenceDefinition<'a>>,
     line_index: SourceIndex,
@@ -267,6 +269,13 @@ impl<'a> Document<'a> {
         mdx::parse(source)
     }
 
+    /// Include the named top-level strings from parsed frontmatter in prose.
+    #[must_use]
+    pub fn with_front_matter_fields(mut self, fields: &BTreeSet<String>) -> Self {
+        self.prose_fields.clone_from(fields);
+        self
+    }
+
     /// Parse `source` with this document's syntax, and with front matter.
     ///
     /// # Errors
@@ -278,6 +287,7 @@ impl<'a> Document<'a> {
             }
             Syntax::Mdx => Document::parse_mdx(source).map_err(|error| error.to_string()),
         }
+        .map(|document| document.with_front_matter_fields(&self.prose_fields))
         .map_err(ProseError)
     }
 

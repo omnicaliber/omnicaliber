@@ -304,7 +304,7 @@ pub(crate) fn trim(node: &mut FrontMatterNode, source: &str) {
 }
 
 /// A scalar's text after any anchor and tag.
-fn without_properties(mut text: &str) -> &str {
+pub(super) fn without_properties(mut text: &str) -> &str {
     while text.starts_with(['&', '!']) {
         let end = text.find(char::is_whitespace).unwrap_or(text.len());
         text = text[end..].trim_start();

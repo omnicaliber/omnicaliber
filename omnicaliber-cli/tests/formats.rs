@@ -694,3 +694,78 @@ fn code_block_and_mdx_comment_references_can_be_suppressed() {
     let (status, report) = project.report(&["a.mdx"], "");
     assert_eq!(status, Some(1), "{report}");
 }
+
+#[test]
+fn markdown_prose_is_independent_of_metadata_rules() {
+    let dash = "omnicaliber/no-em-dash";
+    for reader in [false, true] {
+        let mut rules = json!({(dash): {"severity":"error"}});
+        if reader {
+            rules["omnicaliber/front-matter-truncated-value"] = json!({});
+        }
+        let project = Project::new(&json!({"rules": rules, "overrides": [{
+            "files": ["a.md"], "rules": {}, "structured": {"front_matter_fields":["SUMMARY", "Title", "Title"]}
+        }]}));
+        let source =
+            "---\r\nTitle: Café — title\r\nSUMMARY: 'a — b'\r\n---\r\n\r\nBody — here.\r\n";
+        project.write("body.md", source);
+        let (status, body) = project.report(&["body.md"], "");
+        assert_eq!(status, Some(1), "{body}");
+        let found = body["artifacts"][0]["findings"].as_array().unwrap();
+        assert_eq!(found.len(), 1, "{body}");
+        assert_eq!(found[0]["fragments"][0]["line"], 6);
+        project.write("a.md", source);
+        let scan = || project.report(&["--rule-coverage", "a.md"], "");
+        let (status, report) = scan();
+        assert_eq!(status, Some(1), "{report}");
+        assert_eq!(report["rule_coverage"][dash]["status"], "checked");
+        let spans: Vec<_> = report["artifacts"][0]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|finding| finding["fragments"][0]["span"].clone())
+            .collect();
+        let expected: Vec<_> = source
+            .match_indices('—')
+            .map(|(at, text)| json!({"start":at, "end":at+text.len()}))
+            .collect();
+        assert_eq!(spans, expected, "{report}");
+
+        for broken in ["---\ntitle: [\n---\nBody", "---\nsummary: unfinished"] {
+            project.write("a.md", broken);
+            let (status, report) = scan();
+            assert_eq!(status, Some(2), "{report}");
+            assert_eq!(
+                report["rule_coverage"][dash]["status"], "incomplete",
+                "{report}"
+            );
+            let failures = report["artifacts"][0]["failures"].as_array().unwrap();
+            assert_eq!(failures.len(), 1, "{report}");
+            assert!(
+                failures[0]
+                    .to_string()
+                    .contains("invalid front matter at line"),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn selected_collections_are_unread_and_other_prose_still_reports() {
+    let project = Project::new(&json!({
+        "rules":{"omnicaliber/no-em-dash":{"severity":"error"}},
+        "structured":{"front_matter_fields":["title", "missing", "description"]}
+    }));
+    project.write(
+        "a.md",
+        "---\ntitle: [one, two]\ndescription: foo — bar\n---\nBody — text",
+    );
+    let (status, report) = project.report(&["a.md"], "");
+    assert_eq!(status, Some(1), "{report}");
+    assert_eq!(cited(&report).len(), 2);
+    let unread = report["artifacts"][0]["unread"].as_array().unwrap();
+    assert_eq!(unread.len(), 1, "{report}");
+    assert_eq!(unread[0]["line"], 2);
+    assert!(unread[0]["reason"].as_str().unwrap().contains("title"));
+}

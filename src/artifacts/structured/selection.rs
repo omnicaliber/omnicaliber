@@ -2,6 +2,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json_path::JsonPath;
+use std::collections::BTreeSet;
 
 /// Structured-input selection. `JSONPath` expressions are relative to each record.
 #[derive(Clone, Debug, Deserialize)]
@@ -13,6 +14,8 @@ pub struct Selection {
     /// Select string values within each record. No implicit all-string selection.
     /// Each selector must match in at least one of a file's records.
     pub fields: Vec<String>,
+    /// Exact top-level YAML keys whose strings are prose in Markdown and MDX.
+    pub front_matter_fields: BTreeSet<String>,
     /// Select exactly one nonempty string ID per record, unique within the file.
     pub record_id: Option<String>,
     /// Require a record and at least one match for every field selector per record.
@@ -23,6 +26,7 @@ impl Default for Selection {
         Self {
             records: "$".into(),
             fields: Vec::new(),
+            front_matter_fields: BTreeSet::new(),
             record_id: None,
             require_match: false,
         }
@@ -180,6 +184,8 @@ fn parse(text: &str) -> Result<JsonPath, String> {
 pub struct CompiledSelection {
     pub(super) records: RecordQuery,
     pub(super) fields: Vec<FieldQuery>,
+    /// The frontmatter keys selected for prose checks.
+    pub front_matter_fields: BTreeSet<String>,
     pub(super) record_id: Option<JsonPath>,
     pub(super) require_match: bool,
 }
@@ -190,6 +196,7 @@ impl Selection {
     /// Returns a configuration error for invalid `JSONPath` syntax.
     pub fn compile(&self) -> Result<CompiledSelection, String> {
         Ok(CompiledSelection {
+            front_matter_fields: self.front_matter_fields.clone(),
             records: RecordQuery::parse(&self.records)?,
             fields: self
                 .fields

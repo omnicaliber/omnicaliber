@@ -20,6 +20,7 @@ mod code_dependencies;
 pub(crate) mod comments;
 pub(crate) mod declarations;
 mod dependencies;
+pub use dependencies::WorkerDependencies;
 #[cfg(not(target_arch = "wasm32"))]
 mod describe;
 mod digests;
@@ -79,6 +80,7 @@ const DEFAULT_JOBS: usize = 4;
 /// Loading never executes plugin code.
 pub struct Host {
     pub(crate) registry: crate::rule_definition::Registry,
+    commands: Option<dependencies::CommandFiles>,
     digests: digests::Digests,
     pub(crate) models: Option<crate::execution::model_calls::ModelService>,
     config: ScopedConfig,
@@ -140,6 +142,7 @@ impl Host {
     pub fn new(config: ScopedConfig, programs: ConfiguredPrograms) -> Result<Self, String> {
         Ok(Self {
             registry: config.registry().clone(),
+            commands: None,
             digests: digests::Digests::default(),
             models: None,
             plugins: Arc::clone(config.plugins()),

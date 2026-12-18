@@ -26,6 +26,7 @@ pub(crate) use prepared::PreparedFacts;
 /// Owned by one source evaluation; failures are cached as failures too.
 #[derive(Default)]
 pub(crate) struct FactCache {
+    pub adapter_dependencies: Option<protocol::DependencyDeclaration>,
     pub comments: BTreeMap<String, Result<protocol::ExtractedComments, String>>,
     pub comment_bytes: usize,
     pub memory: Option<Arc<tokio::sync::Semaphore>>,
@@ -689,6 +690,7 @@ impl Host {
         Ok((
             super::WorkerResult {
                 findings: checked,
+                dependencies: None,
                 targets_examined,
             },
             outcomes,

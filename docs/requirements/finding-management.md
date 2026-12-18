@@ -747,11 +747,17 @@ reassembly shall preserve that policy, including distinct thresholds per artifac
 Presentation filters shall not change the gate or baseline eligibility.
 Low-confidence findings shall remain in the baseline's predecessor evidence but
 shall not be accepted. Recording a baseline shall not fail because of the
-findings being recorded. Execution
-failures shall still prevent writing the baseline. Shared finalization shall
-apply baseline acceptance only to fully evaluated artifacts. A failed sibling
-artifact shall not revoke acceptance on a completed artifact. Baseline generation
-shall still require the entire run to complete. A baseline comparison failure shall report an error and leave current findings unaccepted.
+findings being recorded. Baseline generation shall require a complete run.
+A baseline comparison failure shall report an error and leave current findings
+unaccepted.
+
+When a worker reports an incomplete file set, the CLI shall report the failure
+and exit 2. On the same file, a completed source rule shall keep its exact
+baseline matches and report new findings. The incomplete rule shall neither
+inherit acceptance for findings it returns nor resolve earlier findings it
+omits. A failure on another artifact shall not revoke acceptance. Failures
+recorded on the artifact itself, unresolved targets and input errors shall
+still block acceptance for that artifact.
 
 Partial execution shall produce an error gate while preserving valid findings.
 Planning shall produce a not-evaluated gate and hide findings; execution failures
@@ -771,6 +777,21 @@ findings with resolved severity, visibility, baseline eligibility, and blocking
 status, then computes the gate. CLI renderers consume those decisions and own
 format-specific evidence conversion and output. This prevents a policy change
 from requiring coordinated edits to rendering loops.
+
+[detekt](https://detekt.dev/docs/introduction/baseline/) includes the rule
+in each baseline ID. We follow that distinction because two rules can flag
+the same text. The ID alone can't establish which rule finished. We use the
+[worker's set coverage](../../src/execution/file_sets.rs) to keep a failed
+link check from reopening accepted punctuation findings.
+
+[Qodana](https://www.jetbrains.com/help/qodana/baseline.html) distinguishes
+new, unchanged and resolved problems. We also distinguish a missing finding
+whose rule couldn't finish. Treating it as resolved could hide a broken link
+when the worker couldn't read a page. [Li's study](https://arxiv.org/abs/2103.13548)
+found tracking errors even with improved matching across revisions. We reject
+approximate matches for acceptance because a false match hides a new finding.
+Even an exact match can't prove that a worker checked every member, so a
+partial run can't replace the baseline.
 
 The pinned Ruff, ESLint, and RuboCop comparison
 supports separating failure decisions from formatters. It does not require the
@@ -1195,13 +1216,13 @@ example in OmniCaliber. The other tools' results on it are unknown.
   the old path and adds the new one. Don't guess whether a file moved.
 - Resolve an old-only group only with one matching selection on each side,
   equal tool versions, equal nonempty evaluation identities, completed checks,
-  snapshots, equal format overrides, equal named inputs including dependency snapshots and equal
+  snapshots, equal format overrides, equal external inputs and equal
   extraction evaluations. Explicit revisions require successful extraction and
   complete absence coverage. An artifact failure, unresolved target, unread
   text, skip of the rule, missing dependency, inline directive or a file-set
-  rule prevents the claim. Require a built-in rule with known local scope
-  or the link evidence below. Other project and worker rules lack proof
-  about dependencies outside the artifact.
+  rule prevents the claim. Require a built-in rule with known local scope,
+  a [comparable document worker](#verifying-a-worker-fix) or the link evidence below.
+  Other project and worker rules lack proof about external dependencies.
   Derived evidence also requires unique fragment contexts. These conservative limits can leave genuine fixes
   uncertain. Other artifacts can still establish resolutions.
 - Resolution means the evidence disappeared under comparable checks. It
@@ -1209,6 +1230,114 @@ example in OmniCaliber. The other tools' results on it are unknown.
   findings before capture, so treat even unrelated directives on that artifact
   as possible interference. See the
   [study of suppressions](https://arxiv.org/abs/2311.07482).
+
+### Verifying a worker fix
+
+Issue 929
+asks when a missing worker finding can count as resolved. In the
+personal-skills run,
+the author removed a wall-clock reference. The comparison left the finding
+uncertain. The host had no record of what the rule depended on.
+
+Consider a rule that flags `today` unless a file called `allow` exists.
+The author could replace `today` with a date, or someone could create
+`allow` while leaving the sentence intact. Both runs could report one
+examined paragraph. Even a log of successful file reads would miss the
+first failed lookup. A change to an environment variable or a remote
+exception list could have the same effect.
+
+#### What other systems establish
+
+These are documented behaviors, source inspection and a research model.
+We haven't run the example on these systems. Their behavior on this rule
+is unknown.
+
+[Visual Studio's C++ build](https://learn.microsoft.com/en-us/visualstudio/extensibility/visual-cpp-project-extensibility)
+records source dependencies in read logs. The IDE uses read and write logs
+for its up-to-date check. Tasks can track file access automatically or
+write logs for known inputs. Follow the commercial product's practice of
+keeping evidence per source, including checks with no findings. Reject
+file timestamps and a read log alone. The documentation gives us no
+guarantee that the log covers failed lookups, environment reads or service
+responses. Tracing subprocesses would also require platform-specific
+instrumentation and a way to detect gaps.
+
+[Bazel actions](https://bazel.build/remote/caching) declare inputs and
+include the command and environment. Its
+[sandbox documentation](https://bazel.build/docs/sandboxing) warns that
+absolute paths can expose undeclared files. The open-source
+[Linux sandbox](https://github.com/bazelbuild/bazel/blob/master/src/main/tools/linux-sandbox.cc)
+makes network isolation optional. Follow Bazel in comparing the execution
+inputs. Reserve access restrictions for the
+[worker threat model](rules.md#worker-threat-model). A private working
+directory provides insufficient isolation. A worker can open an absolute path outside it, and hashing a
+service URL says nothing about the response.
+
+Andrey Mokhov, Neil Mitchell and Simon Peyton Jones, Build Systems à la Carte (2018), section 4.2.2
+describe verifying traces. A build can check the hashes of dependencies
+that a task requested on its previous run. Adapt that comparison to two
+completed evaluations. A prose edit can change which inputs a rule asks
+for, so the old trace alone can't describe the recheck. The model tracks
+requests through the build system. It supplies no evidence for a direct
+read that bypasses the host.
+
+Their [2020 journal article, sections 8.1 and 8.3](https://ndmitchell.com/downloads/paper-build_systems_a_la_carte_theory_and_practice-21_apr_2020.pdf)
+models a missing file as a value and discusses rerunning tasks with
+untracked dependencies. Apply the first idea to the `allow` example.
+A worker that checks for the file can report its absence for comparison
+with the later lookup. A permission error would leave the answer
+unknown. Rerunning alone helps a build get fresh output, but it can't
+tell a reviewer whether the prose or the exception changed.
+
+#### Open-source implementations to study
+
+These links point to implementation choices. We haven't benchmarked them
+with OmniCaliber workloads.
+
+- [MSBuild, CanonicalTrackedInputFiles](https://github.com/dotnet/msbuild/blob/main/src/Utilities/TrackedDependencies/CanonicalTrackedInputFiles.cs)
+  is the open-source log reader behind the tracking APIs. Study how it
+  groups dependencies by source for minimal rebuilds. That index could
+  let several findings share one dependency record. The code doesn't
+  establish what every Visual Studio tool logs.
+- [Bazel, SandboxStash](https://github.com/bazelbuild/bazel/blob/master/src/main/java/com/google/devtools/build/lib/sandbox/SandboxStash.java)
+  reuses sandbox directories to reduce setup work. Look for costs that
+  can move outside the per-document call. The CLI already shares compiled
+  code. Reusing guest memory would let one document influence the next.
+- [Shake, file rules](https://github.com/ndmitchell/shake/blob/master/src/Development/Shake/Internal/Rules/File.hs)
+  compares file metadata and digests under different change policies.
+  Its digest comparison checks size first. For saved runs, reuse the
+  capture digest instead of reading the file again. A timestamp shortcut
+  could miss a same-size edit with a preserved modification time.
+
+#### Comparing document workers
+
+Keep the [absence checks](#judgments-and-absence) for both runs. Replace
+the built-in locality requirement for worker rules with a
+[dependency declaration](rules.md#declaring-worker-dependencies).
+Trust the worker to describe its inputs and the caller to supply authentic
+reports. The host needn't trace reads or inspect component imports.
+
+Compare the saved evidence offline. Require the same rule, evaluation
+identity and dependency declaration on both sides. Match each primary
+path and snapshot to its own artifact and allow the document bytes to change.
+Require exactly one primary capture and no capture error.
+Require equal, known values for every additional dependency. Apply the
+same test to each worker adapter that produced the checked text. Missing
+adapter evidence leaves the result uncertain. A count of examined targets
+alone says nothing about dependencies.
+
+A command worker that declares only the document can now resolve the
+`today` finding after a complete recheck of the edited sentence. If it
+declares the `allow` lookup too, two confirmed absences match. Creating
+the file or getting a permission error leaves the finding uncertain.
+If the author forgets to declare the lookup, the comparison may wrongly
+report a resolution. We accept that risk under the
+[worker threat model](rules.md#worker-threat-model).
+
+In text and JSON, give a specific reason for uncertainty
+when a declaration or value changes, evidence is missing, or a check skips,
+fails or loses coverage. Preserve sibling findings and the existing matching,
+ambiguity and link checks.
 
 ### When a broken link disappears
 

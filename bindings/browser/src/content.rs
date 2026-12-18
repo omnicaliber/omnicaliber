@@ -116,7 +116,7 @@ pub(super) async fn lint_records_config(
     }
     let (stage, mut rules) =
         super::stages::run_with(format, source, &selected, options, services, cancel).await;
-    let report = match parse_text(format, source, &rules) {
+    let report = match parse_text(format, source, &selection.front_matter_fields) {
         Ok(InputDocument::Structured(input)) => {
             lint_structured(&input, &selection, &rules, services.provider).await
         }

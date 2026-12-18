@@ -150,7 +150,7 @@ pub struct FileRequest<'a> {
     pub input: FileInput<'a>,
     /// Selected rules; each runs on the routes its derivations allow.
     pub rules: &'a [Rule],
-    /// Structured field selection for structured-data documents.
+    /// Field selection for structured records and Markdown frontmatter.
     pub selection: &'a structured::CompiledSelection,
     /// Decides which rules the conceptual type of the file, and of each image
     /// inside it, lets run. Without it, `requires` has no effect.
@@ -1005,7 +1005,11 @@ async fn run_route(
     match (route.derivations.as_slice(), route.view) {
         ([], View::Document) => {
             let source = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
-            let document = parse_text(request.format, source, rules)?;
+            let document = parse_text(
+                request.format,
+                source,
+                &request.selection.front_matter_fields,
+            )?;
             Ok(lint_document(&document, request, rules, services, cancel).await)
         }
         ([], View::Comments | View::MappedProse) => {
@@ -1248,11 +1252,26 @@ fn record_gaps(
 struct ObservedResolver<'a> {
     resolver: DocumentResolver<'a>,
     answers: std::cell::RefCell<BTreeMap<String, LinkOutcome>>,
+    lookups: Option<std::cell::RefCell<std::collections::BTreeSet<String>>>,
+}
+
+impl<'a> ObservedResolver<'a> {
+    fn new(resolver: DocumentResolver<'a>, host: Option<&Host>) -> Self {
+        Self {
+            resolver,
+            answers: std::cell::RefCell::default(),
+            lookups: host
+                .is_some_and(Host::inspecting_dependencies)
+                .then(std::cell::RefCell::default),
+        }
+    }
 }
 
 impl ReferenceResolver for ObservedResolver<'_> {
     fn resolve(&self, reference: &ReferenceKind, from: &ArtifactRef) -> Resolution {
-        let result = self.resolver.resolve(reference, from);
+        let result = self
+            .resolver
+            .resolve_recording(reference, from, self.lookups.as_ref());
         if let ReferenceKind::File(destination) = reference {
             let outcome = match &result {
                 Resolution::Missing(_) => LinkOutcome::Missing,
@@ -1282,10 +1301,10 @@ async fn lint_document(
                 project,
                 from,
                 ReferenceOverlay::new(markdown.source(), project.index.extract(markdown, from)),
-                ObservedResolver {
-                    resolver: project.index.within(from, markdown.source()),
-                    answers: std::cell::RefCell::default(),
-                },
+                ObservedResolver::new(
+                    project.index.within(from, markdown.source()),
+                    services.plugins,
+                ),
             )
         }),
         _ => None,
@@ -1310,6 +1329,26 @@ async fn lint_document(
             cancel,
         )
         .await;
+    let fields = &request.selection.front_matter_fields;
+    if matches!(request.format, Format::Markdown | Format::Mdx) && !fields.is_empty() {
+        use crate::rules::catalog::Analysis;
+        let dependencies = rules
+            .iter()
+            .filter(|rule| {
+                matches!(
+                    rule.metadata().analysis(),
+                    Analysis::Prose | Analysis::EmailAddresses
+                )
+            })
+            .map(|rule| {
+                (
+                    rule.rule_id().clone(),
+                    serde_json::json!({"front_matter_fields": fields}),
+                )
+            })
+            .collect();
+        report.depend_on(&dependencies);
+    }
     if request.format == Format::Markdown
         && let Some((project, from, references, resolver)) = project
         && rules.iter().any(|r| {
@@ -1339,6 +1378,10 @@ async fn lint_document(
             })
             .collect();
         report.record_links(LinkChecks {
+            lookups: resolver
+                .lookups
+                .map(std::cell::RefCell::into_inner)
+                .unwrap_or_default(),
             configuration: project.configuration.to_owned(),
             from: from.clone(),
             snapshot: references.snapshot().digest().to_owned(),
@@ -1551,7 +1594,11 @@ mod tests {
     #[test]
     fn only_text_formats_parse_a_document() {
         for format in Format::all().filter(|format| !format.is_text()) {
-            assert!(parse_text(format, "", &[]).is_err(), "{}", format.name());
+            assert!(
+                parse_text(format, "", &std::collections::BTreeSet::new()).is_err(),
+                "{}",
+                format.name()
+            );
         }
     }
 }

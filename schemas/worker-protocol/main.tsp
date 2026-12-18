@@ -259,6 +259,11 @@ model ReportRequest extends ExportRequest {
 
 // ---- Result payloads: worker -> host ------------------------------------
 
+model DependencyDeclaration {
+  /** Comparison values by stable name. A null value means unknown. */
+  values: Record<string | null>;
+}
+
 /**
  * Fix safety tier (ADR 0019). `safe` is applied by default, `unsafe` only under
  * an explicit opt-in flag, and `display` is shown to the author but never applied
@@ -327,6 +332,8 @@ model Finding {
 
 /** `check` result: every finding that one rule produced. */
 model Checked {
+  /** Complete external comparison keys. An empty record declares document locality. */
+  dependencies?: DependencyDeclaration;
   /** Evaluation failures alongside findings from a partial check. */
   errors?: string[];
   /** Number of distinct targets this rule examined during this call. */
@@ -416,6 +423,8 @@ model MappedText {
  * unchanged so the host can confirm identity; its shape is not reinterpreted.
  */
 model Adapted {
+  /** Complete external comparison keys. An empty record declares document locality. */
+  dependencies?: DependencyDeclaration;
   snapshot: unknown;
 
   /** Fragments in document order; `null` marks a block separator. */
@@ -755,6 +764,8 @@ model CodeComment {
   documentation: boolean;
 }
 model ExtractedComments {
+  /** Complete external comparison keys. An empty record declares document locality. */
+  dependencies?: DependencyDeclaration;
   snapshot: Snapshot;
   comments: CodeComment[];
   errors: string[];

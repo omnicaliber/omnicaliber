@@ -1047,40 +1047,70 @@ fn a_rule_with_an_undecided_type_does_not_stop_other_fixes() {
     );
 }
 
-/// A file that can't be read might declare the type, so no rule is skipped. The
-/// cause is the same for every rule, so the run reports it once.
-#[test]
-fn front_matter_that_does_not_parse_leaves_the_type_undecided() {
+#[tokio::test]
+async fn malformed_front_matter_fails_even_when_the_path_decides_the_type() {
     let mut config = typed_rules();
     config["facets"]["genre"]["question"] = json!("");
     let project = Project::new(&config, FLAG_BAD);
     fs::create_dir(project.path().join("mail")).unwrap();
     let text = "---\ntype: email\nfoo: [a\n---\n\nA bad word \u{2014} here.\n";
-    project.write("a.md", text);
-    let run = project.json(&["a.md"]);
-    assert_eq!(run.code, Some(2), "{}", run.stderr);
-    let lines: Vec<_> = run.stderr.lines().collect();
-    assert_eq!(lines.len(), 1, "{}", run.stderr);
-    assert!(
-        lines[0].starts_with("a.md: input: invalid front matter at line 4, column 1: "),
-        "{}",
-        run.stderr
-    );
-    assert!(run.rules().is_empty(), "{}", run.stdout);
-    let report: Value = serde_json::from_str(&run.stdout).unwrap();
-    let artifact = &report["artifacts"][0];
-    assert_eq!(artifact["completed"], json!([]), "{report}");
+    let malformed = ["a.md", "mail/a.md"];
+    for path in malformed {
+        project.write(path, text);
+    }
+    project.write("mail/valid.md", "A bad word — here.");
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(project.path())
+            .kill_on_drop(true)
+            .args(["check", "--no-env-file", "--output-format", "json"])
+            .args(malformed)
+            .arg("mail/valid.md")
+            .output(),
+    )
+    .await
+    .expect("frontmatter check timed out")
+    .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(stderr.lines().count(), malformed.len(), "{stderr}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let artifacts = report["artifacts"].as_array().unwrap();
+    let file = |path: &str| artifacts.iter().find(|a| a["path"] == path).unwrap();
+    for path in malformed {
+        let prefix = format!("{path}: input: invalid front matter at line 4, column 1: ");
+        assert!(
+            stderr.lines().any(|line| line.starts_with(&prefix)),
+            "{stderr}"
+        );
+        let artifact = file(path);
+        assert_eq!(
+            artifact["failures"].as_array().unwrap().len(),
+            1,
+            "{report}"
+        );
+        assert_eq!(artifact["failures"][0]["extension"], "input", "{report}");
+        assert_eq!(artifact["findings"], json!([]), "{report}");
+        assert_eq!(artifact["completed"], json!([]), "{report}");
+    }
+    let rules = json!(["omnicaliber/no-em-dash", "team/check"]);
+    assert_eq!(file("a.md")["selected"], json!([]), "{report}");
+    assert_eq!(file("mail/a.md")["selected"], rules, "{report}");
+    let valid = file("mail/valid.md");
+    assert_eq!(valid["completed"], rules, "{report}");
+    let mut findings: Vec<_> = valid["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| finding["rule_id"].as_str().unwrap())
+        .collect();
+    findings.sort_unstable();
     assert_eq!(
-        artifact["selected"],
-        json!(["omnicaliber/no-em-dash", "team/check"]),
+        findings,
+        ["omnicaliber/no-em-dash", "team/check"],
         "{report}"
     );
-
-    // The path decides without the front matter.
-    project.write("mail/a.md", text);
-    let run = project.json(&["mail/a.md"]);
-    assert!(!run.stderr.contains("conceptual type"), "{}", run.stderr);
-    assert!(!run.rules().is_empty(), "{}{}", run.stdout, run.stderr);
 }
 
 #[test]
@@ -1385,4 +1415,349 @@ async fn check_guidance_uses_effective_rules_without_starting_workers() {
         "{partial}"
     );
     assert!(!project.path().join("started").exists());
+}
+
+impl Project {
+    async fn policy(&self, cases: Value, status: i32) -> String {
+        self.policy_with_args(cases, status, &[]).await
+    }
+
+    async fn policy_with_args(&self, cases: Value, status: i32, args: &[&str]) -> String {
+        fs::create_dir_all(self.path().join("tests")).unwrap();
+        self.write(
+            "tests/suite.json",
+            &json!({"config":"../omnicaliber.json","cases":cases}).to_string(),
+        );
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(self.path())
+                .args(["test", "tests/suite.json"])
+                .args(args)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("project test timed out")
+        .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn project_policy_runs_every_rule_on_the_virtual_article() {
+    let dash = "omnicaliber/no-em-dash";
+    let project = Project::new(
+        &json!({
+            "rules":{"team/check":{}, "omnicaliber/front-matter-truncated-value":{}},
+            "overrides":[{"files":["content/articles/*.md"],"rules":{(dash):{"enabled":true}},
+                "structured":{"front_matter_fields":["Title"]}}]
+        }),
+        FLAG_BAD,
+    );
+    let path = "content/articles/example.md";
+    fs::create_dir_all(project.path().join("content/articles")).unwrap();
+    project.write(path, "On disk.");
+    let title = "---\nTitle: Hello — world\nSlug: hello-world\n---\n\nSome text.";
+    let cases = json!([
+        {"name":"title", "path":path, "text":title, "expect":[{"rule":dash,"lines":[2]}]},
+        {"name":"comma", "path":path, "text":title.replace(" —", ","), "expect":[{"rule":dash,"lines":[]}]},
+        {"name":"both", "path":"content/articles/new.md", "text":"bad — word",
+         "expect":[{"rule":dash,"lines":[1]}, {"rule":"team/check","lines":[1]}]},
+        {"name":"ignore other findings", "path":path, "text":"bad", "expect":[{"rule":dash,"lines":[]}]}
+    ]);
+    project.policy(cases.clone(), 0).await;
+    assert_eq!(project.read("started").lines().count(), 4);
+    assert_eq!(project.read(path), "On disk.");
+    assert!(!project.path().join("content/articles/new.md").exists());
+    let mut wrong = cases;
+    wrong[0]["expect"][0]["lines"] = json!([3]);
+    let errors = project.policy(wrong, 1).await;
+    assert!(
+        errors.contains("title (content/articles/example.md)")
+            && errors.contains("expected lines [3], actual [2]"),
+        "{errors}"
+    );
+}
+
+#[tokio::test]
+async fn project_policy_requires_evidence_for_clean_results() {
+    let project = Project::new(
+        &json!({
+            "rules":{"team/check":{}, "omnicaliber/no-em-dash":{}},
+            "overrides":[{"files":["empty.json"], "rules":{}, "structured":{"records":"$[*]","fields":["$.title"]}},
+                         {"files":["off.md"], "rules":{"omnicaliber/no-em-dash":{"enabled":false}}}]
+        }),
+        FIND_NOTHING,
+    );
+    let clean = |path: &str, text: &str, rule: &str| json!({"name":path,"path":path,"text":text,"expect":[{"rule":rule,"lines":[]}]});
+    let dash = "omnicaliber/no-em-dash";
+    let errors = project
+        .policy(
+            json!([
+                clean("off.md", "Hello", dash),
+                clean("blank.md", "  ", dash),
+                clean("skip.json", "[]", dash),
+                clean("empty.json", "[]", dash),
+                clean("unknown.md", "Hello", "team/check")
+            ]),
+            1,
+        )
+        .await;
+    for path in [
+        "off.md",
+        "blank.md",
+        "skip.json",
+        "empty.json",
+        "unknown.md",
+    ] {
+        assert!(errors.contains(&format!("FAIL {path} ")), "{errors}");
+    }
+    assert!(
+        errors.contains("structured prose rules require explicit fields selectors"),
+        "{errors}"
+    );
+    let worker = json!([clean("worker.md", "Hello", "team/check")]);
+    project.worker("result = {'findings': [], 'targets_examined': 0}");
+    assert!(
+        project
+            .policy(worker.clone(), 1)
+            .await
+            .contains("targets_examined")
+    );
+    project.worker("result = {'findings': [], 'targets_examined': 1}");
+    project.policy(worker, 0).await;
+    project.worker("result = {'findings': [], 'errors': ['cannot read input']}");
+    let errors = project
+        .policy(json!([clean("failed.md", "Hello", dash)]), 2)
+        .await;
+    assert!(
+        errors.contains("failed.md") && errors.contains("cannot read input"),
+        "{errors}"
+    );
+}
+
+#[tokio::test]
+async fn project_policy_rejects_vacuous_suites_and_parent_paths() {
+    let project = Project::new(&both_rules(), FLAG_BAD);
+    project.policy(json!([]), 2).await;
+    project
+        .policy(
+            json!([{"name":"empty","path":"a.md","text":"test","expect":[]}]),
+            2,
+        )
+        .await;
+    project.policy(json!([{"name":"outside","path":"../a.md","text":"test","expect":[{"rule":"team/check","lines":[]}]}]),2).await;
+    assert_eq!(project.read("started"), "");
+}
+
+#[tokio::test]
+async fn project_policy_compares_a_new_fixture_with_existing_files() {
+    let project = Project::new(&both_rules(), FLAG_BAD);
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/file-sets");
+    let mut manifest: Value =
+        serde_json::from_str(&fs::read_to_string(example.join("project.json")).unwrap()).unwrap();
+    manifest["command"][1] = json!(example.join("rules.py").canonicalize().unwrap());
+    project.write("project.json", &manifest.to_string());
+    let rule = "project/one-action-version";
+    project.write(
+        "omnicaliber.json",
+        &json!({
+            "plugins":[{"manifest":"project.json","version":"1.0.0"}],
+            "rules":{(rule):{"sets":{"workflows":{"files":["*.yml"]}}}}
+        })
+        .to_string(),
+    );
+    project.write("a.yml", "jobs: {build: {uses: checkout@v5}}");
+    project
+        .policy(
+            json!([{
+                "name":"new workflow", "path":"b.yml", "text":"jobs: {build: {uses: checkout@v4}}",
+                "expect":[{"rule":rule, "lines":[1]}]
+            }]),
+            0,
+        )
+        .await;
+    assert!(!project.path().join("b.yml").exists());
+}
+
+#[tokio::test]
+async fn project_policy_reports_one_budget_even_after_worker_failure() {
+    let project = Project::new(&both_rules(), FIND_NOTHING);
+    project.write("budget.json5", include_str!("../../examples/budget.json5"));
+    let cases = json!(["first", "second"].map(|name| json!({
+        "name":name, "path":"a.md", "text":"Clean text.",
+        "expect":[{"rule":"omnicaliber/no-em-dash","lines":[]}]
+    })));
+    for status in [0, 2] {
+        let errors = project
+            .policy_with_args(cases.clone(), status, &["--budget", "budget.json5"])
+            .await;
+        assert_eq!(errors.matches("\"accounted_usd\"").count(), 1, "{errors}");
+        project.worker("result = {'findings': [], 'errors': ['incomplete']}");
+    }
+}
+
+async fn run_saved(project: &Project, args: &[&str]) -> String {
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+    command
+        .current_dir(project.path())
+        .args(args)
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(std::time::Duration::from_secs(30), command.output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        output.status.success() || (args[0] == "check" && output.status.code() == Some(1)),
+        "{output:?}"
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+#[tokio::test]
+async fn saved_document_checks_compare_declared_inputs() {
+    let body = format!(
+        "{FLAG_BAD}
+if 'dependencies' in (settings := json.loads(pathlib.Path('state').read_text())):
+    result['dependencies'] = settings['dependencies']
+result['targets_examined'] = 1
+if pathlib.Path('allow').exists():
+    result['findings'] = []
+"
+    );
+    let project = Project::new(&both_rules(), &body);
+    let save = |name: &'static str, text: &str, state: Value| {
+        project.write("a.md", text);
+        project.write("state", &state.to_string());
+        let project = &project;
+        async move { run_saved(project, &["check", "--save-run", name, "a.md"]).await }
+    };
+    let local = json!({"dependencies":{"values":{}}});
+    save("old", "bad", local.clone()).await;
+    save("new", "good", local).await;
+    let diff = || async {
+        let output = run_saved(
+            &project,
+            &["run-diff", "old", "new", "--output-format", "json"],
+        )
+        .await;
+        serde_json::from_str::<Value>(&output).unwrap()
+    };
+    let text = || run_saved(&project, &["run-diff", "old", "new"]);
+    assert_eq!(diff().await["counts"]["resolved"], 1);
+    assert!(text().await.contains("1 resolved"));
+    let mut saved: Value = serde_json::from_str(&project.read("new")).unwrap();
+    saved["artifacts"][0]["skipped"] = json!([]);
+    for (pointer, replacement, reason) in [
+        (
+            "/inputs/team~1check/primary/snapshot",
+            Value::Null,
+            "invalid worker primary",
+        ),
+        (
+            "/inputs/team~1check/primary/evaluation/producer",
+            Value::Null,
+            "missing worker adapter",
+        ),
+        ("/completed", json!([]), "new incomplete"),
+        ("/skipped", json!([{"rule":"team/check"}]), "skipped"),
+        ("/failures", json!([{}]), "artifact incomplete"),
+    ] {
+        let mut broken = saved.clone();
+        *broken["artifacts"][0]
+            .pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("{pointer}: {saved}")) = replacement;
+        project.write("new", &broken.to_string());
+        assert!(text().await.contains(reason), "{reason}");
+    }
+    for (state, reason) in [
+        (json!({}), "missing worker dependency declaration"),
+        (
+            json!({"dependencies":{"values":{"year":null}}}),
+            "unknown worker dependency",
+        ),
+        (
+            json!({"dependencies":{"values":{"year":"2026"}}}),
+            "worker dependency declaration or value changed",
+        ),
+    ] {
+        save("new", "good — text", state).await;
+        let result = diff().await;
+        assert_eq!(result["counts"]["uncertain"], 1);
+        assert_eq!(result["counts"]["new"], 1);
+        assert!(result.to_string().contains(reason));
+        assert!(text().await.contains(reason));
+    }
+    let external = |value| json!({"dependencies":{"values":{"file:allow":value}}});
+    save("old", "bad", external("absent")).await;
+    save("new", "good", external("absent")).await;
+    assert_eq!(diff().await["counts"]["resolved"], 1);
+    project.write("allow", "");
+    save("new", "bad", external("present")).await;
+    assert_eq!(diff().await["counts"]["uncertain"], 1);
+}
+
+#[tokio::test]
+async fn saved_worker_checks_include_the_prose_adapter() {
+    let project = Project::new(
+        &json!({"formats":{"notes":{"id":"team/notes","options":{}}}}),
+        "
+if r['export'] == 'notes':
+    source = r['source']
+    result = {'snapshot':r['snapshot'], 'fragments':[{'text':source, 'span':{'start':0, 'end':len(source)}}]}
+    if pathlib.Path('revision').exists():
+        result['dependencies'] = {'values':{'revision':pathlib.Path('revision').read_text()}}
+else:
+    findings = [{'message':'bad word','location':{'kind':'prose','span':{'start':0,'end':3}}}]
+    result = {'findings':findings if r['prose']['text'] == 'bad' else [], 'dependencies':{'values':{}}}
+",
+    );
+    project.write("a.notes", "bad");
+    project.write("revision", "one");
+    run_saved(&project, &["check", "--save-run", "old", "a.notes"]).await;
+    project.write("a.notes", "good");
+    for (revision, reason) in [
+        (Some("one"), "1 resolved"),
+        (
+            Some("two"),
+            "worker dependency declaration or value changed",
+        ),
+        (None, "missing adapter dependency declaration"),
+    ] {
+        if let Some(value) = revision {
+            project.write("revision", value);
+        } else {
+            fs::remove_file(project.path().join("revision")).unwrap();
+        }
+        run_saved(&project, &["check", "--save-run", "new", "a.notes"]).await;
+        let text = run_saved(&project, &["run-diff", "old", "new"]).await;
+        assert!(text.contains(reason), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn saved_document_checks_follow_baseline_paths() {
+    let project = Project::new(
+        &both_rules(),
+        &format!("{FLAG_BAD}\nresult['dependencies'] = {{'values': {{}}}}"),
+    );
+    fs::create_dir(project.path().join("subdir")).unwrap();
+    for (name, content) in [("base-old", "bad"), ("base-new", "good")] {
+        project.write("a.md", content);
+        run_saved(
+            &project,
+            &[
+                "check",
+                "--save-run",
+                name,
+                "--write-baseline",
+                "baseline.json",
+                "subdir/../a.md",
+            ],
+        )
+        .await;
+    }
+    let baseline = run_saved(&project, &["run-diff", "base-old", "base-new"]).await;
+    assert!(baseline.contains("1 resolved"), "{baseline}");
 }

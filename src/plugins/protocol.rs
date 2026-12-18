@@ -210,6 +210,10 @@ impl ::std::convert::From<&AdaptResponse> for AdaptResponse {
 #[doc = "    \"snapshot\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"dependencies\": {"]
+#[doc = "      \"description\": \"Complete external comparison keys. An empty record declares document locality.\","]
+#[doc = "      \"$ref\": \"#/$defs/DependencyDeclaration\""]
+#[doc = "    },"]
 #[doc = "    \"fragments\": {"]
 #[doc = "      \"description\": \"Fragments in document order; `null` marks a block separator.\","]
 #[doc = "      \"type\": \"array\","]
@@ -233,6 +237,9 @@ impl ::std::convert::From<&AdaptResponse> for AdaptResponse {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Adapted {
+    #[doc = "Complete external comparison keys. An empty record declares document locality."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub dependencies: ::std::option::Option<DependencyDeclaration>,
     #[doc = "Fragments in document order; `null` marks a block separator."]
     pub fragments: ::std::vec::Vec<::std::option::Option<MappedText>>,
     pub snapshot: ::serde_json::Value,
@@ -641,6 +648,10 @@ impl ::std::convert::From<&CheckResponse> for CheckResponse {
 #[doc = "    \"findings\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"dependencies\": {"]
+#[doc = "      \"description\": \"Complete external comparison keys. An empty record declares document locality.\","]
+#[doc = "      \"$ref\": \"#/$defs/DependencyDeclaration\""]
+#[doc = "    },"]
 #[doc = "    \"errors\": {"]
 #[doc = "      \"description\": \"Evaluation failures alongside findings from a partial check.\","]
 #[doc = "      \"type\": \"array\","]
@@ -668,6 +679,9 @@ impl ::std::convert::From<&CheckResponse> for CheckResponse {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Checked {
+    #[doc = "Complete external comparison keys. An empty record declares document locality."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub dependencies: ::std::option::Option<DependencyDeclaration>,
     #[doc = "Evaluation failures alongside findings from a partial check."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub errors: ::std::vec::Vec<::std::string::String>,
@@ -2101,6 +2115,48 @@ pub struct Declarations {
 }
 impl ::std::convert::From<&Declarations> for Declarations {
     fn from(value: &Declarations) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`DependencyDeclaration`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"values\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"values\": {"]
+#[doc = "      \"description\": \"Comparison values by stable name. A null value means unknown.\","]
+#[doc = "      \"type\": \"object\","]
+#[doc = "      \"additionalProperties\": {"]
+#[doc = "        \"anyOf\": ["]
+#[doc = "          {"]
+#[doc = "            \"type\": \"string\""]
+#[doc = "          },"]
+#[doc = "          {"]
+#[doc = "            \"type\": \"null\""]
+#[doc = "          }"]
+#[doc = "        ]"]
+#[doc = "      }"]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct DependencyDeclaration {
+    #[doc = "Comparison values by stable name. A null value means unknown."]
+    pub values: ::std::collections::BTreeMap<
+        ::std::string::String,
+        ::std::option::Option<::std::string::String>,
+    >,
+}
+impl ::std::convert::From<&DependencyDeclaration> for DependencyDeclaration {
+    fn from(value: &DependencyDeclaration) -> Self {
         value.clone()
     }
 }
@@ -3810,6 +3866,10 @@ impl ::std::convert::From<&ExtractedCodeDiagnostics> for ExtractedCodeDiagnostic
 #[doc = "        \"$ref\": \"#/$defs/CodeComment\""]
 #[doc = "      }"]
 #[doc = "    },"]
+#[doc = "    \"dependencies\": {"]
+#[doc = "      \"description\": \"Complete external comparison keys. An empty record declares document locality.\","]
+#[doc = "      \"$ref\": \"#/$defs/DependencyDeclaration\""]
+#[doc = "    },"]
 #[doc = "    \"errors\": {"]
 #[doc = "      \"type\": \"array\","]
 #[doc = "      \"items\": {"]
@@ -3826,6 +3886,9 @@ impl ::std::convert::From<&ExtractedCodeDiagnostics> for ExtractedCodeDiagnostic
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct ExtractedComments {
     pub comments: ::std::vec::Vec<CodeComment>,
+    #[doc = "Complete external comparison keys. An empty record declares document locality."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub dependencies: ::std::option::Option<DependencyDeclaration>,
     pub errors: ::std::vec::Vec<::std::string::String>,
     pub snapshot: Snapshot,
 }

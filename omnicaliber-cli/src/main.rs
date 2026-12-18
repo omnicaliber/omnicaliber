@@ -22,6 +22,7 @@ mod test_common;
 
 mod baseline;
 mod baseline_diff;
+mod dependencies;
 mod describe_cli;
 mod discovery;
 mod file_sets;
@@ -34,6 +35,7 @@ mod model_services;
 mod output_args;
 mod output_format;
 mod plugin_cli;
+mod project_tests;
 mod rule_coverage;
 mod run_diff;
 mod sandbox;
@@ -167,6 +169,8 @@ struct Arguments {
     /// Save the unfiltered evaluation for run-diff alongside normal output.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["enabled", "plan"])]
     save_run: Option<PathBuf>,
+    #[command(flatten)]
+    dependencies: dependencies::Options,
     /// Show which runner produced each finding, and its full evidence as JSON,
     /// and list every skipped rule and symlink in text output.
     #[arg(long)]
@@ -356,6 +360,9 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
         return Err("subcommand unavailable under sandbox-only policy".into());
     }
     match command {
+        Command::Test { suite, budget } => project_tests::run(&suite, budget)
+            .await
+            .map_err(|error| escape_lines(&error)),
         Command::Check(args) => check(*args, None).await,
         Command::Plugin(PluginCommand::Component(sandbox::Command::TestComponent {
             manifest,
@@ -430,11 +437,13 @@ async fn lint(mut args: Arguments) -> Result<u8, String> {
         whole_project,
         discovery_notes,
     } = selected;
+    args.dependencies.validate_output(&args, &inputs, &cwd)?;
     let git_baseline = args.resolve_git_baseline()?;
     let account = read_account(&args)?;
     let cache = model_services::SharedCache::default();
-    let prepared = prepare_run(&args, &inputs, loaded, account.as_ref(), &cache).await?;
+    let prepared = prepare_run(&args, &inputs, loaded, account.as_ref(), &cache, None).await?;
     let plan = &prepared.plan;
+    let dependencies = args.dependencies.prepare(plan, &cwd);
     let expected =
         (args.rule_coverage || args.save_run.is_some()).then(|| rule_coverage::Expected::new(plan));
     let unmatched = warn_unmatched_overrides(whole_project, plan, &inputs);
@@ -475,6 +484,9 @@ async fn lint(mut args: Arguments) -> Result<u8, String> {
     // Checks without a cancellation point can finish after Ctrl-C.
     let interrupted = cancel.cancelled();
     let finalized = finalize(&args, report, unmatched, interrupted, discovery_notes)?;
+    if let Some(dependencies) = dependencies {
+        dependencies.write(&host, &finalized.report)?;
+    }
     let coverage = expected.map(|expected| expected.summarize(&finalized.report));
     if let (Some(path), Some(rows)) = (&args.save_run, &coverage) {
         run_diff::save(path, &finalized.report, args.format.as_deref(), rows)?;
@@ -1218,6 +1230,7 @@ async fn prepare_run(
     loaded: Option<(Config, PathBuf)>,
     account: Option<&omnicaliber_core::accounting::Account>,
     cache: &model_services::SharedCache,
+    fixture: Option<&Texts>,
 ) -> Result<PreparedRun, String> {
     let (config, root) = match loaded {
         Some(loaded) => loaded,
@@ -1231,12 +1244,19 @@ async fn prepare_run(
     )?
     .with_format(args.format.as_deref())
     .with_jobs(worker_count(args.jobs));
+    let host = if args.dependencies.enabled() {
+        host.with_dependency_report()
+    } else {
+        host
+    };
     let host = if let Some(installation) = &args.installation {
         installation.attach(host)?
     } else {
         host
     };
-    let requested = if args.files_from.is_some() {
+    let requested = if fixture.is_some() {
+        omnicaliber_core::execution::run::named(inputs)
+    } else if args.files_from.is_some() {
         args.files
             .iter()
             .cloned()
@@ -1245,24 +1265,25 @@ async fn prepare_run(
     } else {
         file_sets::requested(&args.files)
     };
-    let plan = RunPlan::new(
-        host,
-        PlanRequest {
-            inputs: inputs.to_vec(),
-            arguments: Some(&requested),
-            selected: &args.selected,
-            // A planning run previews model spend, so it offers only the services
-            // that it can price. A rule that needs another one has nothing to
-            // preview, and must not reach the network during a dry run (ADR 0028).
-            offered: if args.plan {
-                RuleServices::of(&[RuleService::DecisionModel, RuleService::WebSearch])
-            } else {
-                RuleServices::of(&RuleService::ALL)
-            },
-            shows_skips: true,
-            reject: Reject::Plan,
+    let request = PlanRequest {
+        inputs: inputs.to_vec(),
+        arguments: Some(&requested),
+        selected: &args.selected,
+        // A planning run previews model spend, so it offers only the services
+        // that it can price. A rule that needs another one has nothing to
+        // preview, and must not reach the network during a dry run (ADR 0028).
+        offered: if args.plan {
+            RuleServices::of(&[RuleService::DecisionModel, RuleService::WebSearch])
+        } else {
+            RuleServices::of(&RuleService::ALL)
         },
-    )?;
+        shows_skips: true,
+        reject: Reject::Plan,
+    };
+    let plan = match fixture {
+        Some(texts) => RunPlan::for_fixture(host, request, texts),
+        None => RunPlan::new(host, request),
+    }?;
     if args.uses_baseline()
         && let Some(target) = plan.inputs().iter().find(|target| {
             !inputs::is_text(args.format.as_deref(), &target.input) && !target.rules.all_skipped()
@@ -1839,7 +1860,7 @@ mod tests {
             rows.join("\n"),
             r"omnicaliber
 omnicaliber baseline-diff <old> <new> output-format=text|json
-omnicaliber check <files> accounting-report base baseline budget cache-dir cache-namespace cache-ttl-seconds config decision-trace env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds write-baseline
+omnicaliber check <files> accounting-report base baseline budget cache-dir cache-namespace cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds write-baseline
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root
@@ -1856,7 +1877,8 @@ omnicaliber rule explain <id>
 omnicaliber rule list
 omnicaliber run-diff <old> <new> output-format=text|json
 omnicaliber server allow-config-commands root
-omnicaliber suggest <files> budget cache cache-namespace config env-file generation-config max-candidates model no-env-file no-ignore output-format=text|json plan rule"
+omnicaliber suggest <files> budget cache cache-namespace config env-file generation-config max-candidates model no-env-file no-ignore output-format=text|json plan rule
+omnicaliber test <suite> budget"
         );
     }
 

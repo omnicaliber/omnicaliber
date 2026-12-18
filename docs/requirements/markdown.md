@@ -213,18 +213,18 @@ These shall give no addresses, and nothing shall report them:
 - HTML attributes and MDX props other than `href`, unless a prop holds an address
   inside JSX.
 - An MDX `href` whose JavaScript doesn't contain `mailto:`.
-- Frontmatter, when the document is parsed with it. MDX always is. The CLI parses
-  Markdown frontmatter only when a selected rule reads it. Otherwise, and for
-  plugins, frontmatter is ordinary text, as it is for prose rules.
+- Frontmatter outside the [prose fields](#prose-in-frontmatter) when the
+  parser recognizes it. The worker email address
+  input uses plain CommonMark for Markdown, so it can include other fields too.
 
 ## YAML frontmatter
 
-Rust callers may opt into `Document::parse_with_front_matter`. `Document::parse`
-continues to parse the body alone. The SDKs use that default. The CLI enables front-matter parsing when it selects
-`omnicaliber/front-matter-truncated-value` (on by default) or
-`omnicaliber/front-matter-schema`.
+The CLI and browser shall recognize YAML frontmatter in Markdown regardless of
+which rules run. Rust callers can use `Document::parse_with_front_matter` for
+the same behavior. `Document::parse` and the SDKs' plain Markdown parsers treat
+the entire source as CommonMark.
 
-The opt-in parser recognizes an opening `---` line at the start of the source,
+The frontmatter parser recognizes an opening `---` line at the start of the source,
 with an optional UTF-8 BOM. A `---` or `...` line closes the block. Delimiters may
 have trailing spaces or tabs. LF, CRLF, and CR line endings retain their original
 spelling. An opening delimiter without a closing delimiter is an error.
@@ -253,8 +253,52 @@ children of aliased collections retain locations in the anchor definition.
 The Markdown tree, reference definitions, and body prose exclude the metadata.
 Their spans still index the full original source. The optional
 [`omnicaliber/front-matter-schema` rule](rules.md#front-matter-schema-validation) checks
-metadata against a configured schema. Selection of metadata fields for semantic
-checks remains separate work.
+metadata against a configured schema.
+
+### Prose in frontmatter
+
+Markdown and MDX prose shall cover only the body by default. Adding a rule
+that reads YAML shall never change the text a prose rule sees. To check titles
+and summaries too, put this in `omnicaliber.json` and run
+`omnicaliber check post.md`:
+
+```json
+{
+  "structured": { "front_matter_fields": ["Title", "Summary"] },
+  "rules": { "omnicaliber/no-em-dash": {} }
+}
+```
+
+- Names match top-level YAML keys exactly. Use `title` for a lowercase key.
+  A path override can replace the [selection](structured.md#configuration-and-selection).
+  Rust callers can use `Document::with_front_matter_fields` on a document
+  parsed with frontmatter. `suggest` uses the same selection for the original
+  and each candidate. It reports findings in YAML but only proposes edits to
+  paragraphs and headings.
+- Built-in prose rules and workers that request `prose` shall read each selected
+  string once, in source order, as a separate plain-text block before the body.
+  This includes rules that send prose to a model. Keys and comments stay out.
+  Missing fields add no text. Use a schema to require them. A selected value
+  of another type shall appear as [unread](prose.md#text-that-isnt-read).
+- Literal contents of plain and quoted strings map byte for byte. If YAML
+  decoding changes the text, findings cite the scalar's source span. A broken
+  block fails the document check and leaves coverage incomplete. Reading it
+  as CommonMark could turn a title into a heading or count keys as prose.
+
+[Vale](https://vale.sh/features/markup) skips frontmatter until a rule asks
+for a field. We follow that default so adding a metadata check can't expose
+internal fields to prose rules. We select fields once per file because the same
+prose policy should apply across rules.
+[Smartling](https://help.smartling.com/hc/en-us/articles/360012489774-Markdown)
+also makes YAML translation optional, then lets translators exclude paths.
+We list the fields to include so a new internal field stays private by default.
+A worker can request [decoded fields](rules.md#frontmatter-input) for nested
+values.
+
+[Barbaresi's Trafilatura study](https://aclanthology.org/2021.acl-demo.15/)
+separates metadata from main text in web pages. We keep that distinction in
+the syntax tree. The study doesn't establish which fields a Markdown template
+renders, so the prose view uses explicit names.
 
 [Front-matter tests](../../tests/front_matter.rs) cover decoding, Unicode offsets,
 line endings, errors, and body locations.

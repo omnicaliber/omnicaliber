@@ -33,6 +33,7 @@ export interface CatalogRule {
   availability: { available: boolean; reason?: string };
 }
 export interface Config {
+  structured?: { front_matter_fields: string[] };
   rules: Partial<
     Record<
       RuleId,
@@ -147,6 +148,7 @@ export interface FileResult {
   error?: string;
 }
 export interface Settings {
+  structured?: Config['structured'];
   enabled: RuleId[];
   options: Record<RuleId, string>;
   policies: Record<

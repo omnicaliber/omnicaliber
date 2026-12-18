@@ -1128,3 +1128,36 @@ fn data_limits_repeated_pointer_prefixes() {
         );
     }
 }
+
+#[test]
+fn markdown_workers_share_the_front_matter_prose_scope() {
+    let project = Project::new(
+        &[("body", &["prose"]), ("both", &["prose", "front_matter"])],
+        "
+result = {'findings': [{'location': {'kind': 'file'}, 'message': r['prose']['text'].strip()}]}
+",
+    );
+    project.write(
+        "a.md",
+        "---\ntitle: One\nsummary: Two\nslug: skip\n---\nThree",
+    );
+    let mut defaults = project.json(&["a.md"]).findings();
+    defaults.sort();
+    assert_eq!(
+        defaults,
+        ["a.md: team/body: Three", "a.md: team/both: Three"]
+    );
+    project.configure(&json!({
+        "rules":{"team/body":{}, "team/both":{}},
+        "overrides":[{"files":["a.md"], "rules": {}, "structured":{"front_matter_fields":["title","summary"]}}]
+    }));
+    let mut findings = project.json(&["a.md"]).findings();
+    findings.sort();
+    assert_eq!(
+        findings,
+        [
+            "a.md: team/body: One Two Three",
+            "a.md: team/both: One Two Three"
+        ]
+    );
+}

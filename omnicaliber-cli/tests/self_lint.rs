@@ -26,6 +26,18 @@ const COPIED: &[(&str, &str)] = &[
         include_str!("../../examples/adr-numbering.json"),
     ),
     (
+        "scripts/project.cases.json",
+        include_str!("../../scripts/project.cases.json"),
+    ),
+    (
+        "examples/docs/frontmatter/omnicaliber.json",
+        include_str!("../../examples/docs/frontmatter/omnicaliber.json"),
+    ),
+    (
+        "examples/docs/frontmatter/suite.json",
+        include_str!("../../examples/docs/frontmatter/suite.json"),
+    ),
+    (
         "omnicaliber-project.json",
         include_str!("../../omnicaliber-project.json"),
     ),

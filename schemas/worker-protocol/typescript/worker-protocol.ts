@@ -318,6 +318,14 @@ export interface CollectedSet {
 export interface RecordCollectedSet {
   [k: string]: CollectedSet;
 }
+export interface DependencyDeclaration {
+  /**
+   * Comparison values by stable name. A null value means unknown.
+   */
+  values: {
+    [k: string]: string | null;
+  };
+}
 export interface Edit {
   span: Span;
   replacement: string;
@@ -347,6 +355,17 @@ export interface Finding {
   fix?: Fix;
 }
 export interface Checked {
+  /**
+   * Complete external comparison keys. An empty record declares document locality.
+   */
+  dependencies?: {
+    /**
+     * Comparison values by stable name. A null value means unknown.
+     */
+    values: {
+      [k: string]: string | null;
+    };
+  };
   /**
    * Evaluation failures alongside findings from a partial check.
    */
@@ -419,6 +438,17 @@ export interface MappedText {
   span: Span;
 }
 export interface Adapted {
+  /**
+   * Complete external comparison keys. An empty record declares document locality.
+   */
+  dependencies?: {
+    /**
+     * Comparison values by stable name. A null value means unknown.
+     */
+    values: {
+      [k: string]: string | null;
+    };
+  };
   snapshot: unknown;
   /**
    * Fragments in document order; `null` marks a block separator.
@@ -818,6 +848,17 @@ export interface CodeComment {
   documentation: boolean;
 }
 export interface ExtractedComments {
+  /**
+   * Complete external comparison keys. An empty record declares document locality.
+   */
+  dependencies?: {
+    /**
+     * Comparison values by stable name. A null value means unknown.
+     */
+    values: {
+      [k: string]: string | null;
+    };
+  };
   snapshot: Snapshot;
   comments: CodeComment[];
   errors: string[];

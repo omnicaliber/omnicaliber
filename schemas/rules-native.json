@@ -752,7 +752,7 @@
       "The rule doesn't check that a mailbox or domain exists.",
       "These aren't found: an address spelled out in words, such as `name at example.com`; one with characters outside ASCII, unless a link points to it; and one inside another URL.",
       "Addresses in hidden HTML, comments, link titles, and HTML attributes or component props other than `href` aren't checked. Neither are those in HTML elements such as `title`, `textarea`, `iframe`, and `noscript`.",
-      "Frontmatter in MDX isn't checked. In Markdown, it's checked as ordinary text unless a selected rule reads frontmatter."
+      "In Markdown and MDX, the rule checks only the frontmatter strings selected by `structured.front_matter_fields`. The default selection is empty."
     ],
     "locality": "document",
     "on_by_default": false,

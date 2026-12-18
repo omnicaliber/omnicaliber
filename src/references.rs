@@ -706,24 +706,37 @@ impl ReferenceIndex {
         Ok(errors)
     }
 
-    fn locate_link(&self, scope: &Scope, from: &ArtifactRef, path: &str) -> Resolution {
+    fn locate_link(
+        &self,
+        scope: &Scope,
+        from: &ArtifactRef,
+        path: &str,
+        lookups: Lookups<'_>,
+    ) -> Resolution {
         let decoded = match decode(path) {
             Ok(path) => path,
             Err(error) => return Resolution::Unavailable(error),
         };
         if let Some(page) = scope.page(&decoded) {
-            self.locate_page(&scope.name, &page, path)
+            self.locate_page(&scope.name, &page, path, lookups)
         } else if decoded.is_empty() {
-            self.locate(&scope.name, &from.path)
+            self.locate(&scope.name, &from.path, lookups)
         } else {
-            self.locate(&scope.name, &from_document(&decoded, from))
+            self.locate(&scope.name, &from_document(&decoded, from), lookups)
         }
     }
 
-    fn locate_page(&self, project: &str, page: &str, route: &str) -> Resolution {
+    fn locate_page(
+        &self,
+        project: &str,
+        page: &str,
+        route: &str,
+        lookups: Lookups<'_>,
+    ) -> Resolution {
         // Watch both paths even when one lookup fails or finds a page.
-        let flat = (!page.ends_with('/')).then(|| self.locate(project, &format!("{page}.md")));
-        let index = self.locate(project, &format!("{page}/index.md"));
+        let flat =
+            (!page.ends_with('/')).then(|| self.locate(project, &format!("{page}.md"), lookups));
+        let index = self.locate(project, &format!("{page}/index.md"), lookups);
         let mut targets = Vec::new();
         for result in flat.into_iter().chain([index]) {
             match result {
@@ -741,10 +754,15 @@ impl ReferenceIndex {
     }
 
     /// Find the file or directory at a path from the project root.
-    fn locate(&self, project: &str, path: &str) -> Resolution {
+    fn locate(&self, project: &str, path: &str, lookups: Lookups<'_>) -> Resolution {
         let Some(path) = normalize(path) else {
             return Resolution::Missing("path escapes the project root".into());
         };
+        if let Some(paths) = lookups
+            && !path.is_empty()
+        {
+            paths.borrow_mut().insert(path.clone());
+        }
         self.fragments.looked_up(project, &path);
         let followed = match self.symlinks.follow(project, &path) {
             Ok(followed) => followed,
@@ -755,6 +773,9 @@ impl ReferenceIndex {
             Resolution::Resolved(target.clone())
         } else if let Some(entry) = self.first_below(&key.0, &key.1) {
             // Without any entry, the directory would be absent.
+            if let Some(paths) = lookups {
+                paths.borrow_mut().insert(entry.to_owned());
+            }
             self.fragments.looked_up(project, entry);
             let (project, path) = key;
             Resolution::Directory { project, path }
@@ -771,16 +792,29 @@ pub struct DocumentResolver<'a> {
     current: Current<'a>,
 }
 
+type Lookups<'a> = Option<&'a std::cell::RefCell<BTreeSet<String>>>;
+
+impl DocumentResolver<'_> {
+    pub(crate) fn resolve_recording(
+        &self,
+        reference: &ReferenceKind,
+        from: &ArtifactRef,
+        lookups: Lookups<'_>,
+    ) -> Resolution {
+        self.index
+            .resolve_with(reference, from, Some(&self.current), lookups)
+    }
+}
+
 impl ReferenceResolver for DocumentResolver<'_> {
     fn resolve(&self, reference: &ReferenceKind, from: &ArtifactRef) -> Resolution {
-        self.index
-            .resolve_with(reference, from, Some(&self.current))
+        self.resolve_recording(reference, from, None)
     }
 }
 
 impl ReferenceResolver for ReferenceIndex {
     fn resolve(&self, reference: &ReferenceKind, from: &ArtifactRef) -> Resolution {
-        self.resolve_with(reference, from, None)
+        self.resolve_with(reference, from, None, None)
     }
 }
 
@@ -790,6 +824,7 @@ impl ReferenceIndex {
         reference: &ReferenceKind,
         from: &ArtifactRef,
         document: Option<&Current<'_>>,
+        lookups: Lookups<'_>,
     ) -> Resolution {
         let project = match reference {
             ReferenceKind::Symbol {
@@ -811,7 +846,7 @@ impl ReferenceIndex {
                     .split_once('#')
                     .map_or((destination.as_str(), None), |(p, f)| (p, Some(f)));
                 let (path, query) = path.split_once('?').unwrap_or((path, ""));
-                let found = self.locate_link(scope, from, path);
+                let found = self.locate_link(scope, from, path, lookups);
                 let Some(fragment) = fragment.filter(|fragment| !fragment.is_empty()) else {
                     return found;
                 };
@@ -834,8 +869,8 @@ impl ReferenceIndex {
                     ));
                 }
                 match base {
-                    PathBase::Document => self.locate(project, &from_document(path, from)),
-                    PathBase::Project => self.locate(project, path),
+                    PathBase::Document => self.locate(project, &from_document(path, from), None),
+                    PathBase::Project => self.locate(project, path, None),
                 }
             }
             ReferenceKind::Symbol {

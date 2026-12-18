@@ -9,7 +9,7 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 install it.
 Use Python 3.14 or later. The worker does not need Rust.
 
-The examples use CLI 0.9.0 and `omnicaliber-worker` 0.9.0.
+The examples use CLI 0.10.0 and `omnicaliber-worker` 0.10.0.
 Use `omnicaliber --version` to check the CLI version.
 
 A rule can also use only the standard library of Python 3.10 or later.
@@ -25,12 +25,12 @@ package reads the requests and writes the findings. This example rule finds each
 
 1. Install the worker package in the virtual environment of your project.
    Select the [package version on PyPI](https://pypi.org/project/omnicaliber-worker/) that matches your CLI.
-   For CLI 0.9.0, use one of these commands.
+   For CLI 0.10.0, use one of these commands.
 
    ```sh
-   python -m pip install "omnicaliber-worker==0.9.0"
+   python -m pip install "omnicaliber-worker==0.10.0"
    # Or, in a uv project
-   uv add "omnicaliber-worker==0.9.0"
+   uv add "omnicaliber-worker==0.10.0"
    ```
 
    For an unpublished version, run these commands with uv from the same
@@ -171,7 +171,6 @@ it runs the check. See [When to write custom guidance](/how-to/configure-rules/#
 
 ## Report rule coverage
 
-Use the 0.10.0 CLI and matching worker for this feature and the next section.
 The worker package includes type information for tools such as mypy.
 
 Call `document.report_targets(count)` once per rule invocation.
@@ -180,6 +179,26 @@ For example, if you checked five headings and reported two problems, call `docum
 Report zero if the document had no headings. Omit the call if the count is unknown.
 
 Run `omnicaliber check --rule-coverage document.md` to see the [coverage summary](/reference/command-line/#rule-coverage).
+
+## Compare saved findings
+
+This feature needs both the [CLI](/how-to/build-cli/) and Python worker package from `main`.
+If the rule uses only the document and its configured options, call `document.declare_dependencies({})` once inside `check`.
+Make the call even when the rule finds nothing.
+
+If a rule also reads an exception list, record the revision it used.
+
+```python
+document.declare_dependencies({"exceptions": revision})
+```
+
+Use a string for each value or `None` for an unknown value.
+Include indirect inputs. Omit the call if you cannot identify all the dependencies.
+Keep secrets out of these values because they appear in saved reports.
+
+[`run-diff`](/reference/command-line/#save-and-compare-runs) trusts the declaration.
+If you omit an input, it can report a fix when only that input changed.
+A worker that supplies the prose must also declare its dependencies.
 
 ## Keep accepted findings when another rule changes
 
@@ -212,7 +231,7 @@ matches your CLI.
 ```python
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["omnicaliber-worker==0.9.0"]
+# dependencies = ["omnicaliber-worker==0.10.0"]
 # ///
 ```
 
@@ -561,14 +580,14 @@ large document in less time. The rule does not change.
 1. Install the worker package with its `msgpack` extra:
 
    ```sh
-   python -m pip install "omnicaliber-worker[msgpack]==0.9.0"
+   python -m pip install "omnicaliber-worker[msgpack]==0.10.0"
    ```
 
    If you run a single file with uv, change the dependency in the script
    instead. Use the same version as before.
 
    ```python
-   # dependencies = ["omnicaliber-worker[msgpack]==0.9.0"]
+   # dependencies = ["omnicaliber-worker[msgpack]==0.10.0"]
    ```
 
 2. Add `encoding` to the manifest in `project.json`. Keep your existing

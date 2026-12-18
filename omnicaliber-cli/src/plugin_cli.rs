@@ -14,6 +14,14 @@ Use check --help for lint options. Exit 2 indicates invalid input or an incomple
 pub(crate) enum Command {
     /// Run configured checks on paths, globs or stdin.
     Check(Box<crate::Arguments>),
+    /// Test project policies on JSON fixtures. Run only trusted suites.
+    /// The configuration can run programs with your permissions and environment and call remote services.
+    Test {
+        suite: PathBuf,
+        /// Share a model budget across cases.
+        #[arg(long)]
+        budget: Option<PathBuf>,
+    },
     /// Manage components, run test suites or plan live-page checks.
     #[command(subcommand)]
     Plugin(PluginCommand),

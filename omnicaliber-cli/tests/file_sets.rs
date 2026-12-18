@@ -354,6 +354,44 @@ fn a_set_without_facts_is_still_compared() {
 }
 
 #[test]
+fn an_incomplete_set_preserves_independent_baseline_matches() {
+    let worker = "
+if r['operation'] == 'collect':
+    result = {'facts': [], 'errors': ['missing slug'] if 'broken' in r['source'] else []}
+else:
+    result = {'findings': []}
+";
+    let project = Project::with_worker(&["source"], &["*.md"], worker);
+    project.configure(&json!({
+        "project/check": {"sets": {"all": {"files": ["*.md"]}}},
+        "omnicaliber/no-em-dash": {"severity": "error"},
+    }));
+    project.write("a.md", "Old \u{2014} text.\n");
+    let written = project.run(&["--write-baseline", "baseline.json", "a.md"]);
+    assert_eq!(written.code, Some(0), "{}", written.stderr);
+
+    project.write("a.md", "Old \u{2014} text.\nNew \u{2014} broken.\n");
+    let run = project.json(&["--baseline", "baseline.json", "a.md"]);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    assert!(
+        run.failures()
+            .join(" ")
+            .contains("set all is incomplete: a.md"),
+        "{}",
+        run.stdout
+    );
+    let report = run.report();
+    let artifact = &report["artifacts"][0];
+    let found = artifact["findings"].as_array().unwrap();
+    assert_eq!(found.len(), 1, "{report}");
+    assert_eq!(found[0]["fragments"][0]["line"], 2);
+    assert_eq!(artifact["comparison"]["matches"][0]["accepted"], true);
+    let blocked = project.run(&["--write-baseline", "partial.json", "a.md"]);
+    assert_eq!(blocked.code, Some(2));
+    assert!(!project.0.path().join("partial.json").exists());
+}
+
+#[test]
 fn a_baseline_tells_two_whole_file_findings_apart() {
     let project = Project::with_worker(&["source"], &["*.md"], MESSAGES);
     project.write("a.md", "One.\n");

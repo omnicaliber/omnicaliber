@@ -16,6 +16,7 @@ use std::path::Path;
 
 pub(crate) struct WorkerResult<T> {
     pub findings: Vec<Result<T, String>>,
+    pub dependencies: Option<protocol::DependencyDeclaration>,
     pub targets_examined: Option<u32>,
 }
 
@@ -115,10 +116,26 @@ impl Host {
         Ok(protocol::ParsedData { locations, value })
     }
 
+    pub(super) fn front_matter_fields(
+        &self,
+        path: &Path,
+    ) -> Result<std::collections::BTreeSet<String>, String> {
+        let absolute = (path != super::no_path())
+            .then(|| std::path::absolute(path))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        Ok(self
+            .config
+            .effective(absolute.as_deref())?
+            .structured
+            .front_matter_fields)
+    }
+
     pub(crate) async fn prose(
         &self,
         path: &Path,
         source: &str,
+        cache: &mut super::FactCache,
         cancellation: &Cancellation,
     ) -> Result<ProseView, String> {
         if cancellation.cancelled() {
@@ -126,18 +143,26 @@ impl Host {
         }
         let format = self.format(path)?;
         match Format::from_extension(&format) {
-            Some(Format::Markdown) => {
-                Ok(crate::artifacts::markdown::Document::parse(source).prose())
+            Some(format @ (Format::Markdown | Format::Mdx)) => {
+                let fields = self.front_matter_fields(path)?;
+                let document = if format == Format::Markdown {
+                    crate::artifacts::markdown::Document::parse_with_front_matter(source)
+                        .map_err(|error| error.to_string())?
+                } else {
+                    crate::artifacts::markdown::Document::parse_mdx(source)
+                        .map_err(|error| error.to_string())?
+                };
+                Ok(document.with_front_matter_fields(&fields).prose())
             }
-            Some(Format::Mdx) => Ok(crate::artifacts::markdown::Document::parse_mdx(source)
-                .map_err(|e| e.to_string())?
-                .prose()),
             Some(Format::Html) => Ok(crate::artifacts::html::Document::parse(source)
                 .map_err(|e| e.to_string())?
                 .prose()),
             _ => {
-                self.adapt(&self.settings().formats[&format], source, cancellation)
-                    .await
+                let (view, dependencies) = self
+                    .adapt(&self.settings().formats[&format], source, cancellation)
+                    .await?;
+                cache.adapter_dependencies = dependencies;
+                Ok(view)
             }
         }
     }
@@ -148,7 +173,7 @@ impl Host {
         selection: &Selection,
         source: &str,
         cancellation: &Cancellation,
-    ) -> Result<ProseView, String> {
+    ) -> Result<(ProseView, Option<protocol::DependencyDeclaration>), String> {
         let worker = self.plugins.adapter_worker(&selection.id)?;
         let snapshot = json!(Snapshot::new(source.as_bytes()));
         let value = self
@@ -187,7 +212,7 @@ impl Host {
                 None => builder.separator(),
             }
         }
-        Ok(builder.finish())
+        Ok((builder.finish(), adapted.dependencies))
     }
 
     /// The configuration's directory as requests name it.
@@ -241,6 +266,18 @@ impl Host {
                 // The rest of the result must still match the schema.
                 let mut errors = Vec::new();
                 let targets_examined = take_count(&mut result, &mut errors);
+                let dependencies = result
+                    .as_object_mut()
+                    .and_then(|object| object.remove("dependencies"))
+                    .and_then(|value| {
+                        match serde_json::from_value::<protocol::DependencyDeclaration>(value) {
+                            Ok(declaration) => Some(declaration),
+                            Err(error) => {
+                                errors.push(format!("invalid dependency declaration: {error}"));
+                                None
+                            }
+                        }
+                    });
                 let checked: Checked = serde_json::from_value(result)
                     .map_err(|e| format!("invalid rule result: {e}"))?;
                 let mut findings = check_each(findings, |value| {
@@ -252,6 +289,7 @@ impl Host {
                 findings.extend(errors.into_iter().chain(checked.errors).map(Err));
                 Ok(WorkerResult {
                     findings,
+                    dependencies,
                     targets_examined,
                 })
             })

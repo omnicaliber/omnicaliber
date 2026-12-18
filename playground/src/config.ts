@@ -65,6 +65,7 @@ export function createConfig(
   catalog: CatalogRule[],
 ): Config {
   return {
+    ...(settings.structured && { structured: settings.structured }),
     rules: {
       ...defaultsOff(catalog),
       ...Object.fromEntries(

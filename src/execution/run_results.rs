@@ -527,6 +527,9 @@ impl UnreadText {
 /// Direct Markdown links from one complete inventory and source overlay.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct LinkChecks {
+    /// Project-relative paths queried for local links during dependency inspection.
+    #[serde(skip)]
+    pub lookups: std::collections::BTreeSet<String>,
     /// Project settings and roots used for extraction and lookup.
     pub configuration: String,
     /// Source identity in the inventory.
@@ -1328,12 +1331,11 @@ impl RunReport {
             return Err("baseline comparison does not cover captured findings".into());
         }
         for (artifact, mut comparison) in self.artifacts.iter_mut().zip(comparisons) {
-            let complete = artifact.is_complete() && !self.planned;
-            // Preserve correspondence evidence even when incomplete work forbids acceptance.
-            for matched in &mut comparison.matches {
-                matched.accepted &= complete;
-            }
-            for (finding, matched) in artifact.findings.iter_mut().zip(&comparison.matches) {
+            // The matcher checks completion per rule. An incomplete file set
+            // leaves its rule unfinished but records the failure on the set.
+            let allow_acceptance = !self.planned && !artifact.has_failures();
+            for (finding, matched) in artifact.findings.iter_mut().zip(&mut comparison.matches) {
+                matched.accepted &= allow_acceptance;
                 finding.accepted = matched.accepted;
             }
             artifact.comparison = Some(comparison);

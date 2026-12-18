@@ -168,7 +168,7 @@ fn local_result<T>(run: impl Future<Output = T>) -> Result<T, String> {
 
 fn lint_config(source: &str, config: Config, options: &RunOptions) -> Result<Value, String> {
     options.validate()?;
-    let (_, rules, policy) = prepare(source, config)?;
+    let (config, rules, policy) = prepare(source, config)?;
     let (stage, mut rules) = stages::run(stages::format(options), source, &rules, options);
     if let Some(language) = code_language(options)? {
         let report = local_result(lint_code(
@@ -188,7 +188,7 @@ fn lint_config(source: &str, config: Config, options: &RunOptions) -> Result<Val
         let report = stage.combine(report, &mut rules);
         return content::serialize_literal(&document, report, &rules, &policy, options);
     }
-    let document = match parse(source, options, &rules) {
+    let document = match parse(source, options, &config) {
         Ok(document) => document,
         Err(message) => {
             let report = stage.unreadable(source, &mut rules, message)?;
@@ -210,7 +210,7 @@ fn lint_config(source: &str, config: Config, options: &RunOptions) -> Result<Val
 fn parse<'a>(
     source: &'a str,
     options: &RunOptions,
-    rules: &[Rule],
+    config: &Config,
 ) -> Result<Document<'a>, String> {
     let format = options
         .path
@@ -218,7 +218,7 @@ fn parse<'a>(
         .and_then(Format::from_path)
         .filter(|format| *format == Format::Mdx)
         .unwrap_or(Format::Markdown);
-    match parse_text(format, source, rules)? {
+    match parse_text(format, source, &config.structured.front_matter_fields)? {
         InputDocument::Markdown(document) => Ok(document),
         _ => Err("the file has no Markdown document".into()),
     }
@@ -298,7 +298,7 @@ pub async fn lint_local_json(
     cancel: &core::cancellation::Cancellation,
 ) -> Result<Value, String> {
     options.validate()?;
-    let (_, rules, policy) = prepare(source, config)?;
+    let (config, rules, policy) = prepare(source, config)?;
     let services = core::execution::Services {
         issues,
         ..core::execution::Services::default()
@@ -325,7 +325,7 @@ pub async fn lint_local_json(
         let report = stage.combine(report, &mut rules);
         return content::serialize_literal(&document, report, &rules, &policy, options);
     }
-    let document = match parse(source, options, &rules) {
+    let document = match parse(source, options, &config) {
         Ok(document) => document,
         Err(message) => {
             let report = stage.unreadable(source, &mut rules, message)?;
@@ -356,7 +356,7 @@ async fn lint_remote_config(
         return content::lint_records_config(source, format, config, options, services, cancel)
             .await;
     }
-    let (_, rules, policy) = prepare(source, config)?;
+    let (config, rules, policy) = prepare(source, config)?;
     let language = code_language(options)?;
     if options.extracted_text {
         // Extracted media text has no source facts and isn't a file, so the
@@ -390,7 +390,7 @@ async fn lint_remote_config(
         let outcome = stage.combine(outcome, &mut rules);
         return content::serialize_literal(&document, outcome, &rules, &policy, options);
     }
-    let document = match parse(source, options, &rules) {
+    let document = match parse(source, options, &config) {
         Ok(document) => document,
         Err(message) => {
             let report = stage.unreadable(source, &mut rules, message)?;

@@ -1,0 +1,17 @@
+{
+  "config": "../omnicaliber.json5",
+  "cases": [
+    {
+      "name": "check the public title and description alongside the schema",
+      "path": "docs-site/src/content/docs/reference/example.md",
+      "text": "---\ntitle: Files — checks\ndescription: Read — then check.\n---\nCheck the files.",
+      "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [2, 3] }]
+    },
+    {
+      "name": "ignore an editorial note in the same document",
+      "path": "docs-site/src/content/docs/reference/example.md",
+      "text": "---\ntitle: File checks\ndescription: Read the files.\nnote: Read — then check.\n---\nCheck the files.",
+      "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [] }]
+    }
+  ]
+}

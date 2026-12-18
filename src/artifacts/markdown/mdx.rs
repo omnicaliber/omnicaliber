@@ -686,6 +686,7 @@ impl<'a> Tree<'a> {
             source: self.source,
             syntax: Syntax::Mdx,
             front_matter,
+            prose_fields: std::collections::BTreeSet::new(),
             nodes: self.nodes,
             definitions: self.definitions,
             line_index: SourceIndex::default(),
