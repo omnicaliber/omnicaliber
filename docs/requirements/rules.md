@@ -1417,9 +1417,34 @@ Each expectation shall specify exactly one of these locations:
   identifies the primary member. A span covering the entire source, an empty
   span and a related file all fail this assertion.
 
+For `substring` and unexpected findings, the harness shall join the primary
+excerpts in order. For a worker's prose match, insert one space wherever
+the [prose view](prose.md#matches-and-source-evidence) added a separator
+between fragments. For example, `// a later` followed by `// phase` matches
+`a later phase`. Indentation, comment prefixes and the choice of LF or CRLF
+don't affect the match.
+`check` shall keep the separate excerpts and their original locations in
+text and JSON. The space has no source span.
+
+[CommonMark](https://spec.commonmark.org/0.31.2/#soft-line-breaks) allows a
+space or a line ending for a soft break. We use a space so the same expectation
+works for wrapped and unwrapped prose. Like
+[ESLint's `getText`](https://eslint.org/docs/latest/extend/custom-rules#accessing-the-source-code),
+we quote each source range exactly so authors can locate it. We reject a
+single range across the match because it would include the second comment
+prefix. Adding a space at every gap would split `lat**er**` in Markdown.
+Even a newline can fall inside an HTML tag that formats part of a word.
+
 The loader shall reject both assertions together, neither, `whole_file: false`
 and an empty substring. Every excerpt contains the empty string, so it would
 hide a change from a file finding to a span. The error shall name both choices.
+
+For a [schema violation](#standalone-schema-validation) in a record, match
+text unique to the affected object when a required field is missing. For
+example, use `{"finding": "omnicaliber/json-schema", "substring": "id: missing"}`
+if that record alone contains `id: missing`. A neighboring record's ID shall
+fail. An unexpected key or an empty array can match its own spelling, such as
+`typo` or `[]`. Identical excerpts alone cannot distinguish records.
 
 The [Python suite](../../examples/plugins/python-owner.cases.json) checks an
 empty mapping with `{"finding": "python-owner/check", "whole_file": true}`.
@@ -1589,12 +1614,32 @@ shall give a line and byte column. JSON retains serde_json's numeric and
 nesting limits. JSON5 and TOML input are not supported.
 
 Each violation shall include its instance pointer and a half-open UTF-8 byte
-span in the original source. JSON spans cover the complete value, including
-quotes or collection delimiters. YAML scalars retain their source envelope;
-collections use an empty span at their start, as in frontmatter. An aliased
-collection and its descendants use the alias occurrence as their source envelope. Missing fields
-and collection constraints anchor at their parent value. Escaped property names,
-array indices, Unicode, CRLF, and YAML aliases shall retain source coordinates.
+span in the original source. Value spans include JSON quotes and collection
+delimiters. YAML scalars retain their source spelling. A YAML flow collection
+includes its delimiters, even for `[]` or `{}`. A block collection extends
+through its last child. An alias and its descendants use the alias occurrence.
+
+A missing required field shall highlight the containing object. Array
+constraints such as `minItems` shall highlight the array. When
+`additionalProperties` or `unevaluatedProperties` rejects one property, the
+span shall cover its key. For duplicate JSON keys, use the last occurrence
+because its value is the one the validator checks. If one error names several
+keys or the parser cannot locate the key, use the object. Keep the validator's
+instance pointer and message in either case.
+
+We follow the [VS Code JSON language service](https://github.com/microsoft/vscode-json-languageservice/blob/main/src/parser/jsonParser.ts)
+in highlighting the key for an unexpected property and the object for a
+missing one. Only the former has a name in the source. VS Code reports each
+unexpected key separately. We keep grouped errors together because splitting
+one validator message would repeat it and change the finding count.
+
+Like [Ajv](https://ajv.js.org/api.html#error-objects), we distinguish the
+instance pointer from the property name in the error. We reject a pointer
+alone as evidence. It can identify the object but cannot tell a suite which
+key the author wrote or how they escaped it.
+
+Escaped property names, array indices, Unicode, CRLF, and YAML aliases shall
+retain source coordinates.
 Unknown pointers fall back to the nearest located ancestor. Findings shall be
 sorted by source offset. Standalone YAML files accept
 [suppression comments](finding-management.md#directives-in-code-yaml-and-toml).
@@ -1878,6 +1923,62 @@ only the built-in ones. See
 | A pinned plugin enables no rules                                                            | ESLint and Oxlint examples, which list each rule                                                                               | [Vale](https://docs.vale.sh/topics/styles)'s `BasedOnStyles`, which enables a whole style. Our plugins can hold unrelated rules, and some spend a model budget.                                                                   |
 | Exact versions for local manifests                                                          | Our own choice, from [ADR 0008](../decisions/0008-worker-plugins.md)                                                           | TFLint's practice of omitting `version` for local plugins, because a new version should be an explicit change.                                                                                                                    |
 
+### How workers count targets
+
+A rule may return `targets_examined` in its `check`, `check-inputs@1` or
+`compare` result. Count each distinct subject the rule actually evaluated
+once per call, even if several findings describe it. Omit the count if
+unknown. Zero means the rule examined no targets.
+
+- A document or prose rule counts the file once for a file-wide predicate,
+  or each element it tests, such as a heading or a prose span.
+- A fixed or planned input rule counts each evaluated fact, record or
+  combination of facts. A test of the entire collection counts once, even
+  for an empty collection.
+- A file-set rule counts each subject of comparison, such as a dependency
+  across files. Discovery, planning and collection supply inputs and
+  contribute no counts.
+
+In Python, call `report_targets(count)` once on the document, input
+invocation or collected sets. Each export gets its own count.
+After checking response identity, the host shall accept only integers
+from 0 through 4294967295. A null, boolean, fraction or out-of-range
+value shall fail that rule while preserving valid findings and sibling
+results. A valid count may accompany evaluation errors. Each of these
+results may include an `errors` array of messages. Each message shall
+make the rule incomplete without discarding any valid findings or count.
+
+The host can check the number's representation and associate it with the
+request and export. It cannot verify the worker's selection or detect a
+fabricated count. A rule can report a missing section even when it found
+zero headings. Finding counts therefore cannot validate target counts.
+
+#### Why keep a count per call?
+
+[SonarQube Server's generic import format](https://docs.sonarsource.com/sonarqube-server/analyzing-source-code/importing-external-issues/generic-issue-import-format)
+requires rules and issues. We follow its use of rule identity for attribution.
+The documented fields give no execution count for a rule with no issues.
+We reject inferring execution from that list. The format leaves independent
+verification of external checks unspecified.
+
+[axe-core's API](https://github.com/dequelabs/axe-core/blob/develop/doc/API.md)
+distinguishes inapplicable and incomplete rules and can limit node detail.
+In the [aggregator source](https://github.com/dequelabs/axe-core/blob/develop/lib/core/utils/aggregate-result.js),
+errors go to the uncertain group before the applicability test. That code
+groups supplied results without checking the selection independently.
+We adapt the distinction by keeping failures alongside zero counts.
+One integer costs constant space per call. Listing nodes would let reviewers
+inspect individual targets but would grow with the selection and still
+leave omissions hard to detect.
+
+[Beer and colleagues](https://research.ibm.com/publications/efficient-detection-of-vacuity-in-temporal-model-checking)
+show how an unsatisfiable precondition can make a temporal property hold
+trivially. We apply that caution to selectors. A rule requiring titles on
+every link can succeed on a page without links. Their witness construction
+relies on a formal model. We cannot apply it to arbitrary worker code or
+treat a positive count as proof that a particular link passed. See
+[rule coverage](cli.md#rule-coverage-for-one-run).
+
 ### Plugins and their inputs
 
 - `plugins` shall list manifests with exact version pins. Manifest paths shall
@@ -1904,6 +2005,14 @@ only the built-in ones. See
 Manifests shall declare identity, exact release version, protocol compatibility,
 exports, capabilities, and option schemas. Rules that the configuration doesn't
 list shall remain disabled across upgrades.
+
+A command worker may list `implementation_files` on each rule in the manifest.
+Each entry shall name a regular file relative to the manifest directory.
+Include the rule module, all helpers it calls directly or indirectly, and any
+data files that define its behavior. For example, two rules that import
+`units.py` shall both list it. Keep the launcher in `command`.
+See [evaluation identity](finding-management.md#evaluation-identity) for
+how the host treats missing declarations and shared files.
 
 ### Worker rule entries
 
@@ -3331,6 +3440,12 @@ TypeScript and TSX. Files ending in `.d.ts`, `.d.mts`, or `.d.cts` use
 TypeScript declaration syntax (`typescript-definition`). A declaration file
 can omit the initializer in `const limit: number`. An ordinary `.ts` file
 cannot. An explicit format still takes precedence.
+
+In declaration files, comment checks shall ignore Oxc diagnostic TS1038
+when parsing finishes. For example, a `declare class` inside a `declare module`
+has a redundant modifier, but Oxc retains the class and its comments.
+TypeScript reports this error unless `skipLibCheck` is on. OmniCaliber
+doesn't read that setting. Declaration extraction still reports TS1038.
 
 A native comment check shall retain each available parser span and report
 the path, one-based line and byte column. String-only comment and declaration

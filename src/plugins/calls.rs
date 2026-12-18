@@ -188,7 +188,8 @@ impl Host {
             .process(worker, fresh, cancellation)
             .await
             .map_err(Stop::All)?;
-        let session = &mut lease.process().map_err(Stop::All)?.session;
+        let process = lease.process().map_err(Stop::All)?;
+        let session = &mut process.session;
         let reused = session.requests() > 0;
         let number = session.requests() + 1;
         request.number(NonZeroU64::new(number).unwrap_or(requests::UNNUMBERED));
@@ -227,7 +228,10 @@ impl Host {
             answers.pop();
             return Err(Stop::Export(stopped.message));
         }
-        lease.finish();
+        // An unreadable dependency leaves no revision to compare on reuse.
+        if process.revision.is_some() {
+            lease.finish();
+        }
         Ok(())
     }
 
@@ -246,7 +250,7 @@ impl Host {
             return Err("cancelled".into());
         }
         let (executable, arguments) = worker.command()?;
-        // A program that can't be read can't start either, and that error is clearer.
+        // Each rule checks its own dependencies separately.
         let revision = worker
             .implementation_files()
             .and_then(|files| fingerprint(&files, &self.root, cancellation, &self.digests))

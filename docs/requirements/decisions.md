@@ -288,6 +288,17 @@ participate in key identity, so Jev and Parallel answers never collide. Failures
 and planned outcomes shall never be cached. Planning shall ignore cached answers. Concurrent identical requests through a shared cache shall
 coalesce using Moka. Separate instances or processes may make duplicate requests.
 
+Store the [successful attempt cost](accounting.md#cache-accounting) in
+`cost_usd` when available. Price changes shall leave cache keys unchanged.
+
+For verbose checks and accounting reports, capture the decision keys and
+creation times in the database before the first lookup. Count rows in all
+namespaces that satisfy both the stored expiry and the current TTL at that
+point as `starting_entries`. Each such entry can contribute once to
+`reused_entries`, even when several callers reuse it. Exclude results
+generated during the run. Report `utilization_percent` as 100 times reused
+entries divided by starting entries, or `null` for an empty inventory.
+
 SQLite operations shall run on blocking workers with a five-second busy timeout.
 No database transaction shall span a provider call. Storage errors shall be
 reported explicitly. A write error after a paid response shall retain its ledger
@@ -314,6 +325,76 @@ The [cache decision](../decisions/0006-persistent-decisions.md) records alternat
 and rationale. Competitor research describes
 source evidence. [Cache implementation](../../src/decision_cache.rs) and
 [provider tests](../../tests/decisions.rs) provide implementation evidence.
+
+### Portable decision snapshots
+
+Use [decision_snapshot.py](../../scripts/decision_snapshot.py) with Python
+3.14 or newer on a filesystem that supports hard links. Start the publisher
+with a fresh cache directory dedicated to one trusted project and provider
+route. Use the same `--cache-namespace` for its checks and the reader's.
+Run the following commands on the publisher and reader respectively.
+The reader needs the SHA-256 from the publisher's JSON receipt through
+a trusted channel.
+
+```sh
+python3 scripts/decision_snapshot.py --scope project-route-1 --namespace default export source-cache decisions.jsonl
+python3 scripts/decision_snapshot.py --scope project-route-1 --namespace default restore decisions.jsonl new-cache --sha256 "$EXPECTED_SHA256"
+```
+
+The operator verifies project access and equivalent provider routing
+before distributing the file. The scope names that decision. Anyone
+who can read the snapshot can see answer labels, probabilities and times.
+A digest identifies bytes. It cannot authenticate an untrusted publisher.
+Never accept the expected digest from the untrusted download itself.
+
+#### Snapshot schema and validation
+
+- One SQLite read transaction captures committed rows. Only ungrounded
+  probability requests without choice questions get a `snapshot_namespace`
+  digest at write time. Omit unmarked rows, other namespaces and expired
+  decisions. The receipt reports exported and omitted counts, file size
+  in bytes and a lowercase hexadecimal SHA-256 over the exact file.
+- The first JSON line records `format` (`omnicaliber-decisions-1`), `key`
+  (`decision-cache-v2`), `scope`, `namespace` and `captured`. The two scope
+  and namespace digests use SHA-256 over UTF-8 with unpadded URL-safe
+  Base64. All times are Unix seconds.
+- Subsequent lines contain the exact request digest in `key` and an object
+  in `value` with `snapshot_namespace`, `answers`, `created` and `expires`.
+  The optional `cost_usd` must be finite and nonnegative.
+  Each answer map must be nonempty and contain only finite probabilities.
+  Preserve the original lifetime, at most one year. Creation must precede
+  or equal capture and expiry must follow it.
+- Restore checks the digest before parsing. Reject mismatched headers,
+  future captures, unexpected fields, duplicate keys, invalid values and
+  snapshots over 64 MiB or 100,000 records. Skip entries expired under
+  either the stored deadline or the reader's `--ttl` in seconds (default
+  fourteen days). Pass the same TTL to `check --cache-ttl-seconds`.
+  The GitHub action restores rows until their stored expiration because
+  subsequent CLI commands can specify different TTLs. Each command applies
+  its own TTL at lookup. The provider still verifies the answer set.
+- Export requires a new file. Restore builds a fresh `decisions.sqlite3`
+  in private staging and requires a new cache directory. Neither operation
+  overwrites existing data. An empty result or validation error fails
+  before installation. The tool never contacts a provider.
+
+#### Snapshot design precedents
+
+Follow [SQLite read isolation](https://sqlite.org/lang_transaction.html)
+for a consistent view. Reject a [whole database backup](https://www.sqlite.org/backup.html)
+for distribution because the cache also holds URL and issue data.
+Borrow the digest and byte count from
+[Bazel's remote execution protocol](https://github.com/bazelbuild/remote-apis/blob/main/build/bazel/remote/execution/v2/remote_execution.proto)
+and immutable publication from [Nx](https://nx.dev/docs/features/ci-features/remote-cache).
+Keep the small answer maps inline. A second blob service would add a
+lookup per decision.
+
+[Turborepo](https://turborepo.dev/docs/core-concepts/remote-caching) can
+authenticate artifacts with a shared secret and treat invalid signatures
+as misses. Defer shared signing keys while the publisher can separately
+supply an authenticated digest. Reject silent fallback because a miss
+can spend money. Use [SonarQube's branch cache](https://docs.sonarsource.com/sonarqube-server/2025.5/analyzing-source-code/incremental-analysis/introduction)
+as the model for one trusted producer and independent readers. Each
+reader keeps new decisions local.
 
 ### Decision cache measurements
 

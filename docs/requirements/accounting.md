@@ -137,8 +137,8 @@ include the logical request context defined below.
 `--accounting-report FILE.json` shall write the JSON ledger after ordinary file
 processing, including runs with rule or input failures. Without that option,
 `--budget` shall print the ledger to stderr. Fatal setup or output errors can
-prevent report writing. Existing report files are replaced. Accounting is opt-in;
-runs without `--budget` retain their existing output and behavior.
+prevent report writing. Existing report files are replaced. The full ledger requires
+`--budget`. The [cache summary](#cache-accounting) also works without it.
 
 ## Comparison and rationale
 
@@ -184,6 +184,37 @@ charges shall not be replayed as current spending. A warm cache can therefore
 serve decisions with a zero admission budget. Only the caller that performs a
 new request shall record its attempts. Planning shall report zero cached decisions
 and continue to estimate all selected logical requests.
+
+Each cached decision, proposal or generation result shall retain the cost in
+USD of the successful attempt. Use the provider's `usage.cost`, including
+zero. If the provider omits a valid cost, use the estimate reserved for that
+attempt. Leave the price unknown if neither exists. Exclude failed attempts
+because a fresh request might succeed on its first try.
+
+Each reuse record shall show that price as `estimated_savings_usd`. The
+`cache_savings` summary shall count `hits` and `unpriced_hits` and sum
+`estimated_savings_usd` over priced hits. With no priced hits the sum is
+`null`. For example, if two callers reuse a $0.01 result and a third reuses
+an unpriced result, the estimate is $0.02 with one unpriced hit. The estimate
+uses historical prices. A new call could cost more or less.
+
+Increment `misses` when a lookup needs a fresh result, even if the
+budget blocks the request or the provider fails. Retries add spend but no
+extra misses. Each caller that shares a successful fetch counts as a hit
+except the caller that fetched it. If a shared fetch fails, count a miss
+for each caller that receives the failure. Only the caller that sent the
+request records spend. Bypassing the cache contributes neither hits nor misses.
+
+- `hit_rate_percent` is 100 times hits divided by hits plus misses.
+- `savings_percent` is 100 times estimated savings divided by the sum of
+  accounted spend and estimated savings. With no hits, use zero savings for
+  this calculation. Without a ledger, use provider charges only when every
+  miss succeeded on the first attempt with a known price.
+
+Return `null` for a percentage with no lookups or a zero denominator.
+An unpriced hit or unknown spend also leaves the savings percentage unknown.
+For example, one $0.03 hit and one $0.01 miss give a 50% hit rate and an
+estimated 75% cost reduction.
 
 ## Request attribution
 

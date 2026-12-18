@@ -144,6 +144,7 @@ pub(crate) struct ModelAccess {
     no_env_file: bool,
     cache: CacheArguments,
     trace: Option<(PathBuf, PathBuf)>,
+    track_utilization: bool,
     account: Option<Account>,
     /// Estimates requests without sending them, so it needs no credential.
     planning: bool,
@@ -162,9 +163,15 @@ impl ModelAccess {
             no_env_file: args.no_env_file,
             cache: args.cache.clone(),
             trace: None,
+            track_utilization: false,
             account,
             planning,
         }
+    }
+
+    pub(crate) fn with_utilization(mut self, enabled: bool) -> Self {
+        self.track_utilization = enabled;
+        self
     }
 
     pub(crate) fn with_trace(mut self, trace: Option<(PathBuf, PathBuf)>) -> Self {
@@ -246,6 +253,11 @@ impl ModelAccess {
                 &self.cache.cache_namespace,
             )
             .await?;
+            let opened = if self.track_utilization {
+                opened.track_utilization().await?
+            } else {
+                opened
+            };
             *cache = Some(if let Some((path, salt)) = &self.trace {
                 let bytes = std::fs::read(salt).map_err(|_| "cannot read trace salt")?;
                 opened.with_trace(

@@ -453,6 +453,9 @@ Each expected finding needs either a nonempty `substring` or `"whole_file": true
 For example, `{"finding": "project/validate", "whole_file": true}` checks that
 the rule reports the file itself. A span covering every character fails this test.
 
+In 0.10.0, use `"substring": "later phase"` for a prose match across two comment lines.
+Omit the comment prefixes. Inline formatting inside a word adds no space.
+
 To distinguish two warnings on the same text, append `.withCode('unresolved')` to the call to `proseFinding`.
 Add `"code": "unresolved"` to the expected finding. The test will still pass
 when you reword the warning.

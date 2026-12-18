@@ -286,6 +286,15 @@ impl ProseView {
     /// # Errors
     /// Rejects invalid ranges and matches consisting only of synthetic separators.
     pub fn occurrence(&self, range: Range<usize>) -> Result<Occurrence, ProseError> {
+        self.occurrence_with_separators(range, |_| {})
+    }
+
+    /// Report the index of each span preceded by a synthetic space within the match.
+    pub(crate) fn occurrence_with_separators(
+        &self,
+        range: Range<usize>,
+        mut separated: impl FnMut(usize),
+    ) -> Result<Occurrence, ProseError> {
         if range.start >= range.end || self.text.get(range.clone()).is_none() {
             return Err(ProseError("invalid prose range".into()));
         }
@@ -293,6 +302,7 @@ impl ProseView {
         let first = self
             .segments
             .partition_point(|segment| segment.text.end <= range.start);
+        let mut previous_end = range.start;
         for segment in &self.segments[first..] {
             if segment.text.start >= range.end {
                 break;
@@ -309,8 +319,12 @@ impl ProseView {
             {
                 previous.end = previous.end.max(span.end);
             } else {
+                if !spans.is_empty() && previous_end < segment.text.start {
+                    separated(spans.len());
+                }
                 spans.push(span);
             }
+            previous_end = segment.text.end;
         }
         if spans.is_empty() {
             return Err(ProseError("occurrence has no source text".into()));

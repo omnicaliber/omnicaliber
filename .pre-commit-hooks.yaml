@@ -2,13 +2,13 @@
 - id: omnicaliber
   name: omnicaliber
   description: Check changed documents, data files, and source code with OmniCaliber
-  entry: omnicaliber check --force-exclude
+  entry: omnicaliber check --force-exclude --pre-commit
   # Runs the `omnicaliber` on PATH. To install a prebuilt CLI instead, use
   # https://github.com/omnicaliber/omnicaliber-pre-commit, which copies this hook.
   language: system
   # The CLI fails on an unknown extension, so list the known ones. Left out: PDF,
   # DOCX, image, and audio files, which need separate extractors, and plain text,
   # which directory inputs leave out too.
-  files: '(?i)\.(md|markdown|mdx|html|htm|json|jsonld|yaml|yml|toml|jsonl|ndjson|csv|eml|svg|rs|js|jsx|mjs|cjs|ts|mts|cts|tsx|py|pyi)$'
+  files: '^omnicaliber\.json5$|(?i:\.(md|markdown|mdx|html|htm|json|jsonld|yaml|yml|toml|jsonl|ndjson|csv|eml|svg|rs|js|jsx|mjs|cjs|ts|mts|cts|tsx|py|pyi))$'
   # One process already checks files in parallel.
   require_serial: true

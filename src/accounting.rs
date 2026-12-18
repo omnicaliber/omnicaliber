@@ -17,6 +17,56 @@ pub struct Reuse {
     pub context: RequestContext,
     /// In-process origin; absent for answers loaded from disk.
     pub origin: Option<RequestContext>,
+    /// Cost of the original successful attempt, if known.
+    pub estimated_savings_usd: Option<f64>,
+}
+
+/// Historical cost of reused results, separate from this run's spend.
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+pub struct CacheSavings {
+    /// Successful lookups served without dispatch.
+    pub hits: usize,
+    /// Lookups that needed a fresh result, including failed fetches.
+    pub misses: usize,
+    /// Share of lookups served by reuse, absent without lookups.
+    pub hit_rate_percent: Option<f64>,
+    /// Estimated savings as a share of spend plus savings.
+    pub savings_percent: Option<f64>,
+    /// Hits for which the original attempt has no price.
+    pub unpriced_hits: usize,
+    /// Sum over priced hits. Absent when no hit has a price.
+    pub estimated_savings_usd: Option<f64>,
+}
+
+#[allow(clippy::cast_precision_loss, reason = "percentages are approximate")]
+pub(crate) fn percentage(part: usize, total: usize) -> Option<f64> {
+    (total != 0).then(|| part as f64 / total as f64 * 100.0)
+}
+
+impl CacheSavings {
+    pub(crate) fn summary(mut self, spend: Option<f64>) -> Self {
+        let lookups = self.hits + self.misses;
+        self.hit_rate_percent = percentage(self.hits, lookups);
+        if let Some(spend) = spend
+            && self.unpriced_hits == 0
+            && lookups > 0
+        {
+            let saved = self.estimated_savings_usd.unwrap_or_default();
+            let total = spend + saved;
+            self.savings_percent =
+                (total.is_finite() && total > 0.0).then(|| saved / total * 100.0);
+        }
+        self
+    }
+
+    pub(crate) fn record(&mut self, cost: Option<f64>) {
+        self.hits += 1;
+        if let Some(cost) = cost {
+            *self.estimated_savings_usd.get_or_insert(0.0) += cost;
+        } else {
+            self.unpriced_hits += 1;
+        }
+    }
 }
 
 /// Versioned prices and workload assumptions supplied by the caller.
@@ -78,6 +128,14 @@ impl Assumptions {
         Ok(())
     }
 }
+pub(crate) fn response_cost(response: &Value) -> Option<f64> {
+    response
+        .get("usage")?
+        .get("cost")?
+        .as_f64()
+        .filter(|v| valid_cost(*v))
+}
+
 fn valid_cost(value: f64) -> bool {
     value.is_finite() && value >= 0.0
 }
@@ -117,6 +175,8 @@ pub struct Report {
     pub budget_skipped: usize,
     /// Logical decisions served from disk, memory, or a coalesced successful request.
     pub cached_decisions: usize,
+    /// Estimated avoided spend for successful reuse.
+    pub cache_savings: CacheSavings,
     /// Sum of charges reported by the provider, excluding unknown charges.
     pub reported_usd: f64,
     /// Reported charges plus estimates for unreported attempts.
@@ -148,6 +208,7 @@ pub struct Optimization {
 struct Ledger {
     entries: Vec<Entry>,
     skipped: usize,
+    cache_misses: usize,
     reuse: Vec<Reuse>,
 }
 /// A run account shared across provider clones and file workers.
@@ -190,10 +251,19 @@ impl Account {
         self.planning
     }
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn cache_miss(&self) -> Result<(), String> {
+        self.ledger
+            .lock()
+            .map_err(|_| "accounting lock poisoned")?
+            .cache_misses += 1;
+        Ok(())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn cache_hit(
         &self,
         context: &RequestContext,
         origin: Option<RequestContext>,
+        estimated_savings_usd: Option<f64>,
     ) -> Result<(), String> {
         self.ledger
             .lock()
@@ -202,6 +272,7 @@ impl Account {
             .push(Reuse {
                 context: context.clone(),
                 origin,
+                estimated_savings_usd,
             });
         Ok(())
     }
@@ -294,33 +365,37 @@ impl Account {
         Ok(cost)
     }
 
-    pub(crate) fn settle(&self, id: usize, response: Option<&Value>) -> Result<(), String> {
+    pub(crate) fn settle(&self, id: usize, response: Option<&Value>) -> Result<f64, String> {
         let mut ledger = self.ledger.lock().map_err(|_| "accounting lock poisoned")?;
         let entry = &mut ledger.entries[id];
         entry.response_received = true;
         entry.usage = response.and_then(|v| v.get("usage")).cloned();
-        entry.reported_usd = entry
-            .usage
-            .as_ref()
-            .and_then(|v| v.get("cost"))
-            .and_then(Value::as_f64)
-            .filter(|v| valid_cost(*v));
-        Ok(())
+        entry.reported_usd = response.and_then(response_cost);
+        Ok(entry.reported_usd.unwrap_or(entry.estimated_usd))
     }
     /// Copy the current ledger without changing historical estimates.
     /// # Errors
     /// Reports a poisoned accounting lock.
     pub fn report(&self) -> Result<Report, String> {
         let ledger = self.ledger.lock().map_err(|_| "accounting lock poisoned")?;
+        let mut cache_savings = CacheSavings {
+            misses: ledger.cache_misses,
+            ..CacheSavings::default()
+        };
+        for hit in &ledger.reuse {
+            cache_savings.record(hit.estimated_savings_usd);
+        }
+        let accounted_usd = ledger
+            .entries
+            .iter()
+            .map(|e| e.reported_usd.unwrap_or(e.estimated_usd))
+            .sum();
         Ok(Report {
+            cache_savings: cache_savings.summary(Some(accounted_usd)),
             assumptions: self.assumptions.clone(),
             planning: self.planning,
             reported_usd: ledger.entries.iter().filter_map(|e| e.reported_usd).sum(),
-            accounted_usd: ledger
-                .entries
-                .iter()
-                .map(|e| e.reported_usd.unwrap_or(e.estimated_usd))
-                .sum(),
+            accounted_usd,
             estimated_usd: ledger.entries.iter().map(|e| e.estimated_usd).sum(),
             entries: ledger.entries.clone(),
             budget_skipped: ledger.skipped,

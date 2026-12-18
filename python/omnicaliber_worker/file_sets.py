@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Any
+from typing import Any, override
 
-from .document import Document
+from .document import Document, _TargetCount
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,11 @@ class Fact:
 
 class Member(Document):
     """One file of a set, while the rule collects its facts."""
+
+    @override
+    def report_targets(self, count: int) -> None:
+        """Only the comparison can count targets across files."""
+        raise ValueError("use CollectedSets.report_targets during comparison")
 
     @property
     def set(self) -> str:
@@ -166,7 +171,7 @@ class CollectedSet:
         return tuple(fact for file in self.files for fact in file.facts)
 
 
-class CollectedSets(Mapping[str, CollectedSet]):
+class CollectedSets(_TargetCount, Mapping[str, CollectedSet]):
     """The sets of a rule by their names in the manifest."""
 
     def __init__(self, sets: Mapping[str, Mapping]) -> None:
@@ -240,4 +245,4 @@ class FileSetRule:
 
     def compared(self, sets: CollectedSets, options: dict) -> dict:
         findings, errors = _gather(lambda: self.compare(sets, options), SetFinding)
-        return {"findings": findings, "errors": errors}
+        return {"findings": findings, "errors": errors, **sets._coverage()}

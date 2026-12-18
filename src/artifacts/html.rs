@@ -2,7 +2,7 @@
 pub(super) mod fragment;
 pub mod structure;
 
-use std::ops::Range;
+use std::{cell::OnceCell, ops::Range};
 
 use swc_atoms::Atom;
 use swc_common::{BytePos, input::StringInput};
@@ -81,6 +81,11 @@ impl<'a> Document<'a> {
             .parse_document()
             .map_err(|_| ProseError("cannot parse HTML".into()))?;
         drop(parser);
+        let characters = TextMap {
+            tokens: &characters,
+            roots: &tree.children,
+            spans: OnceCell::new(),
+        };
         let mut prose = ProseBuilder::new(source);
         let mut comments = Vec::new();
         extract(&tree.children, &characters, &mut prose, &mut comments)?;
@@ -282,7 +287,7 @@ impl ParserInput for Capture<'_, '_> {
 
 fn extract(
     children: &[Child],
-    characters: &[Character],
+    characters: &TextMap<'_>,
     prose: &mut ProseBuilder<'_>,
     comments: &mut Vec<SourceComment>,
 ) -> Result<(), ProseError> {
@@ -324,23 +329,67 @@ fn extract(
     Ok(())
 }
 
+struct TextMap<'a> {
+    tokens: &'a [Character],
+    roots: &'a [Child],
+    spans: OnceCell<Vec<Range<usize>>>,
+}
+
+fn collect_text_spans(children: &[Child], spans: &mut Vec<Range<usize>>) {
+    for child in children {
+        match child {
+            Child::Text(text) => spans.push(text.span.lo.0 as usize..text.span.hi.0 as usize),
+            Child::Element(element) => {
+                collect_text_spans(&element.children, spans);
+                if let Some(content) = &element.content {
+                    collect_text_spans(&content.children, spans);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Append a text node's characters, each with its original spelling.
 fn push_text(
     text: &Text,
-    characters: &[Character],
+    characters: &TextMap<'_>,
     view: &mut ProseBuilder<'_>,
 ) -> Result<(), ProseError> {
     let span = text.span.lo.0 as usize..text.span.hi.0 as usize;
-    let first = characters.partition_point(|ch| ch.span.end <= span.start);
-    let selected: Vec<_> = characters[first..]
+    let tokens = characters.tokens;
+    let first = tokens.partition_point(|ch| ch.span.end <= span.start);
+    let mut selected: Vec<_> = tokens[first..]
         .iter()
         .take_while(|ch| ch.span.start < span.end)
         .collect();
-    let decoded: String = selected.iter().map(|ch| ch.value).collect();
-    if decoded != text.data.as_ref() {
-        return Err(ProseError(
-            "cannot map recovered HTML text to original source".into(),
-        ));
+    let matches = |chars: &[&Character]| chars.iter().map(|ch| ch.value).eq(text.data.chars());
+    if !matches(&selected) {
+        // SWC can join text from between table rows before the table. Its
+        // span then covers other text nodes, including hidden cell contents.
+        let spans = characters.spans.get_or_init(|| {
+            let mut spans = Vec::new();
+            collect_text_spans(characters.roots, &mut spans);
+            spans.sort_unstable_by_key(|range| range.start);
+            spans
+        });
+        let first = spans.partition_point(|range| range.start <= span.start);
+        let mut inner = spans[first..]
+            .iter()
+            .take_while(|range| range.start < span.end)
+            .filter(|range| range.end < span.end)
+            .peekable();
+        selected.retain(|ch| {
+            while inner.next_if(|range| range.end <= ch.span.start).is_some() {}
+            inner
+                .peek()
+                .is_none_or(|range| range.start > ch.span.start || range.end < ch.span.end)
+        });
+        if !matches(&selected) {
+            return Err(ProseError(
+                "cannot map recovered HTML text to original source".into(),
+            ));
+        }
     }
     for ch in selected {
         view.push(ch.value.encode_utf8(&mut [0; 4]), ch.span.clone())?;
@@ -352,7 +401,7 @@ fn push_text(
 /// prose, code that can't be mapped is unread and doesn't fail the document.
 fn extract_code(
     children: &[Child],
-    characters: &[Character],
+    characters: &TextMap<'_>,
     inside: bool,
     code: &mut ProseBuilder<'_>,
 ) {

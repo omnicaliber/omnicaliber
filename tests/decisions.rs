@@ -26,12 +26,12 @@ use std::{
 fn server(
     responses: Vec<(u16, &'static str, Value)>,
 ) -> (String, Arc<Mutex<Vec<Value>>>, std::thread::JoinHandle<()>) {
-    server_with_auth(responses, true)
+    server_with_auth(responses, Some("authorization: bearer test-key"))
 }
 
 fn server_with_auth(
     responses: Vec<(u16, &'static str, Value)>,
-    authenticated: bool,
+    auth_header: Option<&'static str>,
 ) -> (String, Arc<Mutex<Vec<Value>>>, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/decisions", listener.local_addr().unwrap());
@@ -54,8 +54,8 @@ fn server_with_auth(
                 }
             };
             let headers = String::from_utf8_lossy(&data[..header_end]).to_lowercase();
-            if authenticated {
-                assert!(headers.contains("authorization: bearer test-key"));
+            if let Some(expected) = auth_header {
+                assert!(headers.contains(expected));
             } else {
                 assert!(!headers.contains("authorization:"));
                 assert!(!headers.contains("x-api-key:"));
@@ -943,7 +943,7 @@ async fn cache_reuses_negative_answers_after_key_rotation_without_budget() {
     let (url, requests, worker) = server(vec![(
         200,
         "",
-        json!({"answers":{"test":{"type":"noul","noul":0.0}}}),
+        json!({"answers":{"test":{"type":"noul","noul":0.0}}, "usage":{"cost":0.025}}),
     )]);
     let first = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url)
         .unwrap()
@@ -958,9 +958,15 @@ async fn cache_reuses_negative_answers_after_key_rotation_without_budget() {
     drop(first);
     // The server has stopped, and this fresh client cannot spend any money.
     let ledger = account(0.0, false);
+    let reopened = directory
+        .open("test")
+        .await
+        .track_utilization()
+        .await
+        .unwrap();
     let second = OpenRouter::with_endpoint("rotated-test-key", OpenRouterConfig::default(), &url)
         .unwrap()
-        .with_cache(directory.open("test").await)
+        .with_cache(reopened.clone())
         .with_account(ledger.clone())
         .unwrap();
     assert_eq!(
@@ -971,7 +977,74 @@ async fn cache_reuses_negative_answers_after_key_rotation_without_budget() {
         expected
     );
     assert!(ledger.report().unwrap().entries.is_empty());
-    assert_eq!(ledger.report().unwrap().cached_decisions, 1);
+    let report = ledger.report().unwrap();
+    assert_eq!(report.cached_decisions, 1);
+    assert_eq!(report.cache_savings.estimated_savings_usd, Some(0.025));
+    assert_eq!(report.reuse[0].estimated_savings_usd, Some(0.025));
+    let stats = reopened.savings().unwrap();
+    assert_eq!(stats.hits, 1);
+    assert_eq!(stats.estimated_savings_usd, Some(0.025));
+    assert_eq!(stats.hit_rate_percent, Some(100.0));
+    assert_eq!(stats.savings_percent, Some(100.0));
+    assert_eq!(
+        second
+            .decide(json!({"sentence":"Fine."}), &question)
+            .await
+            .unwrap(),
+        expected
+    );
+    let usage = reopened.utilization().unwrap().unwrap();
+    assert_eq!(usage.starting_entries, 1);
+    assert_eq!(usage.reused_entries, 1);
+    assert_eq!(usage.utilization_percent, Some(100.0));
+}
+
+#[tokio::test]
+async fn starting_inventory_counts_distinct_disk_hits_across_namespaces() {
+    let directory = CacheDirectory::new();
+    let response = |cost: f64| {
+        (
+            200,
+            "",
+            json!({
+                "answers": {"test": {"type": "noul", "noul": 0.5}},
+                "usage": {"cost": cost}
+            }),
+        )
+    };
+    let (url, requests, worker) = server(vec![response(0.25), response(0.5), response(0.125)]);
+    let provider =
+        OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
+    for namespace in ["test", "other"] {
+        let client = provider.clone().with_cache(directory.open(namespace).await);
+        evaluated(client.decide(json!({"id": 1}), &questions()).await.unwrap());
+    }
+    let cache = directory
+        .open("test")
+        .await
+        .track_utilization()
+        .await
+        .unwrap();
+    let client = provider.with_cache(cache.clone());
+    for id in [1, 1, 2, 2] {
+        evaluated(
+            client
+                .decide(json!({"id": id}), &questions())
+                .await
+                .unwrap(),
+        );
+    }
+    assert_eq!(requests.lock().unwrap().len(), 3);
+    worker.join().unwrap();
+    let stats = cache.savings().unwrap();
+    assert_eq!(stats.hits, 3);
+    assert_eq!(stats.misses, 1);
+    assert_eq!(stats.hit_rate_percent, Some(75.0));
+    assert_eq!(stats.savings_percent, Some(0.625 / 0.75 * 100.0));
+    let usage = cache.utilization().unwrap().unwrap();
+    assert_eq!(usage.starting_entries, 2);
+    assert_eq!(usage.reused_entries, 1);
+    assert_eq!(usage.utilization_percent, Some(50.0));
 }
 
 #[tokio::test]
@@ -1000,7 +1073,15 @@ async fn cache_coalesces_concurrent_identical_requests() {
     assert!(results.iter().all(Result::is_ok), "{results:?}");
     assert_eq!(requests.lock().unwrap().len(), 1);
     assert_eq!(ledger.report().unwrap().entries.len(), 1);
-    assert_eq!(ledger.report().unwrap().cached_decisions, 11);
+    let report = ledger.report().unwrap();
+    assert_eq!(report.cached_decisions, 11);
+    assert_eq!(report.cache_savings.estimated_savings_usd, Some(11.0));
+    assert_eq!(report.cache_savings.unpriced_hits, 0);
+    assert_eq!(report.cache_savings.misses, 1);
+    assert_eq!(
+        report.cache_savings.hit_rate_percent,
+        Some(11.0 / 12.0 * 100.0)
+    );
     worker.join().unwrap();
 }
 
@@ -1229,7 +1310,12 @@ async fn cache_ignores_object_order_and_credentials_but_preserves_arrays_and_tex
         .with_account(ledger.clone())
         .unwrap();
     evaluated(rotated.decide(state, &questions()).await.unwrap());
-    assert_eq!(ledger.report().unwrap().cached_decisions, 2);
+    let report = ledger.report().unwrap();
+    assert_eq!(report.cached_decisions, 2);
+    assert_eq!(report.cache_savings.unpriced_hits, 2);
+    assert_eq!(report.cache_savings.savings_percent, None);
+    assert_eq!(report.cache_savings.misses, 2);
+    assert_eq!(report.cache_savings.estimated_savings_usd, None);
     assert_eq!(ledger.report().unwrap().budget_skipped, 2);
 }
 
@@ -1274,6 +1360,7 @@ async fn invalid_cached_probability_is_an_error_without_paid_work() {
         .query_row("SELECT value FROM decisions_v1", [], |row| row.get(0))
         .unwrap();
     let mut stored: Value = serde_json::from_str(&stored).unwrap();
+    assert!(stored["snapshot_namespace"].is_string());
     stored["answers"]["test"] = json!(2.0);
     database
         .execute("UPDATE decisions_v1 SET value = ?1", [stored.to_string()])
@@ -1542,6 +1629,13 @@ async fn accounting_attributes_concurrent_rules_retries_and_reuse() {
     let report = ledger.report().unwrap();
     assert_eq!(report.entries.len(), 3);
     assert_eq!(report.cached_decisions, 2);
+    assert_eq!(report.cache_savings.estimated_savings_usd, Some(2.0));
+    assert_eq!(report.cache_savings.misses, 2);
+    assert_eq!(report.cache_savings.hit_rate_percent, Some(50.0));
+    assert_eq!(
+        report.cache_savings.savings_percent,
+        Some(2.0 / 4.25 * 100.0)
+    );
     assert!((report.accounted_usd - 2.25).abs() < f64::EPSILON);
     let retry = report
         .entries
@@ -1632,6 +1726,7 @@ async fn accounting_attributes_concurrent_rules_retries_and_reuse() {
 #[tokio::test]
 async fn coalesced_failures_keep_each_caller_and_the_paid_origin() {
     let directory = CacheDirectory::new();
+    let cache = directory.open("failures").await;
     let (url, requests, worker) = server(vec![(500, "", json!({"usage": {"cost": 0.4}}))]);
     let ledger = account(10.0, false);
     let client = OpenRouter::with_endpoint(
@@ -1645,7 +1740,7 @@ async fn coalesced_failures_keep_each_caller_and_the_paid_origin() {
     .unwrap()
     .with_account(ledger.clone())
     .unwrap()
-    .with_cache(directory.open("failures").await);
+    .with_cache(cache.clone());
     let a = client.clone().with_artifact("a.md");
     let b = client.with_artifact("b.md");
     let document = Document::parse("Shared sentence.");
@@ -1666,6 +1761,10 @@ async fn coalesced_failures_keep_each_caller_and_the_paid_origin() {
     assert_eq!(report.entries.len(), 1);
     assert!((report.accounted_usd - 0.4).abs() < f64::EPSILON);
     assert!(report.reuse.is_empty());
+    for stats in [report.cache_savings, cache.savings().unwrap()] {
+        assert_eq!(stats.misses, 2);
+        assert_eq!(stats.hit_rate_percent, Some(0.0));
+    }
     for (result, artifact) in [(&a_report, "a.md"), (&b_report, "b.md")] {
         assert_eq!(result.execution_errors().len(), 1);
         let error = &result.execution_errors()[0];
@@ -2396,7 +2495,7 @@ async fn system_one_translates_questions_and_reads_probabilities_without_auth() 
                 }
             }),
         )],
-        false,
+        None,
     );
     let client = OpenRouter::with_endpoint_dialect(
         "must-not-be-sent",
@@ -2471,7 +2570,7 @@ async fn system_one_rejects_images_without_contacting_server() {
 async fn system_one_does_not_accept_missing_or_out_of_range_answers() {
     use omnicaliber_core::decisions::Dialect;
     for answer in [json!({}), json!({"test":{"type":"noul","noul":1.5}})] {
-        let (url, _, worker) = server_with_auth(vec![(200, "", json!({"answers":answer}))], false);
+        let (url, _, worker) = server_with_auth(vec![(200, "", json!({"answers":answer}))], None);
         let client = OpenRouter::with_endpoint_dialect(
             "",
             OpenRouterConfig::default(),
@@ -2491,10 +2590,8 @@ async fn system_one_choice_versions_keep_distinct_cache_entries() {
         decisions::{ChoiceQuestion, Dialect},
     };
     let response = json!({"answers":{"kind":{"type":"choice","probabilities":{"a":0.8,"b":0.2}}}});
-    let (url, requests, worker) = server_with_auth(
-        vec![(200, "", response.clone()), (200, "", response)],
-        false,
-    );
+    let (url, requests, worker) =
+        server_with_auth(vec![(200, "", response.clone()), (200, "", response)], None);
     let dir = tempfile::tempdir().unwrap();
     let cache = DecisionCache::open(
         dir.path().join("cache.sqlite3"),
@@ -2527,6 +2624,11 @@ async fn system_one_choice_versions_keep_distinct_cache_entries() {
     }
     worker.join().unwrap();
     assert_eq!(requests.lock().unwrap().len(), 2);
+    let database = rusqlite::Connection::open(dir.path().join("cache.sqlite3")).unwrap();
+    let eligible: i64 = database.query_row(
+        "SELECT COUNT(*) FROM decisions_v1 WHERE json_extract(value, '$.snapshot_namespace') IS NOT NULL",
+        [], |row| row.get(0)).unwrap();
+    assert_eq!(eligible, 0);
 }
 
 #[tokio::test]
@@ -2735,4 +2837,29 @@ async fn trace_separates_writes_hits_and_failures_without_content() {
     assert_eq!(rows[2]["usd"], 0.25);
     assert_eq!(rows[4]["outcome"], "hit");
     assert_eq!(rows[6]["outcome"], "failure");
+}
+
+#[tokio::test]
+async fn grounded_answer_without_citations_stays_out_of_snapshots() {
+    use omnicaliber_core::decisions::Dialect;
+    let directory = CacheDirectory::new();
+    let (url, _, worker) =
+        server_with_auth(vec![(200, "", json!("echo"))], Some("x-api-key: test-key"));
+    let client = OpenRouter::with_endpoint_dialect(
+        "test-key",
+        OpenRouterConfig::default(),
+        &url,
+        Dialect::ParallelGrounded,
+    )
+    .unwrap()
+    .with_cache(directory.open("test").await);
+    evaluated(client.decide(json!("state"), &questions()).await.unwrap());
+    worker.join().unwrap();
+    let db = rusqlite::Connection::open(directory.0.join("decisions.sqlite3")).unwrap();
+    let raw: String = db
+        .query_row("SELECT value FROM decisions_v1", [], |row| row.get(0))
+        .unwrap();
+    let row: Value = serde_json::from_str(&raw).unwrap();
+    assert!(row.get("citations").is_none());
+    assert!(row.get("snapshot_namespace").is_none());
 }

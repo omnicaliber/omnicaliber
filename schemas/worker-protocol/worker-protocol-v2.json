@@ -773,6 +773,19 @@
     "Checked": {
       "type": "object",
       "properties": {
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Evaluation failures alongside findings from a partial check."
+        },
+        "targets_examined": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Number of distinct targets this rule examined during this call."
+        },
         "findings": {
           "type": "array",
           "items": {
@@ -933,6 +946,12 @@
     "Compared": {
       "type": "object",
       "properties": {
+        "targets_examined": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Number of distinct targets this rule examined during this call."
+        },
         "findings": {
           "type": "array",
           "items": {
@@ -2451,6 +2470,12 @@
     "InputsChecked": {
       "type": "object",
       "properties": {
+        "targets_examined": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Number of distinct targets this rule examined during this call."
+        },
         "outcomes": {
           "type": "array",
           "items": {

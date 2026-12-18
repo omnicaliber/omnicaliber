@@ -34,6 +34,7 @@ def build(tag: str | None) -> None:
             stage / "src/omnicaliber_worker",
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         )
+        shutil.copyfile(ROOT / "python/README.worker.md", stage / "README.md")
         for name in ("LICENSE", "NOTICE"):
             shutil.copyfile(ROOT / name, stage / name)
         (stage / "pyproject.toml").write_text(f"""\
@@ -45,6 +46,7 @@ build-backend = "uv_build"
 name = "omnicaliber-worker"
 version = "{version}"
 description = "Write Python rules for the OmniCaliber CLI"
+readme = "README.md"
 requires-python = "{native["requires-python"]}"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -53,6 +55,7 @@ license-files = ["LICENSE", "NOTICE"]
 msgpack = ["msgpack>=1.2"]
 
 [project.urls]
+Homepage = "https://www.omnicaliber.com/"
 Documentation = "https://www.omnicaliber.com/how-to/python-rule/"
 Repository = "https://github.com/omnicaliber/omnicaliber"
 """)

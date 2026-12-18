@@ -1,0 +1,11 @@
+{
+  "name": "omnicaliber-setup-cache",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "@actions/artifact": "6.3.1"
+  },
+  "overrides": {
+    "glob": "15.0.8"
+  }
+}

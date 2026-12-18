@@ -14,6 +14,9 @@ necessary on your computer. Use CLI version 0.9.0 for the commands in this guide
 `omnicaliber` program on your `PATH`. The workflow in this guide downloads the CLI
 for GitHub Actions, because the action does not install it.
 
+For checks that use a model provider, you can
+[reuse decisions from the default branch](/how-to/github-cache/).
+
 ## Add the workflow
 
 1. Make `.github/workflows/omnicaliber.yml` in your repository. Put this text in

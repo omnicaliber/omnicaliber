@@ -4,5 +4,5 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "dependencies": {"dependency-cruiser": "18.9.0", "typescript": "5.9.3"}
+  "dependencies": {"dependency-cruiser": "18.9.1", "typescript": "5.9.3"}
 }

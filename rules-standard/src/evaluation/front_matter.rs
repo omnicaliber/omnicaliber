@@ -32,6 +32,15 @@ impl JsonSchema {
             .iter_errors(document.value())
             .map(|error| {
                 let pointer = error.instance_path().as_str();
+                let span = if let ValidationErrorKind::AdditionalProperties { unexpected }
+                | ValidationErrorKind::UnevaluatedProperties { unexpected } =
+                    error.kind()
+                    && let [name] = unexpected.as_slice()
+                {
+                    document.key_location(pointer, name)
+                } else {
+                    document.location(pointer)
+                };
                 Finding {
                     rule_id: omnicaliber_core::rule_id::RuleId::from_static(
                         "omnicaliber/json-schema",
@@ -49,7 +58,7 @@ impl JsonSchema {
                         "{}: {error}",
                         if pointer.is_empty() { "/" } else { pointer }
                     ),
-                    span: document.location(pointer),
+                    span,
                     related: Vec::new(),
                     frequency: None,
                     confidence: None,

@@ -18,6 +18,14 @@ results. Model generation shall occur only through this explicit command.
 Text shall be the default. This subcommand shall compare named JSON files
 independently of input discovery and lint configuration.
 
+For both `--baseline` and `--write-baseline`, the CLI shall allow an image, PDF,
+DOCX file, audio file, or website capture only when the run plan reports that
+all selected rules skip it. For example, a PDF discovered beside a Markdown
+file shall leave [baseline matching](finding-management.md#baseline-storage-and-matching)
+for the Markdown file unchanged when only the heading increment rule runs.
+If selection fails or a rule needs the media, the CLI shall exit with status 2
+and leave the existing baseline unchanged.
+
 ## Inputs and output
 
 - The CLI shall accept one or more literal file paths, or `-` for stdin once.
@@ -489,6 +497,23 @@ rule. Count one comparison as `compared` only with a complete record for
 every set and no failures. Otherwise count one `incomplete` comparison.
 Membership alone says nothing about which facts the worker used.
 
+For [worker rules](rules.md#how-workers-count-targets), keep the status
+above even when the worker reports a count. Each artifact's `worker_targets`
+maps rule IDs to reported counts. A file-set record carries its comparison's
+count in `worker_targets`. Omit absent claims. Save these records and the
+`rule_coverage` summary with `--save-run` even without `--rule-coverage`.
+
+When any check supplies a valid count, the summary row shall include
+`worker_targets` with the sum (`examined`), number of claims (`reports`)
+and number of explicit zeroes (`zero_reports`). Include claims from partial
+checks. Show the same numbers in text alongside the number of completed
+and incomplete checks. Exclude skips from that denominator.
+
+For example, three completed checks reporting four, zero and no count
+give four reported targets across two of three checks, with one zero.
+The total for all three remains unknown. Counts cannot establish that
+a finding disappeared because someone fixed it.
+
 The summary shall never run a check or request a judgment. Suppression,
 baselines and display filters shall have no effect on coverage. Coverage
 shall change neither gate nor exit code.
@@ -695,8 +720,16 @@ to reuse SARIF and reviewdog's GitHub client.
 [`.pre-commit-hooks.yaml`](../../.pre-commit-hooks.yaml) shall define one hook,
 `omnicaliber`, for projects that use [pre-commit](https://pre-commit.com/).
 
-- The hook shall run `omnicaliber check --force-exclude` on the files that pre-commit
-  passes, so the configuration's `exclude` applies to them.
+- The hook shall run `omnicaliber check --force-exclude --pre-commit` on the
+  paths that pre-commit passes. The configuration's `exclude` applies to them.
+- When those paths include the root `omnicaliber.json5` or `omnicaliber.json`,
+  the CLI shall expand that path to the project directory. Discovery shall
+  select the text formats below and respect ignore files and exclusions.
+  Other paths in the batch remain explicit inputs. The CLI shall skip
+  `--fix` for that batch and explain why on stderr. An invalid configuration
+  shall fail the hook even when no document changed.
+- Other edits shall check only the paths passed by pre-commit. The default
+  pattern shall skip all other JSON5 paths, including nested configurations.
 - It shall use `language: system`, which runs the `omnicaliber` on `PATH`. The
   hook's `rev` therefore selects the hook definition and not the CLI version. A
   missing program fails the hook. pre-commit 4.4 renamed this language to
@@ -1698,6 +1731,26 @@ shall default to 1,209,600 and accept integers from one through 31,536,000.
 `--cache-namespace` shall default to `default`; a changed value shall force misses.
 `--no-cache` shall bypass cache initialization, reads, writes, and coalescing.
 
+When `check` opens the decision cache, it shall report hits, misses,
+[hit rate and estimated savings](accounting.md#cache-accounting) on stderr. Watch mode
+shall report session totals on exit. A ledger printed to stderr shall contain
+the summary as JSON. Otherwise print one line, for example
+`3 cache hits, 1 miss (75.0% hit rate), estimated savings $0.02 (50.0% reduction)`.
+Omit unknown percentages and count unpriced hits separately. Show zero savings
+for zero hits and `unknown` when every hit lacks a price. The text output of
+`suggest` shall include the same summary for proposals during execution.
+
+With `--verbose`, show how many distinct starting entries the run reused and
+their percentage. The accounting ledger shall include these figures in
+`decision_cache_utilization` whenever the decision cache opens. This
+[database-wide measure](decisions.md#persistent-decision-cache) covers all
+namespaces. A partial check can leave useful entries untouched.
+
+The [GitHub cache action](../../github/setup-cache/README.md) sets
+`OMNICALIBER_CACHE_DIR` and `OMNICALIBER_CACHE_NAMESPACE` in the process
+environment. Commands that accept the corresponding flags use these values
+before the built-in defaults. Explicit flags take precedence.
+
 Only `check` accepts `--decision-trace FILE` and `--trace-salt FILE`. Supply
 both together. They conflict with `--no-cache`, `--plan` and `--watch`.
 When the decision cache opens, the CLI reads 32 random bytes from the salt
@@ -2170,8 +2223,9 @@ It rejects these:
 The CLI shall detect `.pdf` case-insensitively and accept `--format pdf`,
 including binary stdin, following the [PDF contract](pdf.md). PDF input shall
 support PDF publishing rules, extracted native prose, and image visual review
-over embedded images or rendered pages, and reject references and baselines. Process and parse
-failures shall use the existing error exit status. Only selected PDF analyses
+over embedded images or rendered pages. The CLI shall reject references for PDF
+inputs and [baselines](#baseline-review) when a selected rule checks a PDF.
+Process and parse failures shall use the existing error exit status. Only selected PDF analyses
 shall run. Completed independent findings shall be reported even if another
 selected analysis fails; any such failure shall produce exit status 2 and name
 the affected rules. A title-only selection shall not interpret page content.
@@ -2372,7 +2426,9 @@ The CLI shall infer `.docx` case-insensitively and accept `--format docx`,
 including binary stdin. Directory discovery shall include DOCX. DOCX shall
 support only embedded-image visual review, its one [route](#format-views), through the
 [image extraction capability](images.md#embedded-images-in-pdf-and-docx).
-References, baselines, and fixes shall be rejected before execution.
+The CLI shall reject references and fixes for DOCX inputs. If a selected rule
+checks a DOCX file, the CLI shall also reject [baselines](#baseline-review)
+before execution.
 
 ## Derived node locations in shared reports
 
@@ -2719,7 +2775,10 @@ the two saved runs. Like [diff-cover](https://github.com/venmo/diff-cover),
 let callers choose the comparison point. Require explicit reports including
 the head so review doesn't depend on a working tree, models or Git history.
 Use [saved evaluation matching](finding-management.md#comparing-saved-evaluations)
-across all paths. Text shall show totals, both command outcomes, completion,
+across all paths. After matching unique fingerprints, compare remaining
+excerpts. A same-line edit can shift a finding's column without making it
+new. Keep ambiguous copies together as uncertain.
+Text shall show totals, both command outcomes, completion,
 gates, coverage and evidence for changes. Omit unchanged detail to reduce
 [review noise](https://research.google/pubs/tricorder-building-a-program-analysis-ecosystem/).
 

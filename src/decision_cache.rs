@@ -1,4 +1,5 @@
 //! Exact decision reuse across calls and process restarts.
+use crate::accounting::CacheSavings;
 use crate::decisions::{Citation, Grounded};
 use crate::{accounting::RequestContext, execution::ExecutionError};
 use base64::Engine;
@@ -21,8 +22,13 @@ type Answers = BTreeMap<String, f64>;
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Stored {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cost_usd: Option<f64>,
     #[serde(skip)]
     origin: Option<RequestContext>,
+    // A grounded request can return no citations. Mark eligibility at dispatch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot_namespace: Option<String>,
     answers: Answers,
     /// Calibrated per-option `choice` scores. Defaulted so a cache row recorded
     /// before the choice primitive still deserializes as having none.
@@ -36,6 +42,38 @@ struct Stored {
     expires: i64,
 }
 
+/// Reuse of live decision entries across all namespaces in one database.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct CacheUtilization {
+    /// Entries within both expiry limits at the start of measurement.
+    pub starting_entries: usize,
+    /// Distinct starting entries served at least once.
+    pub reused_entries: usize,
+    /// Share reused, absent for an empty starting cache.
+    pub utilization_percent: Option<f64>,
+}
+
+#[derive(Default)]
+struct Metrics {
+    savings: CacheSavings,
+    priced_misses: usize,
+    spend: f64,
+    inventory: Option<Inventory>,
+}
+
+#[derive(Default)]
+struct Inventory {
+    starting: usize,
+    unused: BTreeMap<String, i64>,
+}
+
+pub(crate) struct Hit {
+    pub origin: Option<RequestContext>,
+    pub cost: Option<f64>,
+    key: String,
+    created: i64,
+}
+
 /// Persistent `SQLite` decisions with bounded memory and in-process coalescing.
 /// Clones share memory; independently opened caches share only disk results.
 #[derive(Clone)]
@@ -44,6 +82,7 @@ pub struct DecisionCache {
     namespace: String,
     ttl: i64,
     pub(crate) trace: Option<Arc<crate::decision_trace::Trace>>,
+    metrics: Arc<std::sync::Mutex<Metrics>>,
     memory: Cache<String, Stored>,
     clock: Arc<dyn Fn() -> Result<i64, String> + Send + Sync>,
 }
@@ -110,6 +149,7 @@ impl DecisionCache {
             clock,
             ttl: i64::try_from(ttl.as_secs()).map_err(|_| "invalid cache TTL")?,
             trace: None,
+            metrics: Arc::default(),
             memory: Cache::builder()
                 .max_capacity(10_000)
                 .time_to_live(ttl)
@@ -131,16 +171,108 @@ impl DecisionCache {
         decision_key(&self.namespace, endpoint, body)
     }
 
+    /// Capture live keys before the first lookup. Includes every namespace.
+    /// # Errors
+    /// Fails if the inventory cannot be read or the statistics lock is poisoned.
+    pub async fn track_utilization(self) -> Result<Self, String> {
+        let path = self.path.clone();
+        let ttl = self.ttl;
+        let at = (self.clock)()?;
+        let unused = blocking(move || {
+            let db = connect(&path)?;
+            let mut query = db
+                .prepare(
+                    "SELECT key, json_extract(value, '$.created') AS created
+                 FROM decisions_v1 WHERE expires > ?1 AND created >= 0
+                 AND created <= ?1 AND created > ?2",
+                )
+                .map_err(|_| "cannot prepare decision cache inventory")?;
+            query
+                .query_map(params![at, at - ttl], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })
+                .and_then(Iterator::collect::<Result<BTreeMap<_, _>, _>>)
+                .map_err(|_| "cannot read decision cache inventory".into())
+        })
+        .await?;
+        self.metrics()?.inventory = Some(Inventory {
+            starting: unused.len(),
+            unused,
+        });
+        Ok(self)
+    }
+
+    fn metrics(&self) -> Result<std::sync::MutexGuard<'_, Metrics>, String> {
+        self.metrics
+            .lock()
+            .map_err(|_| "cache statistics lock poisoned".into())
+    }
+
+    /// Report distinct entries reused since tracking began.
+    /// # Errors
+    /// Reports a poisoned statistics lock.
+    pub fn utilization(&self) -> Result<Option<CacheUtilization>, String> {
+        Ok(self.metrics()?.inventory.as_ref().map(|inventory| {
+            let starting_entries = inventory.starting;
+            let reused_entries = starting_entries - inventory.unused.len();
+            CacheUtilization {
+                starting_entries,
+                reused_entries,
+                utilization_percent: crate::accounting::percentage(
+                    reused_entries,
+                    starting_entries,
+                ),
+            }
+        }))
+    }
+
+    /// Sum reuse across all clones since opening this cache.
+    /// # Errors
+    /// Reports a poisoned statistics lock.
+    pub fn savings(&self) -> Result<CacheSavings, String> {
+        let metrics = self.metrics()?;
+        let spend = (metrics.priced_misses == metrics.savings.misses).then_some(metrics.spend);
+        Ok(metrics.savings.summary(spend))
+    }
+
+    pub(crate) fn price_miss(&self, cost: f64) -> Result<(), String> {
+        let mut metrics = self.metrics()?;
+        metrics.priced_misses += 1;
+        metrics.spend += cost;
+        Ok(())
+    }
+
+    pub(crate) fn record_hit(&self, hit: &Hit) -> Result<(), String> {
+        let mut metrics = self.metrics()?;
+        metrics.savings.record(hit.cost);
+        if hit.origin.is_none()
+            && let Some(inventory) = &mut metrics.inventory
+            && inventory.unused.get(&hit.key) == Some(&hit.created)
+        {
+            inventory.unused.remove(&hit.key);
+        }
+        Ok(())
+    }
+
     pub(crate) async fn decide<F, Fut>(
         &self,
         key: String,
         context: &RequestContext,
+        snapshot_eligible: bool,
+        account: Option<&crate::accounting::Account>,
         fetch: F,
-    ) -> Result<(Grounded, bool, Option<RequestContext>), ExecutionError>
+    ) -> Result<(Grounded, Option<Hit>), ExecutionError>
     where
         F: Fn() -> Fut,
-        Fut: Future<Output = Result<Grounded, ExecutionError>>,
+        Fut: Future<Output = Result<(Grounded, Option<f64>), ExecutionError>>,
     {
+        let record_miss = || -> Result<(), String> {
+            self.metrics()?.savings.misses += 1;
+            if let Some(account) = account {
+                account.cache_miss()?;
+            }
+            Ok(())
+        };
         let fetched = AtomicBool::new(false);
         loop {
             let stored = self
@@ -150,10 +282,14 @@ impl DecisionCache {
                         return Ok::<_, ExecutionError>(stored);
                     }
                     fetched.store(true, Ordering::Relaxed);
-                    let grounded = fetch().await?;
+                    record_miss()?;
+                    let (grounded, cost_usd) = fetch().await?;
                     let created = (self.clock)()?;
                     let stored = Stored {
+                        cost_usd,
                         origin: Some(context.clone()),
+                        snapshot_namespace: snapshot_eligible
+                            .then(|| digest(self.namespace.as_bytes())),
                         answers: grounded.answers,
                         choices: grounded.choices,
                         citations: grounded.citations,
@@ -167,8 +303,16 @@ impl DecisionCache {
                         .map_err(|error| ExecutionError::from_request(error, context))?;
                     Ok(stored)
                 })
-                .await
-                .map_err(|error| (*error).clone())?;
+                .await;
+            let stored = match stored {
+                Ok(stored) => stored,
+                Err(error) => {
+                    if error.origin.is_some() && !fetched.load(Ordering::Relaxed) {
+                        record_miss()?;
+                    }
+                    return Err((*error).clone());
+                }
+            };
             // A disk hit can expire sooner than the memory cache's insertion TTL.
             if self.valid(&stored)? {
                 return Ok((
@@ -177,8 +321,12 @@ impl DecisionCache {
                         choices: stored.choices,
                         citations: stored.citations,
                     },
-                    !fetched.load(Ordering::Relaxed),
-                    stored.origin,
+                    (!fetched.load(Ordering::Relaxed)).then_some(Hit {
+                        key,
+                        created: stored.created,
+                        origin: stored.origin,
+                        cost: stored.cost_usd,
+                    }),
                 ));
             }
             self.memory.invalidate(&key).await;
@@ -221,7 +369,12 @@ impl DecisionCache {
                 .values()
                 .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
         });
-        if !answers_valid || !choices_valid {
+        if !answers_valid
+            || !choices_valid
+            || stored
+                .cost_usd
+                .is_some_and(|cost| !cost.is_finite() || cost < 0.0)
+        {
             return Err("invalid decision cache entry".into());
         }
         Ok(self.valid(&stored)?.then_some(stored))
@@ -324,10 +477,13 @@ mod tests {
         let fetch = || {
             let value = f64::from(calls.fetch_add(1, Ordering::SeqCst)) / 10.0;
             async move {
-                Ok(Grounded {
-                    answers: BTreeMap::from([("test".into(), value)]),
-                    ..Grounded::default()
-                })
+                Ok((
+                    Grounded {
+                        answers: BTreeMap::from([("test".into(), value)]),
+                        ..Grounded::default()
+                    },
+                    None,
+                ))
             }
         };
         let context = RequestContext::new("test", "test");
@@ -336,37 +492,55 @@ mod tests {
             let context = &context;
             async move {
                 cache
-                    .decide("key".into(), context, fetch)
+                    .decide("key".into(), context, true, None, fetch)
                     .await
                     .map_err(|error| error.to_string())
             }
         };
-        let (first, reused, _) = decide(cache.clone()).await?;
-        assert!(!reused);
+        let (first, reused) = decide(cache.clone()).await?;
+        assert!(reused.is_none());
         time.fetch_add(3599, Ordering::SeqCst);
-        let (cached, reused, _) = decide(cache.clone()).await?;
-        assert!(reused);
+        let (cached, reused) = decide(cache.clone()).await?;
+        assert!(reused.is_some());
         assert_eq!(cached.answers, first.answers);
 
         // Advance to the stored deadline while the entry remains in memory.
         time.fetch_add(1, Ordering::SeqCst);
-        let (refreshed, reused, _) = decide(cache.clone()).await?;
-        assert!(!reused);
+        let (refreshed, reused) = decide(cache.clone()).await?;
+        assert!(reused.is_none());
         assert_ne!(refreshed.answers, first.answers);
         drop(cache);
 
         let reopened =
             DecisionCache::open_with_clock(&path, Duration::from_secs(7200), "test", clock.clone())
                 .await?;
-        let (disk, reused, _) = decide(reopened.clone()).await?;
-        assert!(reused);
+        let reopened = reopened.track_utilization().await?;
+        let (disk, reused) = decide(reopened.clone()).await?;
+        assert!(reused.is_some());
         assert_eq!(disk.answers, refreshed.answers);
+        reopened.record_hit(&reused.ok_or("expected disk hit")?)?;
+        assert_eq!(
+            reopened
+                .utilization()?
+                .ok_or("missing inventory")?
+                .reused_entries,
+            1
+        );
+        time.fetch_add(1, Ordering::SeqCst);
+        let short =
+            DecisionCache::open_with_clock(&path, Duration::from_secs(1), "test", clock.clone())
+                .await?
+                .track_utilization()
+                .await?;
+        let empty = short.utilization()?.ok_or("missing inventory")?;
+        assert_eq!(empty.starting_entries, 0);
+        assert_eq!(empty.utilization_percent, None);
         drop(reopened);
         let reopened =
             DecisionCache::open_with_clock(&path, Duration::from_secs(7200), "test", clock).await?;
         time.fetch_add(3600, Ordering::SeqCst);
-        let (expired, reused, _) = decide(reopened).await?;
-        assert!(!reused);
+        let (expired, reused) = decide(reopened).await?;
+        assert!(reused.is_none());
         assert_ne!(expired.answers, refreshed.answers);
         assert_eq!(calls.load(Ordering::SeqCst), 3);
         Ok(())

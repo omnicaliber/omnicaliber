@@ -641,11 +641,24 @@ impl ::std::convert::From<&CheckResponse> for CheckResponse {
 #[doc = "    \"findings\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"errors\": {"]
+#[doc = "      \"description\": \"Evaluation failures alongside findings from a partial check.\","]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"type\": \"string\""]
+#[doc = "      }"]
+#[doc = "    },"]
 #[doc = "    \"findings\": {"]
 #[doc = "      \"type\": \"array\","]
 #[doc = "      \"items\": {"]
 #[doc = "        \"$ref\": \"#/$defs/Finding\""]
 #[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"targets_examined\": {"]
+#[doc = "      \"description\": \"Number of distinct targets this rule examined during this call.\","]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"maximum\": 4294967295.0,"]
+#[doc = "      \"minimum\": 0.0"]
 #[doc = "    }"]
 #[doc = "  },"]
 #[doc = "  \"additionalProperties\": false"]
@@ -655,7 +668,13 @@ impl ::std::convert::From<&CheckResponse> for CheckResponse {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Checked {
+    #[doc = "Evaluation failures alongside findings from a partial check."]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub errors: ::std::vec::Vec<::std::string::String>,
     pub findings: ::std::vec::Vec<Finding>,
+    #[doc = "Number of distinct targets this rule examined during this call."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub targets_examined: ::std::option::Option<u32>,
 }
 impl ::std::convert::From<&Checked> for Checked {
     fn from(value: &Checked) -> Self {
@@ -1576,6 +1595,12 @@ impl ::std::convert::From<&CompareResponse> for CompareResponse {
 #[doc = "      \"items\": {"]
 #[doc = "        \"$ref\": \"#/$defs/SetFinding\""]
 #[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"targets_examined\": {"]
+#[doc = "      \"description\": \"Number of distinct targets this rule examined during this call.\","]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"maximum\": 4294967295.0,"]
+#[doc = "      \"minimum\": 0.0"]
 #[doc = "    }"]
 #[doc = "  },"]
 #[doc = "  \"additionalProperties\": false"]
@@ -1589,6 +1614,9 @@ pub struct Compared {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub errors: ::std::vec::Vec<::std::string::String>,
     pub findings: ::std::vec::Vec<SetFinding>,
+    #[doc = "Number of distinct targets this rule examined during this call."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub targets_examined: ::std::option::Option<u32>,
 }
 impl ::std::convert::From<&Compared> for Compared {
     fn from(value: &Compared) -> Self {
@@ -5831,6 +5859,12 @@ impl ::std::convert::From<&InputReference> for InputReference {
 #[doc = "    },"]
 #[doc = "    \"plan\": {"]
 #[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"targets_examined\": {"]
+#[doc = "      \"description\": \"Number of distinct targets this rule examined during this call.\","]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"maximum\": 4294967295.0,"]
+#[doc = "      \"minimum\": 0.0"]
 #[doc = "    }"]
 #[doc = "  },"]
 #[doc = "  \"additionalProperties\": false"]
@@ -5849,6 +5883,9 @@ pub struct InputsChecked {
     pub outcomes: ::std::vec::Vec<TargetOutcome>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub plan: ::std::option::Option<::std::string::String>,
+    #[doc = "Number of distinct targets this rule examined during this call."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub targets_examined: ::std::option::Option<u32>,
 }
 impl ::std::convert::From<&InputsChecked> for InputsChecked {
     fn from(value: &InputsChecked) -> Self {

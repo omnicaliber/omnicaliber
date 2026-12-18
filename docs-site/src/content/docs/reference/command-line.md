@@ -19,6 +19,42 @@ Run `omnicaliber --help` to list commands. Each command has its own `--help`.
 
 Put options after the command. Use `omnicaliber check -- -draft.md` for a path that starts with a hyphen.
 
+## Upgrade from 0.9.0 to 0.10.0
+
+- Review [rule tests](/how-to/python-rule/#assert-the-location-and-reason) that match text across comment lines.
+  Replace joined words such as `laterphase` with `later phase`.
+- Check expectations for `omnicaliber/json-schema` findings on individual records.
+  For a missing field, match text unique to the affected record, such as `id: missing`.
+  For an unexpected key or an empty array, match the key or `[]`.
+- Before accepting findings again, review changes to
+  [worker dependencies](/how-to/python-rule/#keep-accepted-findings-when-another-rule-changes).
+  Adding `implementation_files` changes which baseline entries apply.
+
+### Source locations
+
+Comment checks can read TypeScript declaration files with a redundant `declare` inside an ambient module when parsing finishes.
+Declaration extraction still reports `TS1038`.
+
+The HTML reader treats Django conditions between table rows as static text.
+It keeps the original positions of table cells and suppression comments.
+If the reader cannot map the text back to the file, the check remains incomplete.
+
+## Upgrade scripts from 0.8.0 to 0.9.0
+
+Use `check --no-env-file` to skip reading `.env` in 0.9.0.
+Remove the option from `describe`, `plugin test-suite` and `run-diff`.
+These commands reject it with exit code 2. Moving it before the command
+also fails because the CLI has no global `--no-env-file` option.
+
+| 0.8.0                                                       | 0.9.0                                         |
+| ----------------------------------------------------------- | --------------------------------------------- |
+| `omnicaliber --no-env-file README.md`                       | `omnicaliber check --no-env-file README.md`   |
+| `omnicaliber describe --no-env-file README.md`              | `omnicaliber describe README.md`              |
+| `omnicaliber plugins test --no-env-file suite.json`         | `omnicaliber plugin test-suite suite.json`    |
+| `omnicaliber run-diff --no-env-file before.json after.json` | `omnicaliber run-diff before.json after.json` |
+
+For Git hooks, see [Update a custom hook](/how-to/pre-commit/#update-a-custom-hook).
+
 ## Check files from a list
 
 Use `--files-from FILE` when the names might exceed the command-line length
@@ -89,6 +125,9 @@ These conditions also apply:
   not in the baseline cause exit code 1.
 - **New baseline.** With `--write-baseline`, error findings do not cause exit
   code 1. If a check fails, the exit code is 2 and the CLI does not write the file.
+- **Media and baselines.** In 0.10.0, both baseline options allow media that all selected rules skip.
+  This includes images, PDFs, DOCX files, audio and website captures.
+  If a selected rule needs the media, the CLI exits with code 2 and leaves the baseline unchanged.
 - **Cost estimate.** With `--plan`, the CLI does not check the files. Exit code 0
   shows only that the CLI made the estimate. `--plan` also requires `--budget`. See
   [Cost estimate](#cost-estimate).
@@ -144,8 +183,15 @@ On `main`, use the explicit `check` command.
 
 `--rule-coverage` shows which rules ran on the requested files.
 For example, a rule can have no findings because no fields matched its selector.
-The summary counts that result as `empty`. A worker can finish with status
-`unknown` because the CLI cannot tell which targets the worker examined.
+The summary counts that result as `empty`.
+
+In 0.10.0, a worker can [report how many targets it examined](/how-to/python-rule/#report-rule-coverage).
+The CLI cannot verify that selection, so the coverage status can still be `unknown`.
+Saved runs include the summary and each worker's counts.
+
+For example, suppose three checks report four targets, zero targets and no count.
+The summary's `worker_targets` gives `examined: 4`, `reports: 2` and `zero_reports: 1`.
+The third check's count remains unknown.
 
 ```sh
 omnicaliber check --rule-coverage document.md
@@ -163,7 +209,7 @@ Both `--save-run` and `--rule-coverage` require a single check.
 Neither works with `--watch` or `--plan`.
 
 With version 0.8.0, omit `check` in the first two commands.
-The `run-diff` command is the same in both versions.
+Both versions accept the `run-diff` example below.
 
 ```sh
 omnicaliber check --save-run before.json document.md
@@ -176,6 +222,9 @@ omnicaliber run-diff before.json after.json
 Ordinary `--output-format json` reports lack the data for this comparison.
 On `main`, the text report skips unchanged coverage and explains uncertain findings.
 For example, if a check failed, a missing finding alone cannot confirm a fix.
+
+In 0.10.0, editing one term can move a second finding on the same line without making it new.
+If several findings have identical excerpts, the comparison can remain uncertain.
 Use `run-diff OLD NEW --output-format json` for a JSON comparison.
 
 Exit code 0 means the comparison succeeded. Check both command outcomes

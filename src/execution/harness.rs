@@ -799,9 +799,13 @@ fn assign(
 
 /// Only primary spans identify a finding. Related files can quote the same text.
 fn excerpt(finding: &Diagnostic) -> String {
-    finding
-        .identifying_fragments()
-        .iter()
-        .map(|fragment| fragment.excerpt.as_str())
-        .collect()
+    let mut text = String::new();
+    let mut separators = finding.prose_separators.iter().copied().peekable();
+    for (index, fragment) in finding.identifying_fragments().iter().enumerate() {
+        if separators.next_if_eq(&index).is_some() {
+            text.push(' ');
+        }
+        text.push_str(&fragment.excerpt);
+    }
+    text
 }

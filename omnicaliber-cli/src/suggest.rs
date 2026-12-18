@@ -251,6 +251,9 @@ pub(crate) async fn run(options: Options) -> Result<u8, String> {
             for error in &setup_errors { println!("error: {}", escape_lines(error)); }
             for report in &reports { print_report(report); }
             println!("No source files changed. Meaning preservation requires human review.");
+            if !options.plan {
+                println!("{}", super::cache_summary(accounting.cache_savings));
+            }
             println!("Model: {}; budget: ${:.6}; accounted: ${:.8}; estimated: ${:.8}; provider-reported: ${:.8}", generation.generation.model, accounting.assumptions.budget_usd.unwrap_or_default(), accounting.accounted_usd, accounting.estimated_usd, accounting.reported_usd);
         }
     }

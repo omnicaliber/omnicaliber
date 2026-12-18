@@ -17,10 +17,17 @@ fn range(span: Span) -> Range<usize> {
     span.start as usize..span.end as usize
 }
 
+#[derive(Clone, Copy)]
+enum Purpose {
+    Comments,
+    Declarations,
+}
+
 fn parse<'a>(
     allocator: &'a Allocator,
     source: &'a str,
     language: Language,
+    purpose: Purpose,
 ) -> (Program<'a>, Vec<ExtractionError>) {
     let dialect = match language {
         Language::Tsx => SourceType::tsx(),
@@ -28,9 +35,18 @@ fn parse<'a>(
         _ => SourceType::ts(),
     };
     let parsed = Parser::new(allocator, source, dialect).parse();
+    // Oxc reports TS1038 while parsing but keeps the declaration and its comments.
+    let allow_nested_declare = matches!(purpose, Purpose::Comments)
+        && language == Language::TypeScriptDefinition
+        && !parsed.panicked;
     let mut errors: Vec<_> = parsed
         .diagnostics
         .iter()
+        .filter(|error| {
+            !(allow_nested_declare
+                && error.code.scope.as_deref() == Some("TS")
+                && error.code.number.as_deref() == Some("1038"))
+        })
         .map(|error| {
             let label = error
                 .labels
@@ -104,7 +120,7 @@ impl<'a> Visit<'a> for Contexts {
 
 pub(crate) fn comments(source: &str, language: Language, maximum: usize) -> Extraction {
     let allocator = Allocator::default();
-    let (program, mut errors) = parse(&allocator, source, language);
+    let (program, mut errors) = parse(&allocator, source, language, Purpose::Comments);
     let mut contexts = Contexts::default();
     if maximum > 0 && !program.comments.is_empty() {
         contexts.visit_program(&program);
@@ -159,7 +175,7 @@ pub(crate) fn comments(source: &str, language: Language, maximum: usize) -> Extr
 
 pub(crate) fn declarations(source: &str, language: Language) -> Declarations {
     let allocator = Allocator::default();
-    let (program, mut errors) = parse(&allocator, source, language);
+    let (program, mut errors) = parse(&allocator, source, language, Purpose::Declarations);
     let mut declarations = Vec::new();
     for statement in &program.body {
         let variables = match statement {
@@ -299,6 +315,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn nested_declare_keeps_class_context_only_in_definition_comments() {
+        let class = "declare class Widget {}";
+        let source = format!("declare module 'vendor' {{\n// reason\n{class}\n}}");
+        let language = Language::TypeScriptDefinition;
+        let result = extract_comments(&source, language, DEFAULT_CONTEXT_BYTES);
+        assert!(result.errors.is_empty(), "{result:?}");
+        let comment = &result.comments[0];
+        assert!(comment.context_complete);
+        assert_eq!(&source[comment.context.clone().unwrap_or_default()], class);
+        assert_eq!(extract_declarations(&source, language).errors.len(), 1);
+        let ordinary = extract_comments(&source, Language::TypeScript, DEFAULT_CONTEXT_BYTES);
+        assert_eq!(ordinary.errors.len(), 1);
     }
 
     #[test]

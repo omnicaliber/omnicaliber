@@ -63,6 +63,7 @@ use omnicaliber_core::{
         run_input::RunInput,
         run_results::{Condition, Failure, Notification, NotificationLevel, RunReport},
     },
+    formats::Format,
     plugins::Host,
     reporting::FindingFilter,
     rule_services::{RuleService, RuleServices},
@@ -181,6 +182,9 @@ struct Arguments {
     /// in hooks that pass changed files by name.
     #[arg(long)]
     force_exclude: bool,
+    /// Expand a staged root configuration to the hook's project inputs.
+    #[arg(long, hide = true)]
+    pre_commit: bool,
     /// Exit 2 for this discovery warning. Repeat to select both.
     ///
     /// Discovery can skip a link before checks run, so the gate can stay clean.
@@ -229,7 +233,12 @@ struct NetworkArguments {
     #[arg(long)]
     no_cache: bool,
     /// Cache directory, relative to the working directory or the MCP workspace root.
-    #[arg(long, default_value = ".omnicaliber-cache", value_name = "DIR")]
+    #[arg(
+        long,
+        env = "OMNICALIBER_CACHE_DIR",
+        default_value = ".omnicaliber-cache",
+        value_name = "DIR"
+    )]
     cache_dir: PathBuf,
 }
 
@@ -241,7 +250,7 @@ struct CacheArguments {
     #[arg(long, default_value_t = 1_209_600, value_parser = clap::value_parser!(u64).range(1..=31_536_000))]
     cache_ttl_seconds: u64,
     /// Change this value to invalidate answers after a model alias changes.
-    #[arg(long, default_value = "default", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    #[arg(long, env = "OMNICALIBER_CACHE_NAMESPACE", default_value = "default", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     cache_namespace: String,
 }
 
@@ -423,18 +432,11 @@ async fn lint(mut args: Arguments) -> Result<u8, String> {
     } = selected;
     let git_baseline = args.resolve_git_baseline()?;
     let account = read_account(&args)?;
-    let prepared = prepare_run(
-        &args,
-        &inputs,
-        loaded,
-        account.as_ref(),
-        &model_services::SharedCache::default(),
-    )
-    .await?;
+    let cache = model_services::SharedCache::default();
+    let prepared = prepare_run(&args, &inputs, loaded, account.as_ref(), &cache).await?;
     let plan = &prepared.plan;
-    let expected = args
-        .rule_coverage
-        .then(|| rule_coverage::Expected::new(plan));
+    let expected =
+        (args.rule_coverage || args.save_run.is_some()).then(|| rule_coverage::Expected::new(plan));
     let unmatched = warn_unmatched_overrides(whole_project, plan, &inputs);
     if args.uses_baseline() {
         file_sets::require_baseline_paths(plan.file_sets(), &cwd)?;
@@ -474,23 +476,27 @@ async fn lint(mut args: Arguments) -> Result<u8, String> {
     let interrupted = cancel.cancelled();
     let finalized = finalize(&args, report, unmatched, interrupted, discovery_notes)?;
     let coverage = expected.map(|expected| expected.summarize(&finalized.report));
+    if let (Some(path), Some(rows)) = (&args.save_run, &coverage) {
+        run_diff::save(path, &finalized.report, args.format.as_deref(), rows)?;
+    }
     let reporter_failed = !args.plan
         && !write_aggregate(
             &presentation,
             Some(&host),
             &finalized.report,
-            coverage.as_ref(),
+            coverage.as_ref().filter(|_| args.rule_coverage),
             args.installation.as_ref().map(|i| &i.provenance),
         )
         .await?;
     write_accounting(
+        &args,
         account.as_ref(),
-        args.plan,
+        &cache,
         &unpriced,
         finalized.report.file_sets(),
-        args.accounting_report.as_deref(),
         git_baseline.as_ref(),
-    )?;
+    )
+    .await?;
     if let Some(message) = &finalized.baseline_error {
         eprintln!("baseline: {message}");
     }
@@ -589,9 +595,6 @@ fn finalize(
         });
     }
     finalized.report.set_command(notifications);
-    if let Some(path) = &args.save_run {
-        run_diff::save(path, &finalized.report, args.format.as_deref())?;
-    }
     Ok(finalized)
 }
 
@@ -927,16 +930,86 @@ fn mark_unpriced(
     }
 }
 
-fn write_accounting(
+async fn report_cache(
+    cache: &model_services::SharedCache,
+    accounting: Option<&omnicaliber_core::accounting::Report>,
+    report_to_file: bool,
+    verbose: bool,
+) -> Result<Option<omnicaliber_core::decision_cache::CacheUtilization>, String> {
+    let cache = cache.lock().await;
+    let Some(cache) = cache.as_ref() else {
+        return Ok(None);
+    };
+    let utilization = cache.utilization()?;
+    if accounting.is_none() || report_to_file {
+        let stats = match accounting {
+            Some(report) => report.cache_savings,
+            None => cache.savings()?,
+        };
+        eprintln!("{}", cache_summary(stats));
+        if verbose && let Some(usage) = utilization {
+            let percent = usage
+                .utilization_percent
+                .map_or_else(String::new, |v| format!(" ({v:.1}%)"));
+            eprintln!(
+                "Cache utilization across all namespaces: {} of {} starting entries reused{percent}",
+                usage.reused_entries, usage.starting_entries
+            );
+        }
+    }
+    Ok(utilization)
+}
+
+fn cache_summary(stats: omnicaliber_core::accounting::CacheSavings) -> String {
+    let noun = if stats.hits == 1 { "hit" } else { "hits" };
+    let miss = if stats.misses == 1 { "miss" } else { "misses" };
+    let rate = stats
+        .hit_rate_percent
+        .map_or_else(String::new, |v| format!(" ({v:.1}% hit rate)"));
+    let hits = format!("{} cache {noun}, {} {miss}{rate}", stats.hits, stats.misses);
+    let reduction = stats
+        .savings_percent
+        .map_or_else(String::new, |v| format!(" ({v:.1}% reduction)"));
+    match stats.estimated_savings_usd {
+        None if stats.hits == 0 => format!("{hits}, estimated savings $0{reduction}"),
+        None => format!("{hits}, estimated savings unknown"),
+        Some(cost) => {
+            let amount = format!("{cost:.8}");
+            let amount = if cost > 0.0 && cost < 1e-8 {
+                "<$0.00000001".to_owned()
+            } else {
+                format!("${}", amount.trim_end_matches('0').trim_end_matches('.'))
+            };
+            let summary = format!("{hits}, estimated savings {amount}{reduction}");
+            if stats.unpriced_hits == 0 {
+                summary
+            } else {
+                format!("{summary} ({} unpriced)", stats.unpriced_hits)
+            }
+        }
+    }
+}
+
+async fn write_accounting(
+    args: &Arguments,
     account: Option<&omnicaliber_core::accounting::Account>,
-    planning: bool,
+    cache: &model_services::SharedCache,
     unpriced: &std::collections::BTreeMap<String, usize>,
     file_sets: &[omnicaliber_core::execution::run_results::FileSetRecord],
-    path: Option<&std::path::Path>,
     git_baseline: Option<&git_plan::GitBaseline>,
 ) -> Result<(), String> {
-    if let Some(account) = account {
-        let mut report = serde_json::to_value(account.report()?).map_err(|e| e.to_string())?;
+    let planning = args.plan;
+    let path = args.accounting_report.as_deref();
+    let accounting = account
+        .map(omnicaliber_core::accounting::Account::report)
+        .transpose()?;
+    let utilization =
+        report_cache(cache, accounting.as_ref(), path.is_some(), args.verbose).await?;
+    if let Some(accounting) = accounting {
+        let mut report = serde_json::to_value(accounting).map_err(|e| e.to_string())?;
+        if let Some(usage) = utilization {
+            report["decision_cache_utilization"] = serde_json::json!(usage);
+        }
         mark_unpriced(&mut report, unpriced);
         if planning && !file_sets.is_empty() {
             report["file_sets"] = serde_json::json!(file_sets);
@@ -1190,12 +1263,23 @@ async fn prepare_run(
             reject: Reject::Plan,
         },
     )?;
+    if args.uses_baseline()
+        && let Some(target) = plan.inputs().iter().find(|target| {
+            !inputs::is_text(args.format.as_deref(), &target.input) && !target.rules.all_skipped()
+        })
+    {
+        return Err(format!(
+            "{}: baselines are not supported for this media input. Adapter evidence can vary between versions",
+            target.input.display()
+        ));
+    }
     let access = model_services::ModelAccess::new(
         &args.host,
         args.plan,
         PathBuf::from("."),
         account.cloned(),
     )
+    .with_utilization(args.verbose || account.is_some())
     .with_trace(args.decision_trace.clone().zip(args.trace_salt.clone()));
     let needs = model_services::Needs::of(plan.host(), plan.selections(), &access)?;
     let models = access.connect(&providers, needs, cache).await?;
@@ -1338,7 +1422,24 @@ fn prepare_check(args: &mut Arguments, cwd: &std::path::Path) -> Result<Prepared
     if let Some(source) = &args.files_from {
         args.files = discovery::read_list(source, args.null, &mut list_notes)?;
     }
-    let mut selected = prepare_inputs(args, cwd)?;
+    let mut hook_project = false;
+    if args.pre_commit && args.files_from.is_none() {
+        for path in &mut args.files {
+            if matches!(
+                path.to_str(),
+                Some("omnicaliber.json5" | "omnicaliber.json")
+            ) {
+                *path = PathBuf::from(".");
+                hook_project = true;
+            }
+        }
+    }
+    if hook_project && args.fix {
+        eprintln!("Skipping --fix because the configuration change includes unchanged files.");
+        args.fix = false;
+        args.unsafe_fixes = false;
+    }
+    let mut selected = prepare_inputs(args, cwd, hook_project)?;
     selected.discovery_notes.notifications.extend(list_notes);
     Ok(selected)
 }
@@ -1350,7 +1451,11 @@ fn prepare_check(args: &mut Arguments, cwd: &std::path::Path) -> Result<Prepared
 /// `--force-exclude`, literal paths need no configuration here, so `--watch` on
 /// named files can start while the configuration is invalid and report it each
 /// cycle.
-fn prepare_inputs(args: &Arguments, cwd: &std::path::Path) -> Result<PreparedInputs, String> {
+fn prepare_inputs(
+    args: &Arguments,
+    cwd: &std::path::Path,
+    hook_project: bool,
+) -> Result<PreparedInputs, String> {
     let mut loaded = None;
     if !args.local_test
         && let Some(notice) = config_file::find(args.config.as_deref(), cwd)?.notice
@@ -1363,12 +1468,20 @@ fn prepare_inputs(args: &Arguments, cwd: &std::path::Path) -> Result<PreparedInp
     let mut inputs = if args.force_exclude || (!literal_only && discovery::traverses(&args.files)) {
         let (config, root) = read_config(args)?;
         whole_project = !literal_only && unmatched_overrides::covers_project(&args.files, &root);
+        let lintable = discovery::lintable(config.format_extensions());
         let discovered = discovery::resolve(
             &args.files,
             &discovery::Filters {
                 literal_only,
                 respect_ignore: !args.no_ignore,
-                accepts: &discovery::lintable(config.format_extensions()),
+                accepts: &move |path| {
+                    if hook_project {
+                        Format::from_path(path)
+                            .is_some_and(|format| format.discovered() && format.is_text())
+                    } else {
+                        lintable(path)
+                    }
+                },
                 exclusions: &config.exclusions(&root)?,
                 force_exclude: args.force_exclude,
                 baselines: &[args.baseline.as_deref(), args.write_baseline.as_deref()]
@@ -1433,17 +1546,6 @@ fn prepare_inputs(args: &Arguments, cwd: &std::path::Path) -> Result<PreparedInp
 }
 
 fn validate_inputs(args: &Arguments, inputs: &[RunInput]) -> Result<(), String> {
-    if args.uses_baseline()
-        && inputs
-            .iter()
-            .any(|input| !inputs::is_text(args.format.as_deref(), input))
-    {
-        return Err(
-            "image, PDF, DOCX, audio, and website capture baselines are not supported; adapter evidence can vary between versions"
-                .into(),
-        );
-    }
-
     let stdin = inputs.iter().filter(|input| input.path().is_none()).count();
     if stdin > 1 {
         return Err("stdin (-) may be supplied only once".into());
@@ -1630,6 +1732,42 @@ fn read_config(args: &Arguments) -> Result<(Config, PathBuf), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cache_summary_distinguishes_missing_prices_from_free_results() {
+        use omnicaliber_core::accounting::CacheSavings;
+        let mut stats = CacheSavings::default();
+        assert_eq!(
+            super::cache_summary(stats),
+            "0 cache hits, 0 misses, estimated savings $0"
+        );
+        stats.hits = 1;
+        stats.unpriced_hits = 1;
+        assert_eq!(
+            super::cache_summary(stats),
+            "1 cache hit, 0 misses, estimated savings unknown"
+        );
+        stats.hits = 2;
+        stats.estimated_savings_usd = Some(0.0125);
+        assert_eq!(
+            super::cache_summary(stats),
+            "2 cache hits, 0 misses, estimated savings $0.0125 (1 unpriced)"
+        );
+        stats.unpriced_hits = 0;
+        stats.estimated_savings_usd = Some(0.0);
+        assert_eq!(
+            super::cache_summary(stats),
+            "2 cache hits, 0 misses, estimated savings $0"
+        );
+        stats.misses = 1;
+        stats.hit_rate_percent = Some(200.0 / 3.0);
+        stats.estimated_savings_usd = Some(0.02);
+        stats.savings_percent = Some(80.0);
+        assert_eq!(
+            super::cache_summary(stats),
+            "2 cache hits, 1 miss (66.7% hit rate), estimated savings $0.02 (80.0% reduction)"
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -1701,7 +1839,7 @@ mod tests {
             rows.join("\n"),
             r"omnicaliber
 omnicaliber baseline-diff <old> <new> output-format=text|json
-omnicaliber check <files> accounting-report base baseline budget cache-dir cache-namespace cache-ttl-seconds config decision-trace env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override project quiet rule rule-coverage sandbox-only save-run show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds write-baseline
+omnicaliber check <files> accounting-report base baseline budget cache-dir cache-namespace cache-ttl-seconds config decision-trace env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds write-baseline
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root

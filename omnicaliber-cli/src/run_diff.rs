@@ -22,10 +22,16 @@ pub(crate) struct Options {
 
 const REFERENCES: &str = "omnicaliber/references-exist";
 
-pub(crate) fn save(path: &Path, report: &RunReport, format: Option<&str>) -> Result<(), String> {
+pub(crate) fn save(
+    path: &Path,
+    report: &RunReport,
+    format: Option<&str>,
+    coverage: &crate::rule_coverage::Summary,
+) -> Result<(), String> {
     let mut document = serde_json::to_value(report).map_err(|e| e.to_string())?;
     let registry = crate::composition::registry()?;
     document["format_override"] = json!(format);
+    document["rule_coverage"] = json!(coverage);
     document["saved_run"] = json!(1);
     document["tool_version"] = json!(env!("CARGO_PKG_VERSION"));
     for (index, artifact) in report.artifacts().iter().enumerate() {
@@ -107,6 +113,8 @@ struct Finding {
     code: Option<String>,
     #[serde(skip_serializing)]
     reference_type: Option<String>,
+    #[serde(skip_serializing)]
+    related: Vec<Value>,
     rule_id: String,
     fingerprint: String,
     message: String,
@@ -123,6 +131,8 @@ struct Finding {
 struct Fragment {
     source: String,
     path: Option<String>,
+    #[serde(skip_serializing)]
+    structured: Option<Value>,
     excerpt: String,
     line: usize,
     column: usize,
@@ -460,11 +470,75 @@ struct FindingGroup {
     reason: Option<String>,
 }
 
-fn groups<'a>(
-    artifacts: &[&'a Artifact],
-    rule: &str,
+type Groups<'a> = BTreeMap<String, Vec<&'a Finding>>;
+
+fn unique_context(findings: &[&Finding]) -> bool {
+    matches!(findings, [f] if f.fragments.iter().all(|frag| frag.context_occurrences == 1))
+}
+
+fn excerpt_key(f: &Finding, links: Option<&LinkIndex<'_>>) -> Option<String> {
+    if f.fragments.iter().any(|frag| frag.excerpt.is_empty()) {
+        return None;
+    }
+    let destination = if f.rule_id == REFERENCES {
+        Some(&links?.occurrence(f)?.destination)
+    } else {
+        None
+    };
+    let fragments: Vec<_> = f
+        .fragments
+        .iter()
+        .map(|frag| {
+            (
+                &frag.path,
+                &frag.source,
+                &frag.structured,
+                &frag.evidence["representation"]["kind"],
+                &frag.excerpt,
+            )
+        })
+        .collect();
+    let targets: Vec<_> = f
+        .related
+        .iter()
+        .filter_map(|location| location.get("CrossArtifact"))
+        .collect();
+    Some(
+        json!([
+            f.code,
+            f.reference_type,
+            f.derivations,
+            fragments,
+            targets,
+            destination
+        ])
+        .to_string(),
+    )
+}
+
+fn regroup<'a>(
+    groups: Groups<'a>,
+    exact: &BTreeSet<String>,
     links: Option<&LinkIndex<'_>>,
-) -> BTreeMap<String, Vec<&'a Finding>> {
+    use_excerpt: impl Fn(&str) -> bool,
+) -> Groups<'a> {
+    let mut result = Groups::new();
+    for (key, findings) in groups {
+        if exact.contains(&key) {
+            result.insert(key, findings);
+            continue;
+        }
+        for finding in findings {
+            let candidate = excerpt_key(finding, links)
+                .filter(|candidate| use_excerpt(candidate))
+                .unwrap_or_else(|| key.clone());
+            result.entry(candidate).or_default().push(finding);
+        }
+    }
+    result
+}
+
+fn groups<'a>(artifacts: &[&'a Artifact], rule: &str, links: Option<&LinkIndex<'_>>) -> Groups<'a> {
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for f in artifacts
         .iter()
@@ -580,12 +654,25 @@ impl Diff {
     fn match_rule(
         &mut self,
         path: &str,
-        old: BTreeMap<String, Vec<&Finding>>,
-        mut new: BTreeMap<String, Vec<&Finding>>,
+        old: Groups<'_>,
+        new: Groups<'_>,
         reasons: &BTreeSet<&str>,
         links: Option<&(LinkIndex<'_>, LinkIndex<'_>)>,
     ) {
         let local = reasons.is_empty() && links.is_none();
+        // Reserve unique contexts before considering excerpts shared by several findings.
+        let exact = old
+            .iter()
+            .filter(|(key, prior)| {
+                unique_context(prior)
+                    && new.get(*key).is_some_and(|current| unique_context(current))
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        let mut new = regroup(new, &exact, links.map(|(_, b)| b), |_| true);
+        let old = regroup(old, &exact, links.map(|(a, _)| a), |candidate| {
+            new.contains_key(candidate)
+        });
         for (key, prior) in old {
             let current = new.remove(&key).unwrap_or_default();
             let resolution = match (links, prior.as_slice(), current.is_empty()) {
@@ -605,10 +692,13 @@ impl Diff {
                     ("resolved", None)
                 }
                 ([a], [b])
-                    if a.fragments
-                        .iter()
-                        .chain(&b.fragments)
-                        .all(|f| f.context_occurrences == 1) =>
+                    if unique_context(&prior)
+                        && unique_context(&current)
+                        && (exact.contains(&key)
+                            || a.fragments
+                                .iter()
+                                .zip(&b.fragments)
+                                .all(|(x, y)| x.line == y.line)) =>
                 {
                     if a.message == b.message
                         && a.severity == b.severity

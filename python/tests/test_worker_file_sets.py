@@ -64,6 +64,12 @@ def respond(request, collect=nothing, compare=nothing):
 
 
 class FileSetTests(unittest.TestCase):
+    def test_counts_belong_to_comparison(self):
+        collected = respond(COLLECT, collect=lambda member, _: member.report_targets(1))
+        self.assertIn("CollectedSets.report_targets", collected["result"]["errors"][0])
+        compared = respond(COMPARE, compare=lambda sets, _: sets.report_targets(0))
+        self.assertEqual(compared["result"]["targets_examined"], 0)
+
     def test_reference_fact_keeps_byte_offsets_without_source(self):
         span = {"start": 3, "end": 11}
         id_span = {"start": 5, "end": 10}

@@ -214,6 +214,21 @@ fn typescript_definitions_allow_ambient_constants() {
 }
 
 #[test]
+fn nested_declare_does_not_block_comment_checks_in_definition_files() {
+    let project = Project::new(&json!({"rules":{"omnicaliber/no-em-dash":{"severity":"error"}}}));
+    let source = "declare module \"vendor\" {\n  // one — two\n  declare class Widget {}\n";
+    for (extra, expected) in [("", 1), ("  const broken: ;\n", 2)] {
+        project.write("vendors.d.ts", &format!("{source}{extra}}}\n"));
+        let (status, report) = project.report(&["vendors.d.ts"], "");
+        assert_eq!(status, Some(expected), "{report}");
+        assert_eq!(
+            cited(&report),
+            [("vendors.d.ts".to_owned(), "—".to_owned())]
+        );
+    }
+}
+
+#[test]
 fn adapters_supply_prose_to_built_in_rules() {
     let project = Project::adapted(
         &json!(["prose"]),

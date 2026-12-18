@@ -401,7 +401,8 @@ implementation research.
 
 Pointers shall escape `/` and `~` per JSON Pointer and use `""` for the root.
 Schema checks on `Document` directly shall also expose their field pointer.
-Their spans remain schema value envelopes; `coarse` distinguishes transformed
+Their spans follow the [schema rules for keys and values](rules.md#standalone-schema-validation).
+The `coarse` flag distinguishes transformed
 prose evidence and is false for JSON/YAML schema diagnostics.
 
 By default, text output shall name the record ID and field pointer and mark a

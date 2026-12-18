@@ -14,7 +14,7 @@ use crate::{
 use serde_json::Value;
 use std::{collections::BTreeMap, ops::Range, path::Path};
 // An envelope failure invalidates the response; item failures preserve siblings.
-pub(super) type RuleFindings = Result<Vec<Result<Diagnostic, String>>, String>;
+pub(super) type RuleFindings = Result<crate::plugins::WorkerResult<Diagnostic>, String>;
 /// A file's prose for worker rules, with the extraction errors beside it.
 pub(super) type WorkerProse = Result<(ProseView, Vec<String>), String>;
 
@@ -155,12 +155,12 @@ impl Host {
                     self.ground(id, finding, source, &captured, view, inputs)
                 })
                 .await;
-            for ((id, _), findings) in rules.into_iter().zip(checked) {
-                let findings = findings.map(|mut findings| {
-                    findings.extend(errors.iter().cloned().map(Err));
-                    findings
+            for ((id, _), result) in rules.into_iter().zip(checked) {
+                let result = result.map(|mut result| {
+                    result.findings.extend(errors.iter().cloned().map(Err));
+                    result
                 });
-                results.insert(id.into(), findings);
+                results.insert(id.into(), result);
             }
         }
         results
@@ -213,9 +213,10 @@ impl Host {
         inputs: DocumentInputs,
     ) -> Result<Diagnostic, String> {
         let whole_file = matches!(finding.location, protocol::FindingLocation::FileLocation(_));
+        let mut separators = Vec::new();
         let (spans, fix) = match finding.location {
             protocol::FindingLocation::ProseLocation(location) => {
-                let (prose, spans) = prose_spans(&location, prose)?;
+                let (prose, spans) = prose_spans(&location, prose, &mut separators)?;
                 (spans, map_fix(finding.fix, |span| prose.edit_target(span))?)
             }
             protocol::FindingLocation::SourceLocation(location) => (
@@ -247,6 +248,7 @@ impl Host {
         diagnostic.finding_code = finding.code;
         diagnostic.fix = fix;
         diagnostic.whole_file = whole_file;
+        diagnostic.prose_separators = separators;
         Ok(diagnostic)
     }
 }
@@ -255,10 +257,11 @@ impl Host {
 pub(super) fn prose_spans<'a>(
     location: &protocol::ProseLocation,
     prose: Option<&'a ProseView>,
+    separators: &mut Vec<usize>,
 ) -> Result<(&'a ProseView, Vec<Range<usize>>), String> {
     let prose = prose.ok_or("a prose location requires the prose input")?;
     let spans = prose
-        .occurrence(offsets(&location.span)?)
+        .occurrence_with_separators(offsets(&location.span)?, |i| separators.push(i))
         .map_err(|e| e.to_string())?
         .spans;
     Ok((prose, spans))
@@ -431,7 +434,12 @@ pub(super) fn collect_results(
             }
         };
         match result {
-            Ok(findings) => artifact.record(&id, findings),
+            Ok(result) => {
+                if let Some(count) = result.targets_examined {
+                    artifact.worker_targets.insert(id.clone(), count);
+                }
+                artifact.record(&id, result.findings);
+            }
             Err(error) => artifact.fail(Failure::rule(id, error)),
         }
     }
@@ -522,6 +530,99 @@ mod tests {
                 }),
             ))
         }
+    }
+
+    #[tokio::test]
+    async fn worker_identity_and_imports_refresh_after_admission() {
+        use super::super::worker_stage::{ViewDirectives, WorkerInputs};
+        use crate::formats::Format;
+        use futures_util::FutureExt as _;
+        use serde_json::json;
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("input.md");
+        let helper = root.join("helper.py");
+        let sibling = root.join("sibling.py");
+        fs::write(&helper, "value = 'old'").unwrap();
+        fs::write(&sibling, "").unwrap();
+        fs::write(
+            root.join("worker.py"),
+            r"import helper, json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    result = {'findings': [{'message': helper.value, 'location': {'kind': 'file'}}]}
+    print(json.dumps(dict(protocol=2, id='demo', version='1.0.0', export='check',
+                          request=request['request'], result=result)), flush=True)
+",
+        )
+        .unwrap();
+        fs::write(root.join("plugin.json"), json!({
+            "protocol": 2, "id": "demo", "version": "1.0.0",
+            "command": ["python3", "./worker.py"],
+            "rules": {
+                "check": {"requires": ["source"], "options_schema": {}, "implementation_files": ["helper.py"]},
+                "sibling": {"requires": ["source"], "options_schema": {}, "implementation_files": ["sibling.py"]}
+            }
+        }).to_string()).unwrap();
+        let policy = root.join("policy.json");
+        fs::write(
+            &policy,
+            json!({
+                "source_memory_mib": 1,
+                "plugins": [{"manifest": "plugin.json", "version": "1.0.0"}],
+                "rules": {"demo/check": {}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let host = Host::load(crate::test_registry(), &policy).unwrap();
+        let rules = host
+            .configuration()
+            .select(Some(&path), &[])
+            .unwrap()
+            .workers;
+        let cancel = Cancellation::default();
+        let check = || {
+            host.run_stage(
+                Format::Markdown,
+                b"text",
+                WorkerInputs {
+                    rules: &rules,
+                    path: Some(&path),
+                    admission: None,
+                    planning: false,
+                },
+                ViewDirectives::Checked,
+                &cancel,
+            )
+        };
+        let first = check().await.report;
+        assert_eq!(first.artifacts()[0].findings()[0].message, "old");
+        let permit = host.admit(&path, Some(4), &rules, &cancel).await;
+        let mut waiting = std::pin::pin!(check());
+        assert!(waiting.as_mut().now_or_never().is_none());
+        fs::write(&helper, "value = 'updated'").unwrap();
+        drop(permit);
+        let updated = waiting.await.report;
+        assert_eq!(updated.artifacts()[0].findings()[0].message, "updated");
+        assert_ne!(
+            first.artifacts()[0].evaluation_identities(),
+            updated.artifacts()[0].evaluation_identities()
+        );
+        fs::remove_file(&sibling).unwrap();
+        for value in ["missing sibling", "still missing sibling"] {
+            fs::write(&helper, format!("value = '{value}'")).unwrap();
+            let report = check().await.report;
+            assert_eq!(report.artifacts()[0].findings()[0].message, value);
+        }
+        fs::write(&sibling, "").unwrap();
+        fs::write(&helper, "value = 'restored'").unwrap();
+        assert_eq!(
+            check().await.report.artifacts()[0].findings()[0].message,
+            "restored"
+        );
     }
 
     #[test]

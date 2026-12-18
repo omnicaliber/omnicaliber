@@ -67,6 +67,10 @@ export default defineConfig({
               slug: 'how-to/github-pull-requests',
             },
             {
+              label: 'Reuse model decisions in GitHub Actions',
+              slug: 'how-to/github-cache',
+            },
+            {
               label: 'Install a sandboxed plugin',
               slug: 'how-to/sandboxed-plugin',
             },

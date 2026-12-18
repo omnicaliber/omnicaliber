@@ -183,6 +183,9 @@ pub struct Diagnostic {
     /// do. A finding over several files also has fragments that only explain it.
     #[serde(skip)]
     pub(crate) identifying: Option<usize>,
+    /// Primary fragment indices where the prose view supplied a space.
+    #[serde(skip)]
+    pub(crate) prose_separators: Vec<usize>,
 }
 #[derive(Clone, Debug)]
 struct PendingDeletion {
@@ -227,6 +230,7 @@ impl Diagnostic {
             reference_type: None,
             whole_file: false,
             identifying: None,
+            prose_separators: Vec::new(),
             severity: crate::severity::Severity::Error,
             confidence: None,
             accepted: false,
@@ -585,6 +589,9 @@ pub struct ArtifactReport {
     snapshot: Option<Snapshot>,
     /// Explicit effective rule selection.
     selected: Vec<RuleId>,
+    /// Targets each worker says it examined, keyed by rule.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    worker_targets: std::collections::BTreeMap<RuleId, u32>,
     #[serde(skip)]
     empty_targets: std::collections::BTreeMap<RuleId, &'static str>,
     /// Rules that the host left out because they can't check this artifact.
@@ -697,6 +704,9 @@ pub enum Condition {
 /// One rule that compared sets of files, over the whole run (ADR 0064).
 #[derive(Clone, Debug, Serialize)]
 pub struct FileSetRecord {
+    /// Targets the worker reports examining during comparison.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker_targets: Option<u32>,
     /// Qualified rule identifier.
     pub rule: RuleId,
     /// Each set by its name in the rule's manifest.
@@ -893,6 +903,12 @@ impl ArtifactReport {
     #[must_use]
     pub fn empty_targets(&self, rule: &RuleId) -> Option<&'static str> {
         self.empty_targets.get(rule).copied()
+    }
+
+    /// How many targets the worker reports examining for this rule.
+    #[must_use]
+    pub fn worker_targets(&self, rule: &RuleId) -> Option<u32> {
+        self.worker_targets.get(rule).copied()
     }
 
     /// Read the selected rule identities.
@@ -1396,6 +1412,7 @@ impl ArtifactReport {
         self.evaluation_identities
             .extend(other.evaluation_identities);
         self.snapshot = self.snapshot.take().or(other.snapshot);
+        self.worker_targets.extend(other.worker_targets);
         self.empty_targets.extend(other.empty_targets);
         self.selected.extend(other.selected);
         self.selected.sort();
@@ -1477,6 +1494,7 @@ pub struct ArtifactAccumulator {
     identities: Identities,
     snapshot: Option<Snapshot>,
     selected: Vec<RuleId>,
+    pub(super) worker_targets: std::collections::BTreeMap<RuleId, u32>,
     pub(super) empty_targets: std::collections::BTreeMap<RuleId, &'static str>,
     inputs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, InputSource>>,
     findings: Vec<Diagnostic>,
@@ -1528,6 +1546,7 @@ impl ArtifactAccumulator {
                 .map(|rule| (rule.clone(), semantics.to_owned()))
                 .collect(),
             selected,
+            worker_targets: std::collections::BTreeMap::new(),
             empty_targets: std::collections::BTreeMap::new(),
             returned: std::collections::BTreeSet::default(),
             execution_errors: Vec::new(),
@@ -1736,6 +1755,7 @@ impl ArtifactAccumulator {
             comparison: None,
             snapshot: self.snapshot,
             selected: self.selected,
+            worker_targets: self.worker_targets,
             empty_targets: self.empty_targets,
             inputs: self.inputs,
             completed,

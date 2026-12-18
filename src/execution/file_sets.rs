@@ -296,6 +296,7 @@ struct Fact {
     value: serde_json::Value,
     /// Where the fact is. Without it, the fact is about the whole file.
     spans: Option<Vec<Range<usize>>>,
+    separators: Vec<usize>,
 }
 
 /// What collecting from one file returned.
@@ -316,6 +317,7 @@ struct Pending {
 struct Place {
     file: PathBuf,
     spans: Option<Vec<Range<usize>>>,
+    separators: Vec<usize>,
 }
 
 impl Place {
@@ -339,6 +341,7 @@ impl Place {
 
 /// A rule while it runs.
 struct Evaluation<'a> {
+    worker_targets: Option<u32>,
     rule: &'a FileSetRule,
     /// The result of each member by set, in member order.
     sets: BTreeMap<&'a str, Vec<Option<MemberResult>>>,
@@ -415,6 +418,7 @@ impl Host {
         let mut evaluations: Vec<_> = rules
             .iter()
             .map(|rule| Evaluation {
+                worker_targets: None,
                 rule,
                 sets: rule
                     .sets
@@ -435,12 +439,16 @@ impl Host {
                 }
             }
         }
+        let runnable: Vec<_> = evaluations
+            .iter()
+            .map(|evaluation| !options.planning && evaluation.failures.is_empty())
+            .collect();
+        let before = self.revisions(rules, &runnable, cancel);
+        let identities = rules
+            .iter()
+            .map(|rule| self.file_set_identity(&rule.id, cancel))
+            .collect::<Result<Vec<_>, _>>()?;
         if !options.planning {
-            let runnable: Vec<_> = evaluations
-                .iter()
-                .map(|evaluation| evaluation.failures.is_empty())
-                .collect();
-            let before = self.revisions(rules, &runnable, cancel);
             self.collect_all(&mut evaluations, &runnable, options, cancel)
                 .await?;
             for (evaluation, _) in evaluations
@@ -467,7 +475,8 @@ impl Host {
                 }
             }
         }
-        self.finish_file_sets(evaluations, options, cancel).await
+        self.finish_file_sets(evaluations, identities, options, cancel)
+            .await
     }
 
     fn revisions(
@@ -675,11 +684,12 @@ impl Host {
         };
         let (returned, own) = self
             .collect(id, input, cancel, |fact| {
+                let mut separators = Vec::new();
                 let spans =
                     match &fact.location {
                         None => None,
                         Some(FactLocation::ProseLocation(location)) => {
-                            Some(prose_spans(location, view)?.1)
+                            Some(prose_spans(location, view, &mut separators)?.1)
                         }
                         Some(FactLocation::SourceLocation(location)) => Some(vec![
                             source_span(location, source, inputs).map_err(|error| {
@@ -692,6 +702,7 @@ impl Host {
                 Ok(Fact {
                     value: fact.value,
                     spans,
+                    separators,
                 })
             })
             .await?;
@@ -758,7 +769,12 @@ impl Host {
             let sets = wire_sets(evaluation, &incomplete);
             match self.compare(&evaluation.rule.id, sets, cancel).await {
                 Err(error) => failures.push(error),
-                Ok(Comparison { findings, errors }) => {
+                Ok(Comparison {
+                    findings,
+                    errors,
+                    targets_examined,
+                }) => {
+                    evaluation.worker_targets = targets_examined;
                     let mut reported = HashSet::new();
                     let mut withholding = HashSet::new();
                     for (index, compared) in findings.into_iter().enumerate() {
@@ -809,6 +825,7 @@ impl Host {
     async fn finish_file_sets(
         &self,
         mut evaluations: Vec<Evaluation<'_>>,
+        identities: Vec<String>,
         options: &FileSetOptions<'_>,
         cancel: &Cancellation,
     ) -> Result<FileSetRun, String> {
@@ -863,16 +880,17 @@ impl Host {
                 diagnostic.finding_code = finding.code;
                 diagnostic.whole_file = whole_file;
                 diagnostic.identifying = Some(identifying);
+                diagnostic.prose_separators = finding.primary.separators;
                 if let Some(file) = files.get_mut(&member_key(&finding.primary.file, inline)) {
                     file.findings.push((index, diagnostic));
                 }
             }
         }
         let mut rules = Vec::with_capacity(evaluations.len());
-        for evaluation in &evaluations {
+        for (evaluation, identity) in evaluations.iter().zip(identities) {
             rules.push(RanRule {
                 id: evaluation.rule.id.clone(),
-                identity: self.file_set_identity(&evaluation.rule.id, cancel)?,
+                identity,
                 complete: evaluation.failures.is_empty() && !options.planning,
             });
         }
@@ -1110,6 +1128,7 @@ impl Host {
             .get(rule.id.as_str())
             .and_then(|settings| settings.sets.as_ref());
         FileSetRecord {
+            worker_targets: evaluation.worker_targets,
             rule: rule.id.clone(),
             sets: rule
                 .sets
@@ -1206,6 +1225,7 @@ impl Evaluation<'_> {
         Ok(Place {
             file: listed.members[position].absolute.clone(),
             spans: fact.spans.clone(),
+            separators: fact.separators.clone(),
         })
     }
 
@@ -1224,6 +1244,7 @@ impl Evaluation<'_> {
                     return Ok(Place {
                         file: member.absolute.clone(),
                         spans: None,
+                        separators: Vec::new(),
                     });
                 }
             }

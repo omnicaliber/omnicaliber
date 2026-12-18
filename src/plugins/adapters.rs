@@ -4,7 +4,7 @@ use crate::artifacts::{
     evidence::Snapshot,
     markdown::{FrontMatterNode, FrontMatterValue, front_matter as yaml},
     prose::{ProseBuilder, ProseView},
-    structured::{JsonLocation, LocationBudget, parse_json_parts, yaml_to_json},
+    structured::{LocationBudget, parse_json_parts, yaml_to_json},
     text::ProseArtifact,
 };
 use crate::config::plugins::Selection;
@@ -13,6 +13,48 @@ use crate::formats::Format;
 use super::protocol::{Adapted, Checked, Finding};
 use serde_json::{Value, json};
 use std::path::Path;
+
+pub(crate) struct WorkerResult<T> {
+    pub findings: Vec<Result<T, String>>,
+    pub targets_examined: Option<u32>,
+}
+
+// Validate separately so a bad count can't discard valid findings.
+pub(super) fn take_count(result: &mut Value, errors: &mut Vec<String>) -> Option<u32> {
+    let value = result.as_object_mut()?.remove("targets_examined")?;
+    if let Ok(count) = serde_json::from_value(value) {
+        Some(count)
+    } else {
+        errors.push("targets_examined must be an integer from 0 to 4294967295".into());
+        None
+    }
+}
+
+#[test]
+fn only_unsigned_integer_counts_are_evidence() {
+    for invalid in [
+        json!(null),
+        json!(true),
+        json!("2"),
+        json!(1.5),
+        json!(-1),
+        json!(4_294_967_296_u64),
+    ] {
+        let mut errors = Vec::new();
+        assert_eq!(
+            take_count(&mut json!({"targets_examined": invalid}), &mut errors),
+            None
+        );
+        assert_eq!(errors.len(), 1);
+    }
+    let mut errors = Vec::new();
+    assert_eq!(take_count(&mut json!({}), &mut errors), None);
+    assert_eq!(
+        take_count(&mut json!({"targets_examined": u32::MAX}), &mut errors),
+        Some(u32::MAX)
+    );
+    assert_eq!(errors, Vec::<String>::new());
+}
 
 impl Host {
     pub(super) fn data_format(&self, path: &Path) -> Option<Format> {
@@ -24,7 +66,7 @@ impl Host {
         let mut locations = Vec::new();
         let value = match self.data_format(path) {
             Some(Format::Json) => {
-                let (value, entries) = parse_json_parts::<JsonLocation>(source)?;
+                let (value, entries) = parse_json_parts(source)?;
                 let mut ordered: Vec<_> = entries.into_iter().collect();
                 ordered.sort_unstable_by_key(|(_, at)| at.value.start);
                 for (pointer, at) in ordered {
@@ -181,7 +223,7 @@ impl Host {
         ),
         cancellation: &Cancellation,
         ground: impl Fn(&str, Finding) -> Result<T, String>,
-    ) -> Vec<Result<Vec<Result<T, String>>, String>> {
+    ) -> Vec<Result<WorkerResult<T>, String>> {
         let results = match self.document_request(rules, path, source, prose, front_matter, data) {
             Ok((worker, request)) => self.call_checks(worker, request, cancellation).await,
             Err(error) => vec![Err(error); rules.len()],
@@ -197,14 +239,21 @@ impl Host {
                     .map(std::mem::take)
                     .ok_or("invalid rule result: a findings array is required")?;
                 // The rest of the result must still match the schema.
-                let _: Checked = serde_json::from_value(result)
+                let mut errors = Vec::new();
+                let targets_examined = take_count(&mut result, &mut errors);
+                let checked: Checked = serde_json::from_value(result)
                     .map_err(|e| format!("invalid rule result: {e}"))?;
-                Ok(check_each(findings, |value| {
+                let mut findings = check_each(findings, |value| {
                     ground(
                         id,
                         serde_json::from_value(value).map_err(|e| e.to_string())?,
                     )
-                }))
+                });
+                findings.extend(errors.into_iter().chain(checked.errors).map(Err));
+                Ok(WorkerResult {
+                    findings,
+                    targets_examined,
+                })
             })
             .collect()
     }

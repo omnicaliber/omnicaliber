@@ -127,8 +127,6 @@ impl Host {
         if let ConfiguredPrograms::Blocked { hint } = self.programs() {
             return self.blocked(path, &config, hint, cancel);
         }
-        let mut artifact = self.stage_artifact(path, &config, cancel)?;
-        artifact.capture_snapshot(Snapshot::new(bytes));
         let admission = match admission {
             Some(admission) => admission,
             None => {
@@ -138,6 +136,8 @@ impl Host {
         };
         let (sources, _reservation) = admission.capture(path, bytes)?;
         let before = self.implementation_revisions(path, &config, cancel);
+        let mut artifact = self.stage_artifact(path, &config, cancel)?;
+        artifact.capture_snapshot(Snapshot::new(bytes));
         let mut facts = FactCache::with_sources(sources);
         let source = std::str::from_utf8(bytes).ok();
         let mut prose: Option<WorkerProse> = None;
@@ -245,7 +245,7 @@ impl Host {
         for finding in results
             .iter_mut()
             .filter_map(|(_, result)| result.as_mut().ok())
-            .flatten()
+            .flat_map(|result| &mut result.findings)
             .flatten()
         {
             for fragment in finding.fragments_mut() {
@@ -274,9 +274,11 @@ impl Host {
         facts: &mut FactCache,
         cancel: &Cancellation,
     ) -> Result<OtherStage, String> {
-        let found = results
-            .iter()
-            .any(|(_, result)| result.as_ref().is_ok_and(|found| !found.is_empty()));
+        let found = results.iter().any(|(_, result)| {
+            result
+                .as_ref()
+                .is_ok_and(|found| !found.findings.is_empty())
+        });
         let mut protected = config
             .rules
             .iter()
@@ -313,8 +315,8 @@ impl Host {
         }
         let mut suppressed = Vec::new();
         for (id, result) in results {
-            let Ok(findings) = result else { continue };
-            findings.retain(|finding| {
+            let Ok(result) = result else { continue };
+            result.findings.retain(|finding| {
                 let Ok(finding) = finding else { return true };
                 let primary = finding.primary();
                 if primary.path.is_some()

@@ -191,3 +191,50 @@ fn collection_alias_descendants_point_to_each_alias_occurrence() {
         vec![("long", 2), ("*base", 5), ("*items", 6), ("*base", 7)]
     );
 }
+
+#[test]
+fn yaml_schema_ranges_exclude_neighboring_records() {
+    let source = "- id: missing\r\n- id: valid\r\n  tags: [ok]\r\n- id: extra\r\n  tags: [ok]\r\n  typo: true\r\n- id: empty\r\n  tags: []\r\n";
+    let document = Document::parse_yaml(source).unwrap();
+    let schema = JsonSchema::new(&json!({"items": {
+        "required": ["tags"], "additionalProperties": false,
+        "properties": {"id": true, "tags": {"minItems": 1}}
+    }}))
+    .unwrap();
+    let spans: Vec<_> = schema
+        .validate(&document)
+        .into_iter()
+        .map(|finding| finding.span)
+        .collect();
+    assert_eq!(
+        spans,
+        ["id: missing", "typo", "[]"].map(|text| {
+            let start = source.find(text).unwrap();
+            start..start + text.len()
+        })
+    );
+}
+
+#[test]
+fn additional_property_uses_the_original_escaped_key() {
+    let document = Document::parse_json(r#"[{"\u00e9/~":false}]"#).unwrap();
+    let schema = JsonSchema::new(&json!({"items": {"additionalProperties": false}})).unwrap();
+    let findings = schema.validate(&document);
+    assert_eq!(
+        document.source_text(findings[0].span.clone()),
+        Some(r#""\u00e9/~""#)
+    );
+}
+
+#[test]
+fn grouped_keys_keep_the_object_and_single_keys_keep_their_quotes() {
+    let document = Document::parse_yaml("- {a: 1, b: 2}\n- 'é/~' : 3\n").unwrap();
+    let schema = JsonSchema::new(&json!({"items": {"additionalProperties": false}})).unwrap();
+    let findings = schema.validate(&document);
+    let excerpts: Vec<_> = findings
+        .iter()
+        .map(|finding| document.source_text(finding.span.clone()).unwrap())
+        .collect();
+    assert_eq!(excerpts, ["{a: 1, b: 2}", "'é/~'"]);
+    assert_eq!(findings[1].structured.as_ref().unwrap().field_pointer, "/1");
+}

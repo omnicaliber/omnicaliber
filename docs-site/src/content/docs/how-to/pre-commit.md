@@ -47,6 +47,28 @@ runs use the same copy. They do not use an `omnicaliber` program on your `PATH`.
 
 To change the version of the CLI, change `rev`.
 
+## Update a custom hook
+
+Change a custom pre-commit entry from `entry: omnicaliber --no-env-file`
+to `entry: omnicaliber check --no-env-file`. Keep any other check options after `check`.
+
+The `omnicaliber-pre-commit` hook already runs `omnicaliber check --force-exclude`.
+Use the default `entry` and put `--no-env-file` in `args`. If a rule imports
+`omnicaliber_worker` with the hook's Python interpreter, install the worker in the hook environment.
+
+```yaml
+repos:
+  - repo: https://github.com/omnicaliber/omnicaliber-pre-commit
+    rev: v0.9.0
+    hooks:
+      - id: omnicaliber
+        args: ["--no-env-file"]
+        language_version: python3.14
+        additional_dependencies: ["omnicaliber-worker==0.9.0"]
+```
+
+Omit `language_version` and `additional_dependencies` if the hook's Python environment does not need the worker.
+
 ## Run a Python rule
 
 The hook installs the CLI. For a rule that uses the Python worker package,
@@ -97,9 +119,22 @@ The CLI fails on a file with an unknown extension.
 
 ## Check the full project
 
-The hook checks only the files that change. A change to one file can cause an
-error in a file that did not change. For example, a change to the text of a heading can break
-a link in a different file.
+Starting with the 0.10.0 hook, staging the root `omnicaliber.json5` or
+`omnicaliber.json` also checks unchanged files. The hook searches the project
+directory for the text formats listed above. It respects ignore files and
+configuration exclusions. An invalid configuration stops the commit.
+The default hook skips other JSON5 files.
+
+If you added `--fix`, the hook skips fixes for the batch that includes the
+configuration. This keeps the hook from rewriting unchanged files.
+
+For example, a new rule can stop a commit because an existing guide violates
+it. With version 0.9.0, run `omnicaliber check .` yourself after a configuration
+change. This command also checks files that need extractors.
+
+For other edits, the hook checks only changed files. A change to a heading can
+break a link in another file. To check links across the project on every commit,
+follow these steps.
 
 1. Configure the rules that compare files.
    [Check links to headings](/how-to/project-links/#check-links-to-headings)

@@ -99,6 +99,11 @@ A response has `result` or `error`. The examples wrap lines to fit this page. Th
 [rules spec](../../docs/requirements/rules.md#document-rules) defines each field, the
 other finding locations, and what happens when a worker fails.
 
+A `check`, `check-inputs@1` or `compare` result can include `targets_examined`.
+Count each subject tested once per call, regardless of how many findings it produced.
+Use zero for no targets and omit the field for an unknown count.
+For the limits and the Python API, see [how workers count targets](../../docs/requirements/rules.md#how-workers-count-targets).
+
 ## Structural capabilities
 
 Exports requiring `omnicaliber/fact-inputs@1` receive `InputCheckRequest` with

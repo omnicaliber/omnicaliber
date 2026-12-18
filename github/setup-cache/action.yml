@@ -1,0 +1,25 @@
+name: Set up OmniCaliber decision cache
+description: Restore a verified snapshot and optionally publish after a successful default-branch push
+inputs:
+  namespace:
+    description: Cache namespace identifying the provider deployment and routing revision
+    default: default
+  publish:
+    description: Publish on successful default-branch pushes only
+    default: 'false'
+  allow-public:
+    description: Allow snapshots readable by everyone in a public repository
+    default: 'false'
+  token:
+    description: GitHub token with read access to actions, checks and contents
+    default: ${{ github.token }}
+outputs:
+  cache-hit:
+    description: True when the action restored a snapshot
+  cache-dir:
+    description: Private cache directory for this job, empty when disabled
+runs:
+  using: node24
+  main: main.cjs
+  post: post.cjs
+  post-if: success()

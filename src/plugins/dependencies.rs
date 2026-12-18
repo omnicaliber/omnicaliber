@@ -1,6 +1,9 @@
 //! Declared implementation identities and filesystem invalidation scope.
 use super::{Cancellation, Host, Worker};
-use crate::config::{Config, RuleConfig, plugins::Selection};
+use crate::config::{
+    Config, RuleConfig,
+    plugins::{Rule, Selection},
+};
 use crate::execution::{Identities, identity::digest};
 use crate::formats::Format;
 use crate::rule_id::RuleId;
@@ -22,17 +25,19 @@ impl Host {
         config: &Config,
         cancellation: &Cancellation,
     ) -> BTreeMap<String, Result<String, String>> {
-        // A plugin's rules run the same programs, so look at those once.
+        // Share the revision when rules declare the same files and adapter.
         let mut known = BTreeMap::new();
         config
             .rules
             .keys()
             .map(|id| {
-                let revision = self.rule_programs(id).and_then(|(worker, prose)| {
+                let revision = self.rule_definition(id).and_then(|rule| {
+                    let worker = self.plugins.rule_worker(id)?;
+                    let prose = rule.document().is_some_and(|inputs| inputs.prose);
                     known
-                        .entry((&worker.manifest.id, prose))
+                        .entry((&worker.manifest.id, prose, &rule.implementation_files))
                         .or_insert_with(|| {
-                            let mut files = worker.implementation_files()?;
+                            let mut files = worker.rule_files(Some(rule))?;
                             if prose {
                                 files.extend(self.adapter_implementation_files(path)?);
                             }
@@ -43,16 +48,6 @@ impl Host {
                 (id.clone(), revision)
             })
             .collect()
-    }
-
-    /// The worker that runs a rule, and whether the rule also needs the file's
-    /// prose adapter.
-    fn rule_programs(&self, id: &str) -> Result<(&Worker, bool), String> {
-        let prose = self
-            .rule_definition(id)?
-            .document()
-            .is_some_and(|inputs| inputs.prose);
-        Ok((self.plugins.rule_worker(id)?, prose))
     }
 
     /// What each worker rule's judgments on this file depend on, for baseline matching.
@@ -93,6 +88,7 @@ impl Host {
             "manifest": rule,
             "options": settings.options,
         });
+        self.record_implementation(&mut facts, worker, Some(rule), cancellation);
         // Planning chooses inputs from every configured source, and the choice
         // isn't known until the worker runs.
         let planned = rule.requires == ["omnicaliber/plan-inputs@1"];
@@ -194,12 +190,40 @@ impl Host {
         cancellation: &Cancellation,
     ) -> Result<Value, String> {
         let worker = self.plugins.adapter_worker(&selection.id)?;
-        Ok(json!({
+        let mut facts = json!({
             "plugin": self.plugin_facts(worker, cancellation),
             "adapter": selection.id,
             "manifest": worker.manifest.adapters[super::local_name(&selection.id)?],
             "options": selection.options,
-        }))
+        });
+        self.record_implementation(&mut facts, worker, None, cancellation);
+        Ok(facts)
+    }
+
+    pub(super) fn record_implementation(
+        &self,
+        facts: &mut Value,
+        worker: &Worker,
+        rule: Option<&Rule>,
+        cancellation: &Cancellation,
+    ) {
+        // Use manifest paths so the baseline travels between checkouts.
+        // The revision check reports any unreadable files as rule failures.
+        let files: BTreeMap<_, _> = worker
+            .declared_files(rule)
+            .into_iter()
+            .map(|name| {
+                (
+                    name,
+                    self.digests
+                        .digest(&worker.directory.join(name), cancellation)
+                        .ok(),
+                )
+            })
+            .collect();
+        if !files.is_empty() {
+            facts["implementation_files"] = json!(files);
+        }
     }
 
     /// A plugin's version and command, without its other rules or adapters.
@@ -363,7 +387,24 @@ impl Worker {
             .collect()
     }
 
+    /// A process, an adapter or a rule without a complete declaration can
+    /// depend on any file listed by any export, even a disabled rule.
+    fn declared_files<'a>(&'a self, rule: Option<&'a Rule>) -> BTreeSet<&'a String> {
+        if let Some(rule) = rule.filter(|rule| !rule.implementation_files.is_empty()) {
+            return rule.implementation_files.iter().collect();
+        }
+        self.manifest
+            .rules
+            .values()
+            .flat_map(|rule| &rule.implementation_files)
+            .collect()
+    }
+
     pub(super) fn implementation_files(&self) -> Result<BTreeSet<PathBuf>, String> {
+        self.rule_files(None)
+    }
+
+    pub(super) fn rule_files(&self, rule: Option<&Rule>) -> Result<BTreeSet<PathBuf>, String> {
         if self.manifest.component_digest.is_some() {
             return Ok(BTreeSet::new());
         }
@@ -374,6 +415,11 @@ impl Worker {
                 .iter()
                 .map(PathBuf::from)
                 .filter(|path| path.is_file()),
+        );
+        files.extend(
+            self.declared_files(rule)
+                .into_iter()
+                .map(|name| self.directory.join(name)),
         );
         Ok(files)
     }

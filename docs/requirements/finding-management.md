@@ -863,6 +863,7 @@ reads extracted content. A worker rule's identity shall cover:
   projections;
 - its command, with the digest of each program or script file that the command
   names by path;
+- the paths and content digests of its declared `implementation_files`;
 - the named sources it declares, with their paths, or every configured source
   when the rule plans its inputs;
 - the patterns of its [sets](rules.md#rules-over-file-sets), but not the files that they
@@ -899,6 +900,44 @@ The per-rule scope follows ESLint's
 recorded for each file and rule. We don't follow their use of violation counts,
 because the same count can hide a new problem that replaced an old one.
 Baselines here keep matching source evidence.
+
+#### Rules in one worker
+
+For document, fact and file-set rules, a nonempty `implementation_files` list
+declares every implementation dependency beyond the command. The host shall
+hash the files itself. A change to a listed file makes previous entries for
+its dependents unassessed, even if the finding text stays the same. Changes to
+the launcher or plugin version affect every rule in the worker.
+
+For a rule with an absent or empty list, or for an adapter, the host shall
+include every file declared by any rule in that plugin, including disabled
+rules. Without any declarations, only the command identifies local code.
+The host cannot discover arbitrary imports or check that an author's list
+is complete. If dependencies are uncertain, list every possible file or keep
+the code in the command script. A helper that nobody declares can change
+without invalidating acceptance.
+
+The host shall watch every declared file. Before reusing a process it shall
+verify the whole plugin's files, since a worker can keep imports in memory.
+If verification fails, the host shall discard the process after the request.
+A restart alone shall leave unrelated acceptance intact.
+
+For each evaluation the host shall check implementation revisions before
+capturing the baseline identity and again after the worker answers. For a
+single document, the first check follows memory admission. For a file set,
+it precedes collection and the last check follows comparison. Unreadable
+files or a revision mismatch shall fail the rules that depend on them.
+
+#### Dependency tracking precedents
+
+| Source                                                                                                                                                   | What we follow or adapt                                                                              | What we reject and why                                                                                                     |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Open source, [Bazel Skyframe](https://bazel.build/reference/skyframe)                                                                                    | Invalidate consumers of changed inputs. Treat an unknown dependency set conservatively.              | Requiring workers to read every input through the host. Workers can import modules directly, so authors declare the files. |
+| Commercial, [SonarQube Server](https://docs.sonarsource.com/sonarqube-server/2025.4/analyzing-source-code/incremental-analysis/introduction)             | Check dependencies across files and configuration before reusing prior results.                      | Skipping analysis of an unchanged file on the strength of a baseline. Acceptance requires current finding evidence.        |
+| Academic, Build Systems à la Carte, section 4.2.2 | Adapt verifying traces by hashing dependency names and contents into the rule's evaluation identity. | Storing a separate trace for every finding. All findings from that evaluation share the same dependency evidence.          |
+
+A function body hash misses changes to imported helpers. A version string
+alone relies on someone remembering to update it.
 
 See the [built-in identities](../../src/execution/identity.rs),
 [worker identities](../../src/plugins/dependencies.rs), and
@@ -1095,19 +1134,58 @@ ambiguity, severity and gate behavior shall remain unchanged.
 ## Comparing saved evaluations
 
 [Run comparison](cli.md#saved-run-comparison) shall describe observations in
-two evaluations. It shall never change acceptance. Adopt
-[Qodana's saved comparison](https://www.jetbrains.com/help/qodana/baseline.html)
-and keep clean artifacts as well. A baseline of accepted debt can't tell us
-whether a clean artifact lost coverage.
+two evaluations. It shall never change acceptance. Keep clean artifacts too.
+A baseline of accepted debt can't tell us whether a clean artifact lost coverage.
 
-- Group by literal artifact path, qualified rule, baseline diagnostic digest,
-  derivation chain and ordered fragment paths and roles. The digest includes
-  the check and original context with relative offsets. Adapt
-  [Semgrep's move tracking](https://docs.semgrep.dev/semgrep-code/remove-duplicates)
-  by ignoring absolute line shifts. Reject occurrence order as proof of identity.
-  Deleting one copy can renumber the rest. A pair needs one candidate on each
-  side and unique context for every fragment. Otherwise retain both lists as
-  uncertain. See [warning tracking under edits](https://doi.org/10.1109/TSE.2024.3358283).
+In `OLDA and OLDB here.`, replacing `OLDB` with `y` changes the line digest
+for both terms. Only `OLDB` disappeared. With comparable checks and the same
+judgment on `OLDA`, report one resolution and one unchanged finding.
+
+### Matching across edits
+
+Compare findings within each literal artifact path and qualified rule.
+
+1. Reserve pairs with the same baseline diagnostic digest, derivation chain
+   and ordered fragment paths and roles. Include the decoded destination for
+   comparable links. The digest covers the finding code, original context and
+   relative offsets. A line insertion can move the pair without changing it.
+2. Group the remaining candidates by finding code, reference type, derivation
+   chain, cross-artifact targets with anchors and the ordered list of fragment
+   paths, roles, structured addresses, representation kinds and exact excerpts.
+   An empty excerpt keeps the original key. For `omnicaliber/references-exist`,
+   use this second match only with a comparable direct link and include its
+   decoded destination. A definition elsewhere can change the target.
+3. In either pass, pair only one old finding with one new finding when every
+   fragment's context occurs exactly once in its own source. In the second
+   pass also require each fragment to start on the same line as its counterpart.
+   A shorter replacement can shift columns. If both line and context change,
+   the same words could be a new occurrence elsewhere. Even on one line, a
+   deletion and reinsertion of identical text can look like a surviving term.
+
+Keep both candidate lists as uncertain when a group spans both runs without
+a unique pair. Deleting one of two copies in `OLDA and OLDA` leaves no proof
+of which survived. Never break ties by position or occurrence order. If
+distinct contexts establish a pair first, an extra copy with its own context
+counts as new. For old findings with no counterpart, evaluate absence by
+original fingerprint group. A repeated excerpt in a derived view mustn't
+block resolution of a separate finding with unique context. A pair
+establishes no coverage for other findings.
+
+### Evidence behind the matching rules
+
+The sources describe algorithms or reported experiments. We ran the term
+example in OmniCaliber. The other tools' results on it are unknown.
+
+| Source                                                                                                                                                                                         | Evidence                                                                                                     | What we use                                                                     | What we reject and why                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| [Qodana](https://www.jetbrains.com/help/qodana/baseline.html)                                                                                                                                  | Saved problems. Edits can produce false additions. The page gives no tie rule for copies or same-line edits. | Compare saved reports so reviewers can inspect both sides.                      | Absence alone could close a warning on a skipped file.                                                       |
+| [SonarQube Server 10.5](https://docs.sonarsource.com/sonarqube-server/10.5/user-guide/issues)                                                                                                  | Rule and line hash, with a same-line, same-message fallback after edits.                                     | Try context first, then allow a changed line with matching excerpts.            | Two violations can share a message and line. A message change also deserves review.                          |
+| [Semgrep documentation](https://docs.semgrep.dev/semgrep-code/remove-duplicates) and [Community Edition source](https://github.com/semgrep/semgrep/blob/develop/cli/src/semgrep/rule_match.py) | Path, rule, substituted pattern and index. A neighbor outside the pattern can change independently.          | Compare the matched text of every fragment.                                     | Deleting the first copy can give its index to the second.                                                    |
+| [CodeQL Action fingerprint code](https://github.com/github/codeql-action/blob/main/src/fingerprints.ts)                                                                                        | Rolling window from the line start with a count for repeated hashes.                                         | Keep context to distinguish identical excerpts in different sentences.          | A window alone changes when the neighboring term changes. Counts can shift after deletion.                   |
+| [Li and Yang, StaticTracker](https://jinqiuyang.github.io/papers/staticdiff-tse24.pdf)                                                                                                         | Location, snippet and refactoring evidence feed a global assignment. The paper reports mistaken pairings.    | Consider competing candidates together before deciding which warnings survived. | A best assignment can hide a regression when copies tie. Prose lacks the refactoring evidence used for code. |
+
+### Judgments and absence
+
 - Count a unique pair as changed when severity, message, acceptance, confidence
   or low-confidence status differs. Otherwise count it as unchanged. These
   compare visible facts even across policy changes. An accepted finding still

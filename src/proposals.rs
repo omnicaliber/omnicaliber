@@ -103,6 +103,7 @@ impl Proposal {
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Candidate {
+    cost_usd: Option<f64>,
     replacement: String,
     model: String,
 }
@@ -243,12 +244,18 @@ impl ProposalClient {
             .key(&self.config.endpoint, &digest(self.key.as_bytes()), &body);
         let cached = self.cache.read(&key).await?;
         let reused = cached.is_some();
-        let candidate = match cached {
-            Some(candidate) => {
-                self.account.cache_hit(context, None)?;
-                candidate
+        let candidate = if let Some(candidate) = cached {
+            if candidate
+                .cost_usd
+                .is_some_and(|cost| !cost.is_finite() || cost < 0.0)
+            {
+                return Err("invalid cached proposal cost".into());
             }
-            None => self.generate(context, &body).await?,
+            self.account.cache_hit(context, None, candidate.cost_usd)?;
+            candidate
+        } else {
+            self.account.cache_miss()?;
+            self.generate(context, &body).await?
         };
         if candidate.model.trim().is_empty()
             || candidate.replacement.trim().is_empty()
@@ -331,6 +338,7 @@ impl ProposalClient {
         let parsed: Replacement =
             serde_json::from_value(generated.value).map_err(|_| "malformed proposal candidate")?;
         Ok(Candidate {
+            cost_usd: Some(generated.cost_usd),
             replacement: parsed
                 .replacement
                 .ok_or("model declined to propose a fix")?,

@@ -590,3 +590,121 @@ fn distinguish_target_outcomes_with_the_same_reason() {
         assert!(text.contains(line), "{text}");
     }
 }
+
+fn save_terms(dir: &Path, name: &str, text: &str) {
+    fs::write(dir.join("c.json"), json!({"rules":{"omnicaliber/preferred-terms":{
+        "enabled":true,"severity":"warning","options":{"terms":{"OLDA":"x","OLDB":"y","OLDC":"z"}}
+    }}}).to_string()).unwrap();
+    fs::write(dir.join("a.md"), text).unwrap();
+    invoke(
+        dir,
+        Command::new(CLI).args([
+            "check",
+            "--no-env-file",
+            "--no-cache",
+            "--config",
+            "c.json",
+            "--save-run",
+            name,
+            "a.md",
+        ]),
+        0,
+    );
+}
+
+#[test]
+fn fixing_a_neighbor_only_resolves_the_edited_term() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    save_terms(dir, "old", "OLDA and OLDB here.\n\nOLDC there.\n");
+    save_terms(dir, "new", "OLDA and y here.\n\nOLDC there.\n");
+    let diff = compare(dir, 0);
+    assert_eq!(
+        diff["counts"],
+        json!({"new":0,"resolved":1,"changed":0,"unchanged":2,"uncertain":0})
+    );
+    let groups = diff["findings"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["state"], "resolved");
+    assert_eq!(groups[0]["old"][0]["fragments"][0]["excerpt"], "OLDB");
+    assert_eq!(groups[0]["new"], json!([]));
+    let text = compare_text(dir, "old");
+    assert!(text.starts_with("0 new, 1 resolved, 0 changed, 2 unchanged, 0 uncertain"));
+    assert!(text.contains(r#"resolved old "a.md":1:10 "omnicaliber/preferred-terms""#));
+    assert!(text.contains("OLDB") && !text.contains("OLDA") && !text.contains("OLDC"));
+}
+
+#[test]
+fn distinguish_extra_occurrences_without_assigning_duplicates_by_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    save_terms(dir, "old", "OLDA and OLDA here.");
+    save_terms(dir, "new", "OLDA and x here.");
+    let diff = compare(dir, 0);
+    assert_eq!(
+        diff["counts"],
+        json!({"new":0,"resolved":0,"changed":0,"unchanged":0,"uncertain":2})
+    );
+    assert_eq!(diff["findings"][0]["old"].as_array().unwrap().len(), 2);
+    assert_eq!(diff["findings"][0]["new"].as_array().unwrap().len(), 1);
+
+    save_terms(dir, "old", "OLDA here.");
+    save_terms(dir, "new", "Intro.\n\nOLDA elsewhere.");
+    assert_eq!(compare(dir, 0)["counts"]["uncertain"], 1);
+
+    save_terms(dir, "old", "OLDB and OLDA here.");
+    save_terms(dir, "new", "OLDB and OLDA here.\n\nOLDA elsewhere.");
+    let diff = compare(dir, 0);
+    assert_eq!(
+        diff["counts"],
+        json!({"new":1,"resolved":0,"changed":0,"unchanged":2,"uncertain":0})
+    );
+    assert_eq!(diff["findings"][0]["new"][0]["fragments"][0]["line"], 3);
+}
+
+#[test]
+fn match_every_fragment_and_keep_judgment_and_coverage_separate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    save_terms(dir, "old", "OLDB and OL**D**A.");
+    save_terms(dir, "new", "y and OL**D**A.");
+    assert_eq!(compare(dir, 0)["counts"]["unchanged"], 1);
+    let mut new: Value = serde_json::from_slice(&fs::read(dir.join("new")).unwrap()).unwrap();
+    let artifact = &mut new["artifacts"][0];
+    assert_eq!(
+        artifact["findings"][0]["fragments"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    artifact["findings"][0]["accepted"] = json!(true);
+    artifact["completed"] = json!([]);
+    fs::write(dir.join("new"), new.to_string()).unwrap();
+    let diff = compare(dir, 0);
+    assert_eq!(
+        diff["counts"],
+        json!({"new":0,"resolved":0,"changed":1,"unchanged":0,"uncertain":1})
+    );
+    save_terms(dir, "new", "y and OL**D**C.");
+    let diff = compare(dir, 0);
+    assert_eq!(diff["counts"]["new"], 1);
+    assert_eq!(diff["counts"]["resolved"], 2);
+}
+
+#[test]
+fn repeated_derived_context_does_not_block_an_independent_resolution() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    save_terms(dir, "old", "OLDA once.\n\nOLDA twice.\n\nOLDA twice.");
+    save_terms(dir, "new", "Fixed.");
+    let mut old: Value = serde_json::from_slice(&fs::read(dir.join("old")).unwrap()).unwrap();
+    for finding in old["artifacts"][0]["findings"].as_array_mut().unwrap() {
+        finding["fragments"][0]["evidence"]["representation"]["kind"] = json!("OcrTranscript");
+    }
+    fs::write(dir.join("old"), old.to_string()).unwrap();
+    let diff = compare(dir, 0);
+    assert_eq!(diff["counts"]["resolved"], 1);
+    assert_eq!(diff["counts"]["uncertain"], 2);
+    assert!(compare_text(dir, "old").contains(r#"resolved old "a.md":1:1"#));
+}

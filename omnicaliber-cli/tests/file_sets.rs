@@ -316,7 +316,7 @@ else:
     files = r['sets']['all']['files']
     at = {'kind': 'file', 'path': files[0]['path']}
     lines = pathlib.Path('messages.txt').read_text().splitlines()
-    result = {'findings': [{'message': line, 'primary': at} for line in lines]}
+    result = {'targets_examined': len(files), 'findings': [{'message': line, 'primary': at} for line in lines]}
 ";
 
 #[test]
@@ -341,9 +341,16 @@ fn a_set_without_facts_is_still_compared() {
     project.write("a.md", "One.\n");
     project.write("b.md", "Two.\n");
     project.write("messages.txt", "nothing here");
-    let run = project.json(&["b.md"]);
+    let run = project.json(&["--rule-coverage", "b.md"]);
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     assert_eq!(run.findings(), ["a.md: nothing here"]);
+    let record = &run.report()["file_sets"][0];
+    assert_eq!(record["worker_targets"], 2);
+    let rule = record["rule"].as_str().unwrap();
+    assert_eq!(
+        run.report()["rule_coverage"][rule]["worker_targets"]["examined"],
+        2
+    );
 }
 
 #[test]
@@ -359,6 +366,23 @@ fn a_baseline_tells_two_whole_file_findings_apart() {
     let run = project.json(&["--baseline", "baseline.json", "a.md"]);
     assert_eq!(run.code, Some(1), "{}", run.stderr);
     assert_eq!(run.findings(), ["a.md: second"]);
+}
+
+#[test]
+fn a_file_set_rule_depends_on_its_declared_files() {
+    let project = Project::with_worker(&["source"], &["*.md"], MESSAGES);
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(project.0.path().join("project.json")).unwrap()).unwrap();
+    manifest["rules"]["check"]["implementation_files"] = json!(["messages.txt"]);
+    project.write("project.json", manifest.to_string());
+    project.write("a.md", "One.");
+    project.write("messages.txt", "first");
+    let written = project.run(&["--write-baseline", "baseline.json", "a.md"]);
+    assert_eq!(written.code, Some(0), "{}", written.stderr);
+    let args = ["--baseline", "baseline.json", "a.md"];
+    assert_eq!(project.json(&args).code, Some(0));
+    project.write("messages.txt", "first\n");
+    assert_eq!(project.json(&args).findings(), ["a.md: first"]);
 }
 
 #[test]
@@ -1561,6 +1585,34 @@ fn files_from_rejects_invalid_lists_and_conflicting_inputs() {
         assert_eq!(run.code, Some(2), "{args:?}");
         assert!(run.stderr.contains(args[0]), "{}", run.stderr);
     }
+}
+
+#[test]
+fn suite_preserves_spaces_in_a_primary_prose_fact() {
+    let project = Project::with_worker(
+        &["prose"],
+        &["*.py"],
+        "
+if r['operation'] == 'collect':
+    at = r['prose']['text'].find('later phase')
+    span = {'start': at, 'end': at + len('later phase')}
+    fact = {'value': 1, 'location': {'kind': 'prose', 'span': span}}
+    result = {'facts': [fact] if at >= 0 else []}
+else:
+    result = {'findings': [{'message': 'avoid', 'primary':
+        {'kind': 'fact', 'set': 'all', 'path': f['path'], 'index': 0}}
+        for f in r['sets']['all']['files'] if f['facts']]}
+",
+    );
+    let rule = "project/check";
+    let suite = json!({"config": "omnicaliber.json", "cases": [
+        {"name": "clean", "rule": rule, "files": [{"path": "a.py", "text": "# later"}]},
+        {"name": "wrapped", "rule": rule, "files": [{"path": "a.py", "text": "# later\n# phase"}],
+         "expect": [{"finding": rule, "path": "a.py", "substring": "later phase"}]}
+    ]});
+    project.write("cases.json", suite.to_string());
+    let run = project.invoke(&["plugin", "test-suite", "cases.json"]);
+    assert_eq!(run.code, Some(0), "{} {}", run.stdout, run.stderr);
 }
 
 #[test]

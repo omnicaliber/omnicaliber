@@ -68,6 +68,7 @@ impl Project {
                 "command": ["python3", "./worker.py"],
                 "rules": {
                     "code": {"requires": ["source"], "options_schema": options},
+                    "count": {"requires": ["source"], "options_schema": options},
                     "check": {"requires": ["prose"], "options_schema": options},
                     "fields": {
                         "requires": ["omnicaliber/fact-inputs@1"],
@@ -156,6 +157,76 @@ fn rule_coverage_does_not_repeat_worker_calls() {
     assert_eq!(rows["team/check"]["status"], "unknown");
     assert_eq!(rows["team/check"]["completed"], 1);
     assert_eq!(project.read("started").lines().count(), 1);
+}
+
+#[test]
+fn worker_counts_survive_partial_failure_and_saving() {
+    let worker = format!(
+        "{FIND_NOTHING}
+if r['export'] == 'count':
+    result['targets_examined'] = 0 if r['source'] == 'alpha' else 3
+elif r['export'] == 'code':
+    result['findings'] = [{{'message': 'keep', 'location': {{'kind': 'file'}}}}]
+    if r['source'] == 'alpha':
+        result['targets_examined'] = -1
+    else:
+        result['errors'] = ['partial document check']
+elif r['export'] == 'mapped' and r['inputs']['text']['segments'][0]['text'] == 'alpha':
+    result.update(targets_examined=2, errors=['partial'])
+"
+    );
+    let project = Project::new(
+        &json!({"rules":{"team/count":{}, "team/code":{}, "team/mapped":{}, "team/fields":{}}}),
+        &worker,
+    );
+    project.write("a.txt", "alpha");
+    project.write("b.txt", "beta");
+    let run = project.json(&[
+        "--rule-coverage",
+        "--save-run",
+        "saved.json",
+        "a.txt",
+        "b.txt",
+    ]);
+    assert_eq!(run.code, Some(2), "{}", run.stderr);
+    let report = run.report();
+    let saved: Value = serde_json::from_str(&project.read("saved.json")).unwrap();
+    let rows = &report["rule_coverage"];
+    assert_eq!(saved["rule_coverage"], *rows);
+    assert_eq!(
+        rows["team/count"]["worker_targets"],
+        json!({"examined":3,"reports":2,"zero_reports":1})
+    );
+    assert_eq!(rows["team/count"]["status"], "unknown");
+    assert_eq!(rows["team/code"]["incomplete"], 2);
+    assert!(rows["team/code"].get("worker_targets").is_none());
+    assert_eq!(rows["team/fields"]["skipped"], 2);
+    assert_eq!(rows["team/mapped"]["incomplete"], 1, "{report}");
+    assert_eq!(rows["team/mapped"]["completed"], 1);
+    assert_eq!(rows["team/mapped"]["worker_targets"]["reports"], 1);
+    assert_eq!(saved["artifacts"][0]["worker_targets"]["team/count"], 0);
+    assert_eq!(saved["artifacts"][0]["worker_targets"]["team/mapped"], 2);
+    assert!(
+        saved["artifacts"][1]["worker_targets"]
+            .get("team/mapped")
+            .is_none()
+    );
+    assert!(saved.to_string().contains("targets_examined must"));
+    assert!(saved.to_string().contains("partial document check"));
+    assert_eq!(run.rules(), ["team/code", "team/code"]);
+    let quiet = project.json(&["--save-run", "quiet.json", "a.txt"]);
+    assert!(quiet.report().get("rule_coverage").is_none());
+    let quiet_saved: Value = serde_json::from_str(&project.read("quiet.json")).unwrap();
+    assert_eq!(
+        quiet_saved["rule_coverage"]["team/count"]["worker_targets"]["examined"],
+        0
+    );
+    let text = project.run(&["--rule-coverage", "a.txt"]);
+    assert!(
+        text.stderr.contains("Worker reported 0 targets"),
+        "{}",
+        text.stderr
+    );
 }
 
 #[test]

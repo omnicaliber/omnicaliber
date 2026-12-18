@@ -44,7 +44,11 @@ package reads the requests and writes the findings. This example rule finds each
    The native `omnicaliber` package is separate. Install both if you use
    the native API and write rules.
 
-2. Write the worker in `no_todo.py`. A rule is a function that gives
+2. Write the worker in `no_todo.py`. Avoid the name `omnicaliber_worker.py`.
+   Python finds that file before the installed package, so the script imports itself.
+   If you rename an existing worker, update the script path in the manifest's `command` field.
+
+   A rule is a function that gives
    findings. `prose_finding` uses the start and end of the text in `document.prose`.
 
    <!-- example: examples/docs/python-worker/no_todo.py -->
@@ -164,6 +168,40 @@ it runs the check. See [When to write custom guidance](/how-to/configure-rules/#
 
    If the worker fails, the message includes the text that the worker wrote to
    standard error. This text can come from a different rule in the same worker.
+
+## Report rule coverage
+
+Use the 0.10.0 CLI and matching worker for this feature and the next section.
+The worker package includes type information for tools such as mypy.
+
+Call `document.report_targets(count)` once per rule invocation.
+Count the subjects you checked, including those that passed.
+For example, if you checked five headings and reported two problems, call `document.report_targets(5)`.
+Report zero if the document had no headings. Omit the call if the count is unknown.
+
+Run `omnicaliber check --rule-coverage document.md` to see the [coverage summary](/reference/command-line/#rule-coverage).
+
+## Keep accepted findings when another rule changes
+
+Keep one worker. Move each rule into a module and leave the imports and registration in the startup script.
+In `project.json`, list the files each rule uses under `implementation_files` in its manifest entry.
+
+```json
+{
+  "requires": ["prose"],
+  "options_schema": { "type": "object" },
+  "implementation_files": ["no_todo.py", "markers.py"]
+}
+```
+
+Use paths relative to the manifest. Include indirect imports and data files that define the rule.
+If another rule uses `markers.py`, list it there too.
+Editing `no_todo.py` then preserves accepted findings for rules with separate declarations.
+Editing `markers.py` affects both rules.
+
+The CLI cannot trace Python imports. Without a list, a rule depends on every file the plugin declares.
+Changes to the startup script or plugin version affect every rule.
+Review existing findings when you first add the lists because they change the baseline identities.
 
 ## Run a single file with uv
 
@@ -502,6 +540,9 @@ shows how to use files as examples and how to test fixes.
 Each expected finding needs either a nonempty `substring` or `"whole_file": true`.
 For example, `{"finding": "project/validate", "whole_file": true}` checks that
 the rule reports the file itself. A span covering every character fails this test.
+
+In 0.10.0, use `"substring": "later phase"` for a prose match across two comment lines.
+Omit the comment prefixes. Inline formatting inside a word adds no space.
 
 To distinguish two warnings on the same text, pass `code="unresolved"` to `prose_finding`.
 Add `"code": "unresolved"` to the expected finding. The test will still pass

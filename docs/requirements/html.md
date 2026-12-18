@@ -31,6 +31,30 @@ entity shall map both characters to that spelling. Literal text shall map to
 its exact bytes. CRLF normalization shall retain the two-byte source evidence.
 No automatic edit is promised by these mappings.
 
+### Template text between table rows
+
+A Django conditional such as `{% if show %}<tr><td>Item</td></tr>{% endif %}`
+puts text where HTML expects rows. SWC can move both tags before the table
+and join them into one text node. Its source range then includes `Item`,
+which belongs to the cell. This also happens with ordinary text between rows.
+
+If the captured characters disagree with the node, the adapter shall exclude
+characters covered by other text nodes strictly inside its range, including
+hidden text. The remaining characters must reproduce the node exactly. Each
+keeps its original byte range. If the match still fails, the CLI shall report
+the mapping error, leave suppressions in that file unjudged and retain
+findings from other files.
+
+We follow [ESLint's unused directive check](https://eslint.org/docs/latest/use/configure/rules#report-unused-eslint-disable-comments)
+and track whether each directive suppressed a finding. We distinguish
+a rule that found nothing from one that could not run. We keep one source
+file for [suppression accounting](finding-management.md#unused-suppressions).
+[HTML-Validate transformers](https://html-validate.org/usage/transformers.html)
+extract HTML chunks from mixed input. We avoid splitting templates into
+chunks because a comment before a conditional can govern a row inside it.
+The adapter reads template tags as static text. It neither evaluates conditions
+nor predicts which rows a browser will display.
+
 ## Eligible prose
 
 Text under ordinary body elements shall participate, including headings,

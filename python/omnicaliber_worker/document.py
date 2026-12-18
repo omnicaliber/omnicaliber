@@ -48,8 +48,23 @@ class DocumentFinding:
         return encoded if self.fix is None else {**encoded, "fix": self.fix}
 
 
-class Document:
-    """The checked file. Every rule of one request shares it, so it has no setters."""
+class _TargetCount:
+    _examined: int | None = None
+
+    def report_targets(self, count: int) -> None:
+        """Report how many distinct targets this rule examined in this call."""
+        if type(count) is not int or not 0 <= count <= 0xFFFFFFFF:
+            raise ValueError("targets_examined must be an unsigned 32-bit integer")
+        if self._examined is not None:
+            raise ValueError("report_targets can only be called once")
+        self._examined = count
+
+    def _coverage(self) -> dict[str, int]:
+        return {} if self._examined is None else {"targets_examined": self._examined}
+
+
+class Document(_TargetCount):
+    """One rule's view of the checked file."""
 
     def __init__(self, request: Mapping) -> None:
         self._request = request
@@ -284,9 +299,20 @@ class DocumentRule:
     check: Callable[[Document, dict], Iterable[DocumentFinding] | None]
 
     def result(self, document: Document, options: dict) -> dict:
+        # Exports run sequentially and share the document's cached text indexes.
+        document._examined = None
         findings = []
-        for finding in self.check(document, options) or ():
-            if not isinstance(finding, DocumentFinding):
-                raise TypeError("a document rule returns the document's findings")
-            findings.append(finding.encode())
-        return {"findings": findings}
+        try:
+            for finding in self.check(document, options) or ():
+                if not isinstance(finding, DocumentFinding):
+                    raise TypeError("a document rule returns the document's findings")
+                findings.append(finding.encode())
+        except Exception as error:
+            if not findings and document._examined is None:
+                raise
+            return {
+                "findings": findings,
+                "errors": [f"{type(error).__name__}: {error}"],
+                **document._coverage(),
+            }
+        return {"findings": findings, **document._coverage()}

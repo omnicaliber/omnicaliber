@@ -2,16 +2,37 @@
 use omnicaliber_core::execution::{run::RunPlan, run_results::RunReport};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 #[derive(Default, Serialize)]
 pub(crate) struct Row {
     status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worker_targets: Option<WorkerTargets>,
     completed: usize,
     empty: usize,
     incomplete: usize,
     skipped: usize,
     reasons: BTreeSet<String>,
     advice: &'static str,
+}
+
+#[derive(Default, Serialize)]
+struct WorkerTargets {
+    examined: u64,
+    reports: usize,
+    zero_reports: usize,
+}
+
+impl Row {
+    fn report_targets(&mut self, count: Option<u32>) {
+        if let Some(count) = count {
+            let totals = self.worker_targets.get_or_insert_default();
+            totals.examined += u64::from(count);
+            totals.reports += 1;
+            totals.zero_reports += usize::from(count == 0);
+        }
+    }
 }
 
 pub(crate) type Summary = BTreeMap<String, Row>;
@@ -78,6 +99,7 @@ impl Expected {
                     continue;
                 }
                 let row = rows.entry(id.to_string()).or_default();
+                row.report_targets(artifact.worker_targets(id));
                 if !artifact.completed().contains(id) {
                     row.incomplete += 1;
                 } else if let Some(reason) = artifact.empty_targets(id) {
@@ -107,7 +129,7 @@ impl Expected {
                 } else {
                     (
                         "unknown",
-                        "Worker completed. Inspect its own evidence for individual targets.",
+                        "The host cannot verify which targets the worker examined.",
                     )
                 }
             } else if row.empty > 0 {
@@ -130,6 +152,9 @@ impl Expected {
                         ..Row::default()
                     },
                 );
+            }
+            if let Some(row) = self.sets.get_mut(record.rule.as_str()) {
+                row.report_targets(record.worker_targets);
             }
         }
         rows.extend(self.sets);
@@ -155,6 +180,16 @@ pub(crate) fn print(rows: &Summary, report: &RunReport) {
             line.push_str(" (");
             line.push_str(&counts.join(", "));
             line.push(')');
+        }
+        if let Some(targets) = &row.worker_targets {
+            let _ = write!(
+                line,
+                " Worker reported {} targets (reports {}/{}, zero counts {}).",
+                targets.examined,
+                targets.reports,
+                row.completed + row.incomplete,
+                targets.zero_reports
+            );
         }
         for reason in &row.reasons {
             line.push(' ');

@@ -268,6 +268,43 @@ class DocumentTests(unittest.TestCase):
 
 
 class RespondTests(unittest.TestCase):
+    def test_partial_results_share_indexes_and_keep_findings_after_a_bad_count(self):
+        indexes = []
+
+        def check(document, _options):
+            yield document.source_finding(0, 1, "keep")
+            indexes.append(document._located_source)
+            document.report_targets(-1)
+
+        worker = Worker(
+            "test", "1", {"a": DocumentRule(check), "b": DocumentRule(check)}
+        )
+        replies = list(worker.respond(request(1, ["a", "b"], source="é")))
+        for reply in replies:
+            result = reply["result"]
+            self.assertEqual(result["findings"][0]["message"], "keep")
+            self.assertIn("targets_examined", result["errors"][0])
+            self.assertNotIn("targets_examined", result)
+        self.assertIs(indexes[0], indexes[1])
+
+    def test_target_counts_belong_to_one_export(self):
+        worker = Worker(
+            "test",
+            "1",
+            {
+                "zero": DocumentRule(lambda doc, _: doc.report_targets(0)),
+                "silent": DocumentRule(lambda *_: None),
+                "some": DocumentRule(lambda doc, _: doc.report_targets(3)),
+            },
+        )
+        replies = list(worker.respond(request(1, ["zero", "silent", "some"])))
+        self.assertEqual(replies[0]["result"]["targets_examined"], 0)
+        self.assertNotIn("targets_examined", replies[1]["result"])
+        self.assertEqual(replies[2]["result"]["targets_examined"], 3)
+        for count in (True, -1, 2**32, 1.5):
+            with self.assertRaises(ValueError):
+                Document({}).report_targets(count)  # ty: ignore[invalid-argument-type]
+
     def test_one_failure_keeps_the_other_rules_findings(self):
         def broken(_document, _options):
             raise RuntimeError("broken rule")

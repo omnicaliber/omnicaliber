@@ -213,6 +213,17 @@ impl Plugins {
         }
         for (name, rule) in &manifest.rules {
             register(&mut self.rules, manifest, name)?;
+            if !rule.implementation_files.is_empty()
+                && (manifest.command.is_empty()
+                    || manifest.component_digest.is_some()
+                    || rule.implementation_files.iter().any(|file| {
+                        file.is_empty() || file.contains('\0') || !Path::new(file).is_relative()
+                    }))
+            {
+                return Err(format!(
+                    "{name}: implementation_files requires a command worker and nonempty relative paths"
+                ));
+            }
             if manifest.browser_module.is_some() {
                 if rule.requires != ["omnicaliber/live-page@1"]
                     || !rule.inputs.is_empty()

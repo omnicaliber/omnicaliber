@@ -25,7 +25,7 @@ impl FrontMatter {
 /// A YAML value with a location in the original Markdown snapshot.
 #[derive(Debug)]
 pub struct FrontMatterNode {
-    /// Scalar source envelope; collections have an empty span at their start.
+    /// Source envelope. Markdown collections use an empty span at their start.
     /// This is not a character-by-character map of decoded strings.
     pub span: Range<usize>,
     /// Decoded YAML value.
@@ -151,6 +151,17 @@ fn error(message: impl Into<String>, offset: usize) -> YamlError {
 
 /// Parse a standalone YAML file, which may hold at most one document.
 pub(crate) fn load_file(source: &str) -> Result<Option<FrontMatterNode>, YamlError> {
+    load_single(source, false)
+}
+
+pub(crate) fn load_structured_file(source: &str) -> Result<Option<FrontMatterNode>, YamlError> {
+    load_single(source, true)
+}
+
+fn load_single(
+    source: &str,
+    include_collections: bool,
+) -> Result<Option<FrontMatterNode>, YamlError> {
     let (documents, offsets) = load(source, 0)?;
     if let Some(second) = documents.get(1) {
         let start = offsets[second.span.start.index().min(offsets.len() - 1)];
@@ -158,7 +169,7 @@ pub(crate) fn load_file(source: &str) -> Result<Option<FrontMatterNode>, YamlErr
     }
     documents
         .first()
-        .map(|root| convert(root, &offsets, 0, Some(source)))
+        .map(|root| convert(root, &offsets, 0, Some(source), include_collections))
         .transpose()
 }
 
@@ -233,7 +244,7 @@ fn read(source: &str) -> Result<Option<FrontMatter>, YamlError> {
         if matches!(closing.trim_end_matches([' ', '\t']), "---" | "...") {
             let (documents, offsets) = load(&source[yaml_start..cursor], yaml_start)?;
             let mut root = match documents.first() {
-                Some(node) => convert(node, &offsets, 0, None)?,
+                Some(node) => convert(node, &offsets, 0, None, false)?,
                 None => FrontMatterNode {
                     span: yaml_start..yaml_start,
                     value: FrontMatterValue::Null,
@@ -325,6 +336,7 @@ fn convert(
     offsets: &[usize],
     depth: usize,
     alias_source: Option<&str>,
+    include_collections: bool,
 ) -> Result<FrontMatterNode, YamlError> {
     let start = offsets[node.span.start.index().min(offsets.len() - 1)];
     let end = offsets[node.span.end.index().min(offsets.len() - 1)];
@@ -345,7 +357,9 @@ fn convert(
             FrontMatterValue::Sequence(
                 items
                     .iter()
-                    .map(|item| convert(item, offsets, depth + 1, alias_source))
+                    .map(|item| {
+                        convert(item, offsets, depth + 1, alias_source, include_collections)
+                    })
                     .collect::<Result<_, _>>()?,
             )
         }
@@ -360,8 +374,8 @@ fn convert(
                             return Err(error("mapping keys must be strings", key));
                         }
                         Ok((
-                            convert(key, offsets, depth + 1, alias_source)?,
-                            convert(value, offsets, depth + 1, alias_source)?,
+                            convert(key, offsets, depth + 1, alias_source, include_collections)?,
+                            convert(value, offsets, depth + 1, alias_source, include_collections)?,
                         ))
                     })
                     .collect::<Result<_, _>>()?,
@@ -375,6 +389,21 @@ fn convert(
     // Front-matter callers omit alias_source to preserve their existing mapping.
     if alias_source.is_some_and(|source| source.as_bytes().get(start) == Some(&b'*')) {
         relocate(&mut result, &(start..end.max(start)));
+    } else if include_collections && let Some(source) = alias_source {
+        // Saphyr marks the closing delimiter of a flow collection. A block
+        // can end at the next record, so stop at its last child instead.
+        let (last, close) = match &result.value {
+            FrontMatterValue::Sequence(items) => (items.last(), b']'),
+            FrontMatterValue::Mapping(entries) => (entries.last().map(|(_, value)| value), b'}'),
+            _ => {
+                trim(&mut result, source);
+                return Ok(result);
+            }
+        };
+        result.span.end = match source.as_bytes().get(end) {
+            Some(byte) if *byte == close => end + 1,
+            _ => last.map_or(start, |child| child.span.end.max(start)),
+        };
     }
     Ok(result)
 }

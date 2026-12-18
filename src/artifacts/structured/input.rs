@@ -345,6 +345,13 @@ impl StructuredData for Record<'_> {
             .location(&format!("{}{pointer}", self.pointer));
         (span.start + self.part.offset)..(span.end + self.part.offset)
     }
+    fn key_location(&self, pointer: &str, name: &str) -> Range<usize> {
+        let span = self
+            .part
+            .document
+            .key_location(&format!("{}{pointer}", self.pointer), name);
+        (span.start + self.part.offset)..(span.end + self.part.offset)
+    }
 }
 pub(crate) struct Field<'a> {
     input: &'a Input<'a>,

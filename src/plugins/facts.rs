@@ -207,7 +207,7 @@ pub(crate) struct PreparedInputs {
 
 /// Findings or their errors, with the targets that the worker couldn't judge.
 pub(crate) type FactResults<T> = (
-    Vec<Result<T, String>>,
+    super::WorkerResult<T>,
     Vec<crate::execution::run_results::TargetOutcome>,
 );
 
@@ -218,6 +218,25 @@ pub(crate) struct FactDiagnostic {
 }
 
 impl PreparedInputs {
+    fn wire_inputs(
+        &self,
+    ) -> Result<BTreeMap<String, protocol::InputCheckRequestInputsValue>, String> {
+        // Count repeated bindings before JSON construction duplicates their values.
+        if self
+            .inputs
+            .values()
+            .map(|facts| facts.serialized_bytes())
+            .sum::<usize>()
+            > 8 * 1_048_576
+        {
+            return Err("fact inputs exceed 8 MiB".into());
+        }
+        self.inputs
+            .iter()
+            .map(|(name, facts)| Ok((name.clone(), facts.to_protocol()?)))
+            .collect()
+    }
+
     pub(crate) fn extraction_errors(&self) -> Vec<String> {
         let mut errors = Vec::new();
         for (name, facts) in &self.inputs {
@@ -582,26 +601,13 @@ impl Host {
     ) -> Result<FactResults<T>, String> {
         let worker = self.plugins.rule_worker(id)?;
         let inputs = &prepared.inputs;
-        // Count repeated bindings before JSON construction duplicates their values.
-        if inputs
-            .values()
-            .map(|facts| facts.serialized_bytes())
-            .sum::<usize>()
-            > 8 * 1_048_576
-        {
-            return Err("fact inputs exceed 8 MiB".into());
-        }
-        let wire = inputs
-            .iter()
-            .map(|(name, facts)| Ok((name.clone(), facts.to_protocol()?)))
-            .collect::<Result<_, String>>()?;
         let request = protocol::InputCheckRequest {
             operation: protocol::InputCheckRequestOperation::CheckInputs1,
             protocol: worker.manifest.protocol.into(),
             request: super::requests::UNNUMBERED,
             export: local_name(id)?.into(),
             options: super::requests::object(options)?,
-            inputs: wire,
+            inputs: prepared.wire_inputs()?,
             plan: prepared.plan.clone(),
         };
         let mut response = self
@@ -617,6 +623,8 @@ impl Host {
             .ok_or("invalid input result")?
             .remove("outcomes")
             .unwrap_or_else(|| json!([]));
+        let mut count_errors = Vec::new();
+        let targets_examined = super::adapters::take_count(&mut response, &mut count_errors);
         let result: protocol::InputsChecked =
             serde_json::from_value(response).map_err(|e| format!("invalid input result: {e}"))?;
         prepared.validate_response(&result)?;
@@ -674,10 +682,17 @@ impl Host {
                 .errors
                 .into_iter()
                 .chain(errors)
+                .chain(count_errors)
                 .chain(prepared.extraction_errors())
                 .map(Err),
         );
-        Ok((checked, outcomes))
+        Ok((
+            super::WorkerResult {
+                findings: checked,
+                targets_examined,
+            },
+            outcomes,
+        ))
     }
 }
 

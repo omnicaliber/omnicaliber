@@ -15,7 +15,7 @@ from types import MappingProxyType
 
 from ._channel import standard_streams
 from ._limits import MAX_RECORDS
-from .document import Document, DocumentFinding, DocumentRule, Edit, Fix
+from .document import Document, DocumentFinding, DocumentRule, Edit, Fix, _TargetCount
 from .file_sets import (
     CollectedFact,
     CollectedFile,
@@ -247,7 +247,7 @@ class RelationshipsView:
     outcomes: tuple[ExtractionOutcome, ...]
 
 
-class Invocation:
+class Invocation(_TargetCount):
     """Identity, evidence, and result services for fixed named-input rules."""
 
     def __init__(self, inputs: dict, decisions: Decisions | None = None) -> None:
@@ -548,6 +548,7 @@ class Invocation:
                 for name, value in self._inputs.items()
             },
             "findings": findings,
+            **self._coverage(),
             "outcomes": outcomes,
             "errors": errors,
             "plan": plan,

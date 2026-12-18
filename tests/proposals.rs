@@ -201,6 +201,9 @@ async fn validates_shifted_findings_and_persists_display_only_suggestions() {
     let report = account.report().unwrap();
     assert_eq!(report.entries.len(), 1);
     assert_eq!(report.cached_decisions, 1);
+    assert_eq!(report.cache_savings.estimated_savings_usd, Some(0.005));
+    assert_eq!(report.cache_savings.hit_rate_percent, Some(50.0));
+    assert_eq!(report.cache_savings.savings_percent, Some(50.0));
     assert!((report.reported_usd - 0.005).abs() < f64::EPSILON);
     let changed = ProposalRequest {
         style: "Use commas",

@@ -33,7 +33,7 @@ mod mapped;
 #[cfg(not(target_arch = "wasm32"))]
 mod set_calls;
 mod sources;
-pub(crate) use adapters::front_matter;
+pub(crate) use adapters::{WorkerResult, front_matter};
 #[cfg(not(target_arch = "wasm32"))]
 pub use admission::Admission;
 #[cfg(not(target_arch = "wasm32"))]

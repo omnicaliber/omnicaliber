@@ -30,6 +30,7 @@ pub(crate) struct CollectInput<'a> {
 
 /// What a compare step returned. An inner error covers only its own finding.
 pub(crate) struct Comparison {
+    pub(crate) targets_examined: Option<u32>,
     pub(crate) findings: Vec<Result<Compared, String>>,
     pub(crate) errors: Vec<String>,
 }
@@ -141,6 +142,8 @@ impl Host {
         let mut result = self.call(worker, request, cancellation, None).await?;
         let findings = take(&mut result, "findings")
             .ok_or("invalid compare result: a findings array is required")?;
+        let mut errors = Vec::new();
+        let targets_examined = super::adapters::take_count(&mut result, &mut errors);
         let rest: protocol::Compared = serde_json::from_value(result)
             .map_err(|error| format!("invalid compare result: {error}"))?;
         let findings = check_each(findings, |value| {
@@ -161,9 +164,11 @@ impl Host {
                 }),
             }
         });
+        errors.extend(rest.errors);
         Ok(Comparison {
+            targets_examined,
             findings,
-            errors: rest.errors,
+            errors,
         })
     }
 
@@ -185,7 +190,7 @@ impl Host {
         let mut files = self
             .plugins
             .rule_worker(id.as_str())?
-            .implementation_files()?;
+            .rule_files(Some(self.rule_definition(id.as_str())?))?;
         if self.reads_prose(id)? {
             for selection in self.settings().formats.values() {
                 files.extend(
@@ -211,13 +216,15 @@ impl Host {
             .rules
             .get(id.as_str())
             .ok_or("the rule has no configuration")?;
+        let rule = self.rule_definition(id.as_str())?;
         let mut facts = json!({
             "plugin": self.plugin_facts(worker, cancellation),
             "rule": id,
-            "manifest": self.rule_definition(id.as_str())?,
+            "manifest": rule,
             "options": settings.options,
             "sets": settings.sets,
         });
+        self.record_implementation(&mut facts, worker, Some(rule), cancellation);
         if self.reads_prose(id)? {
             let producers: BTreeMap<_, _> = self
                 .settings()

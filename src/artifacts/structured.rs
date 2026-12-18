@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::{
     artifacts::markdown::FrontMatterNode,
-    artifacts::markdown::front_matter::load_file,
+    artifacts::markdown::front_matter::load_structured_file,
     artifacts::text::{Position, SourceIndex, TextSource},
 };
 
@@ -30,11 +30,15 @@ pub trait StructuredData: TextSource {
     fn value(&self) -> &Value;
     /// Source envelope for a JSON Pointer, falling back to its nearest parent.
     fn location(&self, pointer: &str) -> Range<usize>;
+    /// Source of a property name, falling back to the containing object.
+    fn key_location(&self, pointer: &str, _name: &str) -> Range<usize> {
+        self.location(pointer)
+    }
 }
 
 #[derive(Debug)]
 enum Locations {
-    Json(BTreeMap<String, Range<usize>>),
+    Json(BTreeMap<String, JsonLocation>),
     Yaml(FrontMatterNode),
     Csv {
         span: Range<usize>,
@@ -73,7 +77,7 @@ impl<'a> Document<'a> {
     /// Rejects malformed or multiple documents, non-string keys, non-finite
     /// numbers, and nesting deeper than 128 levels.
     pub fn parse_yaml(source: &'a str) -> Result<Self, String> {
-        let root = load_file(source)
+        let root = load_structured_file(source)
             .map_err(|error| error.in_file(source))?
             .unwrap_or(FrontMatterNode {
                 span: 0..0,
@@ -114,8 +118,8 @@ impl StructuredData for Document<'_> {
             Locations::Json(locations) => {
                 let mut path = pointer;
                 loop {
-                    if let Some(span) = locations.get(path) {
-                        return span.clone();
+                    if let Some(location) = locations.get(path) {
+                        return location.value.clone();
                     }
                     match path.rsplit_once('/') {
                         Some((parent, _)) => path = parent,
@@ -123,6 +127,19 @@ impl StructuredData for Document<'_> {
                     }
                 }
             }
+        }
+    }
+    fn key_location(&self, pointer: &str, name: &str) -> Range<usize> {
+        match &self.locations {
+            Locations::Yaml(root) => yaml_key_location(root, pointer, name),
+            Locations::Json(locations) => {
+                let token = name.replace('~', "~0").replace('/', "~1");
+                locations
+                    .get(&format!("{pointer}/{token}"))
+                    .and_then(|location| location.key.clone())
+                    .unwrap_or_else(|| self.location(pointer))
+            }
+            Locations::Csv { span, .. } => span.clone(),
         }
     }
 }
@@ -155,13 +172,6 @@ pub(crate) struct JsonLocation {
     pub(crate) value: Range<usize>,
 }
 
-// Ordinary structured checks need only value spans. Keep key spans for workers.
-impl From<JsonLocation> for Range<usize> {
-    fn from(location: JsonLocation) -> Self {
-        location.value
-    }
-}
-
 /// Bound repeated prefixes even when a short array sits under a long key.
 #[derive(Default)]
 pub(crate) struct LocationBudget(usize);
@@ -176,9 +186,9 @@ impl LocationBudget {
     }
 }
 
-pub(crate) fn parse_json_parts<T: From<JsonLocation>>(
+pub(crate) fn parse_json_parts(
     source: &str,
-) -> Result<(Value, BTreeMap<String, T>), String> {
+) -> Result<(Value, BTreeMap<String, JsonLocation>), String> {
     let value = serde_json::from_str(source).map_err(|error| error.to_string())?;
     let mut locations = BTreeMap::new();
     json_locations(
@@ -192,12 +202,12 @@ pub(crate) fn parse_json_parts<T: From<JsonLocation>>(
     Ok((value, locations))
 }
 
-fn json_locations<T: From<JsonLocation>>(
+fn json_locations(
     source: &str,
     cursor: &mut usize,
     pointer: String,
     key: Option<Range<usize>>,
-    locations: &mut BTreeMap<String, T>,
+    locations: &mut BTreeMap<String, JsonLocation>,
     budget: &mut LocationBudget,
 ) -> Result<(), String> {
     budget.charge(&pointer)?;
@@ -254,8 +264,7 @@ fn json_locations<T: From<JsonLocation>>(
         JsonLocation {
             key,
             value: start..*cursor,
-        }
-        .into(),
+        },
     );
     Ok(())
 }

@@ -200,6 +200,11 @@ Give each rule at least one case with an empty `expect` to check for false posit
 An unknown field in an expectation causes exit code 2.
 The error gives the field name, file, line and column.
 
+For a prose match, use the original spellings from the primary source spans.
+Write `"substring": "later phase"` for `// later` followed by `// phase`.
+The harness keeps the space between lines and omits the comment prefixes.
+Inline markup within a word adds no space.
+
 To check which warning fired on that text, add a [finding code](../../schemas/worker-protocol/README.md#finding-codes).
 The [Rust suite](rust-phrases.cases.json) requires `"code": "avoid-phrase"`
 in its Markdown case. A different or missing code fails even if the message
@@ -306,6 +311,12 @@ Rules declare `requires` as a list of `prose`, `source`, `front_matter`, and `da
 `provides: ["prose"]` and `options_schema`. Reporter entries are option schemas.
 Schemas use the host's JSON Schema validator; external references are not
 fetched. Unknown manifest fields and invalid schemas fail during loading.
+
+For a worker with several rules, list each rule's modules and data files in
+`implementation_files` relative to the manifest. Include shared dependencies
+in every rule that uses them. A rule without a list depends on all files
+declared by the plugin. The host cannot discover undeclared imports.
+See [baseline matching](../../docs/requirements/finding-management.md#rules-in-one-worker).
 
 Manifest paths resolve relative to the configuration file. Executable paths containing
 a slash resolve relative to the manifest directory; bare names use `PATH`.

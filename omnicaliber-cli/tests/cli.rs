@@ -611,6 +611,58 @@ fn dotenv_is_local_explicit_and_overridden_by_shell() {
 }
 
 #[test]
+fn baselines_allow_media_only_when_selection_skips_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("note.md"), "# Title\n\n### Details\n").unwrap();
+    std::fs::write(root.join("guide.pdf"), b"%PDF-").unwrap();
+    std::fs::write(
+        root.join("omnicaliber.json5"),
+        "{rules: {'omnicaliber/heading-increment': {severity: 'error'}, 'omnicaliber/pdf-title-required': {}}}",
+    )
+    .unwrap();
+    let invoke = |rule: &str, flags: &[&str], code| {
+        let result = run_with_input(
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(root)
+                .args(["check", "--rule", rule])
+                .args(flags)
+                .arg("."),
+            &[],
+        );
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
+        result
+    };
+    let headings = "omnicaliber/heading-increment";
+    let finding = invoke(headings, &[], 1);
+    assert!(String::from_utf8_lossy(&finding.stdout).contains(headings));
+    invoke(headings, &["--write-baseline", "base.json"], 0);
+    let baseline = root.join("base.json");
+    let original = std::fs::read(&baseline).unwrap();
+    let recorded: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let entries = recorded["entries"].as_object().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(entries.contains_key("note.md"));
+    let matched = invoke(headings, &["--baseline", "base.json"], 0);
+    assert_eq!(matched.stdout, b"");
+
+    for flag in ["--baseline", "--write-baseline"] {
+        for (selection, reason) in [
+            (
+                "omnicaliber/heading-increment,omnicaliber/pdf-title-required",
+                "guide.pdf: baselines are not supported",
+            ),
+            ("omnicaliber/unknown-rule", "omnicaliber/unknown-rule"),
+        ] {
+            let failure = invoke(selection, &[flag, "base.json"], 2);
+            let error = String::from_utf8_lossy(&failure.stderr);
+            assert!(error.contains(reason), "{error}");
+            assert_eq!(std::fs::read(&baseline).unwrap(), original);
+        }
+    }
+}
+
+#[test]
 fn baseline_matches_evidence_and_preserves_previous_file_on_errors() {
     let directory =
         std::env::temp_dir().join(format!("omnicaliber-baseline-{}", std::process::id()));
@@ -836,6 +888,59 @@ fn plugins_test_distinguishes_invalid_expectations_from_mismatches() {
         output.contains("missing text") && output.contains("unexpected") && output.contains('—'),
         "{output}"
     );
+}
+
+#[test]
+fn suite_preserves_word_boundaries_and_check_quotes_each_source_span() {
+    use serde_json::json;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let rule = "phrases/avoid";
+    let phrase = "a later phase";
+    let policy = json!({
+        "plugins": [{"manifest": workspace_root().join("examples/plugins/phrases.json"), "version": "1.0.0"}],
+        "rules": {(rule): {"severity": "error", "options": {"phrase": phrase}}}
+    });
+    std::fs::write(root.join("omnicaliber.json"), policy.to_string()).unwrap();
+    let source = "  // a later\r\n    // phase\r\n";
+    std::fs::write(root.join("a.ts"), source).unwrap();
+    let expected = json!([{"finding": rule, "substring": phrase}]);
+    let mut suite = json!({"config": "omnicaliber.json", "cases": [
+        {"name": "clean", "rule": rule, "path": "clean.ts", "text": "// later"},
+        {"name": "wrapped", "rule": rule, "fixture": "a.ts", "expect": expected},
+        {"name": "block", "rule": rule, "path": "block.ts", "text": "/** a later\n * phase */", "expect": expected},
+        {"name": "one line", "rule": rule, "path": "one.ts", "text": "// a later phase", "expect": expected},
+        {"name": "inline", "rule": rule, "format": "md", "text": "a lat**er** phase", "expect": expected},
+        {"name": "wrapped tag", "rule": rule, "format": "html",
+         "text": "<p>a lat<strong\n class='x'>er</strong> phase</p>", "expect": expected}
+    ]});
+    let run_suite = |cases: &serde_json::Value, status| {
+        std::fs::write(root.join("cases.json"), cases.to_string()).unwrap();
+        command_output(root, &["plugin", "test-suite", "cases.json"], status)
+    };
+    run_suite(&suite, 0);
+    suite["cases"][1]["expect"][0]["substring"] = json!("a laterphase");
+    let failure = String::from_utf8(run_suite(&suite, 1).stdout).unwrap();
+    assert!(
+        failure.contains(r#"phrases/avoid ~ "a later phase""#),
+        "{failure}"
+    );
+
+    let text = String::from_utf8(command_output(root, &["check", "a.ts"], 1).stdout).unwrap();
+    assert!(
+        text.contains("a.ts:1:6:") && text.contains("\"a later\"\n  a.ts:2:8: \"phase\""),
+        "{text}"
+    );
+    let output = command_output(root, &["check", "--output-format", "json", "a.ts"], 1);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let fragments = report["artifacts"][0]["findings"][0]["fragments"]
+        .as_array()
+        .unwrap();
+    assert_eq!(fragments.len(), 2);
+    for (fragment, span) in fragments.iter().zip([5..12, 21..26]) {
+        assert_eq!(fragment["span"], json!(span));
+        assert_eq!(fragment["excerpt"], source[span]);
+    }
 }
 
 #[test]
@@ -1124,6 +1229,56 @@ fn unmatched_remote_override_does_not_load_credentials() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn html_table_conditionals_keep_original_suppression_locations() {
+    let directive = "<!-- omnicaliber-disable-next-line omnicaliber/no-em-dash: quoted text -->";
+    let check = |comment: &str, cell: &str| {
+        let source = format!(
+            "<table>\r\n{{% if show %}}\r\n{comment}\r\n<tr><td>é{cell}</td></tr>\r\n{{% endif %}}\r\n</table>"
+        );
+        let result = run(&["--format", "html", "-"], source.as_bytes());
+        assert!(result.stderr.is_empty(), "{result:?}");
+        (
+            result.status.code(),
+            String::from_utf8(result.stdout).unwrap(),
+        )
+    };
+    let (status, output) = check("", "&mdash;");
+    assert_eq!(status, Some(1));
+    assert!(
+        output.contains("-:4:11: error: omnicaliber/no-em-dash:"),
+        "{output}"
+    );
+    assert!(output.contains("\"&mdash;\""));
+    assert_eq!(check(directive, "&mdash;"), (Some(0), String::new()));
+    let (status, output) = check(directive, "plain");
+    assert_eq!(status, Some(1));
+    assert!(
+        output.contains("-:3:1: error: omnicaliber/unused-suppression:"),
+        "{output}"
+    );
+    assert!(output.contains(directive));
+}
+
+#[test]
+fn html_mapping_failure_keeps_other_files_findings() {
+    let directory = tempfile::tempdir().unwrap();
+    let bad = directory.path().join("broken.html");
+    let good = directory.path().join("ordinary.html");
+    std::fs::write(&bad, "<!-- omnicaliber-disable: quotation -->\n<p>a\0b</p>").unwrap();
+    std::fs::write(&good, "<p>café&mdash;aside</p>").unwrap();
+    let result = run(&[bad.to_str().unwrap(), good.to_str().unwrap()], b"");
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    let output = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        String::from_utf8(result.stderr)
+            .unwrap()
+            .contains("cannot map recovered HTML text")
+    );
+    assert!(output.contains("ordinary.html:1:9:"), "{output}");
+    assert!(!output.contains("unused-suppression"));
 }
 
 #[test]
@@ -1963,7 +2118,7 @@ fn decision_cache_bypass_avoids_storage_even_for_remote_rules() {
     let document = root.join("input.md");
     std::fs::write(&document, "Clean.").unwrap();
     let cache = root.join("cache");
-    let command = |bypass: bool| {
+    let command = |bypass: bool, explicit: bool| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
         cmd.arg("check");
         cmd.current_dir(workspace_root());
@@ -1974,20 +2129,29 @@ fn decision_cache_bypass_avoids_storage_even_for_remote_rules() {
             "--budget",
         ])
         .arg(&budget)
-        .arg("--cache-dir")
-        .arg(&cache)
         .arg(&document)
+        .env("OMNICALIBER_CACHE_DIR", &cache)
+        .env("OMNICALIBER_CACHE_NAMESPACE", "ci")
         .env("OPENROUTER_API_KEY", "test-key");
+        if explicit {
+            cmd.env("OMNICALIBER_CACHE_NAMESPACE", "")
+                .args(["--cache-namespace", "override", "--cache-dir"])
+                .arg(root.join("explicit"));
+        }
         if bypass {
             cmd.arg("--no-cache");
         }
         cmd.output().unwrap()
     };
-    let bypass = command(true);
+    let bypass = command(true, false);
     assert_eq!(bypass.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&bypass.stderr).contains("budget exhausted"));
     assert!(!cache.exists());
-    let cached = command(false);
+    let overridden = command(false, true);
+    assert_eq!(overridden.status.code(), Some(2));
+    assert!(root.join("explicit/decisions.sqlite3").exists());
+    assert!(!cache.exists());
+    let cached = command(false, false);
     assert_eq!(cached.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&cached.stderr).contains("budget exhausted"));
     assert!(cache.join("decisions.sqlite3").exists());
@@ -3003,7 +3167,6 @@ fn configuration_excludes_files_from_discovery_only() {
     }
     configure("'docs/fixtures/**', '**/*.png'");
 
-    // Excluding the image also keeps it from blocking a baseline run.
     let baseline = root.join("baseline.txt");
     std::fs::write(&baseline, r#"{"version":4,"entries":{}}"#).unwrap();
     for args in [
@@ -3163,8 +3326,8 @@ fn published_pre_commit_hook_matches_the_cli() {
             .unwrap()
     };
     let mut offered: Vec<_> = field("files")
-        .strip_prefix(r"'(?i)\.(")
-        .and_then(|pattern| pattern.strip_suffix(")$'"))
+        .strip_prefix(r"'^omnicaliber\.json5$|(?i:\.(")
+        .and_then(|pattern| pattern.strip_suffix("))$'"))
         .unwrap()
         .split('|')
         .collect();
@@ -3185,20 +3348,71 @@ fn published_pre_commit_hook_matches_the_cli() {
     assert_eq!(offered, expected);
 
     let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let config = root.join("omnicaliber.json5");
+    let check = |files: &[&str]| {
+        let mut command = field("entry").split_whitespace();
+        assert_eq!(command.next(), Some("omnicaliber"));
+        run_with_input(
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(root)
+                .args(command)
+                .args(files),
+            b"",
+        )
+    };
+    std::fs::write(&config, "{exclude: ['vendor'], rules: {}}").unwrap();
+    let excluded = check(&["vendor/x.md"]);
+    assert_eq!(excluded.status.code(), Some(0), "{excluded:?}");
+
+    std::fs::write(root.join("guide.md"), "a—b").unwrap();
+    std::fs::write(root.join("other.md"), "ok").unwrap();
+    std::fs::write(root.join("other.json5"), "{").unwrap();
+    let initial = check(&["omnicaliber.json5"]);
+    assert_eq!(initial.status.code(), Some(0), "{initial:?}");
+
     std::fs::write(
-        directory.path().join("omnicaliber.json5"),
-        "{exclude: ['vendor'], rules: {}}",
+        &config,
+        "{rules: {'omnicaliber/no-em-dash': {severity: 'error'}}}",
     )
     .unwrap();
-    let mut command = field("entry").split(' ');
-    assert_eq!(command.next(), Some("omnicaliber"));
-    let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-        .current_dir(directory.path())
-        .args(command)
-        .arg("vendor/x.md")
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    for files in [
+        &["omnicaliber.json5"][..],
+        &["other.md", "omnicaliber.json5"],
+    ] {
+        let output = check(files);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let findings = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            findings.contains("guide.md:1:2: error: omnicaliber/no-em-dash"),
+            "{findings}"
+        );
+    }
+    let focused = check(&["other.md"]);
+    assert_eq!(focused.status.code(), Some(0), "{focused:?}");
+
+    std::fs::write(root.join("example.pdf"), "a—b").unwrap();
+    let custom = check(&["--format", "markdown", "*.pdf"]);
+    assert_eq!(custom.status.code(), Some(1), "{custom:?}");
+
+    let duplicate =
+        "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog.";
+    std::fs::write(root.join("guide.md"), duplicate).unwrap();
+    std::fs::write(
+        &config,
+        "{rules: {'omnicaliber/repeated-sentence': {severity: 'error'}}}",
+    )
+    .unwrap();
+    let readonly = check(&["--fix", "--unsafe-fixes", "omnicaliber.json5"]);
+    assert_eq!(readonly.status.code(), Some(1), "{readonly:?}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("guide.md")).unwrap(),
+        duplicate
+    );
+
+    std::fs::write(config, "{").unwrap();
+    let invalid = check(&["omnicaliber.json5"]);
+    assert_eq!(invalid.status.code(), Some(2), "{invalid:?}");
 }
 
 /// Discovery and rule selection share one read, so a pipe works as `--config`.
@@ -5814,5 +6028,53 @@ async fn describe_guidance_previews_the_documented_worker_and_browser_rules() {
             !output.contains("No writing guidance available"),
             "{config}: {output}"
         );
+    }
+}
+
+#[test]
+fn schema_suite_matches_only_the_offending_yaml_record() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let rule = "omnicaliber/json-schema";
+    std::fs::write(
+        root.join("policy.json"),
+        serde_json::json!({
+            "structured": {"records": "$[*]"},
+            "rules": {(rule): {"options": {"schema": {
+                "required": ["tags"], "additionalProperties": false,
+                "properties": {"id": true, "tags": {"minItems": 1}}
+            }}}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut suite = serde_json::json!({"config": "policy.json", "cases": [{
+        "rule": rule, "name": "record locations", "format": "yaml",
+        "text": "- id: missing\n- id: valid\n  tags: [ok]\n- id: extra\n  tags: [ok]\n  typo: true\n- id: empty\n  tags: []\n",
+        "expect": [
+            {"finding": rule, "substring": "id: missing"},
+            {"finding": rule, "substring": "typo"},
+            {"finding": rule, "substring": "[]"}
+        ]
+    }, {"rule": rule, "name": "valid", "format": "yaml", "text": "- tags: [ok]"}]});
+    let run = |suite: &serde_json::Value, status| {
+        std::fs::write(root.join("cases.json"), suite.to_string()).unwrap();
+        command_output(
+            root,
+            &["plugin", "test-suite", "--no-cache", "cases.json"],
+            status,
+        )
+    };
+    run(&suite, 0);
+    for (expectation, status) in [
+        (
+            serde_json::json!({"finding": rule, "substring": "id: valid"}),
+            1,
+        ),
+        (serde_json::json!({"finding": rule, "whole_file": true}), 1),
+        (serde_json::json!({"finding": rule, "substring": ""}), 2),
+    ] {
+        suite["cases"][0]["expect"][0] = expectation;
+        run(&suite, status);
     }
 }

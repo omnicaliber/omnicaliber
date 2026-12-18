@@ -121,7 +121,15 @@ pub(crate) async fn run(
     };
     let ended = session.repeat(&mut observed).await;
     let account = session.budget.as_ref().map(|budget| &budget.account);
-    super::write_accounting(account, false, &BTreeMap::new(), &[], None, None)?;
+    super::write_accounting(
+        &session.args,
+        account,
+        &session.cache,
+        &BTreeMap::new(),
+        &[],
+        None,
+    )
+    .await?;
     ended.map(|()| 0)
 }
 

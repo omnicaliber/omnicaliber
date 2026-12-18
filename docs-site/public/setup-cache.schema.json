@@ -1,0 +1,77 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://www.omnicaliber.com/setup-cache.schema.json",
+  "title": "OmniCaliber cache steps in GitHub Actions",
+  "description": "Checks only the with mapping of OmniCaliber setup-cache steps.",
+  "type": "object",
+  "properties": {
+    "jobs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "if": {
+                "required": ["uses"],
+                "properties": {
+                  "uses": {
+                    "type": "string",
+                    "pattern": "^(omnicaliber/omnicaliber/github/setup-cache@.+|[.$]/github/setup-cache)$"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "with": { "$ref": "#/definitions/inputs" }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "flag": {
+      "anyOf": [
+        { "type": "boolean" },
+        {
+          "type": "string",
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[$][{][{].+[}][}])$"
+        }
+      ]
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "description": "Select a separate cache for each provider route and matrix job.",
+          "type": "string",
+          "pattern": "\\S",
+          "not": { "pattern": "[\\r\\n\\u0000]" },
+          "default": "default"
+        },
+        "publish": {
+          "description": "Upload decisions after successful steps on a default-branch push.",
+          "default": false,
+          "allOf": [{ "$ref": "#/definitions/flag" }]
+        },
+        "allow-public": {
+          "description": "Allow sharing in a public repository. Anyone can read the artifact.",
+          "default": false,
+          "allOf": [{ "$ref": "#/definitions/flag" }]
+        },
+        "token": {
+          "description": "Use a GitHub token with read access to actions, checks and contents.",
+          "type": "string",
+          "minLength": 1,
+          "default": "${{ github.token }}"
+        }
+      }
+    }
+  }
+}

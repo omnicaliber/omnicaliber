@@ -70,6 +70,16 @@ fn numeric_ranges_keep_source_local_semantics() {
 }
 
 #[test]
+fn text_moved_before_a_table_keeps_its_own_entities() {
+    let source = concat!(
+        "<table>before&mdash;row",
+        "<tr><td>cell—text</td><td hidden>hidden—text</td></tr>",
+        "after&#8212;row</table>",
+    );
+    assert_eq!(evidence(source), ["&mdash;", "—", "&#8212;"]);
+}
+
+#[test]
 fn recovered_html_and_comments() {
     assert_eq!(
         evidence("<p>first—aside<p>second&mdash;aside<table><tr><td>cell—aside</table>"),

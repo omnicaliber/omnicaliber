@@ -210,6 +210,7 @@ class SetFinding:
 @dataclass
 class Compared:
     findings: list[SetFinding]
+    targets_examined: int | None = None
     errors: list[str] | None = None
 
 
@@ -683,6 +684,8 @@ class Finding:
 @dataclass
 class Checked:
     findings: list[Finding]
+    errors: list[str] | None = None
+    targets_examined: int | None = None
 
 
 @dataclass
@@ -815,6 +818,7 @@ class MappedProse:
 class InputsChecked:
     inputs: RecordInputIdentity
     findings: list[InputFinding]
+    targets_examined: int | None = None
     outcomes: list[TargetOutcome] | None = None
     errors: list[str] | None = None
     plan: str | None = None

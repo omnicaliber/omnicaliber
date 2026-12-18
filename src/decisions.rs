@@ -832,7 +832,7 @@ impl OpenRouter {
                         .for_caller(context));
                     }
                     CassetteMode::Record => {
-                        let grounded = self
+                        let (grounded, _) = self
                             .request(context, body.clone(), questions)
                             .await
                             .map_err(|error| ExecutionError::from_request(error, context))?;
@@ -855,7 +855,7 @@ impl OpenRouter {
         }
         self.request(context, body, questions)
             .await
-            .map(DecisionOutcome::Evaluated)
+            .map(|(answer, _)| DecisionOutcome::Evaluated(answer))
             .map_err(|error| ExecutionError::from_request(error, context))
     }
 
@@ -868,15 +868,15 @@ impl OpenRouter {
         body: &serde_json::Value,
         questions: &BTreeMap<String, Question>,
     ) -> Result<DecisionOutcome<Grounded>, ExecutionError> {
+        let eligible =
+            !self.dialect.web_grounded() && questions.values().all(|q| q.options().is_none());
         let observation = if let Some(trace) = &cache.trace {
-            let eligible =
-                !self.dialect.web_grounded() && questions.values().all(|q| q.options().is_none());
             Some((trace, trace.begin(context, &key, eligible)?))
         } else {
             None
         };
         let result = cache
-            .decide(key, context, || async {
+            .decide(key, context, eligible, self.account.as_ref(), || async {
                 self.request(context, body.clone(), questions)
                     .await
                     .map_err(|error| ExecutionError::from_request(error, context))
@@ -891,7 +891,7 @@ impl OpenRouter {
             });
         if let Some((trace, id)) = observation {
             let outcome = match &result {
-                Ok((_, true, _)) => "hit",
+                Ok((_, Some(_))) => "hit",
                 Ok(_) => "write",
                 Err(_) => "failure",
             };
@@ -903,9 +903,12 @@ impl OpenRouter {
                 return Err(trace_failure(result.err(), error));
             }
         }
-        let (grounded, reused, origin) = result?;
-        if reused && let Some(account) = &self.account {
-            account.cache_hit(context, origin)?;
+        let (grounded, hit) = result?;
+        if let Some(hit) = hit {
+            cache.record_hit(&hit)?;
+            if let Some(account) = &self.account {
+                account.cache_hit(context, hit.origin, hit.cost)?;
+            }
         }
         Ok(DecisionOutcome::Evaluated(grounded))
     }
@@ -915,7 +918,7 @@ impl OpenRouter {
         context: &RequestContext,
         body: serde_json::Value,
         questions: &BTreeMap<String, Question>,
-    ) -> Result<Grounded, String> {
+    ) -> Result<(Grounded, Option<f64>), String> {
         for attempt in 0..=self.settings.max_retries {
             let permit = loop {
                 let until = *self.shared.cooldown.lock().await;
@@ -960,11 +963,13 @@ impl OpenRouter {
             let decoded = response_body
                 .as_ref()
                 .and_then(|body| serde_json::from_slice(body).ok());
-            if response_body.is_some()
+            let cost = if response_body.is_some()
                 && let (Some(account), Some(id)) = (&self.account, reservation)
             {
-                account.settle(id, decoded.as_ref())?;
-            }
+                Some(account.settle(id, decoded.as_ref())?)
+            } else {
+                decoded.as_ref().and_then(crate::accounting::response_cost)
+            };
             if retryable {
                 drop(permit);
                 if attempt < self.settings.max_retries {
@@ -990,15 +995,25 @@ impl OpenRouter {
                         }
                     }
                 }
-                return Ok(Grounded {
-                    answers,
-                    choices,
-                    citations: if self.dialect.web_grounded() {
-                        result.citations
-                    } else {
-                        Vec::new()
+                #[cfg(not(target_arch = "wasm32"))]
+                if attempt == 0
+                    && self.cassette.is_none()
+                    && let (Some(cache), Some(cost)) = (&self.cache, cost)
+                {
+                    cache.price_miss(cost)?;
+                }
+                return Ok((
+                    Grounded {
+                        answers,
+                        choices,
+                        citations: if self.dialect.web_grounded() {
+                            result.citations
+                        } else {
+                            Vec::new()
+                        },
                     },
-                });
+                    cost,
+                ));
             }
             return Err(format!("{} HTTP {status}", self.dialect.provider()));
         }

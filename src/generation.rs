@@ -34,6 +34,8 @@ pub struct Generated {
     pub model: String,
     #[serde(skip)]
     cache_key: String,
+    #[serde(skip)]
+    pub(crate) cost_usd: f64,
 }
 
 /// Native host service. Clones share a bounded exact-input cache and request queue.
@@ -111,9 +113,11 @@ impl Client {
             let mut cache = self.cache.lock().await;
             let key = crate::decision_cache::digest(body.to_string().as_bytes());
             if let Some(value) = cache.get(&key) {
-                self.account.cache_hit(context, None)?;
+                self.account
+                    .cache_hit(context, None, Some(value.cost_usd))?;
                 return Ok(DecisionOutcome::Evaluated(value.clone()));
             }
+            self.account.cache_miss()?;
             let mut value = complete(
                 &self.http,
                 &self.config.endpoint,
@@ -173,7 +177,7 @@ pub(crate) async fn complete(
         bytes.extend_from_slice(&chunk);
     }
     let decoded: Option<Value> = serde_json::from_slice(&bytes).ok();
-    account.settle(reservation, decoded.as_ref())?;
+    let cost_usd = account.settle(reservation, decoded.as_ref())?;
     if !status.is_success() {
         return Err(format!("generation provider returned HTTP {status}"));
     }
@@ -197,6 +201,7 @@ pub(crate) async fn complete(
         .as_str()
         .ok_or("missing generation content")?;
     Ok(Generated {
+        cost_usd,
         cache_key: String::new(),
         value: serde_json::from_str(payload).map_err(|_| "malformed generation content")?,
         model: value["model"]

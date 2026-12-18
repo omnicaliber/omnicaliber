@@ -27,6 +27,22 @@ check_document() (
   diff -u output.txt actual.txt
 )
 
+check_types() {
+  cat > consumer.py <<'PYTHON'
+from omnicaliber_worker import Document
+
+def check(doc: Document) -> None:
+    doc.source_finding(0, 1, "test")
+PYTHON
+  sed 's/source_finding/source_findng/' consumer.py > typo.py
+  python -m mypy "$@" consumer.py
+  local status=0
+  python -m mypy "$@" typo.py > diagnostics.txt || status=$?
+  cat diagnostics.txt
+  test "$status" = 1
+  grep -q 'source_findng.*\[attr-defined\]' diagnostics.txt
+}
+
 # Install both formats independently. An sdist install must actually rebuild.
 for file in "$dist/omnicaliber_worker-$version"{-py3-none-any.whl,.tar.gz}; do
   (
@@ -37,14 +53,17 @@ for file in "$dist/omnicaliber_worker-$version"{-py3-none-any.whl,.tar.gz}; do
       if command -v cargo || command -v rustc; then exit 1; fi
       python -m pip install --no-cache-dir "$file"
     )
-    python -I - "$version" <<'PY'
+    python -I - "$version" "$root/python/README.worker.md" <<'PY'
 import sys
 from importlib.metadata import distribution
 from importlib.util import find_spec
+from pathlib import Path
 from omnicaliber_worker import DocumentRule, FileSetRule, Worker
 
 worker = distribution("omnicaliber-worker")
 assert worker.version == sys.argv[1]
+assert worker.metadata["Description-Content-Type"] == "text/markdown"
+assert worker.metadata["Description"].strip() == Path(sys.argv[2]).read_text().strip()
 assert len(worker.requires or []) == 1
 assert "extra ==" in worker.requires[0] and "msgpack" in worker.requires[0]
 assert find_spec("omnicaliber") is None and find_spec("msgpack") is None
@@ -52,12 +71,15 @@ PY
     check_document
     (cd sets && "$cli" plugin test-suite rules.cases.json)
     python -m pip install --find-links "$dist" "omnicaliber-worker[msgpack]==$version"
-    if [[ $file == *.whl ]]; then
-      python -m pip download --only-binary=:all: -d wheels "${file}[msgpack]"
-    fi
     cp document/project-msgpack.json document/project.json
     check_document
     cp "$root/examples/docs/python-worker/project.json" document/
+    if [[ $file == *.whl ]]; then
+      python -m pip install mypy==2.4.1
+      check_types
+      check_types --ignore-missing-imports
+      python -m pip download --only-binary=:all: -d wheels "${file}[msgpack]"
+    fi
     rm -rf env
   )
 done

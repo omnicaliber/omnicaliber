@@ -9,7 +9,7 @@ use omnicaliber_core::{
     execution::{
         Services, lint_document, lint_document_sync, lint_structured, run_results::RunReport, sdk,
     },
-    finding_management::baseline::Baseline,
+    finding_management::{baseline::Baseline, revisions::State},
     plugins::Cancellation,
     rules::Rule,
 };
@@ -297,6 +297,74 @@ async fn worker_findings_return_only_for_the_rule_that_changed() {
     workers.script("second", "# a new revision");
     let edited = accepted(workers.run().await, &baseline);
     assert!(edited["first/check"] && !edited["second/check"]);
+}
+
+#[tokio::test]
+async fn one_worker_tracks_private_shared_and_unknown_dependencies() {
+    let workers = Workers::new();
+    let mut rules = json!({});
+    for name in ["left", "right", "other", "unknown"] {
+        rules[name] = json!({"requires": ["prose"], "options_schema": {"type": "object"}});
+    }
+    rules["left"]["implementation_files"] = json!(["left.py", "shared.py"]);
+    rules["right"]["implementation_files"] = json!(["right.py", "shared.py"]);
+    rules["other"]["implementation_files"] = json!(["other.py"]);
+    workers.write(
+        "first.json",
+        &json!({
+            "protocol": 2, "id": "first", "version": "1.0.0",
+            "command": ["python3", "./first.py"], "rules": rules
+        })
+        .to_string(),
+    );
+    workers.write(
+        "policy.json",
+        &json!({
+            "plugins": [{"manifest": "first.json", "version": "1.0.0"}],
+            "rules": {"first/left": {}, "first/right": {}, "first/other": {}, "first/unknown": {}}
+        })
+        .to_string(),
+    );
+    workers.write("shared.py", "limit = 1");
+    workers.write("left.py", "from shared import limit");
+    workers.write("right.py", "from shared import limit");
+    workers.write("other.py", "limit = 2");
+    workers.script(
+        "first",
+        "if r['export'] != 'unknown': assert __import__(r['export']).limit > 0",
+    );
+    let baseline = Baseline::from_report(&workers.run().await).unwrap();
+    let matches = |report| {
+        let results = accepted(report, &baseline);
+        ["first/left", "first/right", "first/other", "first/unknown"].map(|id| results[id])
+    };
+    assert_eq!(matches(workers.run().await), [true; 4]);
+    workers.write("left.py", "from shared import limit\nlimit += 1");
+    assert_eq!(matches(workers.run().await), [false, true, true, false]);
+    workers.write("left.py", "from shared import limit");
+    workers.write("shared.py", "limit = 100");
+    let report = workers.run().await;
+    let diff = baseline
+        .diff(&Baseline::from_report(&report).unwrap())
+        .unwrap();
+    assert_eq!(diff.counts.unchanged, 1);
+    assert_eq!(diff.counts.removed, 3);
+    for change in diff.groups.iter().flat_map(|group| &group.removed) {
+        assert_eq!(change.correspondence.state, State::Unassessed);
+    }
+    assert_eq!(matches(report), [false, false, true, false]);
+    workers.write("shared.py", "limit = 1");
+    workers.script("first", "import other");
+    assert_eq!(matches(workers.run().await), [false; 4]);
+    std::fs::remove_file(workers.0.path().join("shared.py")).unwrap();
+    let report = workers.run().await;
+    let failures = report.artifacts()[0].failures();
+    assert_eq!(failures.len(), 3);
+    assert!(
+        failures
+            .iter()
+            .all(|failure| failure.message.contains("shared.py"))
+    );
 }
 
 #[tokio::test]

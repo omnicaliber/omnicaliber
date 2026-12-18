@@ -327,6 +327,12 @@ model Finding {
 
 /** `check` result: every finding that one rule produced. */
 model Checked {
+  /** Evaluation failures alongside findings from a partial check. */
+  errors?: string[];
+  /** Number of distinct targets this rule examined during this call. */
+  @minValue(0)
+  @maxValue(4294967295)
+  targets_examined?: integer;
   findings: Finding[];
 }
 
@@ -389,6 +395,10 @@ model SetFinding {
 
 /** `compare` result. */
 model Compared {
+  /** Number of distinct targets this rule examined during this call. */
+  @minValue(0)
+  @maxValue(4294967295)
+  targets_examined?: integer;
   findings: SetFinding[];
 
   /** What the rule couldn't decide. The rule is incomplete, and its findings stay. */
@@ -661,6 +671,10 @@ model RelationshipFacts {
   outcomes: ExtractionOutcome[];
 }
 model InputsChecked {
+  /** Number of distinct targets this rule examined during this call. */
+  @minValue(0)
+  @maxValue(4294967295)
+  targets_examined?: integer;
   outcomes?: TargetOutcome[];
   /** Evaluation failures make the rule incomplete without discarding valid findings. */
   errors?: string[];

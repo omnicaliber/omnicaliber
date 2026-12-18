@@ -800,6 +800,7 @@
     },
     {
       "files": [
+        "docs-site/src/content/docs/how-to/github-cache.md",
         "docs-site/src/content/docs/how-to/github-pull-requests.md"
       ],
       "rules": {

@@ -347,6 +347,14 @@ export interface Finding {
   fix?: Fix;
 }
 export interface Checked {
+  /**
+   * Evaluation failures alongside findings from a partial check.
+   */
+  errors?: string[];
+  /**
+   * Number of distinct targets this rule examined during this call.
+   */
+  targets_examined?: number;
   findings: Finding[];
 }
 export interface Fact {
@@ -396,6 +404,10 @@ export interface SetFinding {
   requires_complete?: string[];
 }
 export interface Compared {
+  /**
+   * Number of distinct targets this rule examined during this call.
+   */
+  targets_examined?: number;
   findings: SetFinding[];
   /**
    * What the rule couldn't decide. The rule is incomplete, and its findings stay.
@@ -728,6 +740,10 @@ export interface TargetOutcome {
   reason: string;
 }
 export interface InputsChecked {
+  /**
+   * Number of distinct targets this rule examined during this call.
+   */
+  targets_examined?: number;
   outcomes?: TargetOutcome[];
   /**
    * Evaluation failures make the rule incomplete without discarding valid findings.
