@@ -35,6 +35,49 @@ the files. If a file can't be read, OmniCaliber withholds the findings that it c
 names the file, and exits 2. The [specification](../../docs/requirements/rules.md#rules-over-file-sets)
 has the details.
 
+## Try the hook with an extensionless file
+
+Use the CLI and system hook from this checkout. In a scratch copy of this
+example, rename `src/search.ts` to `src/search` and change the `usages`
+pattern in `omnicaliber.json` to `src/search`. The example rule looks for
+`isEnabled` in source text, so it needs no parser for the new name.
+
+```sh
+omnicaliber check --force-exclude --pre-commit -- src/search
+```
+
+The missing flag still fails the check. Add the flag to `flags.json` and
+repeat the command. The workflow mismatch doesn't block this check because
+the staged name belongs only to the flag rule. Leave the hook's filename
+filter unset when you add a set.
+
+## Verify a repair from one changed file
+
+Run these commands from this directory with the CLI built from this checkout.
+The first command exits 1 because both example rules find a problem.
+
+```sh
+omnicaliber check --save-run before.run .
+```
+
+Change `actions/checkout@v4` to `actions/checkout@v5` in `workflows/release.yml`.
+Then check just that workflow.
+
+```sh
+omnicaliber check --save-run after.run workflows/release.yml
+omnicaliber run-diff before.run after.run
+```
+
+Expect `1 resolved` and `1 uncertain`. The worker compared every workflow again.
+It skipped the flag registry, so the missing flag stays uncertain.
+To try the other rule, add `"fuzzy-search": "Search similar words."` to
+`flags.json` and rerun the last two commands with `flags.json` as the check target.
+This time the flag finding counts as resolved and the workflow finding stays uncertain.
+
+Both rules call `declare_dependencies({})` during collection and comparison.
+They read only the inputs the host supplies. Omitting the declaration leaves
+the repair uncertain. If a rule reads an external input, declare its revision.
+
 ## Test both rules in one suite
 
 Run `omnicaliber plugin test-suite rules.cases.json` here. In [the suite](rules.cases.json),
@@ -86,6 +129,7 @@ The worker needs no access to the rest of the file.
 
 ```python
 def collect(member, options):
+    member.declare_dependencies({})
     for match in member.references["matches"]:
         if match["reference_type"] == "installed":
             _, name, _ = match["id"].split("/")

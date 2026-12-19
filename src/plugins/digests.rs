@@ -1,16 +1,15 @@
 //! Reuse executable digests while Unix file identity and change metadata agree.
 use super::Cancellation;
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path, sync::Mutex};
 #[cfg(unix)]
 use std::{
-    collections::BTreeMap,
     path::PathBuf,
-    sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Default)]
 pub(super) struct Digests {
+    scripts: Mutex<BTreeMap<String, String>>,
     #[cfg(unix)]
     entries: Mutex<BTreeMap<PathBuf, (Stamp, String)>>,
 }
@@ -42,6 +41,23 @@ fn stamp(path: &Path) -> Result<Stamp, String> {
 }
 
 impl Digests {
+    pub(super) fn script(&self, path: &Path, raw: String) -> String {
+        let mut scripts = self
+            .scripts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(known) = scripts.get(&raw) {
+            return known.clone();
+        }
+        let identity =
+            super::dependencies::script_identity(path, &raw).unwrap_or_else(|| raw.clone());
+        if scripts.len() >= 256 {
+            scripts.clear();
+        }
+        scripts.insert(raw, identity.clone());
+        identity
+    }
+
     #[cfg_attr(
         not(unix),
         allow(

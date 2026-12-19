@@ -1151,6 +1151,9 @@ impl ::std::convert::From<&CollectResponse> for CollectResponse {
 #[doc = "    \"facts\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"dependencies\": {"]
+#[doc = "      \"$ref\": \"#/$defs/DependencyDeclaration\""]
+#[doc = "    },"]
 #[doc = "    \"errors\": {"]
 #[doc = "      \"description\": \"Why the facts may not be all of them, such as a file that the rule can't parse.\\nAn entry makes the set incomplete. The host can't tell a file that has no facts\\nfrom one that the rule couldn't read.\","]
 #[doc = "      \"type\": \"array\","]
@@ -1172,6 +1175,8 @@ impl ::std::convert::From<&CollectResponse> for CollectResponse {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Collected {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub dependencies: ::std::option::Option<DependencyDeclaration>,
     #[doc = "Why the facts may not be all of them, such as a file that the rule can't parse.\nAn entry makes the set incomplete. The host can't tell a file that has no facts\nfrom one that the rule couldn't read."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub errors: ::std::vec::Vec<::std::string::String>,
@@ -1597,6 +1602,9 @@ impl ::std::convert::From<&CompareResponse> for CompareResponse {
 #[doc = "    \"findings\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"dependencies\": {"]
+#[doc = "      \"$ref\": \"#/$defs/DependencyDeclaration\""]
+#[doc = "    },"]
 #[doc = "    \"errors\": {"]
 #[doc = "      \"description\": \"What the rule couldn't decide. The rule is incomplete, and its findings stay.\","]
 #[doc = "      \"type\": \"array\","]
@@ -1608,6 +1616,13 @@ impl ::std::convert::From<&CompareResponse> for CompareResponse {
 #[doc = "      \"type\": \"array\","]
 #[doc = "      \"items\": {"]
 #[doc = "        \"$ref\": \"#/$defs/SetFinding\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"subjects\": {"]
+#[doc = "      \"description\": \"Stable subjects actually checked. Omit only for a whole-set judgment.\","]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"type\": \"string\""]
 #[doc = "      }"]
 #[doc = "    },"]
 #[doc = "    \"targets_examined\": {"]
@@ -1624,10 +1639,15 @@ impl ::std::convert::From<&CompareResponse> for CompareResponse {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Compared {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub dependencies: ::std::option::Option<DependencyDeclaration>,
     #[doc = "What the rule couldn't decide. The rule is incomplete, and its findings stay."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub errors: ::std::vec::Vec<::std::string::String>,
     pub findings: ::std::vec::Vec<SetFinding>,
+    #[doc = "Stable subjects actually checked. Omit only for a whole-set judgment."]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub subjects: ::std::vec::Vec<::std::string::String>,
     #[doc = "Number of distinct targets this rule examined during this call."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub targets_examined: ::std::option::Option<u32>,
@@ -8097,6 +8117,10 @@ impl ::std::convert::From<MissingValue> for ScalarFieldValue {
 #[doc = "      \"items\": {"]
 #[doc = "        \"type\": \"string\""]
 #[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"subject\": {"]
+#[doc = "      \"description\": \"Subject key from the comparison, when subjects are checked independently.\","]
+#[doc = "      \"type\": \"string\""]
 #[doc = "    }"]
 #[doc = "  },"]
 #[doc = "  \"additionalProperties\": false"]
@@ -8117,6 +8141,9 @@ pub struct SetFinding {
     #[doc = "The sets that must be complete for the finding to hold. The host withholds it when\none isn't. Absent means every set of the rule."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub requires_complete: ::std::vec::Vec<::std::string::String>,
+    #[doc = "Subject key from the comparison, when subjects are checked independently."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub subject: ::std::option::Option<::std::string::String>,
 }
 impl ::std::convert::From<&SetFinding> for SetFinding {
     fn from(value: &SetFinding) -> Self {

@@ -2088,3 +2088,120 @@ fn unavailable_page_still_records_both_route_dependencies() {
         assert!(paths.iter().any(|seen| seen == path), "{paths:?}");
     }
 }
+
+fn write_link_targets(root: &std::path::Path) {
+    for file in [
+        "adr/0001-storage.md",
+        "adr/0002-api.md",
+        "specs/A01-format.md",
+    ] {
+        let path = root.join("docs").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "# Scope\n").unwrap();
+    }
+    let mut inputs: serde_json::Value =
+        serde_json::from_str(include_str!("../../examples/docs/spec-driven/project.json")).unwrap();
+    inputs["projects"][0]["heading_anchors"] = "gfm".into();
+    std::fs::write(root.join("project.json"), inputs.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn link_identity_checks_each_local_caption_against_its_own_target() {
+    let fixture = Fixture::new("link-identity");
+    let root = fixture.0.join("local");
+    write_link_targets(&root);
+    let config = include_str!("../../examples/docs/spec-driven/link-rules.json");
+    let rule = "omnicaliber/link-text-matches-destination";
+    let mut off: serde_json::Value = serde_json::from_str(config).unwrap();
+    off["rules"].as_object_mut().unwrap().remove(rule);
+    std::fs::write(root.join("rules.json"), off.to_string()).unwrap();
+    let run = async |text: &str, format: &str| {
+        std::fs::write(root.join("docs/guide.md"), text).unwrap();
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command.current_dir(&root).kill_on_drop(true).args([
+            "check",
+            "--no-env-file",
+            "--no-cache",
+            "--config",
+            "rules.json",
+            "--output-format",
+            format,
+            "docs/guide.md",
+        ]);
+        tokio::time::timeout(std::time::Duration::from_secs(15), command.output())
+            .await
+            .unwrap_or_else(|_| panic!("link identity check timed out for {text}"))
+            .unwrap()
+    };
+    let wrong = "[ADR-0001](adr/0002-api.md)";
+    let disabled = run(wrong, "text").await;
+    assert!(disabled.status.success(), "{disabled:?}");
+    std::fs::write(root.join("rules.json"), config).unwrap();
+    let output = run(wrong, "text").await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    for part in [
+        "guide.md:1:1",
+        "names 0001",
+        "defines 0002",
+        "related file docs/adr/0002-api.md",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+    let clean = run(
+        concat!(
+            "[ADR-0002](adr/0002-api.md) [ADR-0001](adr/0001-storage.md) ",
+            "[REQ-A01](specs/A01-format.md) [details](adr/0002-api.md) ",
+            "[REQ-X99](https://example.org/archive) ![REQ-X99](adr/0001-storage.md) ",
+            "[![ADR-0001](adr/0001-storage.md)](adr/0002-api.md) ",
+            "[ADR-0002![REQ-X99](adr/0001-storage.md)](adr/0002-api.md) ",
+            "[REQ-A![badge](adr/0001-storage.md)1](adr/0002-api.md)"
+        ),
+        "text",
+    )
+    .await;
+    assert!(clean.status.success(), "{clean:?}");
+    let output = run(
+        concat!(
+            "ADR-0001 [**ADR-0002**][api] [ADR-0001 and ADR-0002][api] ",
+            "[ADR-0001![badge](adr/0001-storage.md)](specs/A01-format.md) [REQ-a01](specs/A01-format.md) ",
+            "[REQ-A1](specs/A01-format.md) [ADR-9999](gone.md)\n\n",
+            "[api]: ../docs/adr/0002-api.md#scope"
+        ),
+        "json",
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["artifacts"][0]["findings"].as_array().unwrap();
+    let codes: Vec<_> = findings
+        .iter()
+        .map(|f| f["finding_code"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            "id-mismatch",
+            "wrong-destination",
+            "id-mismatch",
+            "id-mismatch",
+            "missing",
+            "missing"
+        ],
+        "{report}"
+    );
+    assert_eq!(
+        findings[0]["fragments"][0]["excerpt"],
+        "[ADR-0001 and ADR-0002][api]"
+    );
+    assert_eq!(findings[2]["reference_type"], "requirement");
+    let output = run(
+        "[ADR-0001](adr/0002-api.md) [ADR-0001](%ZZ) [ADR-9998](https://example.org/archive)",
+        "text",
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(text.matches(rule).count(), 1, "{text}");
+    assert!(text.contains("local:adr:9998"), "{text}");
+}

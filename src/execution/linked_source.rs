@@ -120,8 +120,33 @@ pub enum BaseFile {
     Unreadable(String),
 }
 
-/// Bounded host access to files that a checked file links.
+/// Coverage of one value comparison, before suppression.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct ValueCheck {
+    /// Byte offsets in the referring snapshot.
+    pub span: std::ops::Range<usize>,
+    /// Normalized checkout path, if valid.
+    pub target: Option<String>,
+    /// Declaration requested from the target.
+    pub name: String,
+    /// Finding code, success or failure.
+    pub outcome: String,
+    /// Why the target did not need to be read.
+    pub skipped_read: Option<&'static str>,
+    /// Target snapshot if the rule read it.
+    pub snapshot: Option<Snapshot>,
+}
+
+/// Bounded access to linked files.
 pub trait LinkedFiles {
+    /// Restrict this check to incoming value directives at these byte offsets.
+    fn incoming(&self) -> Option<&[usize]> {
+        None
+    }
+
+    /// Retain clean as well as failing value comparisons.
+    fn checked(&self, _check: ValueCheck) {}
+
     /// Read `path`, a normalized slash-separated path relative to the checkout
     /// root that never starts with `/` or contains `.` or `..` segments.
     fn read(&self, path: &str) -> Linked;
@@ -214,6 +239,9 @@ struct Limited<'a> {
 }
 
 impl LinkedFiles for Limited<'_> {
+    fn incoming(&self) -> Option<&[usize]> {
+        self.files.incoming()
+    }
     fn read(&self, path: &str) -> Linked {
         let Ok(mut distinct) = self.distinct.lock() else {
             return Linked::Unreadable("linked-file state is poisoned".into());
@@ -278,6 +306,13 @@ pub fn has_source_comments(path: &str, format: Format) -> bool {
         has_source_facts(&format!(".{extension}"))
             && ConfigFormat::from_extension(extension) != Some(ConfigFormat::Json)
     })
+}
+
+/// A value directive needs both a comment and a local declaration.
+/// Of Markdown and MDX, only MDX supports declarations.
+#[must_use]
+pub fn can_declare_synced_value(path: &str, format: Format) -> bool {
+    !matches!(format, Format::Markdown) && has_source_comments(path, format)
 }
 
 /// The formats that one checked file, the files that it links, and their base
@@ -497,6 +532,7 @@ impl crate::artifacts::text::TextSource for Text<'_> {
 
 /// Records which linked files a check read, so the report can cite them.
 struct Recording<'a> {
+    checks: std::sync::Mutex<Vec<ValueCheck>>,
     files: &'a dyn LinkedFiles,
     read: std::sync::Mutex<std::collections::BTreeMap<String, InputSource>>,
 }
@@ -522,6 +558,28 @@ fn input(source: &str, path: String, snapshot: Option<Snapshot>) -> InputSource 
 }
 
 impl LinkedFiles for Recording<'_> {
+    fn incoming(&self) -> Option<&[usize]> {
+        self.files.incoming()
+    }
+
+    fn checked(&self, mut check: ValueCheck) {
+        if check.skipped_read.is_none()
+            && let Some(path) = &check.target
+        {
+            check.snapshot = self
+                .read
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(path)
+                .and_then(|input| input.snapshot.clone())
+                .or(check.snapshot);
+        }
+        self.checks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(check);
+    }
+
     fn read(&self, path: &str) -> Linked {
         let linked = self.files.read(path);
         let snapshot = match &linked {
@@ -812,6 +870,7 @@ async fn check(
     let comments = directive_comments(format, file, adapted, &mut artifact);
     let suppressions = Suppressions::from_comments(document, comments).for_rules(rules);
     let mut inputs = std::collections::BTreeMap::new();
+    let mut checks = Vec::new();
     let mut completed = Vec::new();
     let mut failed = Vec::new();
     let mut unplanned = false;
@@ -823,6 +882,7 @@ async fn check(
         }
         for rule in distinct(rules) {
             let recording = Recording {
+                checks: std::sync::Mutex::default(),
                 files,
                 read: std::sync::Mutex::default(),
             };
@@ -864,6 +924,7 @@ async fn check(
                 &mut failed
             };
             outcome.push(rule.id().to_owned());
+            checks.extend(recording.checks.into_inner().unwrap_or_default());
             let read = recording.read.into_inner().unwrap_or_default();
             if !read.is_empty() {
                 inputs.insert(rule.id().to_owned(), read);
@@ -871,6 +932,10 @@ async fn check(
         }
     }
     artifact.record_inputs(inputs);
+    artifact.value_checks = checks;
+    if files.incoming().is_some() {
+        artifact.partial_values = rules.first().map(|rule| rule.id().to_owned());
+    }
     let hidden = suppressions.hidden();
     StageResult {
         report: super::capture::finish(artifact, unplanned),
@@ -913,6 +978,14 @@ pub(super) fn directives(
 #[allow(clippy::unwrap_used, reason = "fixtures are known to parse")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn value_directives_need_comments_and_declarations_in_the_selected_format() {
+        assert!(!can_declare_synced_value("page.mdx", Format::Markdown));
+        assert!(can_declare_synced_value("page.md", Format::Mdx));
+        assert!(!can_declare_synced_value("pins.json", Format::Json));
+        assert!(can_declare_synced_value("pins.yaml", Format::Yaml));
+    }
 
     #[test]
     fn code_comments_are_split_into_lines_for_suppressions() {

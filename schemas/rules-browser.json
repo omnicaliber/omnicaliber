@@ -1640,6 +1640,72 @@
     "supports_confidence_threshold": false
   },
   {
+    "analysis": "markdown-structure",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Correct the identifier in the link text or point the link to the file for that identifier.",
+    "fix_safety": null,
+    "id": "omnicaliber/link-text-matches-destination",
+    "limitations": [
+      "Set patterns to named pairs of label and destination regular expressions. Each needs an id capture. Every captured label ID must match the ID in the resolved project path, including case and leading zeros.",
+      "Requires project inputs. Enable omnicaliber/references-exist to check missing files, fragments and ambiguous symbolic definitions. This rule checks file identity independently of fragments.",
+      "External links, images and raw HTML are outside the check. Matching IDs cannot detect reuse of a historical number."
+    ],
+    "locality": "project",
+    "on_by_default": false,
+    "options_schema": {
+      "$defs": {
+        "Pair": {
+          "additionalProperties": false,
+          "properties": {
+            "destination": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "label",
+            "destination"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "patterns": {
+          "items": {
+            "$ref": "#/$defs/Pair"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "patterns"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "After renumbering, a citation can name one decision and open another even when both exist.",
+    "semantics": "1",
+    "services": [
+      "project-files"
+    ],
+    "severity": "error",
+    "summary": "Check that identifiers in local Markdown link text agree with the destination path.",
+    "supports_comment_bodies": true,
+    "supports_confidence_threshold": false
+  },
+  {
     "analysis": "source-text",
     "asynchronous": false,
     "availability": {

@@ -143,6 +143,9 @@ pub struct Diagnostic {
     pub rule_id: RuleId,
     /// Stable code for the kind of finding within the rule, when supplied.
     pub finding_code: Option<String>,
+    /// Worker key for an independently checked file-set subject.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
     /// Configured reference type that matched this occurrence, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference_type: Option<String>,
@@ -227,6 +230,7 @@ impl Diagnostic {
             producer,
             rule_id,
             finding_code: None,
+            subject: None,
             reference_type: None,
             whole_file: false,
             identifying: None,
@@ -294,6 +298,10 @@ impl Diagnostic {
 /// Failed or cancelled work, separate from policy findings.
 #[derive(Clone, Debug, Serialize)]
 pub struct Failure {
+    /// The check returned this error alongside its findings.
+    #[serde(skip)]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) returned: bool,
     /// The rule or host stage whose work failed.
     #[serde(rename = "extension")]
     pub subject: FailureSubject,
@@ -341,6 +349,8 @@ impl Failure {
     pub fn stage(subject: FailureSubject, message: impl Into<String>) -> Self {
         Self {
             subject,
+            #[cfg(not(target_arch = "wasm32"))]
+            returned: false,
             message: message.into(),
             status: OutcomeStatus::Failed,
             location: None,
@@ -572,6 +582,10 @@ pub enum LinkOutcome {
 /// Captured results for one artifact, retaining identity even when checks fail.
 #[derive(Clone, Debug, Serialize)]
 pub struct ArtifactReport {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    value_checks: Vec<super::linked_source::ValueCheck>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    partial_values: Option<String>,
     #[serde(skip)]
     has_directives: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -586,6 +600,11 @@ pub struct ArtifactReport {
     revision: Option<crate::artifacts::revisions::Revision>,
     /// What each selected rule's judgments depend on, for baseline matching.
     evaluation_identities: Identities,
+    /// Meaning of a positive match when the selection only changes coverage.
+    #[serde(skip)]
+    pub(crate) occurrence_identities: Identities,
+    #[serde(skip)]
+    pub(crate) body_start: usize,
     /// Correspondence decisions, preserving ambiguity and previous occurrences.
     comparison: Option<crate::artifacts::revisions::Comparison>,
     /// Original byte identity; absent for unreadable inputs and planning.
@@ -707,6 +726,14 @@ pub enum Condition {
 /// One rule that compared sets of files, over the whole run (ADR 0064).
 #[derive(Clone, Debug, Serialize)]
 pub struct FileSetRecord {
+    /// Effective implementation and rule configuration.
+    pub identity: String,
+    /// Evidence returned by the comparison, absent when it did not return.
+    pub comparison: Option<serde_json::Value>,
+    /// Results the host could not publish.
+    pub withheld: usize,
+    /// Results suppressed by policy or comments.
+    pub suppressed: usize,
     /// Targets the worker reports examining during comparison.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worker_targets: Option<u32>,
@@ -736,6 +763,11 @@ pub struct FileSetMembers {
 /// One path of a set and what the host learned about it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FileSetMember {
+    /// Inputs and declarations for this collection.
+    pub collection: Option<serde_json::Value>,
+    /// One collection error, before the report joins messages for display.
+    #[serde(skip)]
+    pub(crate) single_error: bool,
     /// The path as the run's artifacts name their files.
     pub path: String,
     /// Exact captured byte identity, absent when the file wasn't read.
@@ -926,6 +958,10 @@ impl ArtifactReport {
     ) -> &std::collections::BTreeMap<String, std::collections::BTreeMap<String, InputSource>> {
         &self.inputs
     }
+    pub(crate) fn covers_absence(&self, rule: &str) -> bool {
+        self.partial_values.as_deref() != Some(rule)
+    }
+
     /// Read the successfully completed rule identities.
     #[must_use]
     pub fn completed(&self) -> &[RuleId] {
@@ -1165,6 +1201,26 @@ impl RunReport {
         }
         self.gate = run_gate(self.completion, &self.artifacts);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn select_prose_fields(
+        &mut self,
+        rule: &RuleId,
+        selection: &serde_json::Value,
+        local_body_start: Option<usize>,
+    ) {
+        for artifact in &mut self.artifacts {
+            if let Some(identity) = artifact.evaluation_identities.get_mut(rule) {
+                if let Some(start) = local_body_start {
+                    artifact.body_start = start;
+                    artifact
+                        .occurrence_identities
+                        .insert(rule.clone(), identity.clone());
+                }
+                *identity = crate::execution::identity::extend(identity, selection);
+            }
+        }
+    }
+
     /// Add what an evaluation read beyond the rules' own definitions, such as
     /// extractor settings, to the identity of each rule it names.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1173,7 +1229,11 @@ impl RunReport {
         dependencies: &std::collections::BTreeMap<RuleId, serde_json::Value>,
     ) {
         for artifact in &mut self.artifacts {
-            for (rule, identity) in &mut artifact.evaluation_identities {
+            for (rule, identity) in artifact
+                .evaluation_identities
+                .iter_mut()
+                .chain(&mut artifact.occurrence_identities)
+            {
                 if let Some(facts) = dependencies.get(rule) {
                     *identity = crate::execution::identity::extend(identity, facts);
                 }
@@ -1413,6 +1473,9 @@ impl ArtifactReport {
         self.link_checks.extend(other.link_checks);
         self.evaluation_identities
             .extend(other.evaluation_identities);
+        self.occurrence_identities
+            .extend(other.occurrence_identities);
+        self.body_start = self.body_start.max(other.body_start);
         self.snapshot = self.snapshot.take().or(other.snapshot);
         self.worker_targets.extend(other.worker_targets);
         self.empty_targets.extend(other.empty_targets);
@@ -1430,6 +1493,8 @@ impl ArtifactReport {
         }
         self.unread.sort_by_key(|unread| unread.location.span.start);
         self.inputs.extend(other.inputs);
+        self.value_checks.extend(other.value_checks);
+        self.partial_values = self.partial_values.take().or(other.partial_values);
         self.findings.extend(other.findings);
         self.resolve_suppression_fixes();
         order_findings(&mut self.findings);
@@ -1498,6 +1563,8 @@ pub struct ArtifactAccumulator {
     selected: Vec<RuleId>,
     pub(super) worker_targets: std::collections::BTreeMap<RuleId, u32>,
     pub(super) empty_targets: std::collections::BTreeMap<RuleId, &'static str>,
+    pub(super) value_checks: Vec<super::linked_source::ValueCheck>,
+    pub(super) partial_values: Option<String>,
     inputs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, InputSource>>,
     findings: Vec<Diagnostic>,
     failures: Vec<Failure>,
@@ -1556,6 +1623,8 @@ impl ArtifactAccumulator {
             unread: Vec::new(),
             revision: None,
             snapshot: None,
+            value_checks: Vec::new(),
+            partial_values: None,
             inputs: std::collections::BTreeMap::default(),
             findings: Vec::new(),
             failures: if duplicate {
@@ -1636,7 +1705,11 @@ impl ArtifactAccumulator {
         for finding in findings {
             match finding {
                 Ok(finding) => self.push_finding(id, finding),
-                Err(message) => self.fail(Failure::rule(id.clone(), message)),
+                Err(message) => self.fail(Failure {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    returned: true,
+                    ..Failure::rule(id.clone(), message)
+                }),
             }
         }
     }
@@ -1754,11 +1827,15 @@ impl ArtifactAccumulator {
             path: self.path,
             revision: self.revision,
             evaluation_identities: self.identities,
+            occurrence_identities: Identities::new(),
+            body_start: 0,
             comparison: None,
             snapshot: self.snapshot,
             selected: self.selected,
             worker_targets: self.worker_targets,
             empty_targets: self.empty_targets,
+            value_checks: self.value_checks,
+            partial_values: self.partial_values,
             inputs: self.inputs,
             completed,
             findings: self.findings,

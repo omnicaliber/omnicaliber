@@ -63,15 +63,11 @@ class _TargetCount:
         return {} if self._examined is None else {"targets_examined": self._examined}
 
 
-class Document(_TargetCount):
-    """One rule's view of the checked file."""
-
-    def __init__(self, request: Mapping) -> None:
-        self._request = request
-        self._dependencies: dict[str, str | None] | None = None
+class _Dependencies:
+    _dependencies: dict[str, str | None] | None = None
 
     def declare_dependencies(self, values: Mapping[str, str | None]) -> None:
-        """Declare all external comparison values. Use {} for document-only rules."""
+        """Declare all external comparison values. Use {} for no external inputs."""
         if self._dependencies is not None:
             raise ValueError("declare_dependencies can only be called once")
         if any(
@@ -84,6 +80,21 @@ class Document(_TargetCount):
                 "dependencies require nonempty names and string or null values"
             )
         self._dependencies = dict(values)
+
+    def _declaration(self) -> dict:
+        return (
+            {}
+            if self._dependencies is None
+            else {"dependencies": {"values": self._dependencies}}
+        )
+
+
+class Document(_TargetCount, _Dependencies):
+    """One rule's view of the checked file."""
+
+    def __init__(self, request: Mapping) -> None:
+        self._request = request
+        self._dependencies: dict[str, str | None] | None = None
 
     @property
     def path(self) -> str | None:

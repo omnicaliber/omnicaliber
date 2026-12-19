@@ -23,10 +23,10 @@ The worker sends your findings back to the CLI.
 Use Python 3.14 or later. You don't need Rust.
 
 Check your CLI version with `omnicaliber --version` and install the matching
-worker in your project's virtual environment. Here's an example for CLI 0.10.0.
+worker in your project's virtual environment. Here's an example for CLI 0.11.0.
 
 ```sh
-python -m pip install "omnicaliber-worker==0.10.0"
+python -m pip install "omnicaliber-worker==0.11.0"
 ```
 
 ## Flag unfinished notes

@@ -22,11 +22,11 @@ OmniCaliber before each commit, use the
 
 ## Write a Python rule
 
-Install the CLI and Python 3.14 or later. For CLI 0.10.0, run this command
+Install the CLI and Python 3.14 or later. For CLI 0.11.0, run this command
 in the virtual environment of your project.
 
 ```sh
-python -m pip install "omnicaliber-worker==0.10.0"
+python -m pip install "omnicaliber-worker==0.11.0"
 ```
 
 The [Python worker](https://pypi.org/project/omnicaliber-worker/) runs rules

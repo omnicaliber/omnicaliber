@@ -209,6 +209,18 @@
           "enabled": true,
           "severity": "error"
         },
+        "omnicaliber/link-text-matches-destination": {
+          "severity": "error",
+          "options": {
+            "patterns": [
+              {
+                "name": "adr",
+                "label": "\\bADR[ -](?P<id>[0-9]{4})\\b",
+                "destination": "^docs/decisions/(?P<id>[0-9]{4})-[^/]+\\.md$"
+              }
+            ]
+          }
+        },
         "omnicaliber/stale-adr-reference": {
           "enabled": true,
           "severity": "error"

@@ -568,6 +568,82 @@ succeed. Errors shall preserve an existing baseline. The CLI shall reject a
 baseline output with the same normalized path as an input file that the user
 named. [Discovery](cli.md#inputs-and-output) leaves out the run's baseline files.
 
+### Upgrading with accepted findings
+
+Update the CLI, hook and matching worker package together. Run the same
+targets with `omnicaliber check --baseline baseline.json .`. An upgrade alone
+shall require neither a write nor a new acceptance. With the same storage
+contract, policy, inputs and results, repeated complete writes shall produce
+identical bytes. To check this in a clean checkout, run these commands twice.
+
+```sh
+omnicaliber check --write-baseline baseline.json .
+git diff --exit-code -- baseline.json
+```
+
+Review unmatched findings before writing. When accepting new debt or retiring
+old entries, write a candidate outside the input tree, then compare it with
+`omnicaliber baseline-diff baseline.json ../candidate.json`. Check removals
+against the files and rules that actually ran. An omitted target can look like
+a fix. Replace the committed file only after reviewing the candidate.
+A storage redesign can change the entire file. Review that change separately.
+We provide no compatibility reader.
+
+**What changes in Git.** A generated occurrence ID shall combine a digest of
+the check and ordered anchors with an ordinal among identical copies. The ID
+names a row within the revision. Only the matcher can transfer acceptance.
+Keep each distinct evaluation once per file. Keep absolute operand positions
+for repeated evidence and explicit revisions. Unique source evidence needs
+only relative ranges. Editing one line can change the document digests, but
+shall leave other unique occurrences and their accepted IDs intact. Keep
+messages for offline review. Whole-file findings without a source excerpt
+use their message as evidence. A wording change there requires review.
+
+**What a field selection changes.** Adding `Title` and `Summary` to Markdown
+prose can expose a new em dash without changing the ones in the body.
+For occurrence-local checks, compare the same rule and evidence separately
+in the body and frontmatter. A missing field finding cannot prove a fix
+because the selection may have narrowed. Keep the full selection in the run
+identity for coverage comparisons and for document-wide judgments such as
+dash frequency. Changing a schema can change the meaning of every violation
+under that schema. Recheck its findings even if their wording survives.
+We cannot infer which clauses were equivalent from equal output.
+
+### Lessons from other baseline implementations
+
+[ESLint bulk suppressions](https://eslint.org/docs/latest/use/suppressions)
+keep a small file and make pruning explicit. We follow explicit removal.
+If a count rises, ESLint can report the whole group. If one error replaces
+another, the count can stay level. Consider two identical `publish()` calls.
+The author fixes the first missing authorization check and breaks the second.
+The rule, message, source line text and count all agree. Requiring unique
+evidence or the same immutable operand addresses prevents silent transfer.
+
+[detekt's 2.0 migration guide](https://detekt.dev/docs/next/introduction/migration/)
+describes retaining a faulty signature format in 1.x to avoid invalidating
+baselines, then requiring regeneration. We accept a deliberate format break
+and reject carrying a faulty signature forward. The
+[parameter-list report](https://github.com/detekt/detekt/issues/8785)
+illustrates the cost of including every parameter in identity. Dropping them
+can conflate overloads. We keep required evidence even when that forces a
+second review. The report describes a case, not its prevalence.
+
+[SonarQube's tracker](https://github.com/SonarSource/sonarqube/blob/507c962ee362d04a75d408c2da4e57371b1876c8/sonar-core/src/main/java/org/sonar/core/issue/tracking/Tracker.java)
+can follow a rule across message edits. We adopt that for source spans.
+We reject its fallback to rule, line and message because the operand at that
+line can change. Server history gives no guarantee about committed file
+diffs. [Qodana](https://www.jetbrains.com/help/qodana/baseline.html) supports
+a version-controlled SARIF baseline and warns that refactoring can reopen
+findings. We follow file review but keep tool versions and run metadata in
+reports. The guide gives no tie rule or byte stability guarantee for upgrades.
+
+[Li and Yang](https://arxiv.org/abs/2210.02651) trace false reports of new
+or removed warnings to renames and changes near a warning. We follow their
+practice of testing correspondence across edits. We reject inferring acceptance
+from a likely rename. A reviewer can investigate a likely match, but an
+incorrect automatic match can hide an error. Their tracking study does not
+measure approval safety or Git churn.
+
 ### Clean files in other tools' baselines
 
 We read the source of each tool at the linked commit.
@@ -928,7 +1004,26 @@ For document, fact and file-set rules, a nonempty `implementation_files` list
 declares every implementation dependency beyond the command. The host shall
 hash the files itself. A change to a listed file makes previous entries for
 its dependents unassessed, even if the finding text stays the same. Changes to
-the launcher or plugin version affect every rule in the worker.
+the launcher or plugin version affect every rule in the worker, with one
+exception for the worker package pin.
+
+For a UTF-8 Python launcher ending in `.py` up to 1 MiB, the host shall
+ignore the release number in an exact `omnicaliber-worker==X.Y.Z` dependency
+in leading [script metadata](https://packaging.python.org/en/latest/specifications/inline-script-metadata/).
+Only this dependency in the top-level `dependencies` array qualifies.
+Recognize a direct script, the first argument to `python` or `python3`, and
+the script operand of `uv run --script` with recognized options. Hash other
+file arguments as data, even if they look like Python scripts. Cache the
+result by the raw digest so a shared launcher needs one extra read.
+Keep other packages, executable statements, command arguments and declared
+implementation files in the digest. Fall back to the file digest for
+unrecognized metadata. The size limit bounds the extra read. During the run
+the host still checks the original bytes, including the pin.
+
+This assumes the worker package preserves the meaning of its protocol.
+If an SDK change alters judgments, the plugin author must change the
+plugin version or the affected rule implementation. A pin cannot tell us
+that the same source now means something different.
 
 For a rule with an absent or empty list, or for an adapter, the host shall
 include every file declared by any rule in that plugin, including disabled
@@ -1219,9 +1314,8 @@ example in OmniCaliber. The other tools' results on it are unknown.
   snapshots, equal format overrides, equal external inputs and equal
   extraction evaluations. Explicit revisions require successful extraction and
   complete absence coverage. An artifact failure, unresolved target, unread
-  text, skip of the rule, missing dependency, inline directive or a file-set
-  rule prevents the claim. Require a built-in rule with known local scope,
-  a [comparable document worker](#verifying-a-worker-fix) or the link evidence below.
+  text, skip of the rule, missing dependency or inline directive prevents the claim. Require a built-in rule with known local scope,
+  a [comparable document worker](#verifying-a-worker-fix), a [verified file-set comparison](#verifying-a-file-set-fix) or the link evidence below.
   Other project and worker rules lack proof about external dependencies.
   Derived evidence also requires unique fragment contexts. These conservative limits can leave genuine fixes
   uncertain. Other artifacts can still establish resolutions.
@@ -1230,6 +1324,29 @@ example in OmniCaliber. The other tools' results on it are unknown.
   findings before capture, so treat even unrelated directives on that artifact
   as possible interference. See the
   [study of suppressions](https://arxiv.org/abs/2311.07482).
+
+### Verifying a file-set fix
+
+Compare only the saved [file-set records](rules.md#evidence-for-file-set-comparisons).
+After matching findings, verify a unique old occurrence against one complete
+evaluation per run. Require the same tool, format, nonempty rule identity,
+sets, membership, collection policy, views and known external revisions.
+Verify each snapshot against its own run. A repair can change member bytes.
+A full run and a focused check can supply the same evidence.
+
+A missed collection, changed implementation, suppression, conflicting
+snapshot or missing declaration leaves the result uncertain. Explain why
+in JSON and text. Evaluate unrelated rules separately. As with
+[GitLab vulnerability detection](https://docs.gitlab.com/user/application_security/vulnerabilities/),
+a missing detection alone cannot establish a fix.
+
+Suppose a worker compares a Dockerfile at Moto 5.2.4 with a lockfile at
+5.2.7. Restoring either pin can resolve the mismatch. Removing the
+Dockerfile cannot. For a worker checking individual images, require the
+same subject key in both coverage lists. Checking Redis instead of Moto
+can preserve the count while leaving Moto untested. Match findings by
+subject as well as location. A zero count or a count that disagrees with
+the subject list cannot establish coverage.
 
 ### Verifying a worker fix
 

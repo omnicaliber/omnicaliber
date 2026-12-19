@@ -123,14 +123,25 @@ async fn run_tests(files: &[PathBuf], network: Network) -> Result<u8, String> {
             let status = if case.failure.is_none() { "ok" } else { "FAIL" };
             writeln!(output, "{status} {} :: {}", case.rule, case.name)
                 .map_err(|e| e.to_string())?;
+            if let Some(detail) = &case.evaluation {
+                writeln!(
+                    output,
+                    "    {}",
+                    omnicaliber_core::reporting::escape_lines(detail)
+                )
+                .map_err(|e| e.to_string())?;
+            }
             if let Some(reason) = &case.failure {
+                failed = true;
+                if case.evaluation.as_ref() == Some(reason) {
+                    continue;
+                }
                 writeln!(
                     output,
                     "    {}",
                     omnicaliber_core::reporting::escape_lines(reason)
                 )
                 .map_err(|e| e.to_string())?;
-                failed = true;
             }
         }
     }

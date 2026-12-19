@@ -611,6 +611,85 @@ fn dotenv_is_local_explicit_and_overridden_by_shell() {
 }
 
 #[test]
+fn media_finalization_preserves_coverage_and_text_baselines() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let config = root.join("omnicaliber.json5");
+    let baseline = root.join("base.json");
+    std::fs::write(root.join("note.md"), "# Title\n\n### Details\n").unwrap();
+    resvg::tiny_skia::Pixmap::new(8, 4)
+        .unwrap()
+        .save_png(root.join("image.png"))
+        .unwrap();
+    let media = [
+        "image.png",
+        "photo.jpg",
+        "guide.pdf",
+        "note.docx",
+        "speech.wav",
+    ];
+    for path in &media[1..] {
+        std::fs::write(root.join(path), b"no extractor should read this").unwrap();
+    }
+    std::fs::write(&config, "{rules: {'omnicaliber/no-em-dash': {enabled: false}, 'omnicaliber/heading-increment': {severity: 'error'}}}").unwrap();
+    let invoke = |args: &[&str], code| {
+        let result = run_with_input(
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(root)
+                .args(["check", "--no-env-file"])
+                .args(args),
+            &[],
+        );
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
+        result
+    };
+    invoke(&["--write-baseline", "base.json", "."], 0);
+    let original = std::fs::read(&baseline).unwrap();
+    let recorded: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let entries = recorded["entries"].as_object().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(entries.contains_key("note.md"));
+    let matched = invoke(&["--baseline", "base.json", "."], 0);
+    assert_eq!(matched.stdout, b"");
+    let mut args = vec![
+        "--baseline",
+        "base.json",
+        "--rule-coverage",
+        "--output-format",
+        "json",
+    ];
+    args.extend(media);
+    let coverage: serde_json::Value = serde_json::from_slice(&invoke(&args, 0).stdout).unwrap();
+    assert_eq!(
+        coverage["rule_coverage"]["omnicaliber/unused-suppression"]["completed"],
+        media.len()
+    );
+
+    for (rules, path) in [
+        ("{}", "image.png"),
+        (
+            "{'omnicaliber/no-em-dash': {enabled: false}, 'omnicaliber/image-visual-jev': {}}",
+            "image.png",
+        ),
+        (
+            "{'omnicaliber/no-em-dash': {enabled: false}, 'omnicaliber/unused-suppression': {derivations: ['pdf-rendered-pages', 'image-ocr']}}",
+            "guide.pdf",
+        ),
+    ] {
+        std::fs::write(&config, format!("{{rules: {rules}}}")).unwrap();
+        for flag in ["--baseline", "--write-baseline"] {
+            let failure = invoke(&[flag, "base.json", path], 2);
+            let error = String::from_utf8_lossy(&failure.stderr);
+            assert!(
+                error.contains(&format!("{path}: baselines are not supported")),
+                "{error}"
+            );
+            assert_eq!(std::fs::read(&baseline).unwrap(), original);
+        }
+    }
+}
+
+#[test]
 fn baselines_allow_media_only_when_selection_skips_it() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -3310,38 +3389,18 @@ fn force_exclude_applies_to_named_files() {
     assert_eq!(invoke(&["docs/missing.md"]).0, Some(2));
 }
 
-/// The published hook must offer exactly the files that need no extractor, and
-/// its command must accept a commit that touches only excluded files.
 #[test]
 fn published_pre_commit_hook_matches_the_cli() {
-    use omnicaliber_core::formats::Format;
     let hook = include_str!("../../.pre-commit-hooks.yaml");
     let field = |name: &str| {
         hook.lines()
             .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(": "))
             .unwrap()
     };
-    let mut offered: Vec<_> = field("files")
-        .strip_prefix(r"'^omnicaliber\.json5$|(?i:\.(")
-        .and_then(|pattern| pattern.strip_suffix("))$'"))
-        .unwrap()
-        .split('|')
-        .collect();
-    let mut expected: Vec<_> = Format::all()
-        .filter(|format| format.discovered() && format.is_text())
-        .flat_map(Format::extensions)
-        .copied()
-        .collect();
-    // The hook matches suffixes, so .ts also covers .d.ts.
-    for extension in &expected {
-        if let Some((_, suffix)) = extension.split_once('.') {
-            assert!(offered.contains(&suffix), "hook misses .{extension}");
-            offered.push(extension);
-        }
-    }
-    offered.sort_unstable();
-    expected.sort_unstable();
-    assert_eq!(offered, expected);
+    assert_eq!(field("types"), "[]");
+    assert_eq!(field("types_or"), "[file, symlink]");
+    assert_eq!(field("args"), r#"["--"]"#);
+    assert!(!hook.contains("files:"));
 
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -3358,6 +3417,13 @@ fn published_pre_commit_hook_matches_the_cli() {
         )
     };
     std::fs::write(&config, "{exclude: ['vendor'], rules: {}}").unwrap();
+    std::fs::create_dir(root.join("vendor")).unwrap();
+    std::fs::write(root.join("vendor/x.md"), "x").unwrap();
+    for name in ["--fix", "-", "x[1].pin", "binary.bin"] {
+        std::fs::write(root.join(name), [0xff]).unwrap();
+        assert!(check(&["--", name]).status.success());
+    }
+    assert_eq!(check(&["--", "*.pin"]).status.code(), Some(2));
     let excluded = check(&["vendor/x.md"]);
     assert_eq!(excluded.status.code(), Some(0), "{excluded:?}");
 
@@ -3388,7 +3454,7 @@ fn published_pre_commit_hook_matches_the_cli() {
     assert_eq!(focused.status.code(), Some(0), "{focused:?}");
 
     std::fs::write(root.join("example.pdf"), "a—b").unwrap();
-    let custom = check(&["--format", "markdown", "*.pdf"]);
+    let custom = check(&["--format", "markdown", "--", "example.pdf"]);
     assert_eq!(custom.status.code(), Some(1), "{custom:?}");
 
     let duplicate =

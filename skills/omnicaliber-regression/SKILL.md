@@ -41,8 +41,9 @@ file or one option. Restore each change before the next trial.
 Each plugin suite case selects one rule. If a title is checked only when another
 rule loads front matter, an isolated test loses the interaction. Keep the
 full command, configuration, inputs and contrasting results together.
-Explain what isolation lost. If the pinned CLI supports project policy
-tests, use `omnicaliber test SUITE` for this pair. Review all configured
+Explain what isolation lost. Check `omnicaliber --help` for the `test` command.
+If listed, use `omnicaliber test SUITE` for this pair. If absent, keep
+the original command and inputs with the project pin. Review all configured
 rules first. Each project case supplies a name, path and text. In its
 `expect` array, use entries such as
 `{"rule": "omnicaliber/no-em-dash", "lines": [2]}` for a title on line 2

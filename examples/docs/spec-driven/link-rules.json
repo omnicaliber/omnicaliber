@@ -1,0 +1,32 @@
+{
+  "project": "project.json",
+  "rules": {
+    "omnicaliber/references-exist": {},
+    "omnicaliber/link-text-matches-destination": {
+      "options": {
+        "patterns": [
+          {
+            "name": "adr",
+            "label": "\\bADR-(?<id>[0-9]{4})\\b",
+            "destination": "^docs/adr/(?<id>[0-9]{4})-[^/]+\\.md$"
+          },
+          {
+            "name": "requirement",
+            "label": "\\bREQ-(?<id>[A-Za-z][0-9]+)\\b",
+            "destination": "^docs/specs/(?<id>[A-Za-z][0-9]+)-[^/]+\\.md$"
+          }
+        ]
+      }
+    }
+  },
+  "facets": {
+    "genre": {
+      "signals": [
+        {
+          "type": "genre/adr@1",
+          "paths": ["docs/adr/[0-9][0-9][0-9][0-9]-*.md"]
+        }
+      ]
+    }
+  }
+}

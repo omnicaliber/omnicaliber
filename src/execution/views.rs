@@ -362,6 +362,27 @@ fn plan(format: Format, rules: &[Rule]) -> Result<Vec<(Route, Vec<Rule>)>, Strin
     Ok(planned)
 }
 
+/// Whether the selection can complete without consulting media evidence.
+/// Extracted text has no suppression comments. A route through embedded
+/// images still needs the container to enumerate its targets.
+#[must_use]
+pub fn skips_media(format: Format, selected: &Selected) -> bool {
+    if selected.builtin.is_empty() {
+        return selected.all_skipped();
+    }
+    selected.plugin_rules().next().is_none()
+        && plan(format, &selected.builtin).is_ok_and(|routes| {
+            routes
+                .iter()
+                .all(|(route, rules)| needs_no_extraction(format, route, rules))
+        })
+}
+
+fn needs_no_extraction(format: Format, route: &Route, rules: &[Rule]) -> bool {
+    let extracted = !route.derivations.is_empty() || matches!(format, Format::Configured(_));
+    extracted && !from_images(route) && route.view == View::MappedProse && !reads_prose(rules)
+}
+
 /// Whether the rule reads the file itself. Otherwise it reads only images from
 /// inside the file, and each image has its own type.
 pub(super) fn reads_file(format: Format, rule: &Rule) -> bool {
@@ -751,8 +772,7 @@ async fn lint_views(
             continue;
         }
         done[index] = true;
-        let extracted = !route.derivations.is_empty() || matches!(format, Format::Configured(_));
-        if extracted && route.view == View::MappedProse && !reads_prose(rules)
+        if needs_no_extraction(format, route, rules)
             || route.view == View::Comments && rules.is_empty()
         {
             run = run.merge(nothing_to_extract(&request.input, rules));
@@ -1330,24 +1350,21 @@ async fn lint_document(
         )
         .await;
     let fields = &request.selection.front_matter_fields;
-    if matches!(request.format, Format::Markdown | Format::Mdx) && !fields.is_empty() {
-        use crate::rules::catalog::Analysis;
-        let dependencies = rules
-            .iter()
-            .filter(|rule| {
-                matches!(
-                    rule.metadata().analysis(),
-                    Analysis::Prose | Analysis::EmailAddresses
-                )
-            })
-            .map(|rule| {
-                (
-                    rule.rule_id().clone(),
-                    serde_json::json!({"front_matter_fields": fields}),
-                )
-            })
-            .collect();
-        report.depend_on(&dependencies);
+    if let InputDocument::Markdown(markdown) = document
+        && !fields.is_empty()
+    {
+        use crate::rules::{Locality, catalog::Analysis};
+        let selection = serde_json::json!({"front_matter_fields": fields});
+        let body_start = markdown.front_matter().map_or(0, |data| data.span.end);
+        for rule in rules {
+            if matches!(
+                rule.metadata().analysis(),
+                Analysis::Prose | Analysis::EmailAddresses
+            ) {
+                let local = rule.metadata().locality() == Locality::Occurrence;
+                report.select_prose_fields(rule.rule_id(), &selection, local.then_some(body_start));
+            }
+        }
     }
     if request.format == Format::Markdown
         && let Some((project, from, references, resolver)) = project

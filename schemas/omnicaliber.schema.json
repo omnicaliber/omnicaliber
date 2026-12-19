@@ -1291,6 +1291,46 @@
       "title": "Options",
       "type": "object"
     },
+    "options:omnicaliber/link-text-matches-destination": {
+      "$defs": {
+        "Pair": {
+          "additionalProperties": false,
+          "properties": {
+            "destination": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "label",
+            "destination"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "patterns": {
+          "items": {
+            "$ref": "#/$defs/options:omnicaliber~1link-text-matches-destination/$defs/Pair"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "patterns"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
     "options:omnicaliber/max-lines": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3664,6 +3704,60 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/options:omnicaliber~1json-schema"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/link-text-matches-destination": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1link-text-matches-destination"
                 },
                 {
                   "type": "null"
@@ -6535,6 +6629,52 @@
             },
             "options": {
               "$ref": "#/$defs/options:omnicaliber~1json-schema"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "required": [
+            "options"
+          ],
+          "type": "object"
+        },
+        "omnicaliber/link-text-matches-destination": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "default": true,
+              "type": "boolean"
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1link-text-matches-destination"
             },
             "requires": {
               "anyOf": [

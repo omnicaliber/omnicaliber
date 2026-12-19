@@ -64,6 +64,21 @@ def respond(request, collect=nothing, compare=nothing):
 
 
 class FileSetTests(unittest.TestCase):
+    def test_stage_declarations_and_subjects(self):
+        def compare(sets, _options):
+            sets.declare_dependencies({"catalog": "r7"})
+            sets.report_subjects(["moto"])
+            yield sets["usages"].files[0].finding("pin", subject="moto")
+
+        collected = respond(
+            COLLECT, collect=lambda member, _: member.declare_dependencies({})
+        )
+        self.assertEqual(collected["result"]["dependencies"], {"values": {}})
+        result = respond(COMPARE, compare=compare)["result"]
+        self.assertEqual(result["subjects"], ["moto"])
+        self.assertEqual(result["findings"][0]["subject"], "moto")
+        self.assertEqual(result["dependencies"]["values"], {"catalog": "r7"})
+
     def test_counts_belong_to_comparison(self):
         collected = respond(COLLECT, collect=lambda member, _: member.report_targets(1))
         self.assertIn("CollectedSets.report_targets", collected["result"]["errors"][0])

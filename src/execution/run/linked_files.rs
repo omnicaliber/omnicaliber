@@ -18,6 +18,7 @@ use crate::{formats::Format, plugins::resolved_path, texts::Texts};
 pub struct Checkout {
     /// Where to look for the Git work tree.
     start: PathBuf,
+    pub(super) incoming: HashMap<String, Vec<usize>>,
     root: OnceLock<Result<PathBuf, String>>,
     /// Read before the disk.
     texts: Texts,
@@ -48,6 +49,7 @@ impl Checkout {
     pub fn new(start: PathBuf) -> Self {
         Self {
             start,
+            incoming: HashMap::new(),
             root: OnceLock::new(),
             texts: Texts::default(),
             cache: Mutex::default(),
@@ -149,7 +151,11 @@ impl Checkout {
         self
     }
 
-    fn root(&self) -> Result<&Path, String> {
+    /// Directory used for checkout-relative links.
+    ///
+    /// # Errors
+    /// The root could not be resolved.
+    pub fn root(&self) -> Result<&Path, String> {
         self.root
             .get_or_init(|| {
                 let output = std::process::Command::new("git")
@@ -230,6 +236,10 @@ impl Reader<'_> {
 }
 
 impl LinkedFiles for Reader<'_> {
+    fn incoming(&self) -> Option<&[usize]> {
+        self.checkout.incoming.get(&self.checked).map(Vec::as_slice)
+    }
+
     fn read(&self, path: &str) -> Linked {
         let Ok(mut cache) = self.checkout.cache.lock() else {
             return Linked::Unreadable("linked-file cache is poisoned".into());

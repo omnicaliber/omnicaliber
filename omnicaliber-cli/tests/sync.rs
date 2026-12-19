@@ -865,6 +865,15 @@ Text.
 Text.
 ";
     fixture.write("page.mdx", source);
+    let incoming = fixture.json(&["limits.ts"]);
+    let page = incoming["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["path"] == "page.mdx")
+        .unwrap();
+    assert_eq!(page["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(page["findings"][0]["finding_code"], "value-mismatch");
     let report = fixture.json(&["page.mdx"]);
     let mut found = lines(&report, source);
     found.sort_by_key(|(_, line)| *line);
@@ -1312,4 +1321,117 @@ fn a_suppressed_block_makes_no_model_call() {
     assert_eq!(report["artifacts"][0]["findings"], serde_json::json!([]));
     assert_eq!(report["completion"], "complete", "{report}");
     assert_eq!(decisions.requests(), 0);
+}
+
+#[test]
+fn target_only_checks_cover_only_incoming_values() {
+    let f = Fixture::new("incoming", SYNC);
+    f.write(
+        "a.py",
+        "# omnicaliber-sync: /b.json#B\nA = 1\n# omnicaliber-sync: c.py#C\nD = 1\n",
+    );
+    f.write("b.json", r#"{"B":2}"#);
+    f.write("c.py", "C = 2\n");
+    let run = f.check(&[], &["b.json"]);
+    assert_eq!(run.status.code(), Some(1), "{}", text(&run));
+    assert!(text(&run).contains("a.py"));
+    assert_eq!(
+        f.check(&["--rule", "omnicaliber/sync"], &["b.json"])
+            .status
+            .code(),
+        Some(1)
+    );
+    let report = f.json(&["b.json"]);
+    let source = report["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["path"] == "a.py")
+        .unwrap();
+    assert_eq!(source["partial_values"], "omnicaliber/sync");
+    assert_eq!(source["value_checks"].as_array().unwrap().len(), 1);
+    assert_eq!(source["findings"].as_array().unwrap().len(), 1);
+    f.write("b.json", r#"{"B":1}"#);
+    assert!(f.check(&[], &["b.json"]).status.success());
+    f.write("a.py", "# omnicaliber-sync: b.json#B\nA = compute()\n");
+    assert!(
+        f.json(&["b.json"])
+            .to_string()
+            .contains("local value is not literal")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn hook_refreshes_aliases_and_survives_a_corrupt_index() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new("aliases", SYNC);
+    let args = ["--pre-commit", "--force-exclude"];
+    f.write("pins.data", r#"{"B":2}"#);
+    f.write("same.data", r#"{"B":1}"#);
+    assert!(f.check(&args, &["pins.data"]).status.success());
+    f.write("a.py", "# omnicaliber-sync: b.json#B\nA = 1\n");
+    symlink("pins.data", f.0.join("b.json")).unwrap();
+    for path in ["b.json", "pins.data"] {
+        let cold = f.json_with(&["--pre-commit", "--force-exclude", "--no-cache"], &[path]);
+        assert_eq!(f.json_with(&args, &[path]), cold);
+        assert_eq!(f.check(&args, &[path]).status.code(), Some(1));
+    }
+    for entry in fs::read_dir(f.0.join(".omnicaliber-cache")).unwrap() {
+        fs::write(entry.unwrap().path(), "interrupted").unwrap();
+    }
+    assert_eq!(f.check(&args, &["pins.data"]).status.code(), Some(1));
+    fs::remove_file(f.0.join("b.json")).unwrap();
+    symlink("same.data", f.0.join("b.json")).unwrap();
+    assert!(f.check(&args, &["pins.data"]).status.success());
+    f.write("other/b.json", r#"{"B":2}"#);
+    f.write("a.py", "# omnicaliber-sync: current/b.json#B\nA = 1\n");
+    symlink("other", f.0.join("current")).unwrap();
+    assert_eq!(f.check(&args, &["current"]).status.code(), Some(1));
+}
+
+#[test]
+fn discovery_keeps_findings_and_rejects_outside_baselines() {
+    let f = Fixture::new("incoming-boundary", SYNC);
+    f.git(&["init", "-q"]);
+    f.write("a.py", "# omnicaliber-sync: /sub/b.py#B\nA = 1\n");
+    f.write("sub/b.py", "B = 2\n");
+    f.write("ignored.py", "# omnicaliber-sync: sub/b.py#B\nA = 3\n");
+    f.write(".ignore", "ignored.py\n");
+    fs::write(f.0.join("bad.py"), [0xff]).unwrap();
+    let run = f.check(&[], &["sub/b.py"]);
+    assert_eq!(run.status.code(), Some(2), "{}", text(&run));
+    assert!(text(&run).contains("a.py"));
+    assert!(!text(&run).contains("ignored.py"));
+    fs::remove_file(f.0.join("bad.py")).unwrap();
+    for option in ["--baseline", "--write-baseline"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(f.0.join("sub"))
+            .args([
+                "check",
+                "--config",
+                "../omnicaliber.json",
+                option,
+                "out.json",
+                "b.py",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(text(&output).contains("checkout root"), "{}", text(&output));
+    }
+}
+
+#[test]
+fn referrers_keep_their_format_and_cannot_be_baseline_outputs() {
+    let f = Fixture::new("incoming-format", SYNC);
+    let source = "# omnicaliber-sync: b.json#B\nA = 1\n";
+    f.write("a.py", source);
+    f.write("b.json", r#"{"B":2}"#);
+    fs::write(f.0.join("binary.bin"), [0xff]).unwrap();
+    let run = f.check(&["--format", "json"], &["b.json"]);
+    assert_eq!(run.status.code(), Some(1), "{}", text(&run));
+    let output = f.check(&["--write-baseline", "a.py"], &["b.json"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(fs::read_to_string(f.0.join("a.py")).unwrap(), source);
 }

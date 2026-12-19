@@ -11,6 +11,25 @@ Follow the documentation specification
 and author guide. The site uses Diátaxis and ASD-STE100 Issue 9.
 The specification records the project-specific exceptions.
 
+The site follows the public mirror's `main`. Write examples in the feature PR.
+Check availability against the published CLI, including alpha releases.
+A tag or draft alone does not establish availability.
+
+For a new command, put this note below its heading and above the example.
+For a new flag or default, put it beside that change only.
+
+```markdown
+<!-- TODO(release:0.12.0): Verify that the command shipped. -->
+**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+```
+
+Replace `0.12.0` with the expected CLI version. Start a new paragraph for
+the label immediately after the comment. The version stays out of the
+rendered page.
+When the target release arrives, verify the feature. Remove both lines if
+it shipped. If it slipped, update the version after checking the new plan.
+Keep source build instructions for development and for platforms without binaries.
+
 ## Develop
 
 Use Node 24.12 or later and npm. From the repository root:

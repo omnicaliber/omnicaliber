@@ -288,6 +288,7 @@ fn file_references(
 
 /// The facts of one file, and why they may not be all of them.
 struct Collected {
+    evidence: serde_json::Value,
     facts: Vec<Fact>,
     errors: Vec<String>,
 }
@@ -307,6 +308,7 @@ struct ReadFile {
 
 /// A finding before its evidence is captured.
 struct Pending {
+    subject: Option<String>,
     code: Option<String>,
     message: String,
     primary: Place,
@@ -341,6 +343,9 @@ impl Place {
 
 /// A rule while it runs.
 struct Evaluation<'a> {
+    comparison: Option<serde_json::Value>,
+    withheld: usize,
+    suppressed: usize,
     worker_targets: Option<u32>,
     rule: &'a FileSetRule,
     /// The result of each member by set, in member order.
@@ -418,6 +423,9 @@ impl Host {
         let mut evaluations: Vec<_> = rules
             .iter()
             .map(|rule| Evaluation {
+                comparison: None,
+                withheld: 0,
+                suppressed: 0,
                 worker_targets: None,
                 rule,
                 sets: rule
@@ -682,7 +690,7 @@ impl Host {
             front_matter: fields,
             data,
         };
-        let (returned, own) = self
+        let (returned, own, dependencies) = self
             .collect(id, input, cancel, |fact| {
                 let mut separators = Vec::new();
                 let spans =
@@ -706,7 +714,25 @@ impl Host {
                 })
             })
             .await?;
+        let policy = self.file_settings(Some(path))?;
+        let settings = policy
+            .rules
+            .get(id.as_str())
+            .ok_or("missing member policy")?;
+        let adapter = inputs.prose && self.configuration().uses_format_adapter(None, Some(path));
         let mut collected = Collected {
+            evidence: serde_json::json!({
+                "dependencies": dependencies,
+                "views": {"source":inputs.source, "prose":inputs.prose, "data":inputs.data,
+                    "front_matter":inputs.front_matter,"references":inputs.references},
+                "references": references.map(|r| crate::execution::identity::digest("reference-lookups", &serde_json::json!(r))),
+                "adapter": adapter,
+                "adapter_dependencies": if adapter { facts.adapter_dependencies.as_ref() } else { None },
+                "policy": {"enabled":settings.enabled,"severity":settings.severity,
+                    "allow_inline_suppression":settings.allow_inline_suppression,
+                    "confidence_threshold":settings.confidence_threshold},
+                "directives": source.contains("omnicaliber-disable"),
+            }),
             facts: Vec::new(),
             errors: unread.to_vec(),
         };
@@ -770,10 +796,14 @@ impl Host {
             match self.compare(&evaluation.rule.id, sets, cancel).await {
                 Err(error) => failures.push(error),
                 Ok(Comparison {
+                    dependencies,
+                    subjects,
                     findings,
                     errors,
                     targets_examined,
                 }) => {
+                    evaluation.comparison =
+                        Some(serde_json::json!({"dependencies":dependencies, "subjects":subjects}));
                     evaluation.worker_targets = targets_examined;
                     let mut reported = HashSet::new();
                     let mut withholding = HashSet::new();
@@ -809,6 +839,7 @@ impl Host {
                 }
             }
         }
+        evaluation.withheld = withheld;
         if !incomplete.is_empty() {
             let mut message = incomplete.into_values().collect::<Vec<_>>().join("; ");
             if withheld > 0 {
@@ -848,6 +879,10 @@ impl Host {
                 }
             }
         }
+        let returned = evaluations
+            .iter()
+            .map(|e| e.findings.len())
+            .collect::<Vec<_>>();
         self.apply_member_settings(&mut evaluations, &mut files, inline)?;
         let mut quoted = self
             .quote(&mut evaluations, &mut files, options, cancel)
@@ -877,6 +912,7 @@ impl Host {
                         continue;
                     }
                 };
+                diagnostic.subject = finding.subject;
                 diagnostic.finding_code = finding.code;
                 diagnostic.whole_file = whole_file;
                 diagnostic.identifying = Some(identifying);
@@ -885,6 +921,14 @@ impl Host {
                     file.findings.push((index, diagnostic));
                 }
             }
+        }
+        for (index, evaluation) in evaluations.iter_mut().enumerate() {
+            let shown = files
+                .values()
+                .flat_map(|file| &file.findings)
+                .filter(|(owner, _)| *owner == index)
+                .count();
+            evaluation.suppressed = returned[index].saturating_sub(shown);
         }
         let mut rules = Vec::with_capacity(evaluations.len());
         for (evaluation, identity) in evaluations.iter().zip(identities) {
@@ -897,7 +941,8 @@ impl Host {
         Ok(FileSetRun {
             records: evaluations
                 .into_iter()
-                .map(|evaluation| self.record(evaluation, options))
+                .zip(&rules)
+                .map(|(evaluation, rule)| self.record(evaluation, options, rule.identity.clone()))
                 .collect(),
             rules,
             files,
@@ -1115,7 +1160,12 @@ impl Host {
             .collect()
     }
 
-    fn record(&self, evaluation: Evaluation<'_>, options: &FileSetOptions<'_>) -> FileSetRecord {
+    fn record(
+        &self,
+        evaluation: Evaluation<'_>,
+        options: &FileSetOptions<'_>,
+        identity: String,
+    ) -> FileSetRecord {
         let Evaluation {
             rule,
             mut sets,
@@ -1128,6 +1178,10 @@ impl Host {
             .get(rule.id.as_str())
             .and_then(|settings| settings.sets.as_ref());
         FileSetRecord {
+            identity,
+            comparison: evaluation.comparison,
+            suppressed: evaluation.suppressed,
+            withheld: evaluation.withheld,
             worker_targets: evaluation.worker_targets,
             rule: rule.id.clone(),
             sets: rule
@@ -1141,7 +1195,18 @@ impl Host {
                         .iter()
                         .zip(results)
                         .map(|(member, result)| FileSetMember {
+                            collection: result
+                                .as_ref()
+                                .and_then(|r| r.collected.as_ref().ok())
+                                .map(|c| c.evidence.clone()),
                             path: (options.display)(&member.absolute),
+                            single_error: result.as_ref().is_some_and(|r| match &r.collected {
+                                Ok(collected) => collected.errors.len() == 1,
+                                Err(error) => {
+                                    r.snapshot.is_some()
+                                        && !error.starts_with(crate::adapter_process::CANNOT_START)
+                                }
+                            }),
                             error: result
                                 .as_ref()
                                 .map_or_else(|| member.problem.clone(), MemberResult::error),
@@ -1152,7 +1217,9 @@ impl Host {
                         .gaps
                         .iter()
                         .map(|gap| FileSetMember {
+                            collection: None,
                             path: (options.display)(&gap.absolute),
+                            single_error: false,
                             snapshot: None,
                             error: Some(gap.reason.clone()),
                         })
@@ -1195,6 +1262,7 @@ impl Evaluation<'_> {
             }
         }
         Ok(Pending {
+            subject: finding.subject,
             code: finding.code,
             message: finding.message,
             primary,

@@ -174,6 +174,15 @@ export function defaultOptions(rule: CatalogRule): string {
     'omnicaliber/email-address-policy': {
       allowlist: ['example.com', '*.example.com'],
     },
+    'omnicaliber/link-text-matches-destination': {
+      patterns: [
+        {
+          name: 'adr',
+          label: String.raw`\bADR-(?<id>[0-9]{4})\b`,
+          destination: String.raw`^docs/adr/(?<id>[0-9]{4})-[^/]+\.md$`,
+        },
+      ],
+    },
     'omnicaliber/html-title-length': { max_chars: 60 },
     'omnicaliber/html-description-length': { max_chars: 160 },
     'omnicaliber/max-lines': { max: 500 },

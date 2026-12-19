@@ -8,7 +8,9 @@ use crate::execution::run::{
     read_log::ReadLog,
 };
 use crate::execution::run_input::RunInput;
-use crate::execution::run_results::{ArtifactReport, Diagnostic, RunReport};
+use crate::execution::run_results::{
+    ArtifactReport, Completion, Diagnostic, Failure, OutcomeStatus, RunReport,
+};
 use crate::plugins::{Cancellation, Host};
 use crate::rule_services::{RuleService, RuleServices};
 use crate::texts::Texts;
@@ -18,12 +20,201 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// A single expected interruption. The suite still checks all surviving findings.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExpectedStop {
+    /// Rule whose evaluation must stop.
+    pub rule: String,
+    status: StopStatus,
+    reason_contains: String,
+    set: Option<String>,
+    member: Option<PathBuf>,
+    input: Option<String>,
+    target: Option<String>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum StopStatus {
+    Incomplete,
+    Failed,
+    Inconclusive,
+}
+
+impl ExpectedStop {
+    /// Check the scope before starting any workers.
+    ///
+    /// # Errors
+    /// Rejects empty causes and incompatible scopes.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.rule.trim().is_empty() || self.reason_contains.trim().is_empty() {
+            return Err("stop requires a rule and nonblank reason_contains".into());
+        }
+        if self.status == StopStatus::Incomplete {
+            if self.set.as_ref().is_none_or(|s| s.trim().is_empty())
+                || self.member.as_deref().is_none_or(|p| !is_below(p))
+                || self.input.is_some()
+                || self.target.is_some()
+            {
+                return Err(
+                    "incomplete requires set and relative member, without input or target".into(),
+                );
+            }
+        } else if self.set.is_some()
+            || self.member.is_some()
+            || self.input.is_some() != self.target.is_some()
+            || self
+                .input
+                .iter()
+                .chain(&self.target)
+                .any(|s| s.trim().is_empty())
+        {
+            return Err("failed and inconclusive use the fixture, optionally with both input and target, without set or member".into());
+        }
+        Ok(())
+    }
+
+    /// Describe the expected outcome when the case fails.
+    #[must_use]
+    pub fn mismatch(&self, report: &RunReport) -> String {
+        let scope = match (&self.set, &self.member, &self.input, &self.target) {
+            (Some(set), Some(path), _, _) => format!(" set {set} member {}", path.display()),
+            (_, _, Some(input), Some(target)) => format!(" input {input} target {target}"),
+            _ => String::new(),
+        };
+        format!(
+            "expected {} {:?}{scope} with reason containing {:?}, actual {:?}",
+            self.rule,
+            self.status,
+            self.reason_contains,
+            report.completion()
+        )
+    }
+
+    /// Match the sole cause of a partial report, including every member of a comparison.
+    #[must_use]
+    pub fn matches(&self, report: &RunReport, fixture: Option<&Path>) -> bool {
+        let mut matched = false;
+        for record in report.file_sets().iter().filter(|r| !r.failures.is_empty()) {
+            if matched
+                || record.rule.as_str() != self.rule
+                || record.failures.len() != 1
+                || self.status != StopStatus::Incomplete
+            {
+                return false;
+            }
+            let mut errors = record.sets.iter().flat_map(|(name, set)| {
+                set.members
+                    .iter()
+                    .chain(&set.unlisted)
+                    .filter(|m| m.error.is_some())
+                    .map(move |m| (name, m))
+            });
+            let Some((name, member)) = errors.next() else {
+                return false;
+            };
+            if errors.next().is_some()
+                || !member.single_error
+                || self.set.as_ref() != Some(name)
+                || self.member.as_deref().map(member_path)
+                    != Some(member_path(Path::new(&member.path)))
+                || !member
+                    .error
+                    .as_ref()
+                    .is_some_and(|reason| reason.contains(&self.reason_contains))
+            {
+                return false;
+            }
+            matched = true;
+        }
+        for file in report.artifacts().iter().filter(|f| !f.is_complete()) {
+            if file
+                .selected()
+                .iter()
+                .any(|id| id.as_str() != self.rule && !file.completed().contains(id))
+            {
+                return false;
+            }
+            if matched
+                && self.status == StopStatus::Incomplete
+                && file.failures().is_empty()
+                && file.unresolved().is_empty()
+            {
+                continue;
+            }
+            if matched || fixture != Some(Path::new(file.path())) || !self.matches_file(file) {
+                return false;
+            }
+            matched = true;
+        }
+        matched
+    }
+
+    fn matches_file(&self, file: &ArtifactReport) -> bool {
+        let status = match self.status {
+            StopStatus::Failed => OutcomeStatus::Failed,
+            StopStatus::Inconclusive => OutcomeStatus::Inconclusive,
+            StopStatus::Incomplete => return false,
+        };
+        if file
+            .inputs()
+            .values()
+            .flat_map(|m| m.values())
+            .any(|source| source.error.is_some())
+        {
+            return false;
+        }
+        let matches_rule = |f: &Failure| {
+            f.rule_id().is_some_and(|id| id.as_str() == self.rule) && f.status == status
+        };
+        if let [outcome] = file.outcomes() {
+            // A worker can also report the same target as a rule failure.
+            return outcome.rule.as_str() == self.rule
+                && outcome.status == status
+                && self.input.as_ref() == Some(&outcome.input)
+                && self.target.as_ref() == Some(&outcome.target)
+                && outcome.reason.contains(&self.reason_contains)
+                && match file.failures() {
+                    [] => true,
+                    [f] => matches_rule(f) && file.unresolved().is_empty(),
+                    _ => false,
+                };
+        }
+        let [failure] = file.failures() else {
+            return false;
+        };
+        self.input.is_none()
+            && file.outcomes().is_empty()
+            && matches_rule(failure)
+            && (failure.returned || self.rule.starts_with("omnicaliber/"))
+            && failure.message.contains(&self.reason_contains)
+    }
+}
+
+/// Resolve an explicit exemption independently of format and target selection.
+///
+/// # Errors
+/// Rejects unknown rule identifiers and invalid paths.
+pub fn disabled(host: &Host, path: &Path, rule: &str) -> Result<bool, String> {
+    if host.known_rules().undefined(rule) {
+        return Err(format!("unknown rule {rule}"));
+    }
+    Ok(host
+        .file_settings(Some(path))?
+        .rules
+        .get(rule)
+        .is_some_and(|setting| !setting.enabled))
+}
+
 /// One expected finding, identified by rule and primary location.
 #[derive(Debug, Deserialize)]
 #[serde(try_from = "RawExpectation")]
 pub struct Expectation {
     /// Qualified `plugin-id/rule-name` the finding must carry.
     pub finding: String,
+    /// Exact effective level, when the case checks severity.
+    pub severity: Option<crate::Severity>,
     /// Primary evidence required for this finding.
     pub location: ExpectedLocation,
     /// Exact rule-local diagnostic identifier.
@@ -46,6 +237,8 @@ pub enum ExpectedLocation {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawExpectation {
+    #[serde(default, deserialize_with = "present")]
+    severity: Option<crate::Severity>,
     finding: String,
     path: Option<PathBuf>,
     #[serde(default, deserialize_with = "present")]
@@ -83,6 +276,7 @@ impl TryFrom<RawExpectation> for Expectation {
         }
         Ok(Self {
             finding: raw.finding,
+            severity: raw.severity,
             code: raw.code,
             message: raw.message,
             path: raw.path,
@@ -128,6 +322,9 @@ pub struct Case {
     /// Complete expected findings. An empty list asserts silence.
     #[serde(default)]
     pub expect: Vec<Expectation>,
+    /// The only interruption allowed in this case.
+    #[serde(default, deserialize_with = "present")]
+    pub stop: Option<ExpectedStop>,
     /// Expected source after applying the rule's fixes to a fixed point (ADR 0012).
     /// When set, the harness applies fixes (safe and unsafe), asserts the result
     /// equals this text, that it converged, and that no finding survives on it.
@@ -157,6 +354,8 @@ pub struct CaseOutcome {
     pub name: String,
     /// A human-readable reason when the case failed, otherwise `None`.
     pub failure: Option<String>,
+    /// Evaluation errors remain visible even when expected.
+    pub evaluation: Option<String>,
 }
 
 /// Outcome of a whole suite, one entry per case in declared order.
@@ -272,12 +471,32 @@ impl Suite {
         let silent: BTreeSet<_> = self
             .cases
             .iter()
-            .filter(|case| case.expect.is_empty())
+            .filter(|case| case.expect.is_empty() && case.stop.is_none())
             .map(|case| &case.rule)
             .collect();
         for (case_index, case) in self.cases.iter().enumerate() {
             if case.rule.trim().is_empty() {
                 return Err(format!("case {:?} must name a rule", case.name));
+            }
+            if let Some(stop) = &case.stop {
+                stop.validate()
+                    .map_err(|e| format!("case {:?}: {e}", case.name))?;
+                if stop.rule != case.rule || case.fixed.is_some() {
+                    return Err(format!(
+                        "case {:?}: stop must name the case rule and cannot accompany fixed",
+                        case.name
+                    ));
+                }
+                if let Some(files) = &case.files
+                    && !files.iter().any(|f| {
+                        Some(member_path(&f.path)) == stop.member.as_deref().map(member_path)
+                    })
+                {
+                    return Err(format!(
+                        "case {:?}: stop must name a member of files",
+                        case.name
+                    ));
+                }
             }
             if !silent.contains(&case.rule) {
                 return Err(format!(
@@ -374,11 +593,16 @@ impl Suite {
                 let host = Host::load(registry, &config)?;
                 Self::prepare(host, case, fixtures, network.clone(), cancellation)
             };
-            let failure = self.run_case(&root, case, prepare).await.err();
+            let mut evaluation = None;
+            let failure = self
+                .run_case(&root, case, prepare, &mut evaluation)
+                .await
+                .err();
             cases.push(CaseOutcome {
                 rule: case.rule.clone(),
                 name: case.name.clone(),
                 failure,
+                evaluation,
             });
         }
         Ok(SuiteOutcome { cases })
@@ -448,6 +672,7 @@ impl Suite {
         root: &Path,
         case: &Case,
         prepare: impl Fn(&[Materialized]) -> Result<Run, String>,
+        evaluation: &mut Option<String>,
     ) -> Result<(), String> {
         let fixtures = match &case.files {
             Some(files) => files
@@ -462,7 +687,17 @@ impl Suite {
         };
         let run = prepare(&fixtures)?;
         let outcome = run.check(|_, _| Ok(())).await?;
-        require_complete(&outcome.report)?;
+        *evaluation = require_complete(&outcome.report).err();
+        if let Some(stop) = &case.stop {
+            if !stop.matches(
+                &outcome.report,
+                case.files.is_none().then_some(fixtures[0].path.as_path()),
+            ) {
+                return Err(stop.mismatch(&outcome.report));
+            }
+        } else if let Some(error) = evaluation {
+            return Err(error.clone());
+        }
         // A rule that didn't run finds nothing, which a negative case would accept.
         if let Some(skip) = outcome.skips.groups(&outcome.report).first() {
             let rules = skip.rules.join(", ");
@@ -530,15 +765,32 @@ fn require_complete(report: &RunReport) -> Result<(), String> {
     let failures: Vec<_> = report
         .artifacts()
         .iter()
-        .flat_map(ArtifactReport::failures)
-        .map(|failure| format!("{}: {}", failure.subject, failure.message))
+        .flat_map(|file| {
+            file.failures().iter().map(move |failure| {
+                format!(
+                    "{}: {} {}: {}",
+                    file.path(),
+                    failure.subject,
+                    failure.status,
+                    failure.message
+                )
+            })
+        })
+        .chain(
+            report
+                .artifacts()
+                .iter()
+                .flat_map(|file| file.unresolved().into_iter().map(|u| u.message)),
+        )
         .chain(report.file_sets().iter().flat_map(|record| {
             let failures = record.failures.iter();
             failures.map(move |failure| format!("{}: {failure}", record.rule))
         }))
         .collect();
-    if failures.is_empty() {
+    if report.completion() == Completion::Complete {
         Ok(())
+    } else if failures.is_empty() {
+        Err("incomplete check".into())
     } else {
         Err(format!("fixture failed: {}", failures.join("; ")))
     }
@@ -650,7 +902,9 @@ fn compare(
                     rule: &str,
                     location: &ExpectedLocation,
                     code: Option<&str>,
-                    message: Option<&str>| {
+                    message: Option<&str>,
+                    severity: Option<crate::Severity>| {
+        let level = severity.map_or_else(String::new, |s| format!(" severity={s}"));
         let prefix = path.map_or_else(String::new, |p| format!("{}: ", p.display()));
         let code = code.map_or_else(String::new, |c| format!(" code={c:?}"));
         let message = message.map_or_else(String::new, |m| format!(" message={m:?}"));
@@ -658,7 +912,7 @@ fn compare(
             ExpectedLocation::Substring(text) => format!("~ {text:?}"),
             ExpectedLocation::WholeFile => "(whole file)".into(),
         };
-        format!("{prefix}{rule} {place}{code}{message}")
+        format!("{prefix}{rule} {place}{code}{message}{level}")
     };
     let locations: Vec<_> = remaining
         .iter()
@@ -686,6 +940,7 @@ fn compare(
             let (path, finding) = remaining[j];
             paths[i].is_none_or(|p| member_path(p) == path)
                 && finding.rule_id.as_str() == want.finding
+                && want.severity.is_none_or(|s| finding.severity() == s)
                 && match (&want.location, &locations[j]) {
                     (ExpectedLocation::Substring(text), ExpectedLocation::Substring(actual)) => {
                         actual.contains(text)
@@ -708,6 +963,7 @@ fn compare(
                 &want.location,
                 want.code.as_deref(),
                 want.message.as_deref(),
+                want.severity,
             ));
         }
     }
@@ -719,6 +975,7 @@ fn compare(
         parts.push(format!("missing [{}]", missing.join(", ")));
     }
     if owners.iter().any(Option::is_none) {
+        let show_level = expected.iter().any(|want| want.severity.is_some());
         let show_message = expected.iter().any(|want| want.message.is_some());
         let extra = remaining
             .iter()
@@ -732,6 +989,7 @@ fn compare(
                     location,
                     finding.finding_code.as_deref(),
                     show_message.then_some(&finding.message),
+                    show_level.then_some(finding.severity()),
                 )
             })
             .collect::<Vec<_>>()

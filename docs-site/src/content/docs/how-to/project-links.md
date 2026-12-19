@@ -169,8 +169,7 @@ has that line.
 ## Check links to published pages
 
 Suppose your site serves `/guide/install/` from `docs/install.md`.
-[Build the CLI from main](/how-to/build-cli/) to check
-the link against the Markdown source before you publish.
+Check the link against the Markdown source before you publish.
 
 1. Add `site_routes` to the `local` project in `project.json`. The project
    object now looks like this.
@@ -362,8 +361,7 @@ the CLI how to find these references and the records that they identify.
      "ADR-0003"
    ```
 
-   With a [CLI built from main](/how-to/build-cli/), run
-   `omnicaliber check --output-format json design.md`. The finding for `ADR-0003`
+   Run `omnicaliber check --output-format json design.md`. The finding for `ADR-0003`
    has `"reference_type": "adr"` and `"finding_code": "missing"`.
    Use the first field to identify the pattern and the second to group failures
    by cause. Ordinary Markdown links and images omit `reference_type`.
@@ -372,6 +370,73 @@ the CLI how to find these references and the records that they identify.
    Then run the command again.
 
    The command gives no findings and exit code 0.
+
+## Check identifiers in link text
+
+<!-- TODO(release:0.12.0): Verify that the rule shipped. -->
+
+**Unreleased.** To try this rule, [build the CLI from `main`](/how-to/build-cli/).
+
+Two records can exist even when a link names one record and opens the other.
+Use the [spec-driven example](/how-to/spec-driven-development/#make-the-configuration) with its `project.json`.
+Save this configuration as `link-rules.json` beside it.
+
+<!-- example: examples/docs/spec-driven/link-rules.json -->
+
+```json
+{
+  "project": "project.json",
+  "rules": {
+    "omnicaliber/references-exist": {},
+    "omnicaliber/link-text-matches-destination": {
+      "options": {
+        "patterns": [
+          {
+            "name": "adr",
+            "label": "\\bADR-(?<id>[0-9]{4})\\b",
+            "destination": "^docs/adr/(?<id>[0-9]{4})-[^/]+\\.md$"
+          },
+          {
+            "name": "requirement",
+            "label": "\\bREQ-(?<id>[A-Za-z][0-9]+)\\b",
+            "destination": "^docs/specs/(?<id>[A-Za-z][0-9]+)-[^/]+\\.md$"
+          }
+        ]
+      }
+    }
+  },
+  "facets": {
+    "genre": {
+      "signals": [
+        {
+          "type": "genre/adr@1",
+          "paths": ["docs/adr/[0-9][0-9][0-9][0-9]-*.md"]
+        }
+      ]
+    }
+  }
+}
+```
+
+Each pair has a unique name. The `label` expression selects identifiers in the link text.
+The `destination` expression checks the path from the project root.
+Use the same `id` group in both expressions. Case and initial zeros must agree.
+
+Put `[ADR-0001](adr/0002-database.md)` in `docs/guide.md`.
+Run this command from the project root.
+
+```sh
+omnicaliber check --config link-rules.json docs/guide.md
+```
+
+The rule reports `id-mismatch`. Change the text to `ADR-0002` and run the command again.
+The finding goes away. A link to a file outside the specified path gives `wrong-destination`.
+
+The rule checks each identifier in the text of a local link.
+It skips external links and text without an identifier.
+The separate rule `omnicaliber/references-exist` can still check an identifier in an external link.
+For historical reports, limit the symbolic reference type to current files with `documents`.
+Check the original revision if the project used the same number for a different decision.
 
 ## Check file paths in inline code
 

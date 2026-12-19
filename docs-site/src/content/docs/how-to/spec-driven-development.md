@@ -12,7 +12,7 @@ Version 0.8.0 supports the optional `guidance` field in worker manifests.
 Version 0.7.0 rejects the manifest if it contains this field.
 Before you add it, update every pinned CLI to 0.8.0 or later, including local hooks and CI.
 
-The examples use the commands from `main`. With 0.8.0, omit `check` after `omnicaliber`.
+With 0.8.0, omit `check` after `omnicaliber`.
 
 In spec-driven development, a project keeps its specifications and architecture
 decision records (ADRs) with its code. This configuration checks these
@@ -256,8 +256,7 @@ These documents contain four errors. If you use your own documents, go to
 
    The missing `issue` has no text to highlight, so the finding points to the
    start of the mapping. If you add `"additionalProperties": false` to a
-   schema, the [CLI built from main](/how-to/build-cli/)
-   highlights a single unexpected key. If one error lists several keys,
+   schema, the CLI highlights a single unexpected key. If one error lists several keys,
    the finding points to the start of the mapping.
 
 2. Correct the errors in the example documents:
@@ -577,13 +576,30 @@ The configuration does not check these conditions:
 - An index contains each ADR.
 - No number is missing from the sequence of ADR numbers.
 
-Two ADRs can have the same number. Without the project rule, the CLI finds this
-problem only when a document refers to that number. The run then gives exit code 1
-or 2.
+## Check ADR numbers and locations
 
-To check a condition in one document, you can
-[write a rule in Python](/how-to/python-rule/) or
-[in JavaScript](/how-to/javascript-rule/).
+When a citation has two possible targets, `omnicaliber/references-exist` reports the ambiguity.
+Use `omnicaliber/unique-values` to find duplicate numbers before a document cites them.
+
+Make one JSON record for each file, for example `{"path":"docs/adr/0001-storage.md","number":1}`.
+Put each record on a separate line. Use `$.path` for `structured.record_id` and `$.number` for `options.unique.key`.
+Include every ADR in the input. A partial list can hide a duplicate.
+
+In the source repository, the [inventory script](https://github.com/omnicaliber/omnicaliber/blob/main/scripts/adr_inventory.py)
+and the [numbering configuration](https://github.com/omnicaliber/omnicaliber/blob/main/examples/adr-numbering.json)
+give an example.
+
+The `definitions` expression in `project.json` limits the paths that define ADR numbers.
+It cannot find an uncited ADR outside that directory.
+
+Write a [Python rule](/how-to/python-rule/) or a [JavaScript rule](/how-to/javascript-rule/).
+Select all Markdown files with an ADR field in the frontmatter.
+Check the directory. Compare the number in each filename with the first heading.
+Use a file set to check that the index includes each record.
+
+To find a citation that opens the wrong record,
+[check identifiers in link text](/how-to/project-links/#check-identifiers-in-link-text).
+This check also applies to requirement identifiers.
 
 ## Add related checks
 

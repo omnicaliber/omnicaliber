@@ -98,6 +98,11 @@ impl Run {
         let run = Arc::new(self);
         let mut fixes = Fixes::default();
         for index in 0..run.inputs.len() {
+            if let Some(snapshot) = &run.inputs[index].fixed {
+                fixes.texts.push(Some(Arc::clone(snapshot)));
+                fixes.unfixed.push(None);
+                continue;
+            }
             let result = run.fix_input(index, tier, &supplied, host, &mut fixes.changed);
             let (text, reason) = match result.await {
                 Ok(text) => (text, None),

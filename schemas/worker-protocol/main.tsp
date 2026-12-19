@@ -356,6 +356,7 @@ model Fact {
 
 /** `collect` result. */
 model Collected {
+  dependencies?: DependencyDeclaration;
   facts: Fact[];
 
   /**
@@ -385,6 +386,8 @@ model FileReference {
 
 /** One finding of a file-set rule. It belongs to the file of its primary location. */
 model SetFinding {
+  /** Subject key from the comparison, when subjects are checked independently. */
+  subject?: string;
   /** Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter. */
   code?: string;
   message: string;
@@ -402,6 +405,9 @@ model SetFinding {
 
 /** `compare` result. */
 model Compared {
+  dependencies?: DependencyDeclaration;
+  /** Stable subjects actually checked. Omit only for a whole-set judgment. */
+  subjects?: string[];
   /** Number of distinct targets this rule examined during this call. */
   @minValue(0)
   @maxValue(4294967295)

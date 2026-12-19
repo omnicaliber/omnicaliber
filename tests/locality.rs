@@ -63,6 +63,7 @@ fn rules_that_depend_on_other_files_declare_project() {
         project,
         [
             "omnicaliber/image-alt-jev",
+            "omnicaliber/link-text-matches-destination",
             "omnicaliber/references-exist",
             "omnicaliber/stale-adr-reference",
             "omnicaliber/sync",
@@ -74,6 +75,13 @@ fn rules_that_depend_on_other_files_declare_project() {
 
 #[test]
 fn rules_that_need_other_files_never_enter_the_incremental_runner() {
+    let links = common::rule(
+        "omnicaliber/link-text-matches-destination",
+        serde_json::json!({
+            "patterns": [{"name":"record","label":"(?<id>.+)","destination":"(?<id>.+)"}]
+        }),
+    );
+    assert!(IncrementalLint::new(vec![links]).is_err());
     for id in [
         "omnicaliber/image-alt-jev",
         "omnicaliber/references-exist",

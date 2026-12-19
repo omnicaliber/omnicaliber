@@ -294,10 +294,18 @@ impl Host {
                 .or_default()
                 .extend(paths.iter().cloned());
         }
+        let launcher = worker.python_launcher();
         let digests: Vec<_> = paths
             .iter()
             // An unreadable program fails its rules in the run's own comparison.
-            .map(|file| self.digests.digest(file, cancellation).ok())
+            .map(|file| {
+                let raw = self.digests.digest(file, cancellation).ok()?;
+                Some(if launcher.as_ref() == Some(file) {
+                    self.digests.script(file, raw)
+                } else {
+                    raw
+                })
+            })
             .collect();
         let mut facts = json!({
             "id": worker.manifest.id,
@@ -395,6 +403,78 @@ impl Host {
     }
 }
 
+// Only the SDK pin in leading Python script metadata can vary. Check the
+// original digest before using a second read, and keep large programs opaque.
+pub(super) fn script_identity(path: &Path, raw: &str) -> Option<String> {
+    use crate::artifacts::evidence::Snapshot;
+    use std::io::Read as _;
+    let mut source = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(1024 * 1024)
+        .read_to_string(&mut source)
+        .ok()?;
+    if Snapshot::new(source.as_bytes()).digest() != raw {
+        return None;
+    }
+    let normalized = without_sdk_pin(&source)?;
+    Some(format!(
+        "python-sdk-v1:{}",
+        Snapshot::new(normalized.as_bytes()).digest()
+    ))
+}
+
+fn without_sdk_pin(source: &str) -> Option<String> {
+    let mut offset = 0;
+    let mut lines = source.split_inclusive('\n');
+    loop {
+        let line = lines.next()?;
+        offset += line.len();
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line == "# /// script" {
+            break;
+        }
+        if !line.is_empty() && !line.starts_with('#') {
+            return None;
+        }
+    }
+    let mut metadata = String::new();
+    loop {
+        let line = lines.next()?;
+        if line.trim_end_matches(['\r', '\n']) == "# ///" {
+            break;
+        }
+        if !line.starts_with("# ") && line.trim_end_matches(['\r', '\n']) != "#" {
+            return None;
+        }
+        // Replace the comment marker with a space to preserve byte offsets.
+        metadata.push(' ');
+        metadata.push_str(line.strip_prefix('#')?);
+    }
+    if lines.any(|line| line.trim_end_matches(['\r', '\n']) == "# /// script") {
+        return None;
+    }
+    let document = toml_edit::Document::parse(metadata.as_str()).ok()?;
+    for dependency in document.get("dependencies")?.as_array()? {
+        let Some(version) = dependency.as_str()?.strip_prefix("omnicaliber-worker==") else {
+            continue;
+        };
+        let mut parts = version.split('.');
+        if parts.clone().count() != 3
+            || !parts.all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            return None;
+        }
+        let span = dependency.span()?;
+        let literal = metadata.get(span.clone())?;
+        let start = offset + span.start + literal.find(version)?;
+        let mut result = source.to_owned();
+        result.replace_range(start..start + version.len(), "<sdk>");
+        return Some(result);
+    }
+    None
+}
+
 pub(super) fn fingerprint(
     files: &BTreeSet<PathBuf>,
     root: &std::path::Path,
@@ -419,6 +499,31 @@ pub(super) fn fingerprint(
 }
 
 impl Worker {
+    // A later Python file can be input data. Only recognize the executable
+    // script in command forms whose argument boundaries we know.
+    fn python_launcher(&self) -> Option<PathBuf> {
+        let command = &self.manifest.command;
+        let program = Path::new(command.first()?);
+        let name = program.file_name()?.to_str()?;
+        let name = name.strip_suffix(".exe").unwrap_or(name);
+        let mut args = self.arguments().into_iter();
+        let script = match name {
+            "python" | "python3" => PathBuf::from(args.next()?),
+            "uv" if args.next()? == "run" => loop {
+                match args.next()?.as_str() {
+                    "--no-project" | "--isolated" | "--offline" | "--locked" | "--frozen" => (),
+                    "--exclude-newer-package" | "--python" | "--with" => {
+                        args.next()?;
+                    }
+                    "--script" => break PathBuf::from(args.next()?),
+                    _ => return None,
+                }
+            },
+            _ => self.directory.join(program),
+        };
+        (script.extension()? == "py").then_some(script)
+    }
+
     /// Program and script files that the command names by path, in command
     /// order. A program found on `PATH` is left out.
     fn files_named_by_path(&self) -> Vec<PathBuf> {
@@ -548,6 +653,28 @@ fn has_execute_bit(_metadata: &std::fs::Metadata) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn only_the_exact_worker_dependency_in_leading_metadata_is_ignored() {
+        let header = "#!/usr/bin/env python3\n# /// script\n# dependencies = [\n#   'other==1.2.3',\n#   'omnicaliber-worker==1.2.3',\n# ]\n# ///\n";
+        let source = format!("{header}limit = 'omnicaliber-worker==1.2.3'");
+        assert_eq!(super::without_sdk_pin(&format!("{header}{source}")), None);
+        let normalized = super::without_sdk_pin(&source);
+        assert_eq!(
+            normalized,
+            Some(source.replacen("worker==1.2.3", "worker==<sdk>", 1))
+        );
+        assert_eq!(super::without_sdk_pin(&format!("run()\n{source}")), None);
+        assert_eq!(super::without_sdk_pin(&source.replace("==", ">=")), None);
+        assert_eq!(
+            super::without_sdk_pin(&source.replace("# dependencies", "#dependencies")),
+            None
+        );
+        assert_eq!(
+            super::without_sdk_pin(&source.replace("script\n", "script \n")),
+            None
+        );
+    }
+
+    #[test]
     fn implementation_fingerprints_observe_run_cancellation() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("worker");
@@ -588,22 +715,27 @@ mod tests {
         for file in ["run", "worker.py"] {
             std::fs::write(root.path().join(file), file).unwrap();
         }
-        let files = |command: &[&str]| {
-            Worker {
-                directory: root.path().into(),
-                timeout: std::time::Duration::from_secs(30),
-                manifest: serde_json::from_value(
-                    json!({"id":"fixture","version":"1.0.0","protocol":2,"command":command}),
-                )
-                .unwrap(),
-            }
-            .files_named_by_path()
+        let worker = |command: &[&str]| Worker {
+            directory: root.path().into(),
+            timeout: std::time::Duration::from_secs(30),
+            manifest: serde_json::from_value(
+                json!({"id":"fixture","version":"1.0.0","protocol":2,"command":command}),
+            )
+            .unwrap(),
         };
+        let files = |command: &[&str]| worker(command).files_named_by_path();
         let script = root.path().join("worker.py");
         assert_eq!(
             files(&["python3", "./worker.py"]),
             std::slice::from_ref(&script)
         );
+        assert_eq!(
+            worker(&["uv", "run", "--script", "./worker.py", "./policy.py"])
+                .python_launcher()
+                .as_ref(),
+            Some(&script)
+        );
+        assert_eq!(worker(&["./run", "./worker.py"]).python_launcher(), None);
         let program = files(&["./run", "./worker.py"]);
         assert_eq!(program.len(), 2);
         assert_eq!(program[1], script);

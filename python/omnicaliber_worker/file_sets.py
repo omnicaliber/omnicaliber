@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any, override
 
-from .document import Document, _TargetCount
+from .document import Document, _Dependencies, _TargetCount
 
 
 @dataclass(frozen=True)
@@ -100,9 +100,12 @@ class SetFinding:
     related: tuple[dict, ...]
     requires_complete: tuple[str, ...] | None
     code: str | None = None
+    subject: str | None = None
 
     def encode(self) -> dict:
         encoded: dict = {"primary": self.primary, "message": self.message}
+        if self.subject is not None:
+            encoded["subject"] = self.subject
         if self.code is not None:
             encoded["code"] = self.code
         if self.related:
@@ -123,6 +126,7 @@ class _Place:
         message: str,
         *,
         code: str | None = None,
+        subject: str | None = None,
         related: Iterable[CollectedFact | CollectedFile] = (),
         requires_complete: Iterable[str] | None = None,
     ) -> SetFinding:
@@ -134,7 +138,7 @@ class _Place:
         """
         names = None if requires_complete is None else tuple(requires_complete)
         places = tuple(place._reference for place in related)
-        return SetFinding(self._reference, message, places, names, code)
+        return SetFinding(self._reference, message, places, names, code, subject)
 
 
 @dataclass(frozen=True)
@@ -171,10 +175,11 @@ class CollectedSet:
         return tuple(fact for file in self.files for fact in file.facts)
 
 
-class CollectedSets(_TargetCount, Mapping[str, CollectedSet]):
+class CollectedSets(_TargetCount, _Dependencies, Mapping[str, CollectedSet]):
     """The sets of a rule by their names in the manifest."""
 
     def __init__(self, sets: Mapping[str, Mapping]) -> None:
+        self._subjects: list[str] | None = None
         self._sets = {
             name: CollectedSet(
                 given["complete"],
@@ -182,6 +187,17 @@ class CollectedSets(_TargetCount, Mapping[str, CollectedSet]):
             )
             for name, given in sets.items()
         }
+
+    def report_subjects(self, subjects: Iterable[str]) -> None:
+        """Name every independently checked subject, including clean ones."""
+        keys = list(subjects)
+        if (
+            self._subjects is not None
+            or not all(isinstance(k, str) and k for k in keys)
+            or len(keys) != len(set(keys))
+        ):
+            raise ValueError("report unique nonempty subject names once")
+        self._subjects = keys
 
     def __getitem__(self, name: str) -> CollectedSet:
         return self._sets[name]
@@ -241,8 +257,16 @@ class FileSetRule:
 
     def collected(self, member: Member, options: dict) -> dict:
         facts, errors = _gather(lambda: self.collect(member, options), Fact)
-        return {"facts": facts, "errors": errors}
+        return {"facts": facts, "errors": errors, **member._declaration()}
 
     def compared(self, sets: CollectedSets, options: dict) -> dict:
         findings, errors = _gather(lambda: self.compare(sets, options), SetFinding)
-        return {"findings": findings, "errors": errors, **sets._coverage()}
+        result = {
+            "findings": findings,
+            "errors": errors,
+            **sets._coverage(),
+            **sets._declaration(),
+        }
+        if sets._subjects is not None:
+            result["subjects"] = sets._subjects
+        return result

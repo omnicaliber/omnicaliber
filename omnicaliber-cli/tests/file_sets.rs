@@ -1957,3 +1957,651 @@ else:
         assert!(run.stdout.contains(expected), "{expected}: {}", run.stdout);
     }
 }
+
+#[test]
+fn suites_require_one_incomplete_member_and_report_withheld_findings() {
+    let project = Project::example();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let invoke = |args: &[&str]| {
+        let mut command = tokio::process::Command::from(project.cli(args));
+        let output = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(20), command.kill_on_drop(true).output())
+                .await
+                .expect("suite timed out")
+                .unwrap()
+        });
+        Run {
+            code: output.status.code(),
+            stdout: String::from_utf8(output.stdout).unwrap(),
+            stderr: String::from_utf8(output.stderr).unwrap(),
+        }
+    };
+    let stop = json!({"rule":ACTIONS,"status":"incomplete","set":"workflows","member":"ci/d.yml","reason_contains":"has no version"});
+    let file = |path: &str, uses: &str| json!({"path":path,"text":workflow(uses)});
+    let a = file("ci/a.yml", "actions/checkout@v5");
+    let b = file("ci/b.yml", "actions/checkout@v4");
+    let broken = file("ci/d.yml", "broken");
+    let cases = json!([
+        {"name":"control","rule":ACTIONS,"files":[a]},
+        {"name":"malformed","rule":ACTIONS,"files":[a,b,broken],"stop":stop}
+    ]);
+    let run = |cases: &Value| {
+        project.write(
+            "cases.json",
+            json!({"config":"omnicaliber.json","cases":cases}).to_string(),
+        );
+        invoke(&["plugin", "test-suite", "cases.json"])
+    };
+    let outcome = run(&cases);
+    assert_eq!(
+        outcome.code,
+        Some(0),
+        "{} {}",
+        outcome.stdout,
+        outcome.stderr
+    );
+    assert!(
+        outcome.stdout.contains("1 finding withheld"),
+        "{}",
+        outcome.stdout
+    );
+    for (key, value) in [
+        ("set", "registry"),
+        ("member", "ci/b.yml"),
+        ("reason_contains", "other"),
+    ] {
+        let mut wrong = cases.clone();
+        wrong[1]["stop"][key] = json!(value);
+        assert_eq!(run(&wrong).code, Some(1));
+    }
+    let mut changed = cases.clone();
+    changed[1]["files"][2]["path"] = json!("./ci/d.yml");
+    changed[1]["stop"]["member"] = json!("./ci/d.yml");
+    assert_eq!(run(&changed).code, Some(0));
+    changed[1]["files"] = json!([a, broken, file("ci/e.yml", "broken")]);
+    assert_eq!(run(&changed).code, Some(1));
+    changed[1]["files"] = json!([a, file("ci/d.yml", "broken\n      - uses: another")]);
+    assert_eq!(run(&changed).code, Some(1));
+    changed[1]["files"] = json!([a, file("ci/d.yml", "actions/checkout@v5")]);
+    assert_eq!(run(&changed).code, Some(1));
+    changed[1]["stop"]["rule"] = json!("team/other");
+    assert_eq!(run(&changed).code, Some(2));
+    assert_eq!(run(&json!([cases[1]])).code, Some(2));
+    project.write(
+        "suite.json",
+        json!({"config":"omnicaliber.json","cases":[
+            {"name":"project","path":"ci/d.yml","text":workflow("broken"),"stop":stop}
+        ]})
+        .to_string(),
+    );
+    let outcome = invoke(&["test", "suite.json"]);
+    assert_eq!(
+        outcome.code,
+        Some(0),
+        "{} {}",
+        outcome.stdout,
+        outcome.stderr
+    );
+    assert!(
+        outcome.stderr.contains("1 finding withheld"),
+        "{}",
+        outcome.stderr
+    );
+}
+
+const PINS: [&str; 4] = [
+    ".github/workflows/test.yml",
+    "Dockerfile",
+    "service.pin",
+    "uv.lock",
+];
+
+fn moto() -> Project {
+    let project = Project::with_worker(
+        &["source"],
+        &PINS,
+        r"
+if r['operation'] == 'collect':
+    pin = r['source'].split()[-1]
+    start = r['source'].index(pin)
+    result = {'facts': [{'value': pin, 'location': {'kind': 'source', 'span': {'start': start, 'end': start+len(pin)}}}]}
+else:
+    if pathlib.Path('starts').exists():
+        with open('starts', 'a') as log:
+            print('compare', file=log)
+    files = r['sets']['all']['files']
+    def ref(f):
+        return {'kind': 'fact', 'set': 'all', 'path': f['path'], 'index': 0}
+    result = {'findings': [{'message': 'Moto pins differ', 'primary': ref(files[0]),
+        'related': [ref(f)]} for f in files[1:] if f['facts'] and files[0]['facts'] and
+        f['facts'][0] != files[0]['facts'][0]][:1]}
+result['dependencies'] = {'values': {}}
+",
+    );
+    for name in PINS {
+        project.write(name, "moto: 5.2.7\n");
+    }
+    project
+}
+
+#[test]
+fn hook_selects_a_full_comparison_from_any_pin() {
+    let project = moto();
+    for name in PINS {
+        let args = ["--pre-commit", "--force-exclude", "--", name];
+        let clean = project.json(&args);
+        assert_eq!(clean.code, Some(0), "{} {}", clean.stdout, clean.stderr);
+        project.write(name, "moto: 5.2.4\n");
+        let run = project.json(&args);
+        assert_eq!(run.code, Some(1), "{} {}", run.stdout, run.stderr);
+        assert_eq!(run.findings(), [format!("{}: Moto pins differ", PINS[0])]);
+        assert_eq!(
+            run.report()["file_sets"][0]["sets"]["all"]["members"]
+                .as_array()
+                .unwrap()
+                .len(),
+            PINS.len()
+        );
+        project.write(name, "moto: 5.2.7\n");
+        let clean = project.json(&args);
+        assert_eq!(clean.code, Some(0), "{} {}", clean.stdout, clean.stderr);
+    }
+}
+
+fn overlapping_pins() -> Project {
+    let project = moto();
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(project.0.path().join("project.json")).unwrap()).unwrap();
+    manifest["rules"]["check"]["sets"]["locks"] = json!({"requires": ["source"]});
+    project.write("project.json", manifest.to_string());
+    project.configure_all(&json!({
+        "exclude": ["ignored.md", "uv.lock"],
+        "rules": {"project/check": {"sets": {
+            "all": {"files": PINS},
+            "locks": {"files": ["uv.lock"]}
+        }}}
+    }));
+    let worker = fs::read_to_string(project.0.path().join("worker.py")).unwrap();
+    project.write(
+        "worker.py",
+        format!("with open('starts', 'a') as log: print('start', file=log)\n{worker}"),
+    );
+    project
+}
+
+#[test]
+fn hook_compares_overlapping_sets_once_and_skips_unrelated_inputs() {
+    let project = overlapping_pins();
+    project.write("ignored.md", [0xff]);
+    project.write("opaque.bin", [0xff]);
+    let idle = project.json(&[
+        "--pre-commit",
+        "--force-exclude",
+        "--",
+        "ignored.md",
+        "opaque.bin",
+    ]);
+    assert_eq!(idle.code, Some(0), "{} {}", idle.stdout, idle.stderr);
+    assert!(!project.0.path().join("starts").exists());
+
+    project.write("uv.lock", "moto: 5.2.4\n");
+    let args = [
+        "--pre-commit",
+        "--force-exclude",
+        "--",
+        "uv.lock",
+        "Dockerfile",
+    ];
+    let conflict = project.json(&args);
+    assert_eq!(
+        conflict.code,
+        Some(1),
+        "{} {}",
+        conflict.stdout,
+        conflict.stderr
+    );
+    assert_eq!(
+        conflict.findings(),
+        [format!("{}: Moto pins differ", PINS[0])]
+    );
+    let events = fs::read_to_string(project.0.path().join("starts")).unwrap();
+    assert_eq!(events.lines().filter(|line| *line == "compare").count(), 1);
+    let report = conflict.report();
+    let records = report["file_sets"].as_array().unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(
+        records[0]["sets"]["locks"]["members"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    project.write("service.pin", [0xff]);
+    let incomplete = project.json(&args);
+    assert_eq!(
+        incomplete.code,
+        Some(2),
+        "{} {}",
+        incomplete.stdout,
+        incomplete.stderr
+    );
+    assert_eq!(
+        incomplete.report()["file_sets"][0]["sets"]["all"]["complete"],
+        false
+    );
+    assert!(incomplete.stdout.contains("service.pin"));
+}
+
+#[cfg(unix)]
+fn hook_commands(scratch: &Path) -> impl Fn(&Path, &str, &[&str], i32) -> String + '_ {
+    use std::env;
+    let system = env::var_os("OMNICALIBER_TEST_INSTALLER").is_none();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    move |dir: &Path, program: &str, args: &[&str], code: i32| {
+        let mut command = tokio::process::Command::new(program);
+        command
+            .current_dir(dir)
+            .args(args)
+            .env("PRE_COMMIT_HOME", scratch.join("cache"))
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE");
+        if system {
+            let bin = Path::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .parent()
+                .unwrap();
+            let path = env::var_os("PATH").unwrap();
+            command.env(
+                "PATH",
+                env::join_paths(std::iter::once(bin.to_owned()).chain(env::split_paths(&path)))
+                    .unwrap(),
+            );
+        }
+        let output = runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(120),
+                command.kill_on_drop(true).output(),
+            )
+            .await
+            .expect("hook fixture timed out")
+            .unwrap()
+        });
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{program} {args:?}: {text}"
+        );
+        text
+    }
+}
+
+#[cfg(unix)]
+fn configure_hook(
+    project: &Project,
+    scratch: &Path,
+    run: &impl Fn(&Path, &str, &[&str], i32) -> String,
+) {
+    let installer = std::env::var_os("OMNICALIBER_TEST_INSTALLER");
+    let hook = installer.as_ref().map_or_else(
+        || {
+            let dir = scratch.join("hook");
+            fs::create_dir(&dir).unwrap();
+            fs::write(
+                dir.join(".pre-commit-hooks.yaml"),
+                include_str!("../../.pre-commit-hooks.yaml"),
+            )
+            .unwrap();
+            commit_fixture(&dir, run);
+            dir
+        },
+        |path| Path::new(path).canonicalize().unwrap(),
+    );
+    let rev = run(&hook, "git", &["rev-parse", "HEAD"], 0);
+    project.write(
+        ".pre-commit-config.yaml",
+        json!({"repos": [{
+            "repo": hook, "rev": rev.trim(), "hooks": [{"id": "omnicaliber"}]
+        }]})
+        .to_string(),
+    );
+    project.write(".gitignore", "starts\n.omnicaliber-cache/\n");
+}
+
+#[cfg(unix)]
+fn commit_fixture(dir: &Path, run: &impl Fn(&Path, &str, &[&str], i32) -> String) {
+    run(dir, "git", &["init", "-q"], 0);
+    run(dir, "git", &["add", "."], 0);
+    run(
+        dir,
+        "git",
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+        0,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires git and pre-commit on PATH"]
+fn staged_pins_through_pre_commit() {
+    use std::os::unix::fs::symlink;
+    let project = overlapping_pins();
+    let root = project.0.path();
+    let scratch = tempfile::tempdir().unwrap();
+    let run = hook_commands(scratch.path());
+    configure_hook(&project, scratch.path(), &run);
+    let commit = |dir: &Path| commit_fixture(dir, &run);
+    project.write("good", "moto: 5.2.7\n");
+    project.write("bad", "moto: 5.2.4\n");
+    let lock = root.join("uv.lock");
+    fs::remove_file(&lock).unwrap();
+    symlink("good", &lock).unwrap();
+    commit(root);
+    let stage = |name: &str, expected: &str| {
+        run(root, "git", &["add", "--", name], 0);
+        let start = Instant::now();
+        let text = run(
+            root,
+            "pre-commit",
+            &["run", "omnicaliber", "--color=never"],
+            i32::from(expected != "Passed"),
+        );
+        eprintln!("{name} {expected} {:?}", start.elapsed());
+        assert!(text.contains(expected), "{text}");
+    };
+    for (target, expected) in [
+        ("bad", "Moto pins differ"),
+        ("./good", "Passed"),
+        ("missing", "broken symbolic link"),
+    ] {
+        fs::remove_file(&lock).unwrap();
+        symlink(target, &lock).unwrap();
+        stage("uv.lock", expected);
+    }
+    fs::remove_file(&lock).unwrap();
+    let outside = scratch.path().join("outside");
+    fs::write(&outside, "moto: 5.2.7\n").unwrap();
+    symlink(outside, &lock).unwrap();
+    stage("uv.lock", "outside the configuration");
+    fs::remove_file(&lock).unwrap();
+    project.write("uv.lock", "moto: 5.2.7\n");
+    commit(root);
+    for name in PINS {
+        project.write(name, "moto: 5.2.4\n");
+        stage(name, "Moto pins differ");
+        project.write(name, "moto: 5.2.7  \n");
+        stage(name, "Passed");
+        run(
+            root,
+            "git",
+            &["restore", "--staged", "--worktree", "--", name],
+            0,
+        );
+    }
+    fs::remove_file(root.join("starts")).unwrap();
+    symlink("missing", root.join("other")).unwrap();
+    stage("other", "Passed");
+    run(root, "git", &["restore", "--staged", "other"], 0);
+    for i in 0..5 {
+        project.write("edit.foo", i.to_string());
+        stage("edit.foo", "Passed");
+    }
+    assert!(!root.join("starts").exists());
+
+    fs::remove_file(root.join("other")).unwrap();
+    project.configure(&json!({"omnicaliber/sync": {"enabled": true}}));
+    project.write("a.py", "# omnicaliber-sync: current/b.json#B\nA = 1\n");
+    project.write("pins/good.data", r#"{"B":1}"#);
+    project.write("pins/bad.data", r#"{"B":2}"#);
+    project.write("other/b.json", r#"{"B":3}"#);
+    let link = root.join("pins/b.json");
+    symlink("good.data", &link).unwrap();
+    symlink("pins", root.join("current")).unwrap();
+    commit(root);
+    fs::remove_file(&link).unwrap();
+    symlink("bad.data", &link).unwrap();
+    let mismatch = |path: &str, value: u8| {
+        let message = format!(
+            "a.py:1:3: error: omnicaliber/sync: `A` is 1 here but {value} in `current/b.json#B`"
+        );
+        stage(path, &message);
+        stage(path, &message);
+    };
+    mismatch("pins/b.json", 2);
+    commit(root);
+    project.write("pins/good.data", r#"{"B":4}"#);
+    stage("pins/good.data", "Passed");
+    commit(root);
+    project.write("pins/bad.data", r#"{"B":5}"#);
+    mismatch("pins/bad.data", 5);
+    commit(root);
+    fs::remove_file(root.join("current")).unwrap();
+    symlink("other", root.join("current")).unwrap();
+    mismatch("current", 3);
+    commit(root);
+    project.write("pins/bad.data", r#"{"B":6}"#);
+    stage("pins/bad.data", "Passed");
+}
+
+#[test]
+fn example_rules_confirm_repairs_from_one_changed_member() {
+    for (path, repair) in [
+        ("ci/c.yml", workflow("actions/checkout@v5")),
+        ("flags.json", r#"{"known":true,"unknown":true}"#.to_owned()),
+    ] {
+        let project = Project::example();
+        if path == "flags.json" {
+            project.flags();
+        }
+        let before = project.run(&["--save-run", "before.run", "."]);
+        assert_eq!(before.code, Some(1), "{}", before.stderr);
+        project.write(path, repair);
+        let after = project.run(&["--save-run", "after.run", path]);
+        assert_eq!(after.code, Some(0), "{}", after.stderr);
+        let diff = project
+            .invoke(&[
+                "run-diff",
+                "before.run",
+                "after.run",
+                "--output-format",
+                "json",
+            ])
+            .report();
+        assert_eq!(diff["counts"]["resolved"], 1, "{path}: {diff}");
+        assert_eq!(diff["counts"]["uncertain"], 0, "{path}: {diff}");
+    }
+}
+
+#[test]
+fn saved_comparison_requires_complete_members_and_stable_implementation() {
+    let project = moto();
+    project.write("uv.lock", "moto: 5.2.4\n");
+    let save = |name: &str, target: &str| {
+        let result = project.run(&["--save-run", name, target]);
+        assert_ne!(result.code, Some(2), "{}", result.stderr);
+        result.code
+    };
+    assert_eq!(save("before.run", "."), Some(1));
+    project.write("uv.lock", "moto: 5.2.7\n");
+    assert_eq!(save("after.run", "uv.lock"), Some(0));
+    let root = project.0.path();
+    let read = |name: &str| -> Value {
+        serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap()
+    };
+    let after = read("after.run");
+    assert_eq!(after["requested"], json!(["uv.lock"]));
+    let script = fs::read_to_string(root.join("worker.py")).unwrap();
+    project.write("uv.lock", "moto: 5.2.4\n");
+    project.write(
+        "worker.py",
+        script.replace("if f['facts'] and", "if False and"),
+    );
+
+    assert_eq!(save("changed.run", "uv.lock"), Some(0));
+    project.write("worker.py", script);
+    project.write("uv.lock", "moto: 5.2.7\n");
+    project.configure(
+        &json!({"project/check":{"sets":{"all":{"files":[PINS[0],PINS[2],PINS[3]],"exclude":["Dockerfile"]}}}}),
+    );
+    assert_eq!(save("excluded.run", "uv.lock"), Some(0));
+    for name in [
+        "worker.py",
+        "project.json",
+        "omnicaliber.json",
+        "uv.lock",
+        "Dockerfile",
+    ] {
+        fs::remove_file(root.join(name)).unwrap();
+    }
+    let diff = |name: &str| {
+        project
+            .invoke(&["run-diff", "before.run", name, "--output-format", "json"])
+            .report()
+    };
+    let fixed = diff("after.run");
+    assert_eq!(fixed["counts"]["resolved"], 1, "{fixed}");
+    let excluded = diff("excluded.run");
+    assert_eq!(excluded["counts"]["uncertain"], 1);
+    assert!(
+        excluded.to_string().contains("member removed: Dockerfile"),
+        "{excluded}"
+    );
+    let changed = diff("changed.run");
+    assert_eq!(changed["counts"]["uncertain"], 1, "{changed}");
+    assert!(changed.to_string().contains("evaluation identity changed"));
+    for (pointer, value, reason) in [
+        (
+            "/comparison/dependencies/values/registry",
+            Value::Null,
+            "compare dependency unknown",
+        ),
+        (
+            "/sets/all/members/0/collection/dependencies",
+            Value::Null,
+            "collect dependency declaration missing",
+        ),
+        (
+            "/sets/all/members/0/snapshot/digest",
+            json!("wrong"),
+            "conflicting snapshot",
+        ),
+        ("/sets/all/complete", json!(false), "incomplete set"),
+        ("/withheld", json!(1), "withheld"),
+    ] {
+        let mut altered = after.clone();
+        let record = &mut altered["file_sets"][0];
+        if pointer.ends_with("registry") {
+            record["comparison"]["dependencies"]["values"]["registry"] = Value::Null;
+        } else {
+            *record.pointer_mut(pointer).unwrap() = value;
+        }
+        project.write("altered.run", altered.to_string());
+        let report = diff("altered.run");
+        assert_eq!(report["counts"]["uncertain"], 1, "{report}");
+        assert!(report.to_string().contains(reason), "{report}");
+        let text = project.invoke(&["run-diff", "before.run", "altered.run"]);
+        assert!(text.stdout.contains(reason), "{}", text.stdout);
+    }
+}
+
+#[test]
+fn equal_target_counts_cannot_replace_a_lost_subject() {
+    let project = moto();
+    project.write("uv.lock", "moto: 5.2.4\n");
+    let root = project.0.path();
+    let worker = fs::read_to_string(root.join("worker.py")).unwrap();
+    let script = worker.replace("response = {", "if r['operation'] == 'compare':\n            result['subjects'] = ['old' if result['findings'] else 'new']\n            result['targets_examined'] = 1\n            for finding in result['findings']: finding['subject'] = 'old'\n        response = {");
+    project.write("worker.py", script);
+    assert_eq!(
+        project.run(&["--save-run", "before.run", "uv.lock"]).code,
+        Some(1)
+    );
+    project.write("uv.lock", "moto: 5.2.7\n");
+    assert_eq!(
+        project.run(&["--save-run", "after.run", "uv.lock"]).code,
+        Some(0)
+    );
+    let report = project
+        .invoke(&[
+            "run-diff",
+            "before.run",
+            "after.run",
+            "--output-format",
+            "json",
+        ])
+        .report();
+    assert_eq!(report["counts"]["uncertain"], 1, "{report}");
+    assert!(report.to_string().contains("subject coverage missing"));
+    let mut before: Value =
+        serde_json::from_slice(&fs::read(root.join("before.run")).unwrap()).unwrap();
+    before["file_sets"][0]["comparison"]["subjects"] = json!(["replacement"]);
+    for artifact in before["artifacts"].as_array_mut().unwrap() {
+        for finding in artifact["findings"].as_array_mut().unwrap() {
+            finding["subject"] = json!("replacement");
+        }
+    }
+    project.write("replacement.run", before.to_string());
+    let replaced = project
+        .invoke(&[
+            "run-diff",
+            "before.run",
+            "replacement.run",
+            "--output-format",
+            "json",
+        ])
+        .report();
+    assert_eq!(replaced["counts"]["uncertain"], 1, "{replaced}");
+    assert_eq!(replaced["counts"]["new"], 1, "{replaced}");
+    for (count, reason) in [(0, "zero targets"), (2, "count conflicts")] {
+        before["file_sets"][0]["worker_targets"] = json!(count);
+        project.write("count.run", before.to_string());
+        let check = project
+            .invoke(&[
+                "run-diff",
+                "count.run",
+                "after.run",
+                "--output-format",
+                "json",
+            ])
+            .report();
+        assert_eq!(check["counts"]["uncertain"], 1, "{check}");
+        assert!(check.to_string().contains(reason), "{check}");
+        let text = project.invoke(&["run-diff", "count.run", "after.run"]);
+        assert!(text.stdout.contains(reason), "{}", text.stdout);
+    }
+}
+
+#[test]
+fn dockerfile_repair_is_independent_of_an_unrelated_failed_input() {
+    let project = moto();
+    project.write("Dockerfile", "moto: 5.2.4\n");
+    assert_eq!(
+        project.run(&["--save-run", "old.run", "Dockerfile"]).code,
+        Some(1)
+    );
+    project.write("Dockerfile", "moto: 5.2.7\n");
+    assert_eq!(
+        project
+            .run(&["--save-run", "new.run", "Dockerfile", "missing.md"])
+            .code,
+        Some(2)
+    );
+    let diff = project
+        .invoke(&["run-diff", "old.run", "new.run", "--output-format", "json"])
+        .report();
+    assert_eq!(diff["counts"]["resolved"], 1, "{diff}");
+    assert!(diff.to_string().contains("missing.md"));
+}

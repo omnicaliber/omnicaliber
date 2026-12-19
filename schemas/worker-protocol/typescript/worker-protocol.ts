@@ -384,6 +384,7 @@ export interface Fact {
   location?: ProseLocation | SourceLocation;
 }
 export interface Collected {
+  dependencies?: DependencyDeclaration;
   facts: Fact[];
   /**
    * Why the facts may not be all of them, such as a file that the rule can't parse.
@@ -407,6 +408,10 @@ export interface FileReference {
 }
 export interface SetFinding {
   /**
+   * Subject key from the comparison, when subjects are checked independently.
+   */
+  subject?: string;
+  /**
    * Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter.
    */
   code?: string;
@@ -423,6 +428,11 @@ export interface SetFinding {
   requires_complete?: string[];
 }
 export interface Compared {
+  dependencies?: DependencyDeclaration;
+  /**
+   * Stable subjects actually checked. Omit only for a whole-set judgment.
+   */
+  subjects?: string[];
   /**
    * Number of distinct targets this rule examined during this call.
    */

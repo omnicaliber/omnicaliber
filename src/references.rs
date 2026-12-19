@@ -1006,7 +1006,10 @@ impl ReferenceIndex {
 }
 
 /// The identifier that a definition pattern captures from `path`.
-fn defined(definitions: &Regex, path: &str) -> Result<Option<String>, String> {
+///
+/// # Errors
+/// Returns an error if a matching path has no usable identifier.
+pub fn defined(definitions: &Regex, path: &str) -> Result<Option<String>, String> {
     let Some(captures) = definitions.captures(path) else {
         return Ok(None);
     };
@@ -1036,7 +1039,11 @@ fn canonical(path: &str) -> bool {
     !path.is_empty() && !path.starts_with('/') && normalize(path).as_deref() == Some(path)
 }
 
-fn capture_regex(pattern: &str) -> Result<Regex, String> {
+/// Compile an identifier pattern for a reference or a definition.
+///
+/// # Errors
+/// Rejects invalid expressions and expressions without a named id capture.
+pub fn capture_regex(pattern: &str) -> Result<Regex, String> {
     let regex = Regex::new(pattern).map_err(|error| error.to_string())?;
     if !regex.capture_names().any(|name| name == Some("id")) {
         return Err("reference and definition patterns require a named id capture".into());
@@ -1059,6 +1066,13 @@ fn normalize(path: &str) -> Option<String> {
         }
     }
     Some(parts.join("/"))
+}
+
+/// Return the local destination of a Markdown link or image.
+#[must_use]
+pub fn local_destination<'a>(link: &'a crate::artifacts::markdown::Link<'_>) -> Option<&'a str> {
+    // Email autolinks omit the mailto scheme in the parsed destination.
+    (link.kind != LinkKind::Email && !external(&link.destination)).then_some(&link.destination)
 }
 
 fn external(destination: &str) -> bool {
@@ -1125,9 +1139,7 @@ pub fn extract_references<'a>(
     for (id, node) in document.nodes().iter().enumerate() {
         match node.kind() {
             NodeKind::Link(link) | NodeKind::Image(link) => {
-                let destination = link.destination.as_ref();
-                // The parser gives an email autolink's address without `mailto:`.
-                if link.kind != LinkKind::Email && !external(destination) {
+                if let Some(destination) = local_destination(link) {
                     result.push(Reference {
                         kind: ReferenceKind::File(destination.into()),
                         span: node.span(),

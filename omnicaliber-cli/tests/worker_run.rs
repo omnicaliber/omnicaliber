@@ -1761,3 +1761,168 @@ async fn saved_document_checks_follow_baseline_paths() {
     let baseline = run_saved(&project, &["run-diff", "base-old", "base-new"]).await;
     assert!(baseline.contains("1 resolved"), "{baseline}");
 }
+
+#[tokio::test]
+async fn project_policy_distinguishes_levels_exemptions_and_silence() {
+    let dash = "omnicaliber/no-em-dash";
+    let project = Project::new(
+        &json!({"rules":{(dash):{"severity":"warning"},"team/check":{}},
+        "overrides":[{"files":["articles/*.md"],"rules":{(dash):{"severity":"error"}}},
+                     {"files":["transcripts/*.md"],"rules":{(dash):{"enabled":false}}}]}),
+        FLAG_BAD,
+    );
+    let cases = json!([
+        {"name":"article","path":"articles/a.md","text":"one — two — three\n\nfour — five",
+         "expect":[{"rule":dash,"findings":[{"line":3,"severity":"error"},{"line":1,"severity":"error"},{"line":1,"severity":"error"}]}]},
+        {"name":"transcript","path":"transcripts/a.md","text":"bad — word",
+         "expect":[{"rule":dash,"disabled":true},{"rule":"team/check","lines":[1]}]}
+    ]);
+    project.policy(cases.clone(), 0).await;
+    let mut wrong = cases.clone();
+    wrong[0]["path"] = json!("a.md");
+    wrong[1]["path"] = json!("b.md");
+    let errors = project.policy(wrong, 1).await;
+    for detail in ["1 error", "1 warning", "expected disabled"] {
+        assert!(errors.contains(detail), "{errors}");
+    }
+    let mut fewer = cases.clone();
+    fewer[0]["expect"][0]["findings"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    project.policy(fewer, 1).await;
+    let mut clean = cases[1].clone();
+    clean["expect"] = json!([{"rule":dash,"disabled":true}]);
+    clean["text"] = json!("Clean.");
+    for path in ["clean.md", "skip.json"] {
+        clean["path"] = json!(path);
+        project.policy(json!([clean]), 1).await;
+    }
+    clean["expect"][0]["rule"] = json!("team/typo");
+    assert!(
+        project
+            .policy(json!([clean]), 2)
+            .await
+            .contains("unknown rule")
+    );
+    clean["expect"][0]["lines"] = json!([]);
+    assert!(
+        project
+            .policy(json!([clean]), 2)
+            .await
+            .contains("exactly one")
+    );
+}
+
+#[tokio::test]
+async fn project_policy_checks_the_only_failure_and_surviving_findings() {
+    let project = Project::new(
+        &both_rules(),
+        "result = {'findings': [], 'errors': ['cannot start parser: bad-header: missing title']}",
+    );
+    let cases = json!([{"name":"malformed","path":"a.md","text":"Hello — world",
+        "stop":{"rule":"team/check","status":"failed","reason_contains":"bad-header"},
+        "expect":[{"rule":"omnicaliber/no-em-dash","lines":[1]}]}]);
+    let detail = project.policy(cases.clone(), 0).await;
+    assert!(
+        detail.contains("INCOMPLETE") && detail.contains("missing title"),
+        "{detail}"
+    );
+    let mut wrong = cases.clone();
+    wrong[0]["expect"][0]["lines"] = json!([2]);
+    project.policy(wrong, 1).await;
+    for (key, value) in [
+        ("rule", "omnicaliber/no-em-dash"),
+        ("status", "inconclusive"),
+        ("reason_contains", "bad-footer"),
+    ] {
+        let mut wrong = cases.clone();
+        wrong[0]["stop"][key] = json!(value);
+        project.policy(wrong, 2).await;
+    }
+    project.worker("result = {'findings': [], 'errors': ['bad-header', 'second failure']}");
+    project.policy(cases.clone(), 2).await;
+    project.worker(FIND_NOTHING);
+    project.policy(cases.clone(), 1).await;
+    let mut manifest: Value = serde_json::from_str(&project.read("plugin.json")).unwrap();
+    manifest["command"] = json!(["./bad-header-missing"]);
+    project.write("plugin.json", &manifest.to_string());
+    project.policy(cases, 2).await;
+}
+
+#[tokio::test]
+async fn plugin_suite_matches_a_worker_error_and_a_finding_together() {
+    let project = Project::new(
+        &json!({"rules":{"team/check":{"severity":"warning"}}}),
+        &format!(
+            "{FLAG_BAD}\nif 'broken' in text: result['errors'] = ['bad-header: title required']"
+        ),
+    );
+    let mut cases = json!([
+        {"name":"control","rule":"team/check","path":"a.md","text":"OK"},
+        {"name":"missing title","rule":"team/check","path":"a.md","text":"broken bad",
+         "stop":{"rule":"team/check","status":"failed","reason_contains":"bad-header"},
+         "expect":[{"finding":"team/check","substring":"bad","severity":"warning"}]}
+    ]);
+    for status in [0, 1, 2] {
+        project.write(
+            "cases.json",
+            &json!({"config":"omnicaliber.json","cases":cases}).to_string(),
+        );
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(project.path())
+                .args(["plugin", "test-suite", "cases.json"])
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("plugin suite timed out")
+        .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        if status == 0 {
+            assert!(stdout.contains("title required"), "{stdout}");
+            cases[1]["expect"][0]["severity"] = json!("error");
+        } else if status == 1 {
+            assert!(
+                stdout.contains("severity=error") && stdout.contains("severity=warning"),
+                "{stdout}"
+            );
+            cases[1]["fixed"] = json!("fixed");
+        }
+    }
+}
+
+#[tokio::test]
+async fn project_policy_requires_the_reported_input_and_target() {
+    let project = Project::new(
+        &json!({"rules":{"team/terms":{}}}),
+        &format!(
+            "{FIND_NOTHING}
+f = r['inputs']['terms']
+result['outcomes'] = [dict(input='terms',identity=f['identity'],target=f['headings'][0]['id'],
+                           status='inconclusive',reason='ambiguous title')]"
+        ),
+    );
+    let mut manifest: Value = serde_json::from_str(&project.read("plugin.json")).unwrap();
+    manifest["rules"]["terms"]["inputs"]["terms"]
+        .as_object_mut()
+        .unwrap()
+        .remove("source");
+    project.write("plugin.json", &manifest.to_string());
+    let cases = json!([{"name":"uncertain title","path":"a.md","text":"# First\n\n# Second\n",
+        "stop":{"rule":"team/terms","status":"inconclusive","input":"terms",
+                "target":"heading-0","reason_contains":"ambiguous"}}]);
+    project.policy(cases.clone(), 0).await;
+    for (field, value) in [
+        ("input", "other"),
+        ("target", "heading-9"),
+        ("status", "failed"),
+    ] {
+        let mut wrong = cases.clone();
+        wrong[0]["stop"][field] = json!(value);
+        project.policy(wrong, 2).await;
+    }
+}

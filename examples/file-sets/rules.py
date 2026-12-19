@@ -38,6 +38,7 @@ def action_refs(data: object) -> Iterator[tuple[str, str]]:
 
 def collect_actions(workflow: Member, _options: dict) -> Iterator[Fact | Incomplete]:
     """Collect each action and version at the value of its uses field."""
+    workflow.declare_dependencies({})
     for pointer, ref in action_refs(workflow.data):
         action, separator, version = ref.partition("@")
         if action.startswith(("./", "$/", "docker:")):
@@ -50,6 +51,7 @@ def collect_actions(workflow: Member, _options: dict) -> Iterator[Fact | Incompl
 
 def compare_actions(sets: CollectedSets, _options: dict) -> Iterator[SetFinding]:
     """Report each version that isn't the most common one for its action."""
+    sets.declare_dependencies({})
     uses = defaultdict(list)
     for fact in sets["workflows"].facts:
         action, _ = fact.value
@@ -68,6 +70,7 @@ def compare_actions(sets: CollectedSets, _options: dict) -> Iterator[SetFinding]
 
 def collect_flags(member: Member, _options: dict) -> Iterator[Fact]:
     """Collect each flag that the code checks, or each flag in the registry."""
+    member.declare_dependencies({})
     if member.set == "registry":
         registry = member.data
         if not isinstance(registry, dict):
@@ -81,6 +84,7 @@ def collect_flags(member: Member, _options: dict) -> Iterator[Fact]:
 
 def compare_flags(sets: CollectedSets, _options: dict) -> Iterator[SetFinding]:
     """Report each flag that the registry doesn't have."""
+    sets.declare_dependencies({})
     known = {fact.value for fact in sets["registry"].facts}
     for fact in sets["usages"].facts:
         if fact.value not in known:

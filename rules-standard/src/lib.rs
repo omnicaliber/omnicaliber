@@ -32,6 +32,7 @@ mod html_title_single;
 mod image_alt_jev;
 mod image_visual_jev;
 mod json_schema;
+mod link_text_matches_destination;
 mod max_lines;
 mod numeric_bound;
 mod pdf_covered_text;

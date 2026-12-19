@@ -28,8 +28,32 @@ pub(crate) struct CollectInput<'a> {
     pub(crate) front_matter: Option<&'a protocol::FrontMatter>,
 }
 
+type Collection<T> = (
+    Vec<Result<T, String>>,
+    Vec<String>,
+    Option<protocol::DependencyDeclaration>,
+);
+
+// Invalid evidence makes a stage incomplete. Keep independently grounded facts and findings.
+fn evidence<T: serde::de::DeserializeOwned>(
+    result: &mut Value,
+    name: &str,
+    errors: &mut Vec<String>,
+) -> Option<T> {
+    let raw = result.as_object_mut()?.remove(name)?;
+    match serde_json::from_value(raw) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            errors.push(format!("invalid {name}: {error}"));
+            None
+        }
+    }
+}
+
 /// What a compare step returned. An inner error covers only its own finding.
 pub(crate) struct Comparison {
+    pub(crate) dependencies: Option<protocol::DependencyDeclaration>,
+    pub(crate) subjects: Option<Vec<String>>,
     pub(crate) targets_examined: Option<u32>,
     pub(crate) findings: Vec<Result<Compared, String>>,
     pub(crate) errors: Vec<String>,
@@ -82,7 +106,7 @@ impl Host {
         input: CollectInput<'_>,
         cancellation: &Cancellation,
         locate: impl Fn(protocol::Fact) -> Result<T, String>,
-    ) -> Result<(Vec<Result<T, String>>, Vec<String>), String> {
+    ) -> Result<Collection<T>, String> {
         let worker = self.plugins.rule_worker(id.as_str())?;
         let request = protocol::CollectRequest {
             operation: protocol::CollectRequestOperation::Collect,
@@ -106,6 +130,8 @@ impl Host {
         let mut result = self.call(worker, request, cancellation, None).await?;
         let facts = take(&mut result, "facts")
             .ok_or("invalid collect result: a facts array is required")?;
+        let mut errors = Vec::new();
+        let dependencies = evidence(&mut result, "dependencies", &mut errors);
         let rest: protocol::Collected = serde_json::from_value(result)
             .map_err(|error| format!("invalid collect result: {error}"))?;
         let facts = facts
@@ -118,7 +144,8 @@ impl Host {
                     .map_err(|error| format!("facts[{index}]: {error}"))
             })
             .collect();
-        Ok((facts, rest.errors))
+        errors.extend(rest.errors);
+        Ok((facts, errors, dependencies))
     }
 
     /// Compare the facts of every set.
@@ -144,6 +171,8 @@ impl Host {
             .ok_or("invalid compare result: a findings array is required")?;
         let mut errors = Vec::new();
         let targets_examined = super::adapters::take_count(&mut result, &mut errors);
+        let dependencies = evidence(&mut result, "dependencies", &mut errors);
+        let subjects = evidence(&mut result, "subjects", &mut errors);
         let rest: protocol::Compared = serde_json::from_value(result)
             .map_err(|error| format!("invalid compare result: {error}"))?;
         let findings = check_each(findings, |value| {
@@ -166,6 +195,8 @@ impl Host {
         });
         errors.extend(rest.errors);
         Ok(Comparison {
+            dependencies,
+            subjects,
             targets_examined,
             findings,
             errors,

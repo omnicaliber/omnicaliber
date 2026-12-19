@@ -93,6 +93,72 @@ matches across Markdown nodes or decode entities before symbolic matching.
 Each occurrence shall retain its original half-open UTF-8 byte span. Link
 labels may contain symbolic references independently of their destinations.
 
+## Identifiers in local link text
+
+`omnicaliber/link-text-matches-destination` is off by default. Its
+[example configuration](../../examples/docs/spec-driven/link-rules.json)
+checks decisions and requirements. Each entry in the nonempty `options.patterns`
+array shall have a unique, nonblank `name` and two regular expressions,
+`label` and `destination`. Both require a named `id` capture. Use the same
+destination expression as the symbolic type's `definitions` when the two
+policies cover the same paths. Separate settings let a project check link
+text without treating every mention in prose as a local citation.
+
+For each Markdown or MDX link node, use its own decoded text and inline code
+in document order. Keep text inside emphasis. Use a space for a line break or an embedded
+image so text on either side cannot form a new ID. Skip the image description.
+Exclude the title and the reference key in `[ADR-0001][storage]`. Inline and
+reference-style links use the same parsed destination. Skip images, raw HTML
+links, external destinations and email links.
+
+Each pair shall check every distinct nonempty ID in the label. A label
+without an ID makes no claim. Resolve the local file through the project
+resolver without the fragment. Apply the shared definition matcher to the
+resolved project path. Compare strings exactly, including case and leading
+zeros. For each disagreement, report the link span, the pair name as
+`reference_type`, the claimed ID and the related file when available.
+
+- A link that names `ADR-0001` and opens `docs/adr/0002-api.md` gives
+  `id-mismatch` with both IDs.
+- If the link opens `docs/specs/0001-api.md`, it gives `wrong-destination` despite
+  the matching number. A directory also fails. Skipping unmatched paths would accept
+  a citation to a different kind of record.
+- A matching definition without a usable ID, an ambiguous file resolution
+  or unavailable inputs shall give an execution failure. Keep other findings.
+  A missing file leaves no target to compare. Enable `omnicaliber/references-exist`
+  to report missing files, invalid fragments and missing or ambiguous symbolic
+  IDs independently. A path match cannot establish symbolic uniqueness.
+
+An archive can use a number absent from the local project.
+
+```markdown
+[ADR-9998](https://example.org/archive)
+```
+
+The external URL supplies no local identity. Symbolic extraction still reads the label. Limit that type's
+`documents` to current sources or use a distinct archive prefix outside the
+pattern. Exclude local historical reports with a rule override. Reuse of an
+ID can make both sides agree today. Check the original revision in that case.
+
+### Comparison with other link checks
+
+[Rustdoc's redundant explicit links lint](https://doc.rust-lang.org/rustdoc/lints.html#redundant_explicit_links)
+compares an explicit target with the one inferred from link text. We use that
+comparison to find disagreement. We keep explicit destinations because Markdown
+readers need them. [Markdownlint MD051](https://github.com/DavidAnson/markdownlint/blob/main/doc/md051.md)
+checks fragments. Keep that separate so a broken anchor cannot hide a wrong file.
+
+[Sphinx](https://www.sphinx-doc.org/en/master/usage/referencing.html) and
+[JetBrains Writerside](https://www.jetbrains.com/help/writerside/semantic-markup-reference.html)
+can derive captions from targets and allow custom text. Writerside also checks
+target availability. Preserve descriptive captions because a writer may cite
+one section of a record. Generating titles would change the author's words.
+
+[Research on hyperlink descriptions](https://www.sciencedirect.com/science/article/abs/pii/S1071581908001468)
+uses navigation data to identify confusing menu labels. An exact ID comparison
+needs no traffic history. It cannot assess general clarity. These sources give
+no estimate of false positives for renumbered historical citations.
+
 ## Matches for file-set workers
 
 A [file-set rule](rules.md#collecting) can ask for `references` on a set of Markdown

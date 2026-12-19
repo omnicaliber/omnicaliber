@@ -13,7 +13,7 @@ Version 0.8.0 supports the optional `guidance` field in worker manifests.
 Version 0.7.0 rejects the manifest if it contains this field.
 Before you add it, update every pinned CLI to 0.8.0 or later, including local hooks and CI.
 
-The examples use the commands from `main`. With 0.8.0, omit `check` after `omnicaliber`.
+With 0.8.0, omit `check` after `omnicaliber`.
 Use `omnicaliber plugins test` in place of `omnicaliber plugin test-suite` with 0.8.0.
 
 A worker is a program that contains your rules. The CLI starts the worker and
@@ -23,8 +23,8 @@ package reads the requests and writes the findings. This example rule finds each
 
 ## Write the rule
 
-1. Build the JavaScript package in your clone of the repository. Then install
-   it in your project:
+1. In your clone, select the tag that matches the installed CLI.
+   Build the JavaScript package. Then install it in your project:
 
    ```sh
    npm --prefix /path/to/omnicaliber/javascript ci
@@ -211,8 +211,6 @@ A rule must give the same findings for a document each time. Do not keep results
 one document for the next document.
 
 ## Convert a regex match to bytes
-
-Use the worker package from `main` for this example.
 
 If you build a protocol message yourself, use `LocatedText` on the exact string
 you searched. Each `é` in `Résumé` takes two UTF-8 bytes, so `skill` starts at
@@ -445,9 +443,6 @@ The [test reference](https://github.com/omnicaliber/omnicaliber/blob/main/exampl
 shows how to use files as examples and how to test fixes.
 
 ### Assert the location and reason
-
-Use a [CLI built from main](/how-to/build-cli/) and the
-worker package from the same checkout for these assertions.
 
 Each expected finding needs either a nonempty `substring` or `"whole_file": true`.
 For example, `{"finding": "project/validate", "whole_file": true}` checks that

@@ -22,6 +22,9 @@ fn configured(id: &str) -> Rule {
             json!({"documentation":{"edition":"ASD-STE100 Issue 9","document_type":"technical","mode":"descriptive"}})
         }
         "omnicaliber/preferred-terms" => json!({"terms":{"utilize":"use"}}),
+        "omnicaliber/link-text-matches-destination" => json!({
+            "patterns": [{"name":"record","label":"(?<id>.+)","destination":"(?<id>.+)"}]
+        }),
         "omnicaliber/unique-values" => json!({"unique":{"key":"$.key"}}),
         "omnicaliber/numeric-bound" | "omnicaliber/date-interval" => {
             json!({"bounds":{"lower":"$.lower","upper":"$.upper"}})
@@ -171,6 +174,7 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
                 | "omnicaliber/documentation"
                 | "omnicaliber/documentation-jev"
                 | "omnicaliber/url-reachability"
+                | "omnicaliber/link-text-matches-destination"
                 | "omnicaliber/stale-adr-reference"
                 | "omnicaliber/references-exist"
         ) {
@@ -200,9 +204,9 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
             "omnicaliber/todo-world-claim" => &[RuleService::DecisionModel, RuleService::WebSearch],
             "omnicaliber/todo-issue" => &[RuleService::IssueStates],
             "omnicaliber/url-reachability" => &[RuleService::UrlRetrieval],
-            "omnicaliber/stale-adr-reference" | "omnicaliber/references-exist" => {
-                &[RuleService::ProjectFiles]
-            }
+            "omnicaliber/link-text-matches-destination"
+            | "omnicaliber/stale-adr-reference"
+            | "omnicaliber/references-exist" => &[RuleService::ProjectFiles],
             _ => &[],
         };
         assert_eq!(identity.services(), RuleServices::of(services), "{id}");

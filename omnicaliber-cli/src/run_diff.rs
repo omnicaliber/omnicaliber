@@ -25,12 +25,13 @@ const REFERENCES: &str = "omnicaliber/references-exist";
 pub(crate) fn save(
     path: &Path,
     report: &RunReport,
-    format: Option<&str>,
+    args: &super::Arguments,
     coverage: &crate::rule_coverage::Summary,
 ) -> Result<(), String> {
     let mut document = serde_json::to_value(report).map_err(|e| e.to_string())?;
     let registry = crate::composition::registry()?;
-    document["format_override"] = json!(format);
+    document["requested"] = json!(args.files);
+    document["format_override"] = json!(args.format);
     document["rule_coverage"] = json!(coverage);
     document["saved_run"] = json!(1);
     document["tool_version"] = json!(env!("CARGO_PKG_VERSION"));
@@ -124,6 +125,8 @@ struct Artifact {
 
 #[derive(Deserialize, Serialize)]
 struct Finding {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<String>,
     #[serde(skip_serializing, rename = "finding_code")]
     code: Option<String>,
     #[serde(skip_serializing)]
@@ -542,7 +545,7 @@ struct Diff {
 struct FindingGroup {
     #[serde(flatten)]
     evidence: Value,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
 }
 
@@ -581,6 +584,7 @@ fn excerpt_key(f: &Finding, links: Option<&LinkIndex<'_>>) -> Option<String> {
         .collect();
     Some(
         json!([
+            f.subject,
             f.code,
             f.reference_type,
             f.derivations,
@@ -630,10 +634,229 @@ fn groups<'a>(artifacts: &[&'a Artifact], rule: &str, links: Option<&LinkIndex<'
         let destination = links
             .and_then(|index| index.occurrence(f))
             .map(|link| &link.destination);
-        let key = json!([f.fingerprint, f.derivations, roles, destination]).to_string();
+        let key = json!([f.subject, f.fingerprint, f.derivations, roles, destination]).to_string();
         groups.entry(key).or_default().push(f);
     }
     groups
+}
+
+fn declaration(value: &Value, stage: &str) -> Result<(), String> {
+    let values = value["values"]
+        .as_object()
+        .ok_or_else(|| format!("{stage} dependency declaration missing"))?;
+    for (key, revision) in values {
+        if key.trim().is_empty() || revision.as_str().is_none_or(str::is_empty) {
+            return Err(format!("{stage} dependency unknown: {key}"));
+        }
+    }
+    Ok(())
+}
+
+type Paths<'a> = BTreeMap<&'a str, Vec<&'a Artifact>>;
+
+struct SetScope<'a> {
+    snapshots: BTreeMap<&'a str, &'a Value>,
+    record: &'a Value,
+    members: BTreeMap<(&'a str, &'a str), &'a Value>,
+    subjects: Option<BTreeSet<&'a str>>,
+}
+
+fn member_evidence<'a>(
+    paths: &Paths<'_>,
+    rule: &str,
+    identity: &str,
+    member: &'a Value,
+) -> Result<&'a Value, String> {
+    let path = member["path"].as_str().ok_or("missing member path")?;
+    let artifacts = paths.get(path).map_or(&[][..], Vec::as_slice);
+    let mut routes = artifacts
+        .iter()
+        .filter(|a| a.selected.iter().any(|r| r == rule));
+    // Clean members with no document rules have only their collection record.
+    if let Some(artifact) = routes.next()
+        && (routes.next().is_some()
+            || !artifact.completed.iter().any(|r| r == rule)
+            || artifact.skipped.iter().any(|skip| skip["rule"] == rule)
+            || artifact.evaluation_identities.get(rule).map(String::as_str) != Some(identity))
+    {
+        return Err(format!("conflicting or incomplete selection: {path}"));
+    }
+    let snapshot = &member["snapshot"];
+    if !member["error"].is_null()
+        || snapshot["digest"]
+            .as_str()
+            .is_none_or(|d| d.len() != 64 || !d.bytes().all(|b| b.is_ascii_hexdigit()))
+        || !snapshot["byte_length"].is_u64()
+        || artifacts
+            .iter()
+            .any(|a| a.snapshot != *snapshot || a.skipped.iter().any(|s| s["rule"] == rule))
+    {
+        return Err(format!("missing or conflicting snapshot: {path}"));
+    }
+    let evidence = &member["collection"];
+    if evidence["directives"] != false
+        || evidence["policy"]["enabled"] != true
+        || !evidence["views"].is_object()
+        || !evidence["adapter"].is_boolean()
+    {
+        return Err(format!("missing coverage or suppression: {path}"));
+    }
+    if evidence["views"]["references"] == true && !evidence["references"].is_string() {
+        return Err(format!("missing reference evidence: {path}"));
+    }
+    declaration(&evidence["dependencies"], "collect")?;
+    if evidence["adapter"] == true {
+        declaration(&evidence["adapter_dependencies"], "adapter")?;
+    }
+    Ok(evidence)
+}
+
+fn set_scope<'a>(run: &'a Run, paths: &Paths<'_>, rule: &str) -> Result<SetScope<'a>, String> {
+    let mut records = run.file_sets.iter().filter(|s| s["rule"] == rule);
+    let record = records.next().ok_or("file-set evaluation missing")?;
+    if records.next().is_some() {
+        return Err("multiple file-set evaluations".into());
+    }
+    let identity = record["identity"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("missing evaluation identity")?;
+    if !record["failures"].as_array().is_some_and(Vec::is_empty)
+        || record["suppressed"] != 0
+        || record["withheld"] != 0
+    {
+        return Err("incomplete, suppressed or withheld comparison".into());
+    }
+    declaration(&record["comparison"]["dependencies"], "compare")?;
+    let subjects = match record["comparison"]
+        .get("subjects")
+        .ok_or("missing comparison scope")?
+    {
+        Value::Null => None,
+        Value::Array(keys) => {
+            let mut checked = BTreeSet::new();
+            for key in keys {
+                let name = key
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or("empty subject")?;
+                if !checked.insert(name) {
+                    return Err(format!("ambiguous subject: {name}"));
+                }
+            }
+            Some(checked)
+        }
+        _ => return Err("invalid subject coverage".into()),
+    };
+    if let Some(count) = record.get("worker_targets") {
+        let count = count.as_u64().ok_or("invalid worker target count")?;
+        if count == 0 {
+            return Err("worker examined zero targets".into());
+        }
+        if subjects
+            .as_ref()
+            .is_some_and(|keys| keys.len() as u64 != count)
+        {
+            return Err("worker count conflicts with subject coverage".into());
+        }
+    }
+    let mut members = BTreeMap::new();
+    let mut snapshots = BTreeMap::new();
+    for (name, set) in record["sets"].as_object().ok_or("missing sets")? {
+        if set["complete"] != true || !set["files"].is_array() || !set["unlisted"].is_null() {
+            return Err(format!("incomplete set: {name}"));
+        }
+        for member in set["members"].as_array().ok_or("missing membership")? {
+            let path = member["path"].as_str().ok_or("missing member path")?;
+            let evidence = member_evidence(paths, rule, identity, member)?;
+            if snapshots
+                .insert(path, &member["snapshot"])
+                .is_some_and(|other| other != &member["snapshot"])
+            {
+                return Err(format!("conflicting snapshot: {path}"));
+            }
+            if members.insert((name.as_str(), path), evidence).is_some() {
+                return Err(format!("duplicate member: {path}"));
+            }
+        }
+    }
+    if members.is_empty() {
+        return Err("no members examined".into());
+    }
+    Ok(SetScope {
+        snapshots,
+        record,
+        members,
+        subjects,
+    })
+}
+
+type VerifiedSets<'a> = Result<(SetScope<'a>, SetScope<'a>), String>;
+
+fn verify_sets<'a>(
+    old: &'a Run,
+    new: &'a Run,
+    left: &Paths<'_>,
+    right: &Paths<'_>,
+    rule: &str,
+) -> VerifiedSets<'a> {
+    if old.tool_version != new.tool_version {
+        return Err("tool version changed".into());
+    }
+    if old.format_override != new.format_override {
+        return Err("input format override changed".into());
+    }
+    let a = set_scope(old, left, rule)?;
+    let b = set_scope(new, right, rule)?;
+    for (key, before) in &a.members {
+        let after = b
+            .members
+            .get(key)
+            .ok_or_else(|| format!("member removed: {}", key.1))?;
+        if before != after {
+            return Err(format!(
+                "collection inputs, policy or dependencies changed: {}",
+                key.1
+            ));
+        }
+    }
+    if b.members.len() != a.members.len() {
+        return Err("member added".into());
+    }
+    if a.record["identity"] != b.record["identity"] {
+        return Err("evaluation identity changed".into());
+    }
+    if a.record["sets"].as_object().map(serde_json::Map::len)
+        != b.record["sets"].as_object().map(serde_json::Map::len)
+    {
+        return Err("set definition changed".into());
+    }
+    for (name, set) in a.record["sets"].as_object().ok_or("missing sets")? {
+        let other = &b.record["sets"][name];
+        if set["files"] != other["files"] || set["exclude"] != other["exclude"] {
+            return Err(format!("set definition changed: {name}"));
+        }
+    }
+    if a.record["comparison"]["dependencies"] != b.record["comparison"]["dependencies"] {
+        return Err("compare dependency changed".into());
+    }
+    Ok((a, b))
+}
+
+fn verify_finding(sets: &VerifiedSets<'_>, path: &str, finding: &Finding) -> Result<(), String> {
+    let (a, b) = sets.as_ref().map_err(Clone::clone)?;
+    for fragment in &finding.fragments {
+        let source = fragment.path.as_deref().unwrap_or(path);
+        let snapshot = &fragment.evidence["representation"]["original"];
+        if a.snapshots.get(source).copied() != Some(snapshot) {
+            return Err(format!("finding snapshot conflicts with member: {source}"));
+        }
+    }
+    match (&a.subjects, &b.subjects, finding.subject.as_deref()) {
+        (None, None, None) => Ok(()),
+        (Some(left), Some(right), Some(key)) if left.contains(key) && right.contains(key) => Ok(()),
+        _ => Err("subject coverage missing or changed".into()),
+    }
 }
 
 impl Diff {
@@ -650,6 +873,12 @@ impl Diff {
         }
         let left = old.paths();
         let right = new.paths();
+        let verified: BTreeMap<_, _> = old
+            .file_sets
+            .iter()
+            .filter_map(|record| record["rule"].as_str())
+            .map(|rule| (rule, verify_sets(old, new, &left, &right, rule)))
+            .collect();
         for path in left.keys().chain(right.keys()).collect::<BTreeSet<_>>() {
             let a = left.get(path).map_or(&[][..], Vec::as_slice);
             let b = right.get(path).map_or(&[][..], Vec::as_slice);
@@ -721,6 +950,7 @@ impl Diff {
                     groups(b, rule, links.as_ref().map(|(_, new)| new)),
                     &reasons,
                     links.as_ref(),
+                    verified.get(rule.as_str()),
                 );
             }
         }
@@ -734,6 +964,7 @@ impl Diff {
         new: Groups<'_>,
         reasons: &BTreeSet<&str>,
         links: Option<&(LinkIndex<'_>, LinkIndex<'_>)>,
+        sets: Option<&VerifiedSets<'_>>,
     ) {
         let local = reasons.is_empty() && links.is_none();
         // Reserve unique contexts before considering excerpts shared by several findings.
@@ -755,7 +986,11 @@ impl Diff {
                 (Some((a, b)), [finding], true) => a.resolution(b, finding),
                 _ => None,
             };
-            let comparable = local || resolution.is_some();
+            let verified = match (sets, prior.as_slice(), current.is_empty()) {
+                (Some(scope), [finding], true) => Some(verify_finding(scope, path, finding)),
+                _ => None,
+            };
+            let comparable = local || resolution.is_some() || matches!(verified, Some(Ok(())));
             let (state, reason) = match (prior.as_slice(), current.as_slice()) {
                 (_, [])
                     if comparable
@@ -796,6 +1031,8 @@ impl Diff {
                             prior.len(),
                             current.len()
                         )
+                    } else if let Some(Err(reason)) = verified {
+                        format!("cannot confirm absence ({reason})")
                     } else if links.is_some() {
                         "cannot confirm removal or repair of a unique link".to_owned()
                     } else if comparable {

@@ -381,6 +381,7 @@ only when a rule can depend on other files.
 | `omnicaliber/unslop-jev`                                          | `Document`   | Sentence judgments, segmentation, suppressions, word count, provider settings                   |
 | `omnicaliber/sync`, `omnicaliber/sync-consistency`                | `Project`    | The file's directives, declarations, and blocks, and the files they link                        |
 | `omnicaliber/references-exist`, `omnicaliber/stale-adr-reference` | `Project`    | The document's references, the project inventory, and the records they name                     |
+| `omnicaliber/link-text-matches-destination`                       | `Project`    | Link text and the project paths that local destinations resolve to                              |
 | `omnicaliber/image-alt-jev`                                       | `Project`    | The captured image contexts, and the capture's manifest and image files                         |
 | `omnicaliber/unused-suppression`                                  | `Project`    | Directives, and which findings of the other selected rules they hid                             |
 
@@ -1345,8 +1346,8 @@ for that path, with the same overrides, parsers and workers. Only after the
 run shall it compare findings for each named rule on the fixture. List a rule
 once. Include every one-based primary line, repeating a line for multiple
 findings. Order and display filters have no effect. Other findings do not
-fail the case. An incomplete run fails it even if the failed rule has no
-expectation.
+fail the case. An unexpected interruption fails it even if the rule has no
+finding expectation.
 
 An empty `lines` array requires nonblank text, a completed check with no
 findings and [evidence of a target](cli.md#rule-coverage-for-one-run).
@@ -1354,6 +1355,63 @@ A disabled, skipped or empty rule cannot pass.
 A worker must report a positive `targets_examined` for the file. The host
 cannot verify that count independently. A count for a whole comparison
 cannot establish coverage of one member.
+
+Instead of `lines`, a project expectation can require either of these results.
+
+- `{"rule":"omnicaliber/no-em-dash","disabled":true}` requires a known rule
+  with an effective `enabled: false` at the fixture path. A missing entry,
+  suppression, format mismatch or lack of targets proves no exemption.
+- `{"rule":"omnicaliber/no-em-dash","findings":[{"line":1,"severity":"error"}]}`
+  compares a nonempty multiset of primary lines paired with emitted levels
+  (`info`, `warning` or `error`). Repeat a pair for each occurrence. A change
+  in level fails even if the primary line stays the same. Show both lists.
+
+### Expected interruptions in either suite
+
+A case may name one `stop`. It is an assertion in its own right. For example,
+this project case requires a worker error and a finding from another rule.
+
+```json
+{
+  "name": "missing title",
+  "path": "a.md",
+  "text": "Hello — world",
+  "stop": { "rule": "team/check", "status": "failed", "reason_contains": "bad-header" },
+  "expect": [{ "rule": "omnicaliber/no-em-dash", "lines": [1] }]
+}
+```
+
+Match the qualified rule and scope before testing the cause.
+
+- `failed` requires an execution failure on the fixture. `inconclusive`
+  requires an evaluation with insufficient evidence. Where the report names
+  a target, also require its exact `input` and `target`. Count a target and
+  the rule failure that repeats it once. An unread declared input prevents
+  a match.
+- `incomplete` requires one collection error in the named `set` and
+  configuration-relative `member`. For example, add
+  `"stop":{"rule":"project/one-action-version","status":"incomplete","set":"workflows","member":"workflows/b.yml","reason_contains":"has no version"}`
+  to a plugin case. Check all members and errors before accepting the
+  summary. Two malformed members can produce one summary.
+
+The worker error lists carry strings. Finding codes identify findings only.
+Use a stable worker token such as `bad-header` in `reason_contains` where
+available. Otherwise use a distinctive, nonblank, case-sensitive fragment
+of the cause. Match within the reason alone. A shared fragment cannot
+distinguish two causes. Test a different cause and a repaired input as
+controls. For a document worker, match errors returned with the result.
+A worker that fails to start or return a result cannot satisfy the assertion.
+An unrelated failure, a second error or a complete check shall
+fail the case. Setup, configuration, fixture and harness errors cannot
+satisfy `stop`.
+
+Report the incomplete evaluation and any withheld count even on success.
+Compare surviving findings as usual. The project case may omit `expect`
+when it has a `stop`. It cannot require the stopped rule to be clean or
+disabled. In a plugin suite, `stop.rule` must match the case rule. Omit
+`fixed` and supply a separate silent control. Empty or omitted `expect`
+in the stopped case requires zero surviving findings. The underlying
+`check` result and gate stay unchanged.
 
 ### Choices from comparable tools
 
@@ -1372,6 +1430,34 @@ cannot establish coverage of one member.
   frontmatter. A clean assertion covers the whole fixture so an unexpected
   finding on another line still fails.
 
+The following comparisons concern the assertions above. They describe
+published behavior. We did not run the other tools against these fixtures.
+
+- [Kyverno policy reports](https://main.kyverno.io/docs/guides/reports/)
+  separate pass, skip, fail, warn and error. We keep intentional exclusion
+  distinct from success. A generic skip would let a wrong format pass the
+  transcript test, so `disabled` requires configuration evidence. Reports
+  alone do not establish what Kyverno's test command can assert.
+- [Rust compiler UI tests](https://rustc-dev-guide.rust-lang.org/tests/ui.html#diagnostic-kinds-error-levels)
+  pair a line with a diagnostic level. We match each occurrence that way.
+  An exit code would hide which finding changed. Requiring every unrelated
+  diagnostic would couple the article case to other project rules.
+- [Terraform tests](https://developer.hashicorp.com/terraform/language/tests#expecting-failures)
+  name the object whose custom condition should fail and reject unrelated
+  failures. We require one cause and its scope. A failed condition alone
+  cannot distinguish an incomplete comparison from an execution failure,
+  so `stop` also names the status.
+- [HashiCorp Sentinel](https://developer.hashicorp.com/sentinel/docs/writing/testing),
+  a commercial policy framework, lets a test check individual rule values
+  alongside the main decision. We pair a failure with independent evidence,
+  such as the dash above. A false predicate can be a completed decision,
+  so it cannot prove that evaluation stopped.
+- [Lonetti and Marchetti](https://arxiv.org/abs/1809.02712) trace XACML
+  policy coverage separately from outcomes. We require evidence of a
+  checked target for clean project cases and vary the path to test rule
+  selection. A coverage monitor would measure more than a fixture needs.
+  The study concerns access control and does not validate this syntax.
+
 [CLI integration tests](../../omnicaliber-cli/tests/worker_run.rs) exercise
 the title override alongside a worker and check the evidence for silence.
 
@@ -1386,10 +1472,12 @@ language, and shall not bind to any one SDK's test runner.
 A suite has a `config` path and a nonempty array of `cases`
 ([ADR 0069](../decisions/0069-rule-test-cases.md)). Each case names one
 qualified `rule` to run. The loader shall require a silent case for **each**
-distinct rule. An empty or omitted `expect` asserts silence. Otherwise the
-case lists every finding by `finding` (the case's rule) and
+distinct rule. An empty or omitted `expect` asserts silence only without
+an [expected interruption](#expected-interruptions-in-either-suite).
+List every surviving finding by `finding` (the case's rule) and
 [primary location](#comparing-findings).
-It may also assert a [code or message](#finding-codes-and-message-assertions).
+Each finding may require an exact `severity` and a
+[code or message](#finding-codes-and-message-assertions).
 The loader shall reject unknown fields with their name,
 file, line and column. If the suite has a root-level `rule`, the error shall
 tell the author to move `rule` into each case and keep `config` at the root.
@@ -1442,10 +1530,10 @@ A `files` case shall reject a case-level `path`, `format` or `fixed` and fail
 if the rule doesn't compare files. The host writes nothing. A worker opening
 a path itself sees the real filesystem. Omit a file to model absence. The
 entry object leaves room for a future unreadable state. Today all entries
-require text, and a parse or evaluation failure fails the case.
+require text.
 
 Both modes compare findings in every member, including files with unknown
-extensions. An incomplete comparison fails the case.
+extensions. An unexpected incomplete comparison fails the case.
 
 ### How other tools group files and rules
 
@@ -1532,7 +1620,7 @@ For a duplicate handle in an inline set, use
 The harness shall group findings by path in the shared
 finding order and require an exact
 multiset match: every expectation matches a distinct finding and no finding is
-left over. A fixture whose adapter or check fails shall fail its case with the
+left over. An unexpected adapter or check failure shall fail the case with the
 recorded failure detail rather than silently reporting no findings.
 
 The harness shall be reusable from the library (`execution::harness`) and
@@ -2625,6 +2713,51 @@ The configuration shall say which files are in each set:
   [overrides that match no file](#overrides-that-match-no-file), a member of a selected rule
   that the override configures shall count as one of the run's files.
 - The rule's [locality](#rule-locality-and-incremental-execution) shall be `Project`.
+
+#### Evidence for file-set comparisons
+
+Save one comparison record per rule. Keep the requested arguments separate
+from the expanded members. The host records set definitions, membership,
+collection views, effective policy, snapshots, reference lookup digests,
+adapter use and the evaluation identity. Keep errors and counts of suppressed
+or withheld results. A missing collection or comparison cannot prove absence.
+
+Each `collect` and `compare` response can supply `dependencies` with a
+`values` map. Declare adapter dependencies separately. An empty map asserts
+that the recorded inputs and implementation suffice. Report an unknown
+revision as null. Follow the [worker threat model](#worker-threat-model).
+The host trusts the declaration, including any use of retained state.
+Use opaque revisions and never include secrets. Omitting a declaration
+keeps findings reportable and prevents confirmation of a fix.
+
+A whole-set judgment covers every member. For independent checks,
+return `subjects` on every comparison, including clean ones, and a matching
+`subject` on each finding. Each key depends on all the recorded sets and
+collection stages. Keep this scope conservative because a rule can consult
+any supplied fact. The list of sets in `requires_complete` only controls
+when a finding can be published. See [verifying a file-set fix](finding-management.md#verifying-a-file-set-fix).
+
+#### Staged members
+
+A hook receives regular files and links. Select each reached rule once per
+invocation, even when sets overlap. Project exclusions affect ordinary
+checks. A set can still require `uv.lock` unless its own exclusions remove
+it. Preserve the link name for membership. Broken and escaping members
+make a set incomplete. A worker can compare UTF-8 source from a Dockerfile,
+workflow and lockfile without a data parser. A request for unavailable
+parsed data fails the member.
+
+Follow [SonarQube's independence test](https://docs.sonarsource.com/sonarqube-server/2025.1/analyzing-source-code/incremental-analysis/introduction)
+when skipping unchanged files. A workflow that supplies the expected
+Moto version still matters when only the lockfile changes. Keep the
+finding on the workflow if the worker named it as the primary location.
+A filter that shows only changed lines would hide the conflict.
+
+Borrow the choice of a whole dependent test from
+[Ekstazi](https://users.ece.utexas.edu/~gligoric/papers/GligoricETAL15Ekstazi.pdf).
+Here the unit is a rule. Use current membership to select it because
+past reads cannot include a newly added Dockerfile. The study measured
+Java regression tests and gives no estimate of hook startup cost.
 
 #### Finding the members
 
@@ -3795,6 +3928,24 @@ The directive is a comment line that starts with `omnicaliber-sync:` and names
 one target. Ordinary prose such as "keep in sync with the README" never matches.
 In YAML and TOML the directive is a `#` line above the key. JSON has no comments,
 so a JSON key can be a target but can't carry a directive.
+
+### Incoming value directives
+
+For a CLI check of `b.json`, an unchanged `a.py` can carry
+`# omnicaliber-sync: /b.json#B` above `A = 1`. Match the file before
+looking up `B`, so removing the key still triggers the check. Resolve
+one edge, as in a bounded [Bazel reverse query](https://bazel.build/query/language#rdeps).
+Checking every link in the referrer would report unrelated failures.
+Use its severity, suppressions, baseline identity and primary location.
+Never fix a file selected only by this search. Selecting both files runs
+the ordinary forward check once. Block checks stay directional.
+
+Record discovery completeness separately from `value_checks` on the
+referring artifact. Each entry gives the directive span, target, name,
+outcome and snapshot when read. A nonliteral local value skips that read.
+A successful `partial_values` evaluation cannot establish absence for other
+directives. A missing input fails the run. Only a confirmed missing target
+supports a missing-file finding. See [CLI discovery](cli.md#search-for-referring-files).
 
 ### Blocks and labels
 

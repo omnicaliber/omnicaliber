@@ -56,6 +56,7 @@ impl Baseline {
             return Err("cannot generate a baseline from incomplete or planned work".into());
         }
         let mut baseline = Self::empty();
+        let mut copies = BTreeMap::new();
         for artifact in report.artifacts() {
             let revision = report_revision(artifact, None)?;
             let entry = baseline
@@ -65,6 +66,7 @@ impl Baseline {
                     version: 1,
                     revision: Revision {
                         occurrences: Vec::new(),
+                        evaluations: Vec::new(),
                         ..revision.clone()
                     },
                     accepted: std::collections::BTreeSet::new(),
@@ -75,24 +77,33 @@ impl Baseline {
             {
                 return Err("baseline artifact has conflicting capture identities".into());
             }
-            for evaluation in revision.evaluations {
-                if !entry.revision.evaluations.contains(&evaluation) {
-                    entry.revision.evaluations.push(evaluation);
-                }
-            }
+            entry.revision.evaluations.extend(revision.evaluations);
             for (mut occurrence, finding) in
                 revision.occurrences.into_iter().zip(artifact.findings())
             {
-                occurrence.id = format!(
-                    "{}:{}",
-                    entry.revision.snapshot,
-                    entry.revision.occurrences.len()
+                let key = digest(
+                    &serde_json::to_vec(&(&occurrence.evaluation.check, &occurrence.anchors))
+                        .map_err(|e| e.to_string())?,
                 );
+                let copy = copies
+                    .entry((artifact.path(), key.clone()))
+                    .or_insert(0_usize);
+                occurrence.id = format!("{key}:{copy}");
+                *copy += 1;
+                if artifact.revision().is_none()
+                    && occurrence.anchors.iter().all(|a| a.occurrences == 1)
+                {
+                    occurrence.positions.clear();
+                }
                 if !finding.low_confidence() {
                     entry.accepted.insert(occurrence.id.clone());
                 }
                 entry.revision.occurrences.push(occurrence);
             }
+        }
+        for entry in baseline.entries.values_mut() {
+            entry.revision.evaluations.sort();
+            entry.revision.evaluations.dedup();
         }
         // Validate clean files before dropping them, so that an incomplete or
         // conflicting revision is an error even when it has no findings.
@@ -403,10 +414,46 @@ fn rule_identity(
     rule: &crate::rule_id::RuleId,
 ) -> Result<String, String> {
     artifact
-        .evaluation_identities()
+        .occurrence_identities
         .get(rule)
+        .or_else(|| artifact.evaluation_identities().get(rule))
         .cloned()
         .ok_or_else(|| format!("{rule} has no evaluation identity; was it selected?"))
+}
+
+fn report_occurrence(
+    artifact: &crate::execution::run_results::ArtifactReport,
+    finding: &crate::execution::run_results::Diagnostic,
+    id: String,
+) -> Result<Occurrence, String> {
+    let identity = diagnostic_fingerprint(finding)?;
+    let counts = finding
+        .identifying_fragments()
+        .iter()
+        .map(|f| f.context_occurrences)
+        .collect();
+    let mut item = occurrence(identity, id, finding.message.clone(), counts);
+    item.evaluation.absence_complete = artifact.covers_absence(finding.rule_id.as_str());
+    item.evaluation.complete = artifact.completed().contains(&finding.rule_id);
+    item.evaluation.semantics = rule_identity(artifact, &finding.rule_id)?;
+    if artifact
+        .occurrence_identities
+        .contains_key(&finding.rule_id)
+    {
+        for (anchor, fragment) in item.anchors.iter_mut().zip(finding.identifying_fragments()) {
+            if fragment.span.start < artifact.body_start {
+                anchor.story = "front-matter".into();
+                // Narrowing the field selection can hide an unresolved finding.
+                item.evaluation.absence_complete = false;
+            }
+        }
+    }
+    item.positions = finding
+        .identifying_fragments()
+        .iter()
+        .map(|f| f.span.clone())
+        .collect();
+    Ok(item)
 }
 
 fn report_revision(
@@ -452,28 +499,7 @@ fn report_revision(
         .findings()
         .iter()
         .enumerate()
-        .map(|(i, finding)| {
-            let identity = diagnostic_fingerprint(finding)?;
-            let counts = finding
-                .identifying_fragments()
-                .iter()
-                .map(|f| f.context_occurrences)
-                .collect();
-            let mut item = occurrence(
-                identity,
-                format!("{snapshot}:{i}"),
-                finding.message.clone(),
-                counts,
-            );
-            item.evaluation.complete = artifact.completed().contains(&finding.rule_id);
-            item.evaluation.semantics = rule_identity(artifact, &finding.rule_id)?;
-            item.positions = finding
-                .identifying_fragments()
-                .iter()
-                .map(|f| f.span.clone())
-                .collect();
-            Ok(item)
-        })
+        .map(|(i, finding)| report_occurrence(artifact, finding, format!("{snapshot}:{i}")))
         .collect::<Result<_, String>>()?;
     let representation =
         digest(&serde_json::to_vec(&artifact.inputs()).map_err(|e| e.to_string())?);
@@ -492,6 +518,7 @@ fn report_revision(
         // same semantics; changed configuration still fails compatibility.
         for check in std::iter::once(check_identity(rule, None)).chain(prior_checks) {
             let mut scope = evaluation(check);
+            scope.absence_complete = artifact.covers_absence(rule.as_str());
             scope.complete = artifact.completed().contains(rule);
             scope.semantics = rule_identity(artifact, rule)?;
             if !evaluations.contains(&scope) {

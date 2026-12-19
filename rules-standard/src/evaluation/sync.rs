@@ -68,6 +68,24 @@ pub(crate) struct Regions<'a> {
     unclosed_labels: Vec<&'a str>,
 }
 
+/// Resolve attached value directives using the same syntax as the forward check.
+#[must_use]
+pub fn value_targets(path: &str, facts: &SourceFacts) -> Vec<(usize, String)> {
+    facts
+        .declarations
+        .iter()
+        .flat_map(|facts| &facts.declarations)
+        .flat_map(|decl| &decl.leading_comments)
+        .filter_map(|fragment| {
+            let Directive::Value(raw) = parse(&fragment.text)?.ok()? else {
+                return None;
+            };
+            let (target, _) = resolved(path, raw)?;
+            Some((fragment.span.start, target))
+        })
+        .collect()
+}
+
 /// Report directives that are malformed, that name no unique target, whose
 /// linked values differ, or whose block changed without its target. A target
 /// that can't be read for a reason the author can't fix in this file is an
@@ -79,26 +97,12 @@ pub fn check(
     suppressions: &Suppressions,
 ) -> CheckResult {
     let mut report = CheckResult::default();
-    let mut attached = std::collections::BTreeSet::new();
-    for declaration in file
-        .facts
-        .declarations
-        .iter()
-        .flat_map(|declarations| &declarations.declarations)
-    {
-        for fragment in &declaration.leading_comments {
-            if let Some(Ok(Directive::Value(target))) = parse(&fragment.text) {
-                attached.insert(line(file.source, fragment.span.start));
-                check_value(
-                    file,
-                    files,
-                    declaration,
-                    target,
-                    fragment.span.clone(),
-                    &mut report,
-                );
-            }
-        }
+    let attached = check_values(file, files, &mut report);
+    if files.incoming().is_some() {
+        report
+            .findings
+            .retain(|finding| !suppressions.suppressed(file.source, RULE, finding.span.start));
+        return report;
     }
     let regions = regions(file.source, &file.facts.comments);
     for (span, message) in &regions.problems {
@@ -302,6 +306,76 @@ fn target<'a>(
             None
         }
     }
+}
+
+fn check_values(
+    file: &SourceFile<'_>,
+    files: &dyn LinkedFiles,
+    report: &mut CheckResult,
+) -> std::collections::BTreeSet<usize> {
+    let mut attached = std::collections::BTreeSet::new();
+    for declaration in file
+        .facts
+        .declarations
+        .iter()
+        .flat_map(|declarations| &declarations.declarations)
+    {
+        for fragment in &declaration.leading_comments {
+            if let Some(Ok(Directive::Value(target))) = parse(&fragment.text) {
+                if files
+                    .incoming()
+                    .is_some_and(|starts| !starts.contains(&fragment.span.start))
+                {
+                    continue;
+                }
+                attached.insert(line(file.source, fragment.span.start));
+                let before = report.findings.len();
+                let errors = report.errors.len();
+                check_value(
+                    file,
+                    files,
+                    declaration,
+                    target,
+                    fragment.span.clone(),
+                    report,
+                );
+                let destination = resolved(file.path, target);
+                let skipped_read = if destination.is_none() {
+                    Some("invalid target")
+                } else if matches!(declaration.value, Value::NotEvaluable(_)) {
+                    Some("local value is not literal")
+                } else {
+                    None
+                };
+                let outcome = if report.errors.len() > errors {
+                    "failed"
+                } else {
+                    report
+                        .findings
+                        .get(before)
+                        .and_then(|finding| finding.finding_code)
+                        .unwrap_or("equal")
+                };
+                files.checked(omnicaliber_core::execution::linked_source::ValueCheck {
+                    span: fragment.span.clone(),
+                    name: destination
+                        .as_ref()
+                        .and_then(|(_, name)| *name)
+                        .unwrap_or(&declaration.name)
+                        .into(),
+                    snapshot: (skipped_read.is_none()
+                        && destination
+                            .as_ref()
+                            .is_some_and(|(path, _)| path == file.path))
+                    .then(|| Snapshot::new(file.source.as_bytes())),
+                    target: destination.map(|(path, _)| path),
+                    skipped_read,
+                    outcome: outcome.into(),
+                });
+            }
+        }
+    }
+    attached
 }
 
 fn check_value(

@@ -769,3 +769,50 @@ fn selected_collections_are_unread_and_other_prose_still_reports() {
     assert_eq!(unread[0]["line"], 2);
     assert!(unread[0]["reason"].as_str().unwrap().contains("title"));
 }
+
+#[test]
+fn selecting_more_prose_preserves_local_findings_and_limits_baseline_edits() {
+    let dash = "omnicaliber/no-em-dash";
+    let rules = json!({(dash): {"severity":"error"}});
+    let project = Project::new(&json!({"rules":rules}));
+    let source = "---\nTitle: A — title\nSummary: Short\n---\n\nFirst — line\n\nLast — line\n";
+    project.write("a.md", source);
+    let record = || {
+        let output = project.run(&["--write-baseline", "base.json", "a.md"], "");
+        assert_eq!(output.0, Some(0), "{output:?}");
+        let file: Value =
+            serde_json::from_slice(&fs::read(project.path().join("base.json")).unwrap()).unwrap();
+        file["entries"]["a.md"]["revision"]["occurrences"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let original = record();
+    assert_eq!(original.len(), 2);
+    project.write(
+        "omnicaliber.json",
+        &common::only(json!({"rules":rules,
+        "structured":{"front_matter_fields":["Title","Summary"]}}))
+        .to_string(),
+    );
+    let check = || {
+        let (status, report) = project.report(&["--baseline", "base.json", "a.md"], "");
+        assert_eq!(status, Some(1), "{report}");
+        report["artifacts"][0]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["fragments"][0]["line"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(check(), [2]);
+    let expanded = record();
+    assert_eq!(original, expanded[1..]);
+    project.write("a.md", &source.replace("First", "A changed first"));
+    assert_eq!(check(), [6]);
+    let changed = record();
+    assert_eq!(expanded[0], changed[0]);
+    assert_eq!(expanded[2], changed[2]);
+    project.write("a.md", &source.replace("First — line", ""));
+    assert_eq!(record(), [changed[0].clone(), changed[2].clone()]);
+}

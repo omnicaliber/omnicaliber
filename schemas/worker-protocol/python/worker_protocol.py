@@ -178,6 +178,7 @@ class Fact:
 @dataclass
 class Collected:
     facts: list[Fact]
+    dependencies: DependencyDeclaration | None = None
     errors: list[str] | None = None
 
 
@@ -207,6 +208,7 @@ class FileReference:
 class SetFinding:
     message: str
     primary: FactReference | FileReference
+    subject: str | None = None
     code: str | None = None
     related: list[FactReference | FileReference] | None = None
     requires_complete: list[str] | None = None
@@ -215,6 +217,8 @@ class SetFinding:
 @dataclass
 class Compared:
     findings: list[SetFinding]
+    dependencies: DependencyDeclaration | None = None
+    subjects: list[str] | None = None
     targets_examined: int | None = None
     errors: list[str] | None = None
 

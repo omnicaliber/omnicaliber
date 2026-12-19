@@ -5,6 +5,10 @@ use super::{
     report_errors, sandbox, write_accounting,
 };
 use clap::Parser;
+use omnicaliber_core::{
+    Severity,
+    execution::harness::{ExpectedStop, disabled},
+};
 use omnicaliber_core::{execution::run_results::Completion, reporting::escape_line};
 use serde::Deserialize;
 use std::path::{Component, Path};
@@ -23,14 +27,43 @@ struct Case {
     name: String,
     path: PathBuf,
     text: String,
+    #[serde(default)]
     expect: Vec<Expectation>,
+    #[serde(default, deserialize_with = "present")]
+    stop: Option<ExpectedStop>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Expectation {
     rule: String,
-    lines: Vec<usize>,
+    #[serde(default, deserialize_with = "present")]
+    lines: Option<Vec<usize>>,
+    #[serde(default, deserialize_with = "present")]
+    findings: Option<Vec<Level>>,
+    #[serde(default, deserialize_with = "present")]
+    disabled: Option<bool>,
+}
+
+#[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+struct Level {
+    line: usize,
+    severity: Severity,
+}
+
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+fn levels(items: &[Level]) -> String {
+    items
+        .iter()
+        .map(|f| format!("{} {}", f.line, f.severity))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl Case {
@@ -47,18 +80,42 @@ impl Case {
         {
             return Err("expected a project-relative file path".into());
         }
-        if self.expect.is_empty() {
+        if self.expect.is_empty() && self.stop.is_none() {
             return Err("expected at least one assertion".into());
+        }
+        if let Some(stop) = &self.stop {
+            stop.validate()?;
         }
         let mut rules = HashSet::new();
         for assertion in &mut self.expect {
             if assertion.rule.trim().is_empty() || !rules.insert(&assertion.rule) {
                 return Err("each assertion needs a distinct rule".into());
             }
-            if assertion.lines.contains(&0) {
-                return Err("line numbers start at 1".into());
+            let same_rule = self.stop.as_ref().is_some_and(|s| s.rule == assertion.rule);
+            match (
+                &mut assertion.lines,
+                &mut assertion.findings,
+                assertion.disabled,
+            ) {
+                (Some(lines), None, None) => {
+                    if lines.contains(&0) {
+                        return Err("line numbers start at 1".into());
+                    }
+                    if lines.is_empty() && same_rule {
+                        return Err("a stopped rule cannot assert clean lines".into());
+                    }
+                    lines.sort_unstable();
+                }
+                (None, Some(items), None) => {
+                    if items.is_empty() || items.iter().any(|item| item.line == 0) {
+                        return Err("expected nonempty findings with positive lines".into());
+                    }
+                    items.sort_unstable();
+                }
+                (None, None, Some(true)) if !same_rule => {}
+                (None, None, Some(true)) => return Err("a stopped rule cannot be disabled".into()),
+                _ => return Err("use exactly one of lines, findings or disabled: true".into()),
             }
-            assertion.lines.sort_unstable();
         }
         Ok(())
     }
@@ -68,7 +125,7 @@ impl Case {
         args: &Arguments,
         account: Option<&omnicaliber_core::accounting::Account>,
         cache: &model_services::SharedCache,
-    ) -> Result<RunReport, String> {
+    ) -> Result<(RunReport, HashSet<String>), String> {
         let (config, root) = read_config(args)?;
         let input = RunInput::file(&root, &self.path);
         if !inputs::is_text(None, &input) {
@@ -84,6 +141,14 @@ impl Case {
             Some(&texts),
         )
         .await?;
+        let mut exemptions = HashSet::new();
+        for assertion in &self.expect {
+            if assertion.disabled == Some(true)
+                && disabled(plan.host(), &root.join(&self.path), &assertion.rule)?
+            {
+                exemptions.insert(assertion.rule.clone());
+            }
+        }
         let settings = RunSettings {
             project_inputs: project_inputs(args, plan.host().configuration()),
             base: root,
@@ -99,14 +164,11 @@ impl Case {
         let run = Run::new(plan, models.into_services(network(args)?), settings)?;
         let mut outcome = run.check(|_, _| Ok(())).await?;
         outcome.skips.record(&mut outcome.report);
-        Ok(outcome.report)
+        Ok((outcome.report, exemptions))
     }
 
-    fn compare(&self, report: &RunReport) -> Vec<String> {
-        let mut errors = report_errors(report);
-        if report.completion() != Completion::Complete && errors.is_empty() {
-            errors.push("incomplete check".into());
-        }
+    fn compare(&self, report: &RunReport, exemptions: &HashSet<String>) -> Vec<String> {
+        let mut errors = Vec::new();
         let path = self.path.to_string_lossy();
         for assertion in &self.expect {
             let rule = &assertion.rule;
@@ -123,7 +185,10 @@ impl Case {
                     .iter()
                     .filter(|f| f.rule_id.as_str() == rule)
                 {
-                    actual.push(finding.primary().line);
+                    actual.push(Level {
+                        line: finding.primary().line,
+                        severity: finding.severity(),
+                    });
                 }
                 if let Some(skip) = file.skipped().iter().find(|skip| &skip.rule == rule) {
                     reason = &skip.reason;
@@ -141,10 +206,30 @@ impl Case {
                 }
             }
             actual.sort_unstable();
-            if actual != assertion.lines {
+            if assertion.disabled == Some(true) {
+                if !exemptions.contains(rule) || !actual.is_empty() {
+                    errors.push(format!(
+                        "{rule}: expected disabled by configuration for {path}"
+                    ));
+                }
+                continue;
+            }
+            if let Some(expected) = &assertion.findings {
+                if &actual != expected {
+                    errors.push(format!(
+                        "{rule}: expected [{}], actual [{}]",
+                        levels(expected),
+                        levels(&actual)
+                    ));
+                }
+                continue;
+            }
+            let actual: Vec<_> = actual.iter().map(|f| f.line).collect();
+            if let Some(lines) = &assertion.lines
+                && &actual != lines
+            {
                 errors.push(format!(
-                    "{rule}: expected lines {:?}, actual {actual:?}",
-                    assertion.lines
+                    "{rule}: expected lines {lines:?}, actual {actual:?}"
                 ));
             } else if actual.is_empty() && self.text.trim().is_empty() {
                 errors.push(format!("{rule}: expected clean, empty fixture"));
@@ -188,11 +273,24 @@ pub(super) async fn run(path: &Path, budget: Option<PathBuf>) -> Result<u8, Stri
     for case in suite.cases {
         let label = escape_line(&format!("{} ({})", case.name, case.path.display()));
         let errors = match case.check(&args, account.as_ref(), &cache).await {
-            Ok(report) => {
+            Ok((report, exemptions)) => {
+                let mut errors = case.compare(&report, &exemptions);
+                let matched = case
+                    .stop
+                    .as_ref()
+                    .is_some_and(|s| s.matches(&report, Some(&case.path)));
                 if report.completion() != Completion::Complete {
-                    status = 2;
+                    let details = report_errors(&report).join("; ");
+                    eprintln!("INCOMPLETE {label}: {}", escape_line(&details));
+                    if !matched {
+                        status = 2;
+                        errors.push("unexpected incomplete check".into());
+                    }
                 }
-                case.compare(&report)
+                if !matched && let Some(stop) = &case.stop {
+                    errors.push(stop.mismatch(&report));
+                }
+                errors
             }
             Err(error) => {
                 status = 2;

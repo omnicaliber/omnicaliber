@@ -336,6 +336,16 @@ impl<'a> Document<'a> {
     /// Direct children, skipping each child's subtree in constant time.
     /// Invalid parent indexes produce an empty iterator.
     pub fn children(&self, parent: NodeId) -> impl Iterator<Item = &Node<'a>> {
+        self.descendants_if(parent, |_| false)
+    }
+
+    /// Visit descendants in preorder. Yield each node before its children.
+    /// When the predicate returns false, skip that node's children.
+    pub fn descendants_if(
+        &self,
+        parent: NodeId,
+        mut descend: impl FnMut(&Node<'a>) -> bool,
+    ) -> impl Iterator<Item = &Node<'a>> {
         let mut next = parent.saturating_add(1);
         let end = self.nodes.get(parent).map_or(0, |node| node.subtree_end);
         std::iter::from_fn(move || {
@@ -343,7 +353,11 @@ impl<'a> Document<'a> {
                 return None;
             }
             let node = &self.nodes[next];
-            next = node.subtree_end;
+            next = if descend(node) {
+                next + 1
+            } else {
+                node.subtree_end
+            };
             Some(node)
         })
     }

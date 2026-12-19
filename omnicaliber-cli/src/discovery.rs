@@ -210,11 +210,11 @@ const fn excluded_note(excluded: bool) -> &'static str {
 }
 
 #[derive(Default)]
-struct Walk {
-    found: Vec<PathBuf>,
+pub(crate) struct Walk {
+    pub found: Vec<PathBuf>,
     excluded: bool,
     links: Vec<PathBuf>,
-    errors: Vec<String>,
+    pub errors: Vec<String>,
 }
 
 pub(crate) struct Discovery {
@@ -226,7 +226,12 @@ pub(crate) struct Discovery {
 /// Walk `root`, returning the lintable files that match `matcher` (every file
 /// when `None`) in deterministic order, and whether the configuration excluded
 /// anything. Keep traversal errors alongside the files we can check.
-fn walk(root: &Path, matcher: Option<&GlobSet>, filters: &Filters<'_>, cwd: &Path) -> Walk {
+pub(crate) fn walk(
+    root: &Path,
+    matcher: Option<&GlobSet>,
+    filters: &Filters<'_>,
+    cwd: &Path,
+) -> Walk {
     let mut result = Walk::default();
     // The filter below does not see the root itself.
     if filters.exclusions.excludes_directory(&cwd.join(root)) {
@@ -278,6 +283,9 @@ fn walk(root: &Path, matcher: Option<&GlobSet>, filters: &Filters<'_>, cwd: &Pat
                 continue;
             }
         };
+        if let Some(error) = entry.error() {
+            result.errors.push(error.to_string());
+        }
         if !entry
             .file_type()
             .is_some_and(|kind| kind.is_file() || kind.is_symlink())

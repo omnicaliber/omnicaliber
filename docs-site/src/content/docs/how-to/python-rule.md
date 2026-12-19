@@ -9,7 +9,7 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 install it.
 Use Python 3.14 or later. The worker does not need Rust.
 
-The examples use CLI 0.10.0 and `omnicaliber-worker` 0.10.0.
+The examples use CLI 0.11.0 and `omnicaliber-worker` 0.11.0.
 Use `omnicaliber --version` to check the CLI version.
 
 A rule can also use only the standard library of Python 3.10 or later.
@@ -25,12 +25,12 @@ package reads the requests and writes the findings. This example rule finds each
 
 1. Install the worker package in the virtual environment of your project.
    Select the [package version on PyPI](https://pypi.org/project/omnicaliber-worker/) that matches your CLI.
-   For CLI 0.10.0, use one of these commands.
+   For CLI 0.11.0, use one of these commands.
 
    ```sh
-   python -m pip install "omnicaliber-worker==0.10.0"
+   python -m pip install "omnicaliber-worker==0.11.0"
    # Or, in a uv project
-   uv add "omnicaliber-worker==0.10.0"
+   uv add "omnicaliber-worker==0.11.0"
    ```
 
    For an unpublished version, run these commands with uv from the same
@@ -182,7 +182,7 @@ Run `omnicaliber check --rule-coverage document.md` to see the [coverage summary
 
 ## Compare saved findings
 
-This feature needs both the [CLI](/how-to/build-cli/) and Python worker package from `main`.
+This feature requires CLI 0.11.0 and `omnicaliber-worker` 0.11.0 or later.
 If the rule uses only the document and its configured options, call `document.declare_dependencies({})` once inside `check`.
 Make the call even when the rule finds nothing.
 
@@ -222,6 +222,16 @@ The CLI cannot trace Python imports. Without a list, a rule depends on every fil
 Changes to the startup script or plugin version affect every rule.
 Review existing findings when you first add the lists because they change the baseline identities.
 
+<!-- TODO(release:0.12.0): Verify that worker pin changes preserve acceptance. -->
+
+**Unreleased.** To try this behavior, [build the CLI from `main`](/how-to/build-cli/).
+
+Update the CLI and the exact `omnicaliber-worker` version in the script header together.
+Run `omnicaliber check --baseline baseline.json .` with your usual inputs.
+For Python scripts up to 1 MiB, changing only this version preserves accepted findings.
+If the upgrade changes what a rule checks, change its module or the plugin version.
+Review new findings before you replace the baseline.
+
 ## Run a single file with uv
 
 To let uv install the worker for one script, add these lines at the start
@@ -231,7 +241,7 @@ matches your CLI.
 ```python
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["omnicaliber-worker==0.10.0"]
+# dependencies = ["omnicaliber-worker==0.11.0"]
 # ///
 ```
 
@@ -572,6 +582,43 @@ use `"message": "Resolve the TODO."` to check the whole message instead.
 Both comparisons are case-sensitive. If you supply both fields, they must
 match the same finding. An unknown field in `expect` gives exit code 2.
 
+### Test an incomplete comparison
+
+<!-- TODO(release:0.12.0): Verify that plugin outcome assertions shipped. -->
+
+**Unreleased.** To try these assertions, [build the CLI from `main`](/how-to/build-cli/).
+
+Add this case to the [example suite](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/rules.cases.json).
+Keep the silent case for the same rule.
+
+```json
+{
+  "name": "missing action version",
+  "rule": "project/one-action-version",
+  "files": [
+    { "path": "workflows/a.yml", "text": "jobs: {build: {uses: checkout@v5}}" },
+    { "path": "workflows/b.yml", "text": "jobs: {build: {uses: broken}}" }
+  ],
+  "stop": {
+    "rule": "project/one-action-version",
+    "status": "incomplete",
+    "set": "workflows",
+    "member": "workflows/b.yml",
+    "reason_contains": "has no version"
+  }
+}
+```
+
+Run `omnicaliber plugin test-suite examples/file-sets/rules.cases.json` from the repository root.
+The case passes and shows the error. Replace `broken` with `checkout@v5`. The case now fails.
+A different set, cause or second error also fails the case.
+
+List all remaining findings in `expect`. You can add `"severity": "error"` to a finding.
+A warning at the same location then fails the test.
+If the comparison withholds findings, the command shows the count.
+For one document, use the [worker failure assertion](/reference/command-line/#test-a-worker-failure).
+Omit `fixed` when you use `stop`.
+
 ## Read large documents faster
 
 The CLI and the worker exchange JSON by default. With MessagePack, a worker reads a
@@ -580,14 +627,14 @@ large document in less time. The rule does not change.
 1. Install the worker package with its `msgpack` extra:
 
    ```sh
-   python -m pip install "omnicaliber-worker[msgpack]==0.10.0"
+   python -m pip install "omnicaliber-worker[msgpack]==0.11.0"
    ```
 
    If you run a single file with uv, change the dependency in the script
    instead. Use the same version as before.
 
    ```python
-   # dependencies = ["omnicaliber-worker[msgpack]==0.10.0"]
+   # dependencies = ["omnicaliber-worker[msgpack]==0.11.0"]
    ```
 
 2. Add `encoding` to the manifest in `project.json`. Keep your existing

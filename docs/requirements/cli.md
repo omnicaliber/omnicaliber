@@ -18,13 +18,29 @@ results. Model generation shall occur only through this explicit command.
 Text shall be the default. This subcommand shall compare named JSON files
 independently of input discovery and lint configuration.
 
-For both `--baseline` and `--write-baseline`, the CLI shall allow an image, PDF,
-DOCX file, audio file, or website capture only when the run plan reports that
-all selected rules skip it. For example, a PDF discovered beside a Markdown
-file shall leave [baseline matching](finding-management.md#baseline-storage-and-matching)
-for the Markdown file unchanged when only the heading increment rule runs.
-If selection fails or a rule needs the media, the CLI shall exit with status 2
-and leave the existing baseline unchanged.
+For both `--baseline` and `--write-baseline`, the CLI shall allow images, PDFs,
+DOCX files, audio and website captures when all selected rules skip them.
+It shall also allow a file when only `omnicaliber/unused-suppression` completes
+and the route needs no extraction. Extracted text cannot contain suppression
+comments. The finalizer therefore counts as complete in `--rule-coverage` and
+adds no baseline entry. A Markdown finding beside a PNG shall still
+[match its baseline](finding-management.md#baseline-storage-and-matching).
+
+If selection fails or any rule needs media evidence, the CLI shall exit with
+status 2 and leave the existing baseline unchanged. This includes OCR, pixel
+checks and routes that must enumerate embedded images or render PDF pages,
+even when the finalizer is the only rule on those routes.
+
+[Qodana](https://www.jetbrains.com/help/qodana/baseline.html) saves problems
+for comparison. We likewise store findings and report completion separately.
+Using completion to infer that a rule read the file would block the PNG example.
+[ESLint](https://eslint.org/docs/latest/use/suppressions) groups violations by
+file and rule. We keep that scope but reject counts alone because one finding
+can replace another. [Li and Yang](https://jinqiuyang.github.io/papers/staticdiff-tse24.pdf)
+use source locations and snippets to track warnings across code revisions.
+We also require evidence, but avoid guessing which findings correspond when
+an adapter changes the extracted text. None of these sources tests suppression
+finalization on media or establishes that adapter output stays stable.
 
 ## Inputs and output
 
@@ -794,50 +810,91 @@ to reuse SARIF and reviewdog's GitHub client.
 `omnicaliber`, for projects that use [pre-commit](https://pre-commit.com/).
 
 - The hook shall run `omnicaliber check --force-exclude --pre-commit` on the
-  paths that pre-commit passes. The configuration's `exclude` applies to them.
+  paths that pre-commit passes. Append `args: ["--"]` after any custom flags.
 - When those paths include the root `omnicaliber.json5` or `omnicaliber.json`,
   the CLI shall expand that path to the project directory. Discovery shall
   select the text formats below and respect ignore files and exclusions.
   Other paths in the batch remain explicit inputs. The CLI shall skip
   `--fix` for that batch and explain why on stderr. An invalid configuration
   shall fail the hook even when no document changed.
-- Other edits shall check only the paths passed by pre-commit. The default
-  pattern shall skip all other JSON5 paths, including nested configurations.
+- Treat each other name literally, including `-`, `--fix` and glob characters.
+  Use `types: []` and `types_or: [file, symlink]`. Pass the original paths to
+  [file-set selection](rules.md#staged-members) before ordinary filtering.
+  A missing path fails discovery alongside any surviving findings.
 - It shall use `language: system`, which runs the `omnicaliber` on `PATH`. The
   hook's `rev` therefore selects the hook definition and not the CLI version. A
   missing program fails the hook. pre-commit 4.4 renamed this language to
   `unsupported` and plans to deprecate `system`. We keep `system` because earlier
   versions accept only that name.
-- It shall offer the extensions of the text formats that discovery selects,
-  including source code and TOML. It shall leave out PDF, DOCX, image, and audio files. Their text needs extractors
-  that a contributor may not have, and a missing extractor fails the run. A
-  project can replace `files` to add them.
-- It shall offer hidden files, as discovery does. The configuration's `exclude`
-  leaves out files that the CLI can't read, such as editor settings that hold JSON
-  with comments.
+- Apply `--force-exclude` to ordinary checks and incoming links. Ordinary
+  checks take regular files with default text extensions, including hidden
+  files. Skip other JSON5 and binary formats. An explicit format overrides
+  the extension filter. Never walk a staged directory link.
 - It shall set `require_serial`, so one commit runs as few processes as
   possible. Each process already checks files in parallel and has its own limit
   on model requests.
 
-A test shall compare the hook's extensions with the format registry and run its
-command on an excluded file.
+[Pre-commit](https://github.com/pre-commit/pre-commit/blob/v4.7.0/pre_commit/git.py)
+can pass additions, edits and rename destinations. Only those paths trigger
+checks. A deletion or rename source can be absent. Run a full check in CI
+to catch dangling links. Reading a second diff would disagree with
+`--files`. Starting the CLI on unrelated edits costs time but avoids
+duplicating set globs in a second pattern language.
+
+Follow [pre-commit's type filters](https://pre-commit.com/#filtering-files-with-types)
+for the broadest inputs the CLI can use. Clear the default file requirement
+because it would reject a broken link before the CLI could report it.
+Avoid [Lefthook-style glob filters](https://lefthook.dev/configuration/glob/)
+at dispatch. They save a launch on unrelated edits, but adding
+`service.pin` to a set would require a second edit. Generating a filename
+regex has the same risk when the generated file goes stale. A project
+that adds its own `files` or `exclude` filter accepts that gap.
+
+A full check on every commit would also run unrelated workers. Reserve
+that cost for CI. A project that needs it locally can use a separate
+`omnicaliber check .` hook with `always_run: true` and
+`pass_filenames: false`. The stock hook treats globs as literal names.
+
+### Search for referring files
+
+When sync can run, search the checkout once for incoming value directives.
+Use directory discovery, including hidden and untracked files, ignore files,
+exclusions and each candidate's policy. Skip stdin alone. Match literal
+names, in-tree destinations and symlinks along the path before choosing
+the target provider. Keep the provider and bounded reads of the directive's
+own path. See [incoming value directives](rules.md#incoming-value-directives).
+
+Repeat the search on watch refresh, including after empty and failed scans.
+Observe selected referrers. Report listing, ignore, read and resolution
+errors with the surviving results and exit 2. With either baseline option,
+reject a selected outside-directory referrer before checking any files.
+
+### Reusing dependency discovery
+
+The CLI has no continuous change feed. Like Git after a gap in monitoring,
+it enumerates eligible files again. Staged names alone miss untracked
+referrers. Recheck the literal marker on every source and use a digest of
+marked bytes, path, format and provider version to reuse parsed links.
+Resolve aliases again and recollect selected sets. Publish the worktree
+index atomically after complete discovery. Ignore missing, incompatible or
+corrupt entries. Use `--no-cache` to compare with a fresh scan.
 
 ### Comparable hooks
 
 These hook definitions were reviewed on 2026-12-11, and uv and shellcheck-py on
 2026-12-14.
 
-| Hook                                                                                           | What it does                                                                                                                             | What we follow                                                                                                            | What we don't follow, and why                                                                                                                                                                                                                                                                                                                                    |
-| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Ruff](https://github.com/astral-sh/ruff-pre-commit/blob/main/.pre-commit-hooks.yaml)          | Puts `--force-exclude` in `entry`, sets `require_serial`, and installs a prebuilt PyPI package from a separate hook repository           | The flag in `entry`, so a project that sets `args` keeps it, and `require_serial`                                         | The PyPI package. We publish none yet, so [our separate repository](#hook-that-installs-the-cli) downloads the GitHub release.                                                                                                                                                                                                                                   |
-| [uv](https://github.com/astral-sh/uv-pre-commit/blob/main/.pre-commit-hooks.yaml)              | Installs an exact version of the PyPI package from a separate repository                                                                 | The separate repository, with tags that match the program's versions                                                      | The PyPI package, as for Ruff                                                                                                                                                                                                                                                                                                                                    |
-| [shellcheck-py](https://github.com/shellcheck-py/shellcheck-py/blob/main/setup.cfg)            | Downloads the ShellCheck release with setuptools-download and pinned hashes, from a separate repository                                  | The whole design, including a fourth version number for a fix to the package                                              | Publishing the package to PyPI too                                                                                                                                                                                                                                                                                                                               |
-| [typos](https://github.com/crate-ci/typos/blob/master/.pre-commit-hooks.yaml)                  | Puts `--force-exclude` and `--write-changes` in `args`. Offers PyPI, Docker, and Rust source installs                                    | Passing the flag                                                                                                          | The flag in `args`, which a project's own `args` would replace. `--write-changes`, because a hook that edits files is a choice for each project; add `--fix` to `args` for it. A `language: rust` install runs `cargo install --path .` at the repository root. Our root package is a library, so that installs no program, and a full build would take minutes. |
-| [Black](https://github.com/psf/black/blob/main/.pre-commit-hooks.yaml)                         | Passes no exclusion flag, so each project adds `--force-exclude` or pre-commit's `exclude`                                               | `require_serial`                                                                                                          | Leaving exclusion to each project. Excluded files would be checked until someone noticed.                                                                                                                                                                                                                                                                        |
-| [ESLint mirror](https://github.com/pre-commit/mirrors-eslint/blob/main/.pre-commit-hooks.yaml) | Installs from npm. Passes no `--no-warn-ignored`. Runs several processes at once                                                         | Nothing                                                                                                                   | Several processes at once would multiply the limit on model requests.                                                                                                                                                                                                                                                                                            |
-| [Biome](https://github.com/biomejs/pre-commit/blob/main/.pre-commit-hooks.yaml)                | Selects files with an extension pattern in `files`. Passes flags that accept unknown files and empty runs                                | Selecting by extension. Pre-commit has no file type for JSONL, EML, and some others, so `types_or` can't list our formats | Accepting any file. Our CLI fails on an unknown extension, so the hook must not pass one.                                                                                                                                                                                                                                                                        |
-| [lychee](https://github.com/lycheeverse/lychee/blob/master/.pre-commit-hooks.yaml)             | Offers a script that downloads a release, a Docker image, and `lychee-system`, which uses the program on `PATH`                          | The program on `PATH`                                                                                                     | The download script, which pins no hash and needs Bash. [Our separate repository](#hook-that-installs-the-cli) pins one. The `-system` suffix, because each repository has one hook, and its URL tells them apart.                                                                                                                                               |
-| [Gitleaks](https://github.com/gitleaks/gitleaks/blob/master/.pre-commit-hooks.yaml)            | `gitleaks` and `gitleaks-docker` pass no file names and read the staged changes themselves. `gitleaks-system` uses the program on `PATH` | The program on `PATH`                                                                                                     | Reading the staged changes. Pre-commit already selects the changed files and sets unstaged changes aside.                                                                                                                                                                                                                                                        |
+| Hook                                                                                           | What it does                                                                                                                             | What we follow                                                                    | What we don't follow, and why                                                                                                                                                                                                                                                                                                                                    |
+| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Ruff](https://github.com/astral-sh/ruff-pre-commit/blob/main/.pre-commit-hooks.yaml)          | Puts `--force-exclude` in `entry`, sets `require_serial`, and installs a prebuilt PyPI package from a separate hook repository           | The flag in `entry`, so a project that sets `args` keeps it, and `require_serial` | The PyPI package. We publish none yet, so [our separate repository](#hook-that-installs-the-cli) downloads the GitHub release.                                                                                                                                                                                                                                   |
+| [uv](https://github.com/astral-sh/uv-pre-commit/blob/main/.pre-commit-hooks.yaml)              | Installs an exact version of the PyPI package from a separate repository                                                                 | The separate repository, with tags that match the program's versions              | The PyPI package, as for Ruff                                                                                                                                                                                                                                                                                                                                    |
+| [shellcheck-py](https://github.com/shellcheck-py/shellcheck-py/blob/main/setup.cfg)            | Downloads the ShellCheck release with setuptools-download and pinned hashes, from a separate repository                                  | The whole design, including a fourth version number for a fix to the package      | Publishing the package to PyPI too                                                                                                                                                                                                                                                                                                                               |
+| [typos](https://github.com/crate-ci/typos/blob/master/.pre-commit-hooks.yaml)                  | Puts `--force-exclude` and `--write-changes` in `args`. Offers PyPI, Docker, and Rust source installs                                    | Passing the flag                                                                  | The flag in `args`, which a project's own `args` would replace. `--write-changes`, because a hook that edits files is a choice for each project; add `--fix` to `args` for it. A `language: rust` install runs `cargo install --path .` at the repository root. Our root package is a library, so that installs no program, and a full build would take minutes. |
+| [Black](https://github.com/psf/black/blob/main/.pre-commit-hooks.yaml)                         | Passes no exclusion flag, so each project adds `--force-exclude` or pre-commit's `exclude`                                               | `require_serial`                                                                  | Leaving exclusion to each project. Excluded files would be checked until someone noticed.                                                                                                                                                                                                                                                                        |
+| [ESLint mirror](https://github.com/pre-commit/mirrors-eslint/blob/main/.pre-commit-hooks.yaml) | Installs from npm. Passes no `--no-warn-ignored`. Runs several processes at once                                                         | Nothing                                                                           | Several processes at once would multiply the limit on model requests.                                                                                                                                                                                                                                                                                            |
+| [Biome](https://github.com/biomejs/pre-commit/blob/main/.pre-commit-hooks.yaml)                | Selects extensions in the manifest.                                                                                                      | Skip unsupported ordinary checks.                                                 | Filtering before set selection would hide lockfiles.                                                                                                                                                                                                                                                                                                             |
+| [lychee](https://github.com/lycheeverse/lychee/blob/master/.pre-commit-hooks.yaml)             | Offers a script that downloads a release, a Docker image, and `lychee-system`, which uses the program on `PATH`                          | The program on `PATH`                                                             | The download script, which pins no hash and needs Bash. [Our separate repository](#hook-that-installs-the-cli) pins one. The `-system` suffix, because each repository has one hook, and its URL tells them apart.                                                                                                                                               |
+| [Gitleaks](https://github.com/gitleaks/gitleaks/blob/master/.pre-commit-hooks.yaml)            | `gitleaks` and `gitleaks-docker` pass no file names and read the staged changes themselves. `gitleaks-system` uses the program on `PATH` | The program on `PATH`                                                             | Reading the staged changes. Pre-commit already selects the changed files and sets unstaged changes aside.                                                                                                                                                                                                                                                        |
 
 ### Hook that installs the CLI
 
@@ -2226,10 +2283,11 @@ rules read mapped prose rather than routes.
 
 These limits describe current behavior. Each names the issue that tracks it.
 
-- **DOCX text runs are always partial.** Xberg can't establish complete
-  coverage of the original document, so every rule on the `docx-text` route
-  carries an inconclusive `coverage` outcome and the gate is `error`. Findings
-  still report. See [DOCX text in `check`](docx.md#docx-text-in-check).
+- **Xberg extraction gives partial coverage.** When the CLI runs Xberg,
+  each rule on the `docx-text` route carries an inconclusive `coverage` outcome
+  because Xberg can't establish complete coverage of the document. The gate
+  is `error` and findings still report. The suppression finalizer alone
+  completes without Xberg. See [DOCX text in `check`](docx.md#docx-text-in-check).
 - **Hosts can't restrict extractors.** Every host that calls `lint_file` uses
   the configured extractors. A host may pass none, and then each derived route
   fails as unavailable while native views still run. The browser doesn't call
@@ -2296,7 +2354,7 @@ The CLI shall detect `.pdf` case-insensitively and accept `--format pdf`,
 including binary stdin, following the [PDF contract](pdf.md). PDF input shall
 support PDF publishing rules, extracted native prose, and image visual review
 over embedded images or rendered pages. The CLI shall reject references for PDF
-inputs and [baselines](#baseline-review) when a selected rule checks a PDF.
+inputs and [baselines](#baseline-review) when a rule needs PDF structure, text or images.
 Process and parse failures shall use the existing error exit status. Only selected PDF analyses
 shall run. Completed independent findings shall be reported even if another
 selected analysis fails; any such failure shall produce exit status 2 and name
@@ -2495,12 +2553,12 @@ shared result and baseline ownership.
 ## DOCX embedded images
 
 The CLI shall infer `.docx` case-insensitively and accept `--format docx`,
-including binary stdin. Directory discovery shall include DOCX. DOCX shall
-support only embedded-image visual review, its one [route](#format-views), through the
-[image extraction capability](images.md#embedded-images-in-pdf-and-docx).
-The CLI shall reject references and fixes for DOCX inputs. If a selected rule
-checks a DOCX file, the CLI shall also reject [baselines](#baseline-review)
-before execution.
+including binary stdin. Directory discovery shall include DOCX. The CLI shall
+support [DOCX text extraction](docx.md#docx-text-in-check) and
+[embedded image review](images.md#embedded-images-in-pdf-and-docx).
+The CLI shall reject references and fixes for DOCX inputs. It shall reject
+[baselines](#baseline-review) before execution when a rule needs to extract
+text or enumerate images.
 
 ## Derived node locations in shared reports
 
@@ -2592,9 +2650,12 @@ ledger to standard error after all cases, including failures. The sandbox-only
 policy rejects this command.
 
 Report each case name and fixture path. On failure show the expected and
-actual lines by rule or explain why the check failed. Continue with later
+actual lines and any asserted levels by rule or explain why the check failed. Continue with later
 cases. Exit 0 when all pass, 1 for unmet expectations and 2 for invalid input
-or an incomplete run. Exit 2 takes precedence.
+or an unexpected incomplete run. Exit 2 takes precedence. Both suite commands
+shall show the underlying interruption and any withheld count separately
+from the [assertion result](rules.md#expected-interruptions-in-either-suite).
+A matched interruption alone does not raise the exit status.
 
 ## Plugin author commands
 

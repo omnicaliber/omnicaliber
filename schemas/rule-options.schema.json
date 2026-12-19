@@ -952,6 +952,46 @@
       "title": "Options",
       "type": "object"
     },
+    "omnicaliber/link-text-matches-destination": {
+      "$defs": {
+        "Pair": {
+          "additionalProperties": false,
+          "properties": {
+            "destination": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "label",
+            "destination"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "patterns": {
+          "items": {
+            "$ref": "#/properties/omnicaliber~1link-text-matches-destination/$defs/Pair"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "patterns"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
     "omnicaliber/max-lines": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

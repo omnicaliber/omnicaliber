@@ -28,6 +28,7 @@ mod discovery;
 mod file_sets;
 mod fix_writeback;
 mod image_extraction;
+mod incoming;
 mod inputs;
 mod lsp;
 mod mcp;
@@ -489,7 +490,7 @@ async fn lint(mut args: Arguments) -> Result<u8, String> {
     }
     let coverage = expected.map(|expected| expected.summarize(&finalized.report));
     if let (Some(path), Some(rows)) = (&args.save_run, &coverage) {
-        run_diff::save(path, &finalized.report, args.format.as_deref(), rows)?;
+        run_diff::save(path, &finalized.report, &args, rows)?;
     }
     let reporter_failed = !args.plan
         && !write_aggregate(
@@ -1236,6 +1237,11 @@ async fn prepare_run(
         Some(loaded) => loaded,
         None => read_config(args)?,
     };
+    let search = if fixture.is_none() && incoming::enabled(&config, args, inputs) {
+        Some(config.exclusions(&root)?)
+    } else {
+        None
+    };
     let providers = model_services::Providers::of(&config);
     let config = config.compile(&composition::registry()?, &root)?;
     let host = Host::new(
@@ -1256,6 +1262,17 @@ async fn prepare_run(
     };
     let requested = if fixture.is_some() {
         omnicaliber_core::execution::run::named(inputs)
+    } else if args.pre_commit {
+        args.files
+            .iter()
+            .map(|path| {
+                if path == std::path::Path::new(".") {
+                    omnicaliber_core::plugins::Requested::Directory(path.clone())
+                } else {
+                    omnicaliber_core::plugins::Requested::File(path.clone())
+                }
+            })
+            .collect()
     } else if args.files_from.is_some() {
         args.files
             .iter()
@@ -1280,13 +1297,20 @@ async fn prepare_run(
         shows_skips: true,
         reject: Reject::Plan,
     };
-    let plan = match fixture {
-        Some(texts) => RunPlan::for_fixture(host, request, texts),
-        None => RunPlan::new(host, request),
+    let plan = match (fixture, search) {
+        (Some(texts), _) => RunPlan::for_fixture(host, request, texts),
+        (None, Some(exclusions)) => {
+            let search = incoming::discover(host.configuration(), args, inputs, &exclusions)?;
+            RunPlan::with_incoming(host, request, search)
+        }
+        (None, None) => RunPlan::new(host, request),
     }?;
     if args.uses_baseline()
         && let Some(target) = plan.inputs().iter().find(|target| {
-            !inputs::is_text(args.format.as_deref(), &target.input) && !target.rules.all_skipped()
+            Format::select(args.format.as_deref(), target.input.path()).is_ok_and(|format| {
+                !format.is_text()
+                    && !omnicaliber_core::execution::views::skips_media(format, &target.rules)
+            })
         })
     {
         return Err(format!(
@@ -1465,6 +1489,36 @@ fn prepare_check(args: &mut Arguments, cwd: &std::path::Path) -> Result<Prepared
     Ok(selected)
 }
 
+fn hook_paths(args: &Arguments, hook_project: bool) -> (Vec<PathBuf>, Vec<String>) {
+    let mut hook_files = Vec::new();
+    let mut errors = Vec::new();
+    if args.pre_commit {
+        for path in &args.files {
+            if hook_project && path == std::path::Path::new(".") {
+                hook_files.push(path.clone());
+                continue;
+            }
+            match path.symlink_metadata() {
+                Ok(meta)
+                    if meta.is_file()
+                        && (args.format.is_some()
+                            || Format::from_path(path)
+                                .is_some_and(|f| f.discovered() && f.is_text())) =>
+                {
+                    hook_files.push(if inputs::is_stdin(path) {
+                        PathBuf::from("./-")
+                    } else {
+                        path.clone()
+                    });
+                }
+                Ok(_) => {}
+                Err(error) => errors.push(format!("{}: {error}", path.display())),
+            }
+        }
+    }
+    (hook_files, errors)
+}
+
 /// Expand directory and glob arguments into concrete files, then validate the
 /// resolved set. Discovery runs first so baseline and format checks see the
 /// files a glob or directory selected. An explicit `--format` disables the
@@ -1485,13 +1539,21 @@ fn prepare_inputs(
     }
     let mut whole_project = false;
     let mut discovery_notes = DiscoveryNotes::default();
-    let literal_only = args.files_from.is_some();
-    let mut inputs = if args.force_exclude || (!literal_only && discovery::traverses(&args.files)) {
+    let literal_only = args.files_from.is_some() || (args.pre_commit && !hook_project);
+    let mut inputs = if args.pre_commit
+        || args.force_exclude
+        || (!literal_only && discovery::traverses(&args.files))
+    {
         let (config, root) = read_config(args)?;
         whole_project = !literal_only && unmatched_overrides::covers_project(&args.files, &root);
         let lintable = discovery::lintable(config.format_extensions());
+        let (hook_files, mut errors) = hook_paths(args, hook_project);
         let discovered = discovery::resolve(
-            &args.files,
+            if args.pre_commit {
+                &hook_files
+            } else {
+                &args.files
+            },
             &discovery::Filters {
                 literal_only,
                 respect_ignore: !args.no_ignore,
@@ -1518,8 +1580,9 @@ fn prepare_inputs(
             cwd,
         )?;
         loaded = Some((config, root));
+        errors.extend(discovered.errors);
         discovery_notes = DiscoveryNotes::new(
-            discovered.errors,
+            errors,
             discovered.links,
             args.error_on.contains(&DiscoveryWarning::SkippedSymlink),
         );

@@ -5,7 +5,6 @@ description: The exit codes, text output, and report status of the omnicaliber c
 ---
 
 This page gives the exit codes and output of `omnicaliber` for file checks.
-The examples use the commands from `main`.
 Run `omnicaliber --help` to list commands. Each command has its own `--help`.
 
 | Task           | Command                                              |
@@ -143,6 +142,12 @@ These conditions also apply:
   [suppression comment](/reference/configuration/#suppression-comments)
   can cause exit code 2.
 
+<!-- TODO(release:0.12.0): Verify that the media baseline fix shipped. -->
+
+**Unreleased.** Both baseline options also allow media when only `omnicaliber/unused-suppression` runs and needs no extraction.
+For example, a PNG beside a Markdown file can stay in the directory if no rule needs its text or pixels.
+To try this change, [build the CLI from `main`](/how-to/build-cli/).
+
 [Check results and their limits](/explanation/check-results/)
 explains the difference between a finding and a check that does not complete.
 
@@ -166,7 +171,7 @@ See [Select rules for a file](/how-to/configure-rules/#check-why-a-rule-runs).
 Use `omnicaliber describe --output-format guidance document.md` to read writing instructions before editing a file.
 The report can show gaps in the instructions.
 
-On `main`, run `omnicaliber describe --check-guidance document.md` to catch those gaps in CI.
+Run `omnicaliber describe --check-guidance document.md` to catch those gaps in CI.
 Omit the path to check repository defaults. Pass paths to include their overrides.
 The command writes diagnostics to standard error and leaves standard output empty.
 Use it without `--output-format`.
@@ -180,7 +185,7 @@ Use it without `--output-format`.
 ## Rule coverage
 
 With version 0.8.0, use `omnicaliber --rule-coverage document.md`.
-On `main`, use the explicit `check` command.
+With 0.9.0 or later, use the explicit `check` command.
 
 `--rule-coverage` shows which rules ran on the requested files.
 For example, a rule can have no findings because no fields matched its selector.
@@ -203,9 +208,9 @@ Other formats send the summary to standard error. Use `--verbose` for skip detai
 
 ## Test the project policy
 
-With the [CLI built from main](/how-to/build-cli/), run `omnicaliber test suite.json`.
+Run `omnicaliber test suite.json`.
 The CLI checks each example with all the rules for its path.
-Use `plugin test-suite` to [test one rule](/how-to/python-rule/#test-a-rule) in isolation.
+To [test one rule](/how-to/python-rule/#test-a-rule) in isolation, use `omnicaliber plugin test-suite`.
 
 To try the **Markdown · Check the title, skip the note** playground example locally,
 save this configuration as `omnicaliber.json` in an empty directory.
@@ -258,12 +263,73 @@ An empty list requires evidence that the rule checked a target.
 For workers, [report a positive target count](/how-to/python-rule/#report-rule-coverage) for that file.
 
 Other findings do not fail the case. Exit code 1 means an expectation failed.
-Invalid input or an incomplete check takes precedence and gives exit code 2.
+Invalid input or an unexpected incomplete check takes precedence and gives exit code 2.
+
+### Test an exemption and a severity level
+
+<!-- TODO(release:0.12.0): Verify that policy assertions shipped. -->
+
+**Unreleased.** To try these assertions, [build the CLI from `main`](/how-to/build-cli/).
+
+Save this configuration as `omnicaliber.json`.
+
+```json
+{
+  "rules": { "omnicaliber/no-em-dash": { "severity": "error" } },
+  "overrides": [
+    { "files": ["transcripts/*.md"], "rules": { "omnicaliber/no-em-dash": { "enabled": false } } }
+  ]
+}
+```
+
+Save this suite as `suite.json` and run `omnicaliber test suite.json`.
+
+```json
+{
+  "config": "omnicaliber.json",
+  "cases": [
+    {
+      "name": "article",
+      "path": "articles/a.md",
+      "text": "Hello — world",
+      "expect": [{ "rule": "omnicaliber/no-em-dash", "findings": [{ "line": 1, "severity": "error" }] }]
+    },
+    {
+      "name": "transcript",
+      "path": "transcripts/a.md",
+      "text": "Hello — world",
+      "expect": [{ "rule": "omnicaliber/no-em-dash", "disabled": true }]
+    }
+  ]
+}
+```
+
+Both cases pass. Change `error` to `warning` in the configuration. The article now fails on line 1.
+Remove the override. The transcript also fails. Only an explicit exemption for a known rule passes that test.
+
+Use one of `lines`, `findings` or `disabled` per rule.
+Repeat each line and level pair as often as it occurs. Order has no effect.
+
+### Test a worker failure
+
+<!-- TODO(release:0.12.0): Verify that expected interruptions shipped. -->
+
+**Unreleased.** To try this assertion, [build the CLI from `main`](/how-to/build-cli/).
+
+Suppose `team/check` reports `bad-header: missing title` for an article without a title.
+Add `"stop": {"rule":"team/check","status":"failed","reason_contains":"bad-header"}` to the article case.
+Keep the finding expectation. Both assertions must pass. Supply the title and the failure assertion fails.
+
+Use a stable error token or a distinctive part of the reason. The match is case-sensitive.
+For a named target, include both `input` and `target`. Use `inconclusive` for insufficient evidence.
+For a [file comparison](/how-to/python-rule/#test-an-incomplete-comparison), name the set and member.
+
+The command shows the error even when the case passes. A second error fails the case.
 
 ## Inspect a rule's dependencies
 
-The [CLI built from main](/how-to/build-cli/) supports `--dependency-report`.
-It lists the files the host associated with a check, even when the rule found nothing.
+Use `--dependency-report` to list the files the host associated with a check.
+The report includes files even when the rule found nothing.
 
 ```sh
 omnicaliber check --dependency-report deps.json --dependency-rule blog/internal-links --dependency-target post.md post.md index.md
@@ -301,10 +367,10 @@ omnicaliber run-diff before.json after.json
 
 `run-diff` reads the two saved reports without running the checks again.
 Ordinary `--output-format json` reports lack the data for this comparison.
-On `main`, the text report skips unchanged coverage and explains uncertain findings.
+The text report skips unchanged coverage and explains uncertain findings.
 For example, if a check failed, a missing finding alone cannot confirm a fix.
 
-On `main`, a document worker can [declare its dependencies](/how-to/python-rule/#compare-saved-findings).
+In 0.11.0, a document worker can [declare its dependencies](/how-to/python-rule/#compare-saved-findings).
 If both checks completed under the same policy and the declared values match, a missing finding can count as resolved.
 An unknown or changed dependency leaves the result uncertain.
 
@@ -318,7 +384,7 @@ A missing, invalid or incompatible report gives exit code 2.
 
 ## URL check progress
 
-The [CLI built from main](/how-to/build-cli/) writes a line
+The CLI writes a line
 to standard error every five seconds while URL checks are pending.
 
 ```text
@@ -477,8 +543,7 @@ In `files.json`, the input list explicitly named `missing.md`. The CLI tried
 to check it, so evaluation is partial and the gate reports an error. Look in
 that file's `failures` even if the command has no notifications.
 
-In the [CLI built from main](/how-to/build-cli/), a worker
-can report an `inconclusive` result when it has insufficient evidence.
+A worker can report an `inconclusive` result when it has insufficient evidence.
 The entry in `outcomes` gives the target and the reason.
 The corresponding entry in `failures` has the same `status`.
 If the worker also reports an invalid target, the CLI adds a separate

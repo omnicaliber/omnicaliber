@@ -419,7 +419,7 @@ fn self_lint_checks_spec_references_and_decision_metadata() {
     write(
         &root,
         "docs/requirements/check.md",
-        "---\nvisibility: internal\n---\n\nADR 0001 and ADR-0001. See `src/lib.rs`.\n",
+        "---\nvisibility: internal\n---\n\n[ADR 0001](../decisions/0001-example.md) and [ADR-0001](../decisions/0001-example.md). See `src/lib.rs`.\n",
     );
     let output = run(&root);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -429,7 +429,16 @@ fn self_lint_checks_spec_references_and_decision_metadata() {
         "docs/requirements/check.md",
         "---\nvisibility: internal\n---\n\nADR 0098 and ADR-0099. See `src/missing.rs`.\n",
     );
-    write(&root, "AGENTS.md", "[Missing](README.md#absent)\n");
+    write(
+        &root,
+        "docs/decisions/0002-other.md",
+        "---\nstatus: accepted\ndate: 2026-12-02\nvisibility: internal\n---\n\n# 0002: Other\n",
+    );
+    write(
+        &root,
+        "AGENTS.md",
+        "[Missing](README.md#absent) [ADR 0001](docs/decisions/0002-other.md) [ADR-0002](README.md)\n",
+    );
     write(
         &root,
         "docs/decisions/0001-example.md",
@@ -443,6 +452,8 @@ fn self_lint_checks_spec_references_and_decision_metadata() {
         "local:adr:0099",
         "local:src/missing.rs",
         "reference fragment does not exist",
+        "omnicaliber/link-text-matches-destination: adr link text names 0001, but docs/decisions/0002-other.md defines 0002",
+        "adr link text names 0002, but README.md does not match the expected file pattern",
         "/status:",
         "/date:",
     ] {

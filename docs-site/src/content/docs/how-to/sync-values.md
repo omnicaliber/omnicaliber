@@ -90,5 +90,22 @@ or name that does not exist gives a finding. A value that the rule cannot read,
 for example an expression, gives a `not-literal` finding. These findings do not
 show that the values agree.
 
+## Check only the changed setting
+
+<!-- TODO(release:0.12.0): Verify incoming value checks for a single target. -->
+
+**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+
+Keep the Python comment and remove the optional comment in the TOML file.
+Change only `timeout_seconds` to 60, leaving `TIMEOUT_SECONDS` at 30.
+Run this command from the repository root.
+
+```sh
+omnicaliber check --config sync-rules.json deploy/worker.toml
+```
+
+The finding points to the unchanged Python comment.
+Set `timeout_seconds` to 30 and repeat the command to check the repair.
+
 The [rules reference](/reference/rules/) describes
 blocks of lines that must change together and the `--base` option.

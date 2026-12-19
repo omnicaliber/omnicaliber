@@ -664,6 +664,36 @@ fn check_cli_cancellation(reporting: bool) {
     }
 }
 
+#[tokio::test]
+async fn a_python_data_argument_is_part_of_the_worker_policy() {
+    let fixture = Fixture::new();
+    fixture.edit("plugin.json", |manifest| {
+        manifest["command"] = json!(["python3", "./worker.py", "./policy.py"]);
+    });
+    fixture.worker("result = {'findings': [{'message': 'review', 'location': {'kind': 'file'}}]}");
+    let run = async |version: &str| {
+        let data =
+            format!("# /// script\n# dependencies = ['omnicaliber-worker=={version}']\n# ///\n");
+        fs::write(fixture.0.join("policy.py"), data).unwrap();
+        let report = fixture
+            .load()
+            .unwrap()
+            .run(&fixture.paths(), &[], false, &Cancellation::default())
+            .await
+            .unwrap();
+        assert_eq!(report.gate(), Gate::Findings);
+        report
+    };
+    let baseline =
+        omnicaliber_core::finding_management::baseline::Baseline::from_report(&run("0.10.0").await)
+            .unwrap();
+    for (version, expected) in [("0.10.0", true), ("0.11.0", false)] {
+        let mut report = run(version).await;
+        baseline.apply(&mut report).unwrap();
+        assert_eq!(report.artifacts()[0].findings()[0].accepted(), expected);
+    }
+}
+
 #[test]
 fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
     let fixture = Fixture::new();
@@ -674,6 +704,12 @@ fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
     fixture.worker(
         "result = {'findings': [{'message': 'worker finding', 'location': {'kind': 'prose', 'span': {'start': 0, 'end': 2}}}]}",
     );
+    let path = fixture.0.join("worker.py");
+    let script = fs::read_to_string(&path).unwrap();
+    let pin = |version: &str| {
+        fs::write(&path, format!("# /// script\n# dependencies = [\"omnicaliber-worker=={version}\"]\n# ///\n{script}")).unwrap();
+    };
+    pin("0.9.0");
     let command = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
         command.arg("check");
@@ -696,6 +732,7 @@ fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
         String::from_utf8_lossy(&generated.stderr)
     );
     let original = fs::read(fixture.0.join("accepted.json")).unwrap();
+    pin(env!("CARGO_PKG_VERSION"));
     let accepted = command()
         .args(["--baseline", "accepted.json"])
         .output()
@@ -706,20 +743,20 @@ fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
         String::from_utf8_lossy(&accepted.stderr)
     );
     let report: Value = serde_json::from_slice(&accepted.stdout).unwrap();
-    assert_eq!(
-        report["artifacts"][0]["completed"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    assert!(
-        report["artifacts"][0]["findings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|finding| finding["accepted"] == true)
-    );
+    let artifact = &report["artifacts"][0];
+    assert_eq!(artifact["completed"].as_array().unwrap().len(), 2);
+    assert_eq!(artifact["findings"], json!([]));
+    let stored: Value = serde_json::from_slice(&original).unwrap();
+    let accepted_ids = &stored["entries"]["a.md"]["accepted"];
+    assert_eq!(accepted_ids.as_array().unwrap().len(), 2);
+    for _ in 0..2 {
+        let written = command()
+            .args(["--write-baseline", "accepted.json"])
+            .output()
+            .unwrap();
+        assert!(written.status.success(), "{written:?}");
+        assert_eq!(fs::read(fixture.0.join("accepted.json")).unwrap(), original);
+    }
     let native = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .arg("check")
         .current_dir(&fixture.0)

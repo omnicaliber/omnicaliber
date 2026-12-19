@@ -344,9 +344,11 @@ impl Session {
         let reads_project = |rule: &omnicaliber_core::rules::Rule| {
             matches!(rule.executor(), Executor::ProjectRelationships(_))
         };
-        self.refreshes = plan.inputs().iter().any(|SelectedInput { rules, .. }| {
-            rules.plugin_rules().next().is_some() || rules.builtin.iter().any(reads_project)
-        }) || !plan.file_sets().rules.is_empty()
+        self.refreshes = plan.searches_links()
+            || plan.inputs().iter().any(|SelectedInput { rules, .. }| {
+                rules.plugin_rules().next().is_some() || rules.builtin.iter().any(reads_project)
+            })
+            || !plan.file_sets().rules.is_empty()
             || self.inputs.iter().any(adapted);
         if host.has_reporter() && args.output_format.is_none() && !self.reporter_noted {
             eprintln!("omnicaliber: the configured reporter doesn't run in watch mode");

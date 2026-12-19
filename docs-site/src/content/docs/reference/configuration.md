@@ -130,7 +130,7 @@ any of the files, the CLI gives an error.
 
 ## Markdown frontmatter
 
-With the [CLI built from main](/how-to/build-cli/), prose rules check only the body of Markdown and MDX files by default.
+By default, prose rules check only the body of Markdown and MDX files.
 In 0.10.0, adding a rule that reads Markdown frontmatter could change which text a prose rule checked.
 Review your field selection before upgrading.
 To include titles and summaries, add this setting alongside `rules`:

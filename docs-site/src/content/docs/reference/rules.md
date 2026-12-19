@@ -357,6 +357,22 @@ Correct the data to satisfy the schema, or update the schema.
 
 Default severity: `error`. Required analysis: `structured`. Locality: `document`.
 
+## `omnicaliber/link-text-matches-destination`
+
+Check that identifiers in local Markdown link text agree with the destination path.
+
+After renumbering, a citation can name one decision and open another even when both exist.
+
+Correct the identifier in the link text or point the link to the file for that identifier.
+
+Limitations:
+
+- Set patterns to named pairs of label and destination regular expressions. Each needs an id capture. Every captured label ID must match the ID in the resolved project path, including case and leading zeros.
+- Requires project inputs. Enable omnicaliber/references-exist to check missing files, fragments and ambiguous symbolic definitions. This rule checks file identity independently of fragments.
+- External links, images and raw HTML are outside the check. Matching IDs cannot detect reuse of a historical number.
+
+Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.
+
 ## `omnicaliber/max-lines`
 
 A text file has more lines than the configured max. Every line counts, including blank lines, comments, and frontmatter.

@@ -66,8 +66,9 @@ pub struct SelectedInput {
     pub rules: Selected,
     /// Why the run fails this input without checking it.
     pub rejected: Option<String>,
-    /// The text to check instead of the file. A run sets this only if it fixed its files
-    /// and its host didn't write them: to the fixed text, or the original if that failed.
+    /// Search-only inputs keep their own format and never enter a fix pass.
+    incoming: bool,
+    /// The immutable referrer snapshot or text supplied by the fix pass.
     fixed: Option<Arc<[u8]>>,
 }
 
@@ -129,9 +130,35 @@ pub struct PlanRequest<'a> {
     pub reject: Reject,
 }
 
+/// Selection and failures from a search for incoming links.
+pub struct Incoming {
+    /// Rule that requested this search.
+    pub rule: crate::rule_id::RuleId,
+    /// Referring files and the snapshots that supplied the offsets.
+    pub sources: Vec<(RunInput, Vec<u8>)>,
+    /// Selected directive offsets by checkout-relative path.
+    pub offsets: std::collections::HashMap<String, Vec<usize>>,
+    /// Failed searches, kept alongside successful checks.
+    pub errors: Vec<(String, String)>,
+}
+
+impl Incoming {
+    /// Start a search without assuming that the host will find a link.
+    #[must_use]
+    pub fn new(rule: crate::rule_id::RuleId) -> Self {
+        Self {
+            rule,
+            sources: Vec::new(),
+            offsets: std::collections::HashMap::new(),
+            errors: Vec::new(),
+        }
+    }
+}
+
 /// What a run will check: each input's rules, the file-set rules, and the rules
 /// left out with the reason.
 pub struct RunPlan {
+    incoming: Option<Incoming>,
     host: Host,
     inputs: Vec<SelectedInput>,
     /// The inputs that only file-set rules can read, by their place among all inputs.
@@ -144,6 +171,44 @@ pub struct RunPlan {
 }
 
 impl RunPlan {
+    /// Include only the requested rule on each additional source snapshot.
+    ///
+    /// # Errors
+    /// The source policy cannot select that rule.
+    pub fn with_incoming(
+        host: Host,
+        request: PlanRequest<'_>,
+        mut search: Incoming,
+    ) -> Result<Self, String> {
+        let mut plan = Self::plan(
+            host,
+            request,
+            &[],
+            (!search.sources.is_empty()).then_some(search.rule.as_str()),
+        )?;
+        for (input, bytes) in std::mem::take(&mut search.sources) {
+            let rules = plan
+                .host
+                .configuration()
+                .select(input.path(), &[search.rule.to_string()])?;
+            plan.inputs.push(SelectedInput {
+                input,
+                rules,
+                rejected: None,
+                incoming: true,
+                fixed: Some(bytes.into()),
+            });
+        }
+        plan.incoming = Some(search);
+        Ok(plan)
+    }
+
+    /// Whether to repeat discovery even when it found no referrers.
+    #[must_use]
+    pub const fn searches_links(&self) -> bool {
+        self.incoming.is_some()
+    }
+
     /// Select the rules for each input. One that only file-set rules can read is
     /// left to them.
     ///
@@ -152,7 +217,7 @@ impl RunPlan {
     /// inputs, and a format that the caller named for the run but that nothing
     /// defines.
     pub fn new(host: Host, request: PlanRequest<'_>) -> Result<Self, String> {
-        Self::plan(host, request, &[])
+        Self::plan(host, request, &[], None)
     }
 
     /// Describe literal paths as if the missing files had been created.
@@ -165,7 +230,7 @@ impl RunPlan {
         request: PlanRequest<'_>,
     ) -> Result<(Vec<FileDescription>, Applicability), String> {
         let proposed = Self::missing_paths(&request);
-        let mut plan = Self::plan(host, request, &proposed)?;
+        let mut plan = Self::plan(host, request, &proposed, None)?;
         Ok((plan.describe()?, plan.skips))
     }
 
@@ -184,7 +249,7 @@ impl RunPlan {
                 return Err(format!("{}: missing fixture text", input.display()));
             }
         }
-        Self::plan(host.with_texts(texts.clone()), request, &proposed)
+        Self::plan(host.with_texts(texts.clone()), request, &proposed, None)
     }
 
     fn missing_paths(request: &PlanRequest<'_>) -> Vec<PathBuf> {
@@ -200,7 +265,12 @@ impl RunPlan {
             .collect()
     }
 
-    fn plan(host: Host, request: PlanRequest<'_>, proposed: &[PathBuf]) -> Result<Self, String> {
+    fn plan(
+        host: Host,
+        request: PlanRequest<'_>,
+        proposed: &[PathBuf],
+        incoming: Option<&str>,
+    ) -> Result<Self, String> {
         let PlanRequest {
             inputs,
             arguments,
@@ -232,6 +302,7 @@ impl RunPlan {
                         input,
                         rules: Selected::default(),
                         rejected: Some(error),
+                        incoming: false,
                         fixed: None,
                     });
                     continue;
@@ -254,16 +325,27 @@ impl RunPlan {
                 input,
                 rules,
                 rejected: None,
+                incoming: false,
                 fixed: None,
             });
         }
-        skips.require(selected)?;
+        if let Some(incoming) = incoming {
+            let ordinary: Vec<_> = selected
+                .iter()
+                .filter(|id| *id != incoming)
+                .cloned()
+                .collect();
+            skips.require(&ordinary)?;
+        } else {
+            skips.require(selected)?;
+        }
         for selected in &mut planned {
             skips.leave_unoffered(&host, selected, offered, arguments.is_some())?;
             selected.rules.unread_is_reported &= shows_skips;
         }
         Ok(Self {
             host,
+            incoming: None,
             inputs: planned,
             members,
             due,
@@ -446,6 +528,7 @@ pub struct RunSettings {
 
 /// A planned run with its services. It can only check or fix, once.
 pub struct Run {
+    discovery: Option<Incoming>,
     host: Arc<Host>,
     inputs: Vec<SelectedInput>,
     due: DueFileSets,
@@ -532,6 +615,7 @@ impl Run {
     ) -> Result<Self, String> {
         let RunPlan {
             mut host,
+            incoming,
             inputs,
             due,
             skips,
@@ -585,12 +669,17 @@ impl Run {
                 Ok::<_, String>((baseline, models))
             })
             .transpose()?;
-        let checkout = Checkout::new(base.clone())
+        let mut checkout = Checkout::new(base.clone())
             .with_base(linked_base)
             .with_format(linked_format.as_deref())
             .with_texts(texts.clone())
             .with_log(reads.clone());
+        let discovery = incoming.map(|mut search| {
+            checkout.incoming = std::mem::take(&mut search.offsets);
+            search
+        });
         Ok(Self {
+            discovery,
             models,
             reuse,
             checkout,
@@ -666,6 +755,15 @@ impl Run {
             .buffered(host.jobs.max(1));
         // An estimate of no files is still an estimate.
         let mut reports = vec![RunReport::new(Vec::new(), run.planning)];
+        if let Some(search) = &run.discovery {
+            let errors = &search.errors;
+            reports[0].set_details(serde_json::json!({"sync_discovery":{"complete":errors.is_empty(),"errors":errors}}));
+            for (path, message) in errors {
+                let mut failure = RunReport::not_run(path, [search.rule.clone()], message);
+                on_file(None, &mut failure)?;
+                reports.push(failure);
+            }
+        }
         let mut unfixed = fixes.unfixed.into_iter();
         while let Some((input, mut report)) = checks.next().await {
             if let Some(reason) = unfixed.next().flatten() {
@@ -772,6 +870,7 @@ impl Run {
             input,
             rules,
             rejected,
+            incoming,
             fixed,
         }: &SelectedInput,
         file_sets: Option<&FileSetRun>,
@@ -780,16 +879,22 @@ impl Run {
             return Err(reason.clone());
         }
         let path = input.path();
+        if *incoming && let Some(path) = path {
+            self.reads.note(path);
+        }
         let text = fixed
             .clone()
             .or_else(|| path.and_then(|path| self.texts.get(path)));
-        let format = self
-            .format(input)
-            // A misspelled path is a missing file, whatever its extension.
-            .map_err(|error| match path.map(std::fs::metadata) {
-                Some(Err(missing)) if text.is_none() => missing.to_string(),
-                _ => error,
-            })?;
+        let format = if *incoming {
+            self.host.configuration().format(None, path)
+        } else {
+            self.format(input)
+        }
+        // A misspelled path is a missing file, whatever its extension.
+        .map_err(|error| match path.map(std::fs::metadata) {
+            Some(Err(missing)) if text.is_none() => missing.to_string(),
+            _ => error,
+        })?;
         let models = match (&self.reuse, path) {
             (Some((baseline, models)), Some(path)) if baseline.unchanged(path)? => models,
             _ => &self.models,

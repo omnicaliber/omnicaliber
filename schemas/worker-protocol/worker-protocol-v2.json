@@ -851,6 +851,9 @@
     "Collected": {
       "type": "object",
       "properties": {
+        "dependencies": {
+          "$ref": "#/$defs/DependencyDeclaration"
+        },
         "facts": {
           "type": "array",
           "items": {
@@ -924,6 +927,10 @@
     "SetFinding": {
       "type": "object",
       "properties": {
+        "subject": {
+          "type": "string",
+          "description": "Subject key from the comparison, when subjects are checked independently."
+        },
         "code": {
           "type": "string",
           "description": "Stable identifier within the rule. Use ASCII letters, digits, underscores and hyphens, starting with a letter."
@@ -973,6 +980,16 @@
     "Compared": {
       "type": "object",
       "properties": {
+        "dependencies": {
+          "$ref": "#/$defs/DependencyDeclaration"
+        },
+        "subjects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Stable subjects actually checked. Omit only for a whole-set judgment."
+        },
         "targets_examined": {
           "type": "integer",
           "minimum": 0,

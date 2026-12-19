@@ -156,6 +156,11 @@
   },
   {
     "definition": "Definition",
+    "module": "link_text_matches_destination",
+    "source": "rules-standard/src/link_text_matches_destination.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "max_lines",
     "source": "rules-standard/src/max_lines.rs"
   },

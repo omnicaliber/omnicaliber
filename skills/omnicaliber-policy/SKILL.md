@@ -46,7 +46,9 @@ difference. Preserve other settings and inspect both paths again.
 | Project algorithm            | [Local worker](example/bin_check.py) with a [manifest](example/warehouse.json) | Use the smallest input that preserves evidence. Account for process cost and permissions.    |
 | Agreement in meaning         | `omnicaliber/sync-consistency` for linked blocks                               | Requires a model. Keep unsupported judgments in review.                                      |
 
-Verify options against the installed version and its matching documentation.
+Check each option with the pinned CLI and its command help. The public
+guide can describe a newer release. If an example says **Unreleased**,
+verify support locally before using it. Keep the project pin unchanged.
 Before sending content to a model, confirm permission, provider, call limit
 and spend cap. Label violations and legitimate cases first. Compare results
 with held-out labels, including candidates a filter skipped. Report false

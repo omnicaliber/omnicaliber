@@ -61,7 +61,7 @@ export const walkthroughs = {
       'The location of the stale instruction',
     ],
     requirement:
-      'Use a shell with the CLI built from main on PATH. This creates a temporary project with one skill.',
+      'Run this example in a shell with omnicaliber on PATH. This creates a temporary project with one skill.',
     command: referenceCommand(
       'AGENTS.md',
       instructions,
@@ -94,7 +94,7 @@ export const walkthroughs = {
       'Separate findings for the missing page and heading',
     ],
     requirement:
-      'Use a shell with the CLI built from main on PATH. This creates a temporary site with one page.',
+      'Run this example in a shell with omnicaliber on PATH. This creates a temporary site with one page.',
     command: referenceCommand(
       'README.md',
       links,

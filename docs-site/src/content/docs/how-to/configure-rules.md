@@ -8,7 +8,7 @@ The command-line interface, or CLI, is necessary for this procedure.
 [Install the CLI](/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`.
 
-The examples use the commands from `main`. With 0.8.0, omit `check` after `omnicaliber`.
+With 0.8.0, omit `check` after `omnicaliber`.
 
 ## Make the configuration file
 

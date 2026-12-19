@@ -34,6 +34,7 @@ pub(super) fn suite() -> Vec<Descriptor> {
         Descriptor::of::<super::image_alt_jev::Definition>(),
         Descriptor::of::<super::image_visual_jev::Definition>(),
         Descriptor::of::<super::json_schema::Definition>(),
+        Descriptor::of::<super::link_text_matches_destination::Definition>(),
         Descriptor::of::<super::max_lines::Definition>(),
         Descriptor::of::<super::numeric_bound::Definition>(),
         Descriptor::of::<super::pdf_covered_text::Definition>(),
