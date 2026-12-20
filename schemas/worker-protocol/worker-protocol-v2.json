@@ -1208,6 +1208,12 @@
     "HeadingFact": {
       "type": "object",
       "properties": {
+        "text": {
+          "type": "string"
+        },
+        "top_level": {
+          "type": "boolean"
+        },
         "id": {
           "type": "string"
         },
@@ -1224,6 +1230,8 @@
         }
       },
       "required": [
+        "text",
+        "top_level",
         "id",
         "scope",
         "level",
@@ -1869,6 +1877,13 @@
     "DeclarationFact": {
       "type": "object",
       "properties": {
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LiteralPart"
+          },
+          "description": "Preorder traversal of an array or object initializer, including its root."
+        },
         "id": {
           "type": "string",
           "description": "Evidence for the whole declaration."
@@ -1902,15 +1917,52 @@
       ],
       "description": "Host-validated declaration evidence for rules."
     },
-    "DeclarationKind": {
-      "type": "string",
-      "enum": [
-        "constant",
-        "static",
-        "variable",
-        "key"
+    "LiteralPart": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "array"
+            },
+            {
+              "type": "string",
+              "const": "object"
+            },
+            {
+              "type": "string",
+              "const": "leaf"
+            },
+            {
+              "type": "string",
+              "const": "spread"
+            }
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/DeclarationValue",
+          "description": "Leaves include a reason when their value is unknown."
+        },
+        "reference": {
+          "type": "string",
+          "description": "A bare identifier, without name resolution."
+        }
+      },
+      "required": [
+        "id",
+        "kind"
       ],
-      "description": "Declaration forms: Rust/JS `const`, Rust `static`, other bindings, and configuration keys."
+      "description": "One occurrence in a TypeScript or Python initializer. Parent IDs refer to earlier parts."
     },
     "DeclarationValue": {
       "anyOf": [
@@ -1964,6 +2016,16 @@
         "reason"
       ],
       "description": "A value that is not a literal, such as an expression, reference, or collection."
+    },
+    "DeclarationKind": {
+      "type": "string",
+      "enum": [
+        "constant",
+        "static",
+        "variable",
+        "key"
+      ],
+      "description": "Declaration forms: Rust/JS `const`, Rust `static`, other bindings, and configuration keys."
     },
     "RelationshipFacts": {
       "type": "object",

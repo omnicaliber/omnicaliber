@@ -1,0 +1,21 @@
+{
+  "protocol": 2,
+  "id": "sensitive-actions",
+  "version": "1.0.0",
+  "command": ["python3", "./sensitive_actions.py"],
+  "rules": {
+    "check": {
+      "guidance": "Keep the action labels and descriptions in catalog order.",
+      "requires": ["omnicaliber/fact-inputs@1"],
+      "inputs": {
+        "document": {
+          "capability": "omnicaliber/declarations@1"
+        }
+      },
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      }
+    }
+  }
+}

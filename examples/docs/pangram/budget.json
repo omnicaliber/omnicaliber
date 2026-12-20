@@ -1,0 +1,20 @@
+{
+  "source": "https://www.pangram.com/pricing (2026-12-19), text rounded up to 100 words, images per request",
+  "budget_usd": 0.3,
+  "models": {
+    "pangram-4.1": {
+      "per_request": 0,
+      "input_per_million": 500,
+      "output_per_million": 0,
+      "bytes_per_token": 1,
+      "output_tokens": 0
+    },
+    "pangram-image-1": {
+      "per_request": 0.25,
+      "input_per_million": 0,
+      "output_per_million": 0,
+      "bytes_per_token": 1,
+      "output_tokens": 0
+    }
+  }
+}

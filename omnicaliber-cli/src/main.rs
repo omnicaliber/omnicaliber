@@ -65,6 +65,7 @@ use omnicaliber_core::{
         fix,
         run_input::RunInput,
         run_results::{Condition, Failure, Notification, NotificationLevel, RunReport},
+        views::skips_media,
     },
     formats::Format,
     plugins::Host,
@@ -202,9 +203,16 @@ struct Arguments {
     jobs: Option<u16>,
     /// Record pseudonymous cache lookups in a new file for offline replay.
     #[arg(long, value_name="FILE", requires="trace_salt", conflicts_with_all=["no_cache","plan","enabled"])]
+    #[arg(group = "study")]
     decision_trace: Option<PathBuf>,
+    /// Write private view and decision diagnostics for one file.
+    #[arg(long,value_name="FILE",requires="trace_salt",conflicts_with_all=["plan","enabled","fix","fix_dry_run","decision_trace"])]
+    #[arg(group = "study")]
+    cache_diagnostics: Option<PathBuf>,
+    #[arg(skip)]
+    diagnostics: Option<omnicaliber_core::cache_diagnostics::Diagnostics>,
     /// File containing 32 random bytes shared across the traces being compared.
-    #[arg(long, value_name = "FILE", requires = "decision_trace")]
+    #[arg(long, value_name = "FILE", requires = "study")]
     trace_salt: Option<PathBuf>,
     #[command(flatten)]
     watch: WatchArguments,
@@ -234,14 +242,14 @@ struct HostArguments {
 /// Controls for persisted remote judgments and URL observations.
 #[derive(Clone, clap::Args)]
 struct NetworkArguments {
-    /// Bypass decision and URL caching, including concurrent request coalescing.
+    /// Bypass view, decision and URL caching, including concurrent request coalescing.
     #[arg(long)]
     no_cache: bool,
     /// Cache directory, relative to the working directory or the MCP workspace root.
     #[arg(
         long,
         env = "OMNICALIBER_CACHE_DIR",
-        default_value = ".omnicaliber-cache",
+        default_value = omnicaliber_core::cache_directory::DEFAULT,
         value_name = "DIR"
     )]
     cache_dir: PathBuf,
@@ -251,10 +259,10 @@ struct NetworkArguments {
 struct CacheArguments {
     #[command(flatten)]
     network: NetworkArguments,
-    /// Maximum age of cached decisions in seconds, up to one year.
+    /// Maximum age of cached views and decisions in seconds, up to one year.
     #[arg(long, default_value_t = 1_209_600, value_parser = clap::value_parser!(u64).range(1..=31_536_000))]
     cache_ttl_seconds: u64,
-    /// Change this value to invalidate answers after a model alias changes.
+    /// Change this value to invalidate views and decisions.
     #[arg(long, env = "OMNICALIBER_CACHE_NAMESPACE", default_value = "default", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     cache_namespace: String,
 }
@@ -431,6 +439,53 @@ async fn lint(mut args: Arguments) -> Result<u8, String> {
     if args.watch.enabled {
         return Box::pin(watch::run(args, selected, cwd, network)).await;
     }
+    let Some(path) = &args.cache_diagnostics else {
+        return Box::pin(lint_once(args, selected, cwd, network)).await;
+    };
+    let [input] = selected.inputs.as_slice() else {
+        return Err("--cache-diagnostics requires exactly one input".into());
+    };
+    let salt = std::fs::read(args.trace_salt.as_ref().ok_or("missing trace salt")?)
+        .map_err(|_| "cannot read trace salt")?
+        .try_into()
+        .map_err(|_| "trace salt must contain 32 bytes")?;
+    let diagnostics = omnicaliber_core::cache_diagnostics::Diagnostics::new(salt, input.key());
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let path = path.clone();
+    dependencies::validate_destination(
+        &path,
+        "cache diagnostics",
+        &args,
+        &selected.inputs,
+        &cwd,
+        None,
+    )?;
+    args.diagnostics = Some(diagnostics.clone());
+    let result = Box::pin(lint_once(args, selected, cwd, network)).await;
+    let written = options.open(path).and_then(|file| {
+        serde_json::to_writer_pretty(file, &diagnostics.report()).map_err(std::io::Error::other)
+    });
+    if written.is_err() {
+        return Err(match result {
+            Err(error) => format!("{error}; cannot write cache diagnostics"),
+            Ok(_) => "cannot write cache diagnostics".into(),
+        });
+    }
+    result
+}
+
+async fn lint_once(
+    args: Arguments,
+    selected: PreparedInputs,
+    cwd: PathBuf,
+    network: Network,
+) -> Result<u8, String> {
     let PreparedInputs {
         inputs,
         named,
@@ -508,6 +563,7 @@ async fn lint(mut args: Arguments) -> Result<u8, String> {
         &unpriced,
         finalized.report.file_sets(),
         git_baseline.as_ref(),
+        host.view_cache(),
     )
     .await?;
     if let Some(message) = &finalized.baseline_error {
@@ -765,7 +821,7 @@ fn skip_summary(
     skips: &omnicaliber_core::execution::run::skips::Applicability,
     report: &RunReport,
 ) -> Vec<String> {
-    if args.rule_coverage && !args.verbose {
+    if !args.verbose && (args.rule_coverage || (args.output.quiet && !args.plan)) {
         return Vec::new();
     }
     let full =
@@ -1010,18 +1066,27 @@ async fn write_accounting(
     unpriced: &std::collections::BTreeMap<String, usize>,
     file_sets: &[omnicaliber_core::execution::run_results::FileSetRecord],
     git_baseline: Option<&git_plan::GitBaseline>,
+    views: Option<&omnicaliber_core::view_cache::ViewCache>,
 ) -> Result<(), String> {
     let planning = args.plan;
     let path = args.accounting_report.as_deref();
     let accounting = account
         .map(omnicaliber_core::accounting::Account::report)
         .transpose()?;
+    if args.verbose && (accounting.is_none() || path.is_some()) {
+        report_views(views);
+    }
     let utilization =
         report_cache(cache, accounting.as_ref(), path.is_some(), args.verbose).await?;
     if let Some(accounting) = accounting {
         let mut report = serde_json::to_value(accounting).map_err(|e| e.to_string())?;
         if let Some(usage) = utilization {
             report["decision_cache_utilization"] = serde_json::json!(usage);
+        }
+        if let Some(cache) = views {
+            let (hits, misses, skipped) = cache.statistics();
+            report["view_cache"] =
+                serde_json::json!({"hits":hits,"misses":misses,"skipped":skipped});
         }
         mark_unpriced(&mut report, unpriced);
         if planning && !file_sets.is_empty() {
@@ -1068,10 +1133,49 @@ fn print_result(report: &RunReport, output: &[u8], planning: bool) -> Result<(),
 
 /// What kept `report` from completing, for standard error.
 fn escaped_errors(report: &RunReport) -> Vec<String> {
-    report_errors(report)
+    errors_with_worker_hint(report)
         .iter()
         .map(|error| escape_lines(error))
         .collect()
+}
+
+fn errors_with_worker_hint(report: &RunReport) -> Vec<String> {
+    let mut errors = report_errors(report);
+    let mut missing = std::collections::BTreeSet::new();
+    for record in report.file_sets() {
+        if record.failures.is_empty() {
+            continue;
+        }
+        for failure in &record.failures {
+            match failure.as_str() {
+                "AttributeError: 'CollectedSets' object has no attribute 'declare_dependencies'" => {
+                    missing.insert("CollectedSets.declare_dependencies");
+                }
+                "AttributeError: 'CollectedSets' object has no attribute 'report_subjects'" => {
+                    missing.insert("CollectedSets.report_subjects");
+                }
+                _ => {}
+            }
+        }
+        for member in record.sets.values().flat_map(|set| &set.members) {
+            if member.error.as_deref().is_some_and(|errors| {
+                errors.split("; ").any(|error| {
+                    error
+                        == "AttributeError: 'Member' object has no attribute 'declare_dependencies'"
+                })
+            }) {
+                missing.insert("Member.declare_dependencies");
+            }
+        }
+    }
+    if !missing.is_empty() {
+        errors.push(format!(
+            "hint: Python worker API missing ({}). Check the script's omnicaliber-worker pin against CLI {} and refresh the script lock (uv lock --script <script.py>).",
+            missing.into_iter().collect::<Vec<_>>().join(", "),
+            env!("CARGO_PKG_VERSION"),
+        ));
+    }
+    errors
 }
 
 /// How a command shows its findings.
@@ -1223,6 +1327,33 @@ struct PreparedRun {
     models: model_services::ModelServices,
 }
 
+fn attach_views(host: Host, args: &Arguments) -> Host {
+    let host = if let Some(d) = &args.diagnostics {
+        host.with_cache_diagnostics(d.clone())
+    } else {
+        host
+    };
+    let cache_args = &args.host.cache;
+    if !args.plan && !cache_args.network.no_cache {
+        host.with_view_cache(omnicaliber_core::view_cache::ViewCache::new(
+            &cache_args.network.cache_dir,
+            &cache_args.cache_namespace,
+            std::time::Duration::from_secs(cache_args.cache_ttl_seconds),
+        ))
+    } else {
+        host
+    }
+}
+
+fn report_views(cache: Option<&omnicaliber_core::view_cache::ViewCache>) {
+    if let Some(views) = cache {
+        let (hits, misses, skipped) = views.statistics();
+        if (hits, misses, skipped) != (0, 0, 0) {
+            eprintln!("View cache: {hits} hits, {misses} misses, {skipped} skipped");
+        }
+    }
+}
+
 /// Plan the run and connect its models. `loaded` is the configuration that discovery
 /// already read, so a run uses one version of it and can read it from a pipe.
 async fn prepare_run(
@@ -1250,6 +1381,7 @@ async fn prepare_run(
     )?
     .with_format(args.format.as_deref())
     .with_jobs(worker_count(args.jobs));
+    let host = attach_views(host, args);
     let host = if args.dependencies.enabled() {
         host.with_dependency_report()
     } else {
@@ -1307,10 +1439,12 @@ async fn prepare_run(
     }?;
     if args.uses_baseline()
         && let Some(target) = plan.inputs().iter().find(|target| {
-            Format::select(args.format.as_deref(), target.input.path()).is_ok_and(|format| {
-                !format.is_text()
-                    && !omnicaliber_core::execution::views::skips_media(format, &target.rules)
-            })
+            plan.host()
+                .configuration()
+                .format(args.format.as_deref(), target.input.path())
+                .is_ok_and(|format| {
+                    !format.is_text() && !skips_media(format, target, plan.file_sets())
+                })
         })
     {
         return Err(format!(
@@ -1325,6 +1459,7 @@ async fn prepare_run(
         account.cloned(),
     )
     .with_utilization(args.verbose || account.is_some())
+    .with_diagnostics(args.diagnostics.clone())
     .with_trace(args.decision_trace.clone().zip(args.trace_salt.clone()));
     let needs = model_services::Needs::of(plan.host(), plan.selections(), &access)?;
     let models = access.connect(&providers, needs, cache).await?;
@@ -1342,7 +1477,7 @@ fn validate_baseline_output(
         if inputs.is_empty() {
             return Err("no files were checked, so the baseline was not written".into());
         }
-        let output_key = baseline::file_key(cwd, output)?;
+        let output_key = baseline::output_key(cwd, output)?;
         if inputs.iter().any(|input| input.key() == output_key) {
             return Err("baseline output must not overwrite an input file".into());
         }
@@ -1357,20 +1492,20 @@ struct DiscoveryNotes {
 }
 
 impl DiscoveryNotes {
-    fn new(errors: Vec<String>, links: Vec<PathBuf>, strict: bool) -> Self {
-        let mut notifications = Vec::new();
-        for message in errors {
-            eprintln!("{message}");
-            notifications.push(Notification {
-                level: NotificationLevel::Error,
-                message,
-                condition: Condition::DiscoveryError,
-            });
-        }
+    fn error(&mut self, message: String) {
+        eprintln!("{message}");
+        self.notifications.push(Notification {
+            level: NotificationLevel::Error,
+            message,
+            condition: Condition::DiscoveryError,
+        });
+    }
+
+    fn record_links(&mut self, links: Vec<PathBuf>, strict: bool) {
         for link in &links {
             let path = link.display().to_string();
             let reason = "discovery does not follow symlinks";
-            notifications.push(Notification {
+            self.notifications.push(Notification {
                 level: if strict {
                     NotificationLevel::Error
                 } else {
@@ -1386,10 +1521,7 @@ impl DiscoveryNotes {
                 },
             });
         }
-        Self {
-            notifications,
-            links,
-        }
+        self.links.extend(links);
     }
 
     fn traversal_failed(&self) -> bool {
@@ -1467,56 +1599,67 @@ fn prepare_check(args: &mut Arguments, cwd: &std::path::Path) -> Result<Prepared
     if let Some(source) = &args.files_from {
         args.files = discovery::read_list(source, args.null, &mut list_notes)?;
     }
-    let mut hook_project = false;
-    if args.pre_commit && args.files_from.is_none() {
-        for path in &mut args.files {
-            if matches!(
-                path.to_str(),
-                Some("omnicaliber.json5" | "omnicaliber.json")
-            ) {
-                *path = PathBuf::from(".");
-                hook_project = true;
-            }
-        }
-    }
-    if hook_project && args.fix {
+    let hook = hook_paths(args);
+    if hook.project && args.fix {
         eprintln!("Skipping --fix because the configuration change includes unchanged files.");
         args.fix = false;
         args.unsafe_fixes = false;
     }
-    let mut selected = prepare_inputs(args, cwd, hook_project)?;
+    let mut selected = prepare_inputs(args, cwd, hook)?;
     selected.discovery_notes.notifications.extend(list_notes);
     Ok(selected)
 }
 
-fn hook_paths(args: &Arguments, hook_project: bool) -> (Vec<PathBuf>, Vec<String>) {
-    let mut hook_files = Vec::new();
-    let mut errors = Vec::new();
-    if args.pre_commit {
-        for path in &args.files {
-            if hook_project && path == std::path::Path::new(".") {
-                hook_files.push(path.clone());
-                continue;
-            }
-            match path.symlink_metadata() {
-                Ok(meta)
-                    if meta.is_file()
-                        && (args.format.is_some()
-                            || Format::from_path(path)
-                                .is_some_and(|f| f.discovered() && f.is_text())) =>
-                {
-                    hook_files.push(if inputs::is_stdin(path) {
-                        PathBuf::from("./-")
-                    } else {
-                        path.clone()
-                    });
-                }
-                Ok(_) => {}
-                Err(error) => errors.push(format!("{}: {error}", path.display())),
-            }
-        }
+#[derive(Default)]
+struct HookPaths {
+    files: Vec<PathBuf>,
+    notes: DiscoveryNotes,
+    project: bool,
+    rejected_directory: bool,
+}
+
+fn hook_paths(args: &mut Arguments) -> HookPaths {
+    let mut hook = HookPaths::default();
+    if !args.pre_commit {
+        return hook;
     }
-    (hook_files, errors)
+    let strict = args.error_on.contains(&DiscoveryWarning::UnmatchedOverride);
+    // Only a staged configuration can supply a directory to file-set selection.
+    args.files.retain_mut(|path| {
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => {
+                hook.rejected_directory = true;
+                let flags = if strict { " --error-on unmatched-override" } else { "" };
+                hook.notes.error(format!(
+                    "{}: --pre-commit cannot check a directory. Run `omnicaliber check --force-exclude{flags} .` to check the whole project.",
+                    omnicaliber_core::reporting::escape_line(&path.display().to_string())
+                ));
+                return false;
+            }
+            Ok(_) if args.files_from.is_none() && matches!(
+                path.to_str(),
+                Some("omnicaliber.json5" | "omnicaliber.json")
+            ) => {
+                *path = PathBuf::from(".");
+                hook.project = true;
+                hook.files.push(path.clone());
+            }
+            Ok(meta) if meta.is_file()
+                && (args.format.is_some()
+                    || Format::from_path(path.as_path()).is_some_and(|f| f.discovered() && f.is_text())) =>
+            {
+                hook.files.push(if inputs::is_stdin(path) {
+                    PathBuf::from("./-")
+                } else {
+                    path.clone()
+                });
+            }
+            Ok(_) => {}
+            Err(error) => hook.notes.error(format!("{}: {error}", path.display())),
+        }
+        true
+    });
+    hook
 }
 
 /// Expand directory and glob arguments into concrete files, then validate the
@@ -1529,7 +1672,7 @@ fn hook_paths(args: &Arguments, hook_project: bool) -> (Vec<PathBuf>, Vec<String
 fn prepare_inputs(
     args: &Arguments,
     cwd: &std::path::Path,
-    hook_project: bool,
+    hook: HookPaths,
 ) -> Result<PreparedInputs, String> {
     let mut loaded = None;
     if !args.local_test
@@ -1538,8 +1681,8 @@ fn prepare_inputs(
         eprintln!("{notice}");
     }
     let mut whole_project = false;
-    let mut discovery_notes = DiscoveryNotes::default();
-    let literal_only = args.files_from.is_some() || (args.pre_commit && !hook_project);
+    let mut discovery_notes = hook.notes;
+    let literal_only = args.files_from.is_some() || (args.pre_commit && !hook.project);
     let mut inputs = if args.pre_commit
         || args.force_exclude
         || (!literal_only && discovery::traverses(&args.files))
@@ -1547,10 +1690,9 @@ fn prepare_inputs(
         let (config, root) = read_config(args)?;
         whole_project = !literal_only && unmatched_overrides::covers_project(&args.files, &root);
         let lintable = discovery::lintable(config.format_extensions());
-        let (hook_files, mut errors) = hook_paths(args, hook_project);
         let discovered = discovery::resolve(
             if args.pre_commit {
-                &hook_files
+                &hook.files
             } else {
                 &args.files
             },
@@ -1558,7 +1700,7 @@ fn prepare_inputs(
                 literal_only,
                 respect_ignore: !args.no_ignore,
                 accepts: &move |path| {
-                    if hook_project {
+                    if hook.project {
                         Format::from_path(path)
                             .is_some_and(|format| format.discovered() && format.is_text())
                     } else {
@@ -1580,9 +1722,10 @@ fn prepare_inputs(
             cwd,
         )?;
         loaded = Some((config, root));
-        errors.extend(discovered.errors);
-        discovery_notes = DiscoveryNotes::new(
-            errors,
+        for error in discovered.errors {
+            discovery_notes.error(error);
+        }
+        discovery_notes.record_links(
             discovered.links,
             args.error_on.contains(&DiscoveryWarning::SkippedSymlink),
         );
@@ -1593,11 +1736,8 @@ fn prepare_inputs(
             .map(|argument| inputs::from_argument(cwd, argument))
             .collect()
     };
-    if args.error_on.contains(&DiscoveryWarning::UnmatchedOverride) && !whole_project {
-        return Err(
-            "--error-on unmatched-override requires a directory input that contains the configuration's directory"
-                .into(),
-        );
+    if !hook.rejected_directory {
+        validate_override_scope(args, whole_project)?;
     }
     validate_inputs(args, &inputs)?;
     if args.uses_baseline() {
@@ -1627,6 +1767,19 @@ fn prepare_inputs(
         named,
         loaded,
     })
+}
+
+fn validate_override_scope(args: &Arguments, whole_project: bool) -> Result<(), String> {
+    if args.error_on.contains(&DiscoveryWarning::UnmatchedOverride) && !whole_project {
+        if args.pre_commit {
+            return Err("--error-on unmatched-override needs a whole-project check. Run `omnicaliber check --force-exclude --error-on unmatched-override .` without --pre-commit.".into());
+        }
+        return Err(
+            "--error-on unmatched-override requires a directory input that contains the configuration's directory"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 fn validate_inputs(args: &Arguments, inputs: &[RunInput]) -> Result<(), String> {
@@ -1704,7 +1857,8 @@ fn network(args: &Arguments) -> Result<Network, String> {
 fn network_at(args: &NetworkArguments, root: &std::path::Path) -> Result<Network, String> {
     use omnicaliber_core::issue_state::{GitHubTransport, IssueCacheStorage, IssueStates};
     use omnicaliber_core::url_fetch::{CacheStorage, HttpFetcher, UrlRetrieval};
-    let database = root.join(&args.cache_dir).join("decisions.sqlite3");
+    let database =
+        omnicaliber_core::cache_directory::Database::for_workspace(root, &args.cache_dir);
     let (urls, issues) = if args.no_cache {
         (CacheStorage::Disabled, IssueCacheStorage::Disabled)
     } else {
@@ -1923,7 +2077,7 @@ mod tests {
             rows.join("\n"),
             r"omnicaliber
 omnicaliber baseline-diff <old> <new> output-format=text|json
-omnicaliber check <files> accounting-report base baseline budget cache-dir cache-namespace cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds write-baseline
+omnicaliber check <files> accounting-report base baseline budget cache-diagnostics cache-dir cache-namespace cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds write-baseline
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root

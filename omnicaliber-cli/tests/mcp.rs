@@ -35,7 +35,10 @@ impl Client {
         std::fs::write(root.join("omnicaliber.json"), config.to_string()).unwrap();
         // Launch elsewhere to exercise --root and path-scoped configuration.
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
-        command.args(["mcp", "--root"]).arg(&root);
+        command
+            .env_remove("OMNICALIBER_CACHE_DIR")
+            .args(["mcp", "--root"])
+            .arg(&root);
         if budgeted {
             let budget = root.join("budget.json");
             std::fs::write(
@@ -55,14 +58,7 @@ impl Client {
                 "OPENROUTER_API_KEY=test-no-spend\n",
             )
             .unwrap();
-            command.args([
-                "--budget",
-                "budget.json",
-                "--env-file",
-                "credentials.env",
-                "--cache-dir",
-                "custom-cache",
-            ]);
+            command.args(["--budget", "budget.json", "--env-file", "credentials.env"]);
         }
         command.args(options);
         Self::connect(root, command)
@@ -368,9 +364,23 @@ fn fix_applies_path_overrides_and_keeps_unfixable_findings() {
 
 #[test]
 fn budgeted_server_uses_workspace_credentials_and_selected_cache() {
-    let client = Client::launch("cache-options", &json!({"rules": {}}), true);
+    let client = Client::launch_with_options(
+        "cache-options",
+        &json!({"rules": {}}),
+        true,
+        &["--cache-dir", "custom-cache"],
+    );
+    assert!(!client.root.join("custom-cache/.gitignore").exists());
     assert!(client.root.join("custom-cache/decisions.sqlite3").is_file());
     assert!(!client.root.join(".omnicaliber-cache").exists());
+}
+
+#[test]
+fn default_cache_uses_the_workspace_for_git_exclusions() {
+    let client = Client::launch("workspace-cache", &json!({"rules": {}}), true);
+    let cache = client.root.join(".omnicaliber-cache");
+    assert!(cache.join("decisions.sqlite3").is_file());
+    assert!(cache.join(".gitignore").is_file());
 }
 
 #[test]

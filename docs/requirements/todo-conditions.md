@@ -203,7 +203,7 @@ Storage is chosen at construction with `IssueCacheStorage`:
 - `Disabled` sends a request for every lookup and does not coalesce them. A
   zero lifetime behaves the same way.
 - `Memory` reuses outcomes within the service.
-- `Database(path)` also persists outcomes in the `issue_states_v1` table of a
+- `Database(location)` also persists outcomes in the `issue_states_v1` table of a
   `SQLite` database. It is native only.
 
 Persistence follows the URL retrieval rules. Reads never create the database.

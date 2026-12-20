@@ -95,7 +95,7 @@ pub enum CacheStorage {
     /// Reuse observations only within this service.
     Memory,
     /// Persist observations in a separate table in this `SQLite` database.
-    Database(std::path::PathBuf),
+    Database(crate::cache_directory::Database),
 }
 
 impl UrlRetrieval {

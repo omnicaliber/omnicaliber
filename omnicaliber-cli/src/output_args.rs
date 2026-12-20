@@ -7,9 +7,10 @@ pub(crate) struct OutputArguments {
     /// only. The error level also silences URL progress.
     #[arg(long, value_enum, value_name = "LEVEL")]
     min_severity: Option<MinSeverity>,
-    /// Show only error-severity findings and silence URL progress.
+    /// Show only error findings. Hide URL progress and routine rule skips.
+    /// Use --verbose to see skips. Plans still list them.
     #[arg(long, conflicts_with = "min_severity")]
-    quiet: bool,
+    pub(super) quiet: bool,
 }
 
 /// Minimum severity to display, selectable on the command line.
@@ -31,8 +32,7 @@ impl From<MinSeverity> for Severity {
 }
 
 impl OutputArguments {
-    /// Lowest severity shown. `--quiet` is sugar for `--min-severity error`;
-    /// absent both, the floor is `info`, so every reportable finding is shown.
+    /// Lowest severity shown, defaulting to info.
     pub(crate) fn min_severity(&self) -> Severity {
         if self.quiet {
             Severity::Error

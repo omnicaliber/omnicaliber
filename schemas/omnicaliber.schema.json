@@ -60,7 +60,8 @@
           "default": "openrouter",
           "enum": [
             "openrouter",
-            "system-one"
+            "system-one",
+            "pangram"
           ],
           "type": "string"
         },
@@ -354,6 +355,32 @@
             "type": "string"
           },
           "type": "array"
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "options:omnicaliber/ai-generated-image": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "options:omnicaliber/ai-generated-prose": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "include_ai_assisted": {
+          "default": false,
+          "description": "Count AI-assisted editing alongside AI generation.",
+          "type": "boolean"
+        },
+        "min_characters": {
+          "default": 300,
+          "description": "Minimum number of non-whitespace Unicode characters to submit.",
+          "format": "uint",
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "title": "Options",
@@ -1559,6 +1586,33 @@
       "title": "EmptyOptions",
       "type": "object"
     },
+    "options:omnicaliber/required-sections": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "description": "Heading level shared by all required sections.",
+          "format": "uint8",
+          "maximum": 6,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "names": {
+          "description": "Required heading texts, matched case-sensitively.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "names",
+        "level"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
     "options:omnicaliber/stale-adr-reference": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1872,6 +1926,12 @@
       "title": "Options",
       "type": "object"
     },
+    "options:omnicaliber/valid-adr-replacement": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
     "override": {
       "additionalProperties": false,
       "properties": {
@@ -2030,6 +2090,114 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/options:omnicaliber~1acronym-expansion"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/ai-generated-image": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "confidence_threshold": {
+              "$ref": "#/$defs/confidenceThresholdPatch"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1ai-generated-image"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/ai-generated-prose": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "confidence_threshold": {
+              "$ref": "#/$defs/confidenceThresholdPatch"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1ai-generated-prose"
                 },
                 {
                   "type": "null"
@@ -4374,6 +4542,60 @@
           },
           "type": "object"
         },
+        "omnicaliber/required-sections": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1required-sections"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
         "omnicaliber/stale-adr-reference": {
           "additionalProperties": false,
           "properties": {
@@ -5237,6 +5459,60 @@
             }
           },
           "type": "object"
+        },
+        "omnicaliber/valid-adr-replacement": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1valid-adr-replacement"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"
@@ -5275,6 +5551,92 @@
             },
             "options": {
               "$ref": "#/$defs/options:omnicaliber~1acronym-expansion"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/ai-generated-image": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "default": true,
+              "type": "boolean"
+            },
+            "confidence_threshold": {
+              "$ref": "#/$defs/confidenceThresholdPatch"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1ai-generated-image"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/ai-generated-prose": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "default": true,
+              "type": "boolean"
+            },
+            "confidence_threshold": {
+              "$ref": "#/$defs/confidenceThresholdPatch"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1ai-generated-prose"
             },
             "requires": {
               "anyOf": [
@@ -7177,6 +7539,52 @@
           },
           "type": "object"
         },
+        "omnicaliber/required-sections": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "default": true,
+              "type": "boolean"
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1required-sections"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "required": [
+            "options"
+          ],
+          "type": "object"
+        },
         "omnicaliber/stale-adr-reference": {
           "additionalProperties": false,
           "properties": {
@@ -7870,6 +8278,49 @@
             }
           },
           "type": "object"
+        },
+        "omnicaliber/valid-adr-replacement": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "default": true,
+              "type": "boolean"
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1valid-adr-replacement"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
         }
       },
       "type": "object"
@@ -8126,7 +8577,7 @@
       },
       "default": {},
       "description": "Named files that worker rules read beside the checked file, relative to this configuration.",
-      "maxProperties": 512,
+      "maxProperties": 1024,
       "propertyNames": {
         "maxLength": 64,
         "not": {

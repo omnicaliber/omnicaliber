@@ -2339,3 +2339,155 @@ print(json.dumps({{'protocol':2,'request':r['request'],'export':r['export'],'id'
         report.artifacts()[0].failures()
     );
 }
+
+#[tokio::test]
+async fn section_worker_uses_only_complete_heading_facts() {
+    let fixture = Fixture::new("required-sections");
+    let report = fixture
+        .run(
+            "spec.md",
+            "# Title\n## [**Behav**ior](url)\n> ## Out of scope",
+        )
+        .await;
+    let artifact = &report.artifacts()[0];
+    assert!(artifact.failures().is_empty(), "{:?}", artifact.failures());
+    assert_eq!(artifact.findings().len(), 1);
+    assert_eq!(
+        artifact.findings()[0].message,
+        "Missing required H2 section “Out of scope”."
+    );
+    for source in ["---\ntitle: Widget\n---\n", "---\ntitle: [\n---\n# Title"] {
+        let report = fixture.run("spec.md", source).await;
+        let artifact = &report.artifacts()[0];
+        assert!(artifact.findings().is_empty());
+        assert!(!artifact.failures().is_empty());
+    }
+}
+
+#[test]
+fn auxiliary_source_limit_matches_the_published_schema() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../schemas/omnicaliber.schema.json")).unwrap();
+    assert_eq!(schema["properties"]["sources"]["maxProperties"], 1024);
+    let fixture = Fixture::new("heading-increment");
+    fixture.edit("policy.json", |policy| {
+        for index in 0..1024 {
+            policy["sources"][format!("source{index}")] = json!(format!("file{index}.md"));
+        }
+    });
+    fixture.host();
+    fixture.edit("policy.json", |policy| {
+        policy["sources"]["overflow"] = json!("overflow.md");
+    });
+    let error = common::Checker::load(common::opt_in_registry(), &fixture.0.join("policy.json"))
+        .err()
+        .unwrap();
+    assert!(error.contains("at most 1024 auxiliary sources"), "{error}");
+}
+
+#[tokio::test]
+async fn typescript_literal_declarations_keep_element_evidence_and_uncertainty() {
+    let fixture = Fixture::new("date-interval");
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/plugins");
+    for file in ["sensitive_actions.py", "sensitive-actions.json"] {
+        fs::copy(examples.join(file), fixture.0.join(file)).unwrap();
+    }
+    fixture.write(
+        "policy.json",
+        &json!({
+            "plugins": [{"manifest":"sensitive-actions.json","version":"1.0.0"}],
+            "rules": {"sensitive-actions/check": {}}
+        }),
+    );
+    let source = r#"// café
+const L\u0041BEL = "ref\u0075nd";
+const FIRST = {label: LABEL, description: "Return money."};
+export const SENSITIVE_ACTIONS: readonly Action[] = [
+  FIRST, // named option
+  { /* label: 'old', */ label: 'waive', description:
+    "Remove a fee.", },
+] as const;"#;
+    let report = fixture.run("actions.ts", source).await;
+    assert_eq!(report.gate(), Gate::Clean, "{report:#?}");
+    for changed in [
+        source.replace("'waive'", "'other'"),
+        source.replace("Remove a fee.", "Changed."),
+        source.replace("FIRST, //", "FIRST, FIRST, //"),
+        "const SENSITIVE_ACTIONS = [] as const;".into(),
+    ] {
+        let report = fixture.run("actions.ts", &changed).await;
+        assert_eq!(report.gate(), Gate::Findings, "{report:#?}");
+    }
+    let extra = source.replace("] as const;", "getAction()] as const;");
+    let report = fixture.run("actions.ts", &extra).await;
+    assert_eq!(report.gate(), Gate::Error, "{report:#?}");
+    assert_eq!(
+        report.artifacts()[0].findings()[0].fragments()[0].excerpt,
+        "getAction()"
+    );
+    for invalid in [
+        "[",
+        "[,]",
+        "[getAction()]",
+        "[{label:'refund'}]",
+        "[{...other}]",
+    ] {
+        let report = fixture
+            .run(
+                "actions.ts",
+                &format!("const SENSITIVE_ACTIONS = {invalid};"),
+            )
+            .await;
+        assert_eq!(report.gate(), Gate::Error, "{invalid}: {report:#?}");
+    }
+    let refund = r#"{label: "refund", description: "Return money."}"#;
+    let wrong = r#"{label: "wrong", description: "Remove a fee."}"#;
+    let overridden = r#"{label: "wrong", ...defaults, description: "Remove a fee."}"#;
+    let explicit = r#"{...defaults, label: "wrong", description: "Remove a fee."}"#;
+    for (first, second, gate, finding) in [
+        ("...more", wrong, Gate::Error, true),
+        ("getAction()", refund, Gate::Error, true),
+        ("...more", refund, Gate::Error, false),
+        (refund, overridden, Gate::Error, false),
+        (refund, explicit, Gate::Findings, true),
+    ] {
+        let mixed = format!("// 🦀\nconst SENSITIVE_ACTIONS = [{first}, {second}];");
+        let report = fixture.run("actions.ts", &mixed).await;
+        assert_eq!(report.gate(), gate, "{report:#?}");
+        let artifact = &report.artifacts()[0];
+        if gate == Gate::Error {
+            assert!(
+                artifact
+                    .failures()
+                    .iter()
+                    .any(|failure| failure.status == OutcomeStatus::Inconclusive),
+                "{report:#?}"
+            );
+        }
+        assert_eq!(
+            artifact
+                .findings()
+                .first()
+                .map(|item| item.fragments()[0].excerpt.as_str()),
+            finding.then_some(second),
+            "{report:#?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn python_declarations_preserve_spreads_before_known_elements() {
+    let fixture = declarations_fixture();
+    fixture.response(
+        r"assert len(f['declarations']) == 2
+for item in f['declarations']:
+    parts = item['parts']
+    assert [part['kind'] for part in parts] == ['array', 'spread', 'leaf'], parts
+    assert parts[2]['value']['value'] == 'b', parts
+result['findings'] = []",
+    );
+    let report = fixture
+        .run("limits.py", "A = [*more, 'b']\nB = (*more, 'b')\n")
+        .await;
+    assert_eq!(report.gate(), Gate::Clean, "{report:#?}");
+}

@@ -876,3 +876,72 @@ fn a_synchronous_runner_names_the_service_that_a_rule_needs() {
         "{error}"
     );
 }
+
+#[test]
+fn linked_stage_extracts_declarations_only_when_a_rule_needs_them() {
+    use super::{
+        linked_source::{Linked, LinkedFiles, LinkedInputs, lint_linked_source},
+        rule_executor::PreparedSourceFile,
+    };
+    use crate::{formats::Format, rule_definition::SourceRequirements};
+
+    struct NoLinks;
+    impl LinkedFiles for NoLinks {
+        fn read(&self, _: &str) -> Linked {
+            Linked::Missing
+        }
+    }
+
+    static OBSERVED: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
+    struct Probe<const COMMENTS_ONLY: bool>;
+    impl<const COMMENTS_ONLY: bool> RuleDefinition for Probe<COMMENTS_ONLY> {
+        type Options = Options;
+        type Prepared = PreparedSourceFile;
+
+        fn metadata() -> Metadata {
+            let id = if COMMENTS_ONLY {
+                "test/comments"
+            } else {
+                "test/declarations"
+            };
+            metadata(id, Analysis::LinkedSource)
+        }
+        fn validate(_: &mut Options) -> Result<(), String> {
+            Ok(())
+        }
+        fn prepare(_: Options) -> Result<PreparedSourceFile, String> {
+            Ok(PreparedSourceFile(Arc::new(|file, _| {
+                OBSERVED
+                    .lock()
+                    .unwrap()
+                    .push(file.facts.declarations.is_some());
+                CheckResult::default()
+            })))
+        }
+    }
+
+    let mut comments = Descriptor::of::<Probe<true>>();
+    comments.source_requirements = SourceRequirements::Comments;
+    let registry = Registry::new([comments, Descriptor::of::<Probe<false>>()]).unwrap();
+    let rules = ["test/comments", "test/declarations"]
+        .map(|id| registry.configure(id, serde_json::json!({})).unwrap());
+    let inputs = LinkedInputs {
+        path: "a.rs",
+        files: &NoLinks,
+    };
+    let source = "// note\nconst X: u8 = 1;";
+    for (selected, expected) in [(&rules[..1], &[false][..]), (&rules[..], &[true, true][..])] {
+        let (report, others) = lint_linked_source(
+            Format::from_path(inputs.path).unwrap(),
+            source,
+            selected,
+            inputs,
+        );
+        assert!(others.is_empty());
+        assert_eq!(
+            report.unwrap().completion(),
+            super::run_results::Completion::Complete
+        );
+        assert_eq!(std::mem::take(&mut *OBSERVED.lock().unwrap()), expected);
+    }
+}

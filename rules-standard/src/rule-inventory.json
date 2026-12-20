@@ -6,6 +6,16 @@
   },
   {
     "definition": "Definition",
+    "module": "ai_generated_image",
+    "source": "rules-standard/src/ai_generated_image.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "ai_generated_prose",
+    "source": "rules-standard/src/ai_generated_prose.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "date_interval",
     "source": "rules-standard/src/date_interval.rs"
   },
@@ -201,6 +211,11 @@
   },
   {
     "definition": "Definition",
+    "module": "required_sections",
+    "source": "rules-standard/src/required_sections.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "stale_adr_reference",
     "source": "rules-standard/src/stale_adr_reference.rs"
   },
@@ -263,5 +278,10 @@
     "definition": "Definition",
     "module": "url_reachability",
     "source": "rules-standard/src/url_reachability.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "valid_adr_replacement",
+    "source": "rules-standard/src/valid_adr_replacement.rs"
   }
 ]

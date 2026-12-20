@@ -6,7 +6,11 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, Semaphore};
 
 mod config;
+#[cfg(not(target_arch = "wasm32"))]
+mod pangram;
 pub use config::{Provider, ProviderConfig};
+#[cfg(not(target_arch = "wasm32"))]
+pub use pangram::{Detection, DetectionInput, Passage};
 pub mod transport;
 use transport::DecisionTransport;
 
@@ -312,10 +316,34 @@ struct Shared {
     cooldown: Mutex<Instant>,
 }
 
+#[derive(Clone)]
+enum Backend {
+    Decisions(Arc<dyn DecisionTransport>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Pangram(reqwest::Client),
+}
+
+impl Backend {
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::unnecessary_wraps,
+            reason = "only native builds include the fallible Pangram branch"
+        )
+    )]
+    fn decisions(&self) -> Result<&dyn DecisionTransport, &'static str> {
+        match self {
+            Self::Decisions(transport) => Ok(transport.as_ref()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Pangram(_) => Err("Pangram cannot answer decision questions"),
+        }
+    }
+}
+
 /// Clone this client to share connection pooling, queueing, and rate-limit pauses.
 #[derive(Clone)]
 pub struct OpenRouter {
-    transport: Arc<dyn DecisionTransport>,
+    backend: Backend,
     #[cfg(not(target_arch = "wasm32"))]
     endpoint: String,
     dialect: Dialect,
@@ -324,6 +352,8 @@ pub struct OpenRouter {
     account: Option<crate::accounting::Account>,
     #[cfg(not(target_arch = "wasm32"))]
     cache: Option<crate::decision_cache::DecisionCache>,
+    #[cfg(not(target_arch = "wasm32"))]
+    diagnostics: Option<crate::cache_diagnostics::Diagnostics>,
     #[cfg(not(target_arch = "wasm32"))]
     cassette: Option<crate::decision_cassette::Cassette>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -349,6 +379,14 @@ impl OpenRouter {
         transport: Arc<dyn DecisionTransport>,
         cache_identity: &str,
     ) -> Result<Self, String> {
+        Self::with_backend(settings, Backend::Decisions(transport), cache_identity)
+    }
+
+    fn with_backend(
+        settings: OpenRouterConfig,
+        backend: Backend,
+        cache_identity: &str,
+    ) -> Result<Self, String> {
         if settings.concurrency == 0
             || settings.concurrency > 1024
             || settings.max_retries > 10
@@ -367,7 +405,7 @@ impl OpenRouter {
                 cooldown: Mutex::new(Instant::now()),
             }),
             settings,
-            transport,
+            backend,
             dialect: Dialect::Jev,
             account: None,
             artifact: None,
@@ -380,6 +418,8 @@ impl OpenRouter {
             host_cache_identity: Some(format!("host-transport:{cache_identity}")),
             #[cfg(not(target_arch = "wasm32"))]
             cache: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            diagnostics: None,
             #[cfg(not(target_arch = "wasm32"))]
             cassette: None,
         })
@@ -462,16 +502,18 @@ impl OpenRouter {
             cooldown: Mutex::new(Instant::now()),
         });
         Ok(Self {
-            transport: Arc::new(transport::HttpTransport {
+            backend: Backend::Decisions(Arc::new(transport::HttpTransport {
                 client: http,
                 endpoint: endpoint.into(),
-            }),
+            })),
             endpoint: endpoint.into(),
             dialect,
             settings,
             shared,
             account: None,
             cache: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            diagnostics: None,
             cassette: None,
             artifact: None,
             sources: BTreeMap::new(),
@@ -509,9 +551,25 @@ impl OpenRouter {
     /// # Errors
     /// Rejects a model missing from the supplied assumptions.
     pub fn with_account(mut self, account: crate::accounting::Account) -> Result<Self, String> {
-        account.check_model(&self.settings.model)?;
+        if matches!(self.backend, Backend::Decisions(_)) {
+            account.check_model(&self.settings.model)?;
+        }
         self.account = Some(account);
         Ok(self)
+    }
+
+    /// Record lookups and transport attempts for this client.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn with_cache_diagnostics(
+        mut self,
+        diagnostics: crate::cache_diagnostics::Diagnostics,
+    ) -> Self {
+        if let Some(cache) = &mut self.cache {
+            cache.diagnostics = Some(diagnostics.clone());
+        }
+        self.diagnostics = Some(diagnostics);
+        self
     }
 
     /// Attach an exact request cache. Planning bypasses reads and writes.
@@ -520,6 +578,8 @@ impl OpenRouter {
     #[must_use]
     #[cfg(not(target_arch = "wasm32"))]
     pub fn with_cache(mut self, cache: crate::decision_cache::DecisionCache) -> Self {
+        let mut cache = cache;
+        cache.diagnostics.clone_from(&self.diagnostics);
         self.cache = Some(cache);
         self
     }
@@ -736,6 +796,9 @@ impl OpenRouter {
         state: serde_json::Value,
         questions: &BTreeMap<String, Question>,
     ) -> Result<DecisionOutcome<Grounded>, ExecutionError> {
+        self.backend
+            .decisions()
+            .map_err(|e| ExecutionError::from(e).for_caller(context))?;
         if questions.is_empty() {
             return Ok(if self.planning() {
                 DecisionOutcome::Planned
@@ -849,6 +912,15 @@ impl OpenRouter {
             return Ok(DecisionOutcome::Evaluated(grounded));
         }
         #[cfg(not(target_arch = "wasm32"))]
+        if let Some(d) = &self.diagnostics {
+            d.decision(
+                context,
+                self.cache.as_ref().map(|c| c.namespace.as_str()),
+                cache_endpoint,
+                &cache_body,
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(cache) = &self.cache {
             let key = cache.key(cache_endpoint, &cache_body);
             return self.lookup(cache, key, context, &body, questions).await;
@@ -913,34 +985,44 @@ impl OpenRouter {
         Ok(DecisionOutcome::Evaluated(grounded))
     }
 
+    async fn permit(&self) -> Result<tokio::sync::SemaphorePermit<'_>, String> {
+        loop {
+            let until = *self.shared.cooldown.lock().await;
+            crate::runtime_time::sleep_until(until).await;
+            let permit = self
+                .shared
+                .slots
+                .acquire()
+                .await
+                .map_err(|_| "provider queue closed")?;
+            if *self.shared.cooldown.lock().await <= Instant::now() {
+                return Ok(permit);
+            }
+            drop(permit);
+        }
+    }
+
     async fn request(
         &self,
         context: &RequestContext,
         body: serde_json::Value,
         questions: &BTreeMap<String, Question>,
     ) -> Result<(Grounded, Option<f64>), String> {
+        let transport = self.backend.decisions()?;
         for attempt in 0..=self.settings.max_retries {
-            let permit = loop {
-                let until = *self.shared.cooldown.lock().await;
-                crate::runtime_time::sleep_until(until).await;
-                let permit = self
-                    .shared
-                    .slots
-                    .acquire()
-                    .await
-                    .map_err(|_| "provider queue closed")?;
-                if *self.shared.cooldown.lock().await <= Instant::now() {
-                    break permit;
-                }
-                drop(permit);
-            };
+            let permit = self.permit().await?;
             let reservation = self
                 .account
                 .as_ref()
                 .map(|account| account.reserve(&self.settings.model, &body, attempt, context))
                 .transpose()?;
-            let response = self
-                .transport
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(d) = &self.diagnostics {
+                d.record(
+                    serde_json::json!({"kind":"attempt","id":context.request_id,"attempt":attempt}),
+                );
+            }
+            let response = transport
                 .post(self.dialect.wire(&body))
                 .await
                 .map_err(|_| format!("{} transport failure", self.dialect.provider()))?;

@@ -1,6 +1,6 @@
 ---
 name: omnicaliber-regression
-description: Record a regression test for an existing OmniCaliber rule from a finding, false positive or missed violation. Reduce the input, add a nearby passing case and check that the pair catches a plausible defect.
+description: Record a regression test for an existing check from a finding, false positive or missed violation. Reduce the input, add a nearby passing case and check that the pair catches a plausible defect.
 ---
 
 # Record a regression test for a finding
@@ -14,6 +14,15 @@ positive belongs in a clean case. A missed violation needs a finding.
 If two readings disagree, save a sanitized reproducer and ask which outcome
 the maintainer intends. Leave the expectation open.
 
+Trace the affected path through configured linters, type checkers,
+tests, hooks and CI. Confirm which rule or test owns the behavior and
+whether it ran. Check for an existing pair before adding one. If another
+framework owns the check, reduce the input in its harness, add any missing
+cases there and challenge the pair as described below. Keep the original
+workflow for interactions. Avoid a second checker. If ownership is unclear,
+return the evidence and the question that would settle it.
+
+The CLI and plugin steps below apply to OmniCaliber.
 Use the project's pinned CLI and original working directory. Record the
 version, revision, command, configuration, logical paths, qualified rule,
 diagnostic, primary excerpt, related evidence and any errors or skips.

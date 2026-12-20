@@ -301,6 +301,11 @@ the CLI how to find these references and the records that they identify.
    `omnicaliber/stale-adr-reference` for the records, because a new record usually
    refers to the record that it replaces:
 
+   <!-- TODO(release:0.13.0): Verify that the rule shipped. -->
+
+   **Unreleased.** To try `omnicaliber/valid-adr-replacement`, [build the CLI from `main`](/how-to/build-cli/).
+   With an earlier CLI, omit that rule.
+
    <!-- example: examples/docs/adr-references/omnicaliber.json -->
 
    ```json
@@ -308,7 +313,8 @@ the CLI how to find these references and the records that they identify.
      "project": "project.json",
      "rules": {
        "omnicaliber/references-exist": { "enabled": true },
-       "omnicaliber/stale-adr-reference": { "enabled": true }
+       "omnicaliber/stale-adr-reference": { "enabled": true },
+       "omnicaliber/valid-adr-replacement": { "enabled": true }
      },
      "overrides": [
        {
@@ -330,6 +336,12 @@ the CLI how to find these references and the records that they identify.
      }
    }
    ```
+
+   Run `omnicaliber check docs/adr` to check the replacement declarations.
+   The historical reference in the second record passes.
+   Change the first record's `superseded_by` value to `"9999"` and repeat the check.
+   The replacement rule reports the missing record even before you create `design.md`.
+   Restore `"0002"` before continuing.
 
 4. Make `design.md`:
 
@@ -373,9 +385,7 @@ the CLI how to find these references and the records that they identify.
 
 ## Check identifiers in link text
 
-<!-- TODO(release:0.12.0): Verify that the rule shipped. -->
-
-**Unreleased.** To try this rule, [build the CLI from `main`](/how-to/build-cli/).
+Use CLI 0.12.0 or later.
 
 Two records can exist even when a link names one record and opens the other.
 Use the [spec-driven example](/how-to/spec-driven-development/#make-the-configuration) with its `project.json`.

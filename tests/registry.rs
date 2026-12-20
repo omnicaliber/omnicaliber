@@ -307,7 +307,13 @@ fn shipped_suites_have_unique_complete_metadata_and_direct_terminology_options()
             .chain(rules_unslop::suite()),
     )
     .unwrap();
-    assert_eq!(registry.definitions().count(), 60);
+    assert_eq!(
+        registry.definitions().count(),
+        omnicaliber_core::rules::suite().len()
+            + rules_standard::suite().len()
+            + rules_unslop::suite().len()
+    );
+    assert!(registry.get("omnicaliber/required-sections").is_some());
     for descriptor in registry.definitions() {
         assert!(descriptor.metadata().id().starts_with("omnicaliber/"));
         assert_ne!(descriptor.metadata().docs().summary, "");

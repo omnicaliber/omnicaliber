@@ -143,6 +143,7 @@ pub(crate) struct ModelAccess {
     env_file: Option<PathBuf>,
     no_env_file: bool,
     cache: CacheArguments,
+    diagnostics: Option<omnicaliber_core::cache_diagnostics::Diagnostics>,
     trace: Option<(PathBuf, PathBuf)>,
     track_utilization: bool,
     account: Option<Account>,
@@ -162,6 +163,7 @@ impl ModelAccess {
             env_file: args.env_file.clone(),
             no_env_file: args.no_env_file,
             cache: args.cache.clone(),
+            diagnostics: None,
             trace: None,
             track_utilization: false,
             account,
@@ -171,6 +173,14 @@ impl ModelAccess {
 
     pub(crate) fn with_utilization(mut self, enabled: bool) -> Self {
         self.track_utilization = enabled;
+        self
+    }
+
+    pub(crate) fn with_diagnostics(
+        mut self,
+        diagnostics: Option<omnicaliber_core::cache_diagnostics::Diagnostics>,
+    ) -> Self {
+        self.diagnostics = diagnostics;
         self
     }
 
@@ -196,10 +206,9 @@ impl ModelAccess {
     }
 
     fn model_key(&self, providers: &Providers) -> Result<String, String> {
-        if providers.decisions.requires_key() {
-            self.key("OPENROUTER_API_KEY")
-        } else {
-            Ok(String::new())
+        match providers.decisions.credential_variable() {
+            Some(variable) => self.key(variable),
+            None => Ok(String::new()),
         }
     }
 
@@ -246,9 +255,10 @@ impl ModelAccess {
         let provider = providers.decisions.clone().build(key)?;
         if !self.cache.network.no_cache && !self.planning && cache.is_none() {
             let opened = DecisionCache::open(
-                self.root
-                    .join(&self.cache.network.cache_dir)
-                    .join("decisions.sqlite3"),
+                omnicaliber_core::cache_directory::Database::for_workspace(
+                    &self.root,
+                    &self.cache.network.cache_dir,
+                ),
                 std::time::Duration::from_secs(self.cache.cache_ttl_seconds),
                 &self.cache.cache_namespace,
             )
@@ -296,6 +306,9 @@ impl ModelAccess {
     ) -> Result<OpenRouter, String> {
         if let Some(cache) = cache {
             provider = provider.with_cache(cache.clone());
+        }
+        if let Some(d) = &self.diagnostics {
+            provider = provider.with_cache_diagnostics(d.clone());
         }
         match &self.account {
             Some(account) => provider.with_account(account.clone()),

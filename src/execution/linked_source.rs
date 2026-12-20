@@ -25,9 +25,10 @@ use crate::{
     },
     finding_management::{suppressions::Suppressions, unused_suppression::OtherStage},
     formats::Format,
+    rule_definition::SourceRequirements,
     rules::{Rule, catalog::Analysis},
 };
-pub use omnicaliber_syntax::{Declaration, Declarations, Kind, Value};
+pub use omnicaliber_syntax::{Declaration, Declarations, Kind, LiteralKind, Value};
 
 /// Most distinct linked files one checked file may read.
 pub const MAX_LINKED_FILES: usize = 32;
@@ -36,7 +37,7 @@ pub const MAX_LINKED_FILES: usize = 32;
 #[derive(Clone, Debug)]
 pub struct SourceFacts {
     /// Declarations from the first-party provider for the file's extension, or
-    /// `None` for Markdown, which has comments but no declarations.
+    /// `None` for Markdown or when every selected rule needs only comments.
     pub declarations: Option<Declarations>,
     /// One entry per comment line, in source order, parsed with the file's own
     /// comment syntax.
@@ -348,7 +349,7 @@ impl Formats<'_> {
         match format {
             // An adapter reads the file's prose, and its extension its comments.
             None | Some(Format::Configured(_)) => source_facts(path, source),
-            Some(format) => format_facts(format, source),
+            Some(format) => format_facts(format, source, true, None),
         }
     }
 
@@ -378,12 +379,25 @@ impl Formats<'_> {
 /// Reports malformed MDX, which has no recoverable comments. Other languages
 /// keep their parse errors in the declarations.
 pub fn source_facts(path: &str, source: &str) -> Result<Option<SourceFacts>, String> {
-    Format::from_path(path).map_or(Ok(None), |format| format_facts(format, source))
+    Format::from_path(path).map_or(Ok(None), |format| format_facts(format, source, true, None))
 }
 
-pub(super) fn format_facts(format: Format, source: &str) -> Result<Option<SourceFacts>, String> {
+pub(super) fn format_comments(
+    format: Format,
+    source: &str,
+) -> Result<Option<Vec<SourceComment>>, String> {
+    Ok(format_facts(format, source, false, None)?.map(|facts| facts.comments))
+}
+
+fn format_facts(
+    format: Format,
+    source: &str,
+    declarations: bool,
+    native: Option<&mut Option<omnicaliber_syntax::Extraction>>,
+) -> Result<Option<SourceFacts>, String> {
     match format {
-        Format::Mdx => mdx_facts(source).map(Some),
+        Format::Mdx => mdx_facts(source, declarations).map(Some),
+        Format::Code(language) => Ok(Some(native_facts(source, language, declarations, native))),
         Format::Markdown => Ok(Some(SourceFacts {
             declarations: None,
             comments: document_comments(&markdown::Document::parse(source)),
@@ -391,7 +405,7 @@ pub(super) fn format_facts(format: Format, source: &str) -> Result<Option<Source
         _ => Ok(format
             .extensions()
             .first()
-            .and_then(|extension| code_facts(extension, source))),
+            .and_then(|extension| configuration_facts(extension, source, declarations))),
     }
 }
 
@@ -406,7 +420,7 @@ fn document_comments(document: &markdown::Document<'_>) -> Vec<SourceComment> {
         .collect()
 }
 
-fn mdx_facts(source: &str) -> Result<SourceFacts, String> {
+fn mdx_facts(source: &str, declarations: bool) -> Result<SourceFacts, String> {
     let document = markdown::Document::parse_mdx(source).map_err(|error| error.to_string())?;
     let code = markdown::mdx::module_code(&document);
     let language = omnicaliber_syntax::Language::JavaScript;
@@ -417,15 +431,17 @@ fn mdx_facts(source: &str) -> Result<SourceFacts, String> {
         .map(markdown::Node::span)
         .collect();
     let mut comments = document_comments(&document);
+    let module = native_facts(&code, language, declarations, None);
     // The module code repeats the comments that the document already gave.
     comments.extend(
-        code_comments(&code, language)
+        module
+            .comments
             .into_iter()
             .filter(|comment| modules.iter().any(|module| module.contains(&comment.start))),
     );
     for (offset, code) in markdown::mdx::expression_code(&document) {
         comments.extend(
-            code_comments(&code, language)
+            plain_comments(&omnicaliber_syntax::extract_comments(&code, language, 0))
                 .into_iter()
                 .map(|comment| SourceComment {
                     start: offset + comment.start,
@@ -435,38 +451,67 @@ fn mdx_facts(source: &str) -> Result<SourceFacts, String> {
     }
     comments.sort_by_key(|comment| comment.start);
     Ok(SourceFacts {
-        declarations: Some(omnicaliber_syntax::extract_declarations(&code, language)),
+        declarations: module.declarations,
         comments,
     })
 }
 
-fn code_comments(source: &str, language: omnicaliber_syntax::Language) -> Vec<SourceComment> {
-    omnicaliber_syntax::extract_comments(source, language, 0)
+fn plain_comments(extraction: &omnicaliber_syntax::Extraction) -> Vec<SourceComment> {
+    extraction
         .comments
-        .into_iter()
-        .flat_map(|comment| comment.fragments)
+        .iter()
+        .flat_map(|comment| &comment.fragments)
         .map(|fragment| SourceComment {
             start: fragment.span.start,
-            text: fragment.text,
+            text: fragment.text.clone(),
         })
         .collect()
 }
 
-fn code_facts(extension: &str, source: &str) -> Option<SourceFacts> {
-    if let Some(language) = omnicaliber_syntax::Language::from_extension(extension) {
-        return Some(SourceFacts {
-            declarations: Some(omnicaliber_syntax::extract_declarations(source, language)),
-            comments: code_comments(source, language),
-        });
+fn native_facts(
+    source: &str,
+    language: omnicaliber_syntax::Language,
+    declarations: bool,
+    native: Option<&mut Option<omnicaliber_syntax::Extraction>>,
+) -> SourceFacts {
+    let context = if native.is_some() {
+        omnicaliber_syntax::DEFAULT_CONTEXT_BYTES
+    } else {
+        0
+    };
+    let (extraction, declarations) = if declarations {
+        let (comments, declarations) =
+            omnicaliber_syntax::extract_comments_and_declarations(source, language, context);
+        (comments, Some(declarations))
+    } else {
+        (
+            omnicaliber_syntax::extract_comments(source, language, context),
+            None,
+        )
+    };
+    let comments = plain_comments(&extraction);
+    if let Some(slot) = native {
+        *slot = Some(extraction);
     }
+    SourceFacts {
+        declarations,
+        comments,
+    }
+}
+
+fn configuration_facts(
+    extension: &str,
+    source: &str,
+    needs_declarations: bool,
+) -> Option<SourceFacts> {
     let format = ConfigFormat::from_extension(extension)?;
-    let (declarations, values) = config_facts(source, format);
+    let (declarations, values) = config_facts(source, format, needs_declarations);
     let comments = match format {
         ConfigFormat::Json => Vec::new(),
         ConfigFormat::Yaml | ConfigFormat::Toml => hash_comments(source, values),
     };
     Some(SourceFacts {
-        declarations: Some(declarations),
+        declarations: needs_declarations.then_some(declarations),
         comments,
     })
 }
@@ -695,7 +740,7 @@ pub fn lint_linked_source(
         Some(source.as_bytes()),
         &selected,
         Some(Ok(linked)),
-        None,
+        StageComments::default(),
         None,
         &cancel,
     ));
@@ -732,7 +777,7 @@ pub async fn lint_linked_source_async(
         Some(source.as_bytes()),
         &selected,
         Some(Ok(linked)),
-        None,
+        StageComments::default(),
         Some(services),
         cancel,
     )
@@ -749,6 +794,12 @@ pub(super) fn reads(rule: &Rule) -> bool {
 /// Why a linked-source rule has nothing to check in a file.
 pub(super) const NO_COMMENTS: &str = "does not read comments in this type of file";
 
+#[derive(Default)]
+pub(super) struct StageComments<'a> {
+    pub adapted: Option<Result<super::source_text::Comments, String>>,
+    pub native: Option<&'a mut Option<omnicaliber_syntax::Extraction>>,
+}
+
 /// Run linked-source `rules` on one file. Whatever keeps them from running fails
 /// each of them by name. `linked` is absent when the host supplies no linked
 /// files, and an error when it can't for this file. Without `services`, only
@@ -758,7 +809,7 @@ pub(super) async fn run(
     bytes: Option<&[u8]>,
     rules: &[Rule],
     linked: Option<Result<LinkedInputs<'_>, &str>>,
-    adapted: Option<Result<super::source_text::Comments, String>>,
+    comments: StageComments<'_>,
     services: Option<super::Services<'_>>,
     cancel: &crate::cancellation::Cancellation,
 ) -> StageResult {
@@ -768,13 +819,15 @@ pub(super) async fn run(
             .filter(|_| format.is_text())
             .ok_or_else(|| NO_COMMENTS.to_owned())?;
         let source = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
-        let formats = Formats {
-            checked: linked.path,
-            format,
-            named: None,
+        let reader = if matches!(format, Format::Configured(_)) {
+            Format::from_path(linked.path).ok_or(NO_COMMENTS)?
+        } else {
+            format
         };
-        let facts = formats
-            .facts(linked.path, source)?
+        let declarations = rules.iter().any(|rule| {
+            rule.descriptor().source_requirements == SourceRequirements::CommentsAndDeclarations
+        });
+        let facts = format_facts(reader, source, declarations, comments.native)?
             .ok_or_else(|| NO_COMMENTS.to_owned())?;
         Ok::<_, String>((linked, source, facts))
     })();
@@ -790,7 +843,7 @@ pub(super) async fn run(
                 &file,
                 rules,
                 linked.files,
-                adapted,
+                comments.adapted,
                 services,
                 cancel,
             )
@@ -1004,6 +1057,50 @@ mod tests {
             ]
         );
         assert_eq!(facts.declarations.unwrap().declarations[0].name, "A");
+    }
+
+    #[test]
+    fn comments_only_preserves_source_offsets_without_declarations() {
+        for (path, source) in [
+            ("a.rs", "// note\nconst X: u8 = 1;"),
+            ("a.py", "# note\nx = '# literal'"),
+            ("a.ts", "// note\nexport const x = 1;"),
+            ("a.mdx", "export const x = 1 // note\n\n{/* other */}\n"),
+            ("a.yaml", "# note\nnested:\n  x: |\n    # literal\n"),
+            ("a.toml", "[nested]\n# note\nx = [\n# inside array\n1]\n"),
+        ] {
+            let full = source_facts(path, source).unwrap().unwrap();
+            let format = Format::from_path(path).unwrap();
+            let lean = format_facts(format, source, false, None).unwrap().unwrap();
+            assert!(lean.declarations.is_none(), "{path}");
+            assert!(full.declarations.is_some(), "{path}");
+            assert!(!full.comments.is_empty(), "{path}");
+            let positions = |facts: &SourceFacts| {
+                facts
+                    .comments
+                    .iter()
+                    .map(|c| (c.start, c.text.clone()))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(positions(&lean), positions(&full), "{path}");
+        }
+    }
+
+    #[test]
+    fn comments_only_retains_native_parse_failures_for_the_comment_view() {
+        let mut native = None;
+        let source = "// note\nfn broken( {";
+        let format = Format::from_path("a.rs").unwrap();
+        let facts = format_facts(format, source, false, Some(&mut native))
+            .unwrap()
+            .unwrap();
+        assert!(facts.declarations.is_none());
+        assert_eq!(facts.comments[0].text, "note");
+        let errors = native.unwrap().errors;
+        assert!(
+            errors.iter().any(|error| error.span.is_some()),
+            "{errors:?}"
+        );
     }
 
     #[test]

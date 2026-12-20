@@ -613,3 +613,112 @@ fn code_blocks_count_but_mdx_comments_do_not() {
         assert_eq!(output.status.code(), Some(code), "{}", text(&output));
     }
 }
+
+fn replacements(name: &str) -> Fixture {
+    let fixture = Fixture::new(name);
+    let mut config: serde_json::Value = serde_json::from_str(CONFIG).unwrap();
+    config["rules"]["omnicaliber/valid-adr-replacement"] = serde_json::json!({"enabled": true});
+    config["rules"]["omnicaliber/no-em-dash"] = serde_json::json!({"enabled": true});
+    fixture.write("omnicaliber.json", &config.to_string());
+    fixture
+}
+
+#[test]
+fn uncited_declarations_use_the_inventory_but_only_selected_files_report() {
+    let fixture = replacements("deletion");
+    fixture.write("docs/decisions/0003-third.md", "Replaces ADR-0002.\n");
+    let full = || fixture.check(&["docs/decisions"]);
+    let output = full();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    fs::remove_file(fixture.path().join("docs/decisions/0003-third.md")).unwrap();
+    let output = full();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        stdout(&output).contains("0002-second.md:3:16:"),
+        "{}",
+        text(&output)
+    );
+    assert!(stdout(&output).contains(r#"supersession value "0003" names no record"#));
+    let focused = fixture.check(&["docs/decisions/0001-first.md"]);
+    assert_eq!(focused.status.code(), Some(0), "{}", text(&focused));
+    fixture.adr(
+        "0002-second.md",
+        "status: superseded\nsuperseded_by: \"9999\"\n",
+    );
+    let output = full();
+    assert!(
+        stdout(&output).contains(r#"supersession value "9999" names no record"#),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn declarations_report_only_cycle_members_and_ambiguous_values() {
+    let fixture = replacements("cycle-members");
+    fixture.adr("0003-third.md", "superseded_by: 2\n");
+    fixture.adr("0004-partial.md", "superseded_by: 4\n");
+    fixture.adr("0005-next.md", "superseded_by: 6\n");
+    fixture.adr("0006-a.md", "");
+    fixture.adr("0006-b.md", "");
+    let output = fixture.check(&["docs/decisions"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    let findings = stdout(&output);
+    assert_eq!(
+        findings.matches("supersession cycle").count(),
+        3,
+        "{findings}"
+    );
+    assert!(!findings.contains("0001-first.md"), "{findings}");
+    assert!(
+        findings.contains("is ambiguous")
+            && findings.contains("0006-a.md")
+            && findings.contains("0006-b.md"),
+        "{findings}"
+    );
+}
+
+#[test]
+fn unreadable_inventory_preserves_independent_findings_without_claiming_absence() {
+    let fixture = replacements("incomplete");
+    fixture.adr("0001-first.md", "superseded_by: 9999\n");
+    fixture.write("docs/decisions/0004-partial.md", "A\u{2014}B\n");
+    fs::write(fixture.path().join("unreadable.md"), b"\xe9").unwrap();
+    let output = fixture.check(&["docs/decisions"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(text(&output).contains("unreadable.md"), "{}", text(&output));
+    assert!(
+        stdout(&output).contains("omnicaliber/no-em-dash"),
+        "{}",
+        text(&output)
+    );
+    assert!(!text(&output).contains("names no record"));
+}
+
+#[cfg(unix)]
+#[test]
+fn unavailable_identifier_does_not_hide_an_independent_invalid_declaration() {
+    let fixture = replacements("broken-declaration");
+    std::os::unix::fs::symlink(
+        "gone.md",
+        fixture.path().join("docs/decisions/0005-gone.md"),
+    )
+    .unwrap();
+    fixture.adr("0001-first.md", "superseded_by: 5\n");
+    fixture.adr("0002-second.md", "superseded_by: 9999\n");
+    let output = fixture.check(&[
+        "docs/decisions/0001-first.md",
+        "docs/decisions/0002-second.md",
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("5 cannot be resolved"),
+        "{}",
+        text(&output)
+    );
+    assert!(
+        stdout(&output).contains("9999 names no record"),
+        "{}",
+        text(&output)
+    );
+}

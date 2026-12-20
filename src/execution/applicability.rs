@@ -55,11 +55,7 @@ impl Runner {
     pub fn supports(self, rule: &crate::rule_definition::Metadata) -> bool {
         self.input.analyses().contains(&rule.analysis())
             && (rule.services().is_empty()
-                || (self.asynchronous
-                    && !matches!(
-                        self.input,
-                        InputKind::Html | InputKind::Email | InputKind::Pdf
-                    )))
+                || (self.asynchronous && !matches!(self.input, InputKind::Email | InputKind::Pdf)))
     }
 
     fn supports_executor(self, executor: &super::rule_executor::Executor) -> bool {
@@ -86,6 +82,7 @@ impl Runner {
             InputKind::Html => matches!(
                 executor,
                 Executor::Prose(_)
+                    | Executor::AsyncProse(_)
                     | Executor::Headings(_)
                     | Executor::EmailAddresses(_)
                     | Executor::Html(_)

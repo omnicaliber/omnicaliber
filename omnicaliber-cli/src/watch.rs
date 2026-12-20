@@ -128,6 +128,7 @@ pub(crate) async fn run(
         &BTreeMap::new(),
         &[],
         None,
+        None,
     )
     .await?;
     ended.map(|()| 0)
@@ -405,6 +406,9 @@ impl Session {
             return Ok(());
         }
         self.reported = reported;
+        if self.args.verbose {
+            super::report_views(finished.outcome.host.view_cache());
+        }
         for line in super::escaped_errors(report).into_iter().chain(
             super::unread_notes(report)
                 .map(|note| omnicaliber_core::reporting::escape_lines(&note)),

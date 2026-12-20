@@ -89,6 +89,10 @@ impl std::fmt::Display for Location {
 
 /// A normalized candidate with its location in the parent document.
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Candidate {
     /// Decoded and re-encoded PNG pixels, suitable for the vision classifier.
     pub png: Vec<u8>,
@@ -98,6 +102,10 @@ pub struct Candidate {
 
 /// Completed candidates and failures from a single extraction.
 #[derive(Debug)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Extraction {
     /// Identity of the original document bytes.
     pub parent: Snapshot,

@@ -49,17 +49,20 @@ pub(super) async fn read(path: &Path, key: &str, now: SystemTime) -> Option<Entr
     .flatten()
 }
 
-pub(super) async fn write(path: &Path, key: &str, entry: Entry) {
-    let path = path.to_owned();
+pub(super) async fn write(database: &crate::cache_directory::Database, key: &str, entry: Entry) {
+    let database = database.clone();
     let key = key.to_owned();
     // A failed write leaves the lookup result usable.
-    let _ = tokio::task::spawn_blocking(move || write_blocking(&path, &key, &entry)).await;
+    let _ = tokio::task::spawn_blocking(move || write_blocking(&database, &key, &entry)).await;
 }
 
-fn write_blocking(path: &Path, key: &str, entry: &Entry) -> Option<()> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).ok()?;
-    }
+fn write_blocking(
+    database: &crate::cache_directory::Database,
+    key: &str,
+    entry: &Entry,
+) -> Option<()> {
+    database.prepare().ok()?;
+    let path = &database.path;
     let updated = i64::try_from(entry.observed.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()?;
     let value = serde_json::to_string(entry).ok()?;
     let mut connection = connect(path).ok()?;

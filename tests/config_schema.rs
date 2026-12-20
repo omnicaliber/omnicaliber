@@ -136,6 +136,7 @@ fn plugin_configs_match_schema() {
         "plugins/dependencies/typescript-policy.json",
         "examples/docs/adr-references/omnicaliber.json",
         "examples/docs/javascript-worker/policy.json",
+        "examples/docs/pangram/policy.json",
         "examples/docs/path-references/omnicaliber.json",
         "examples/docs/project-links/omnicaliber.json",
         "examples/docs/python-worker/policy.json",
@@ -447,7 +448,7 @@ fn local_provider_examples_parse_and_unknown_settings_fail() {
         include_str!("../examples/unslop-kev.json"),
     ] {
         let config: Config = serde_json::from_str(source).unwrap();
-        assert!(!config.decisions.requires_key());
+        assert!(config.decisions.credential_variable().is_none());
         assert!(config.decisions.build("").is_ok());
         assert!(
             schema()

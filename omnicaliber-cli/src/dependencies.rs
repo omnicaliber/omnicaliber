@@ -64,39 +64,14 @@ impl Options {
         let Some(file) = &self.report else {
             return Ok(());
         };
-        // Creating the report here could add it to a file set or resolve a missing link.
-        let output = cwd.join(file);
-        if output.symlink_metadata().is_ok() {
-            return Err(format!(
-                "dependency report requires a new file: {}",
-                file.display()
-            ));
-        }
-        let key = |path: &Path| {
-            let path = cwd.join(path);
-            match (path.parent(), path.file_name()) {
-                (Some(parent), Some(name)) => parent
-                    .canonicalize()
-                    .map_or(path.clone(), |dir| dir.join(name)),
-                _ => path,
-            }
-        };
-        let destination = key(&output);
-        let others = [
-            &args.write_baseline,
-            &args.save_run,
-            &args.accounting_report,
-            &args.decision_trace,
-        ];
-        if inputs
-            .iter()
-            .filter_map(super::RunInput::path)
-            .chain(others.iter().filter_map(|other| other.as_deref()))
-            .any(|other| key(other) == destination)
-        {
-            return Err("dependency report must be separate from inputs and other outputs".into());
-        }
-        Ok(())
+        validate_destination(
+            file,
+            "dependency report",
+            args,
+            inputs,
+            cwd,
+            args.cache_diagnostics.as_deref(),
+        )
     }
 
     pub(super) fn enabled(&self) -> bool {
@@ -451,4 +426,47 @@ fn text(rows: &[Row]) -> String {
         }
     }
     out
+}
+
+pub(super) fn validate_destination(
+    file: &Path,
+    label: &str,
+    args: &super::Arguments,
+    inputs: &[super::RunInput],
+    cwd: &Path,
+    other_report: Option<&Path>,
+) -> Result<(), String> {
+    // Creating the report here could add it to a file set or resolve a missing link.
+    let output = cwd.join(file);
+    if output.symlink_metadata().is_ok() {
+        return Err(format!("{label} requires a new file: {}", file.display()));
+    }
+    let key = |path: &Path| {
+        let path = cwd.join(path);
+        match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) => parent
+                .canonicalize()
+                .map_or(path.clone(), |dir| dir.join(name)),
+            _ => path,
+        }
+    };
+    let destination = key(&output);
+    let others = [
+        &args.write_baseline,
+        &args.save_run,
+        &args.accounting_report,
+        &args.decision_trace,
+    ];
+    if inputs
+        .iter()
+        .filter_map(super::RunInput::path)
+        .chain(other_report)
+        .chain(others.iter().filter_map(|other| other.as_deref()))
+        .any(|other| key(other) == destination)
+    {
+        return Err(format!(
+            "{label} must be separate from inputs and other outputs"
+        ));
+    }
+    Ok(())
 }

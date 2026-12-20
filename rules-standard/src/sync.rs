@@ -26,6 +26,7 @@ impl RuleDefinition for Definition {
                 limitations: &[
                     "The directive must be a comment directly above a declaration, with no blank line between. A target starting with `/` is relative to the checkout root; any other path is relative to the file. Without `#name`, the target name is the declaration's own name.",
                     "Values compare by type and meaning: `10_000_000`, `1e7`, and `10000000.0` are equal, `'a'` equals `\"a\"`, and `1000` differs from `\"1000\"`. A declaration whose value is an expression or a reference is reported, because the directive can never compare it.",
+                    "Compare TypeScript arrays with Python lists or tuples of scalar literals in order. Write `omnicaliber-sync: unordered settings.py#CHANNELS` to ignore order and keep duplicate counts. Select static entries with `.url -> settings.py#SERVER.url`. A spread or dynamic key can prevent comparison.",
                     "A block is the lines between `omnicaliber-sync-begin: path#label` and `omnicaliber-sync-end`. Its target is the whole file, or the lines between `omnicaliber-label: label` and `omnicaliber-label-end` in that file. Without a base revision, only the target's existence is checked.",
                     "With `omnicaliber check --base <ref>`, a block whose lines changed since the merge-base of HEAD and `<ref>` is reported when its target region didn't change. Directive-only edits and blocks or labels added since the base don't fire. A block that can't be paired with the base, such as one in a file that may have moved from a deleted file, leaves co-change incomplete. Without `--base`, co-change is recorded as not run.",
                     "Only files with a first-party provider are read: Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, Markdown, and MDX. Markdown holds blocks and labels in HTML comments but no declarations. MDX holds directives in `{/* */}` comments and in import and export blocks, and its exported constants are declarations. Comments in component props are not read. Directives in other files are not read. A target with another extension is an execution failure, even when a worker adapter supports it.",
@@ -44,7 +45,7 @@ impl RuleDefinition for Definition {
             available_in_browser: true,
             supports_comment_bodies: false,
             on_by_default: false,
-            semantics: "2".into(),
+            semantics: "3".into(),
         }
     }
 

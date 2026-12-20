@@ -1,0 +1,12 @@
+[
+  {
+    "id": "docs@1",
+    "author": "OmniCaliber contributors",
+    "source": "examples/presets/docs.json",
+    "description": "Catch skipped heading levels in Markdown guides and agent instructions. With OmniCaliber 0.12.0, # Guide followed by ### Setup reports heading-increment at Setup. Use ## Setup to pass.",
+    "engine": "0.12.0",
+    "rules": {
+      "omnicaliber/heading-increment": { "severity": "error" }
+    }
+  }
+]

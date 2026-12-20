@@ -149,6 +149,8 @@ impl HeadingArtifact for Package {
         .into_iter()
         .enumerate()
         .map(|(index, (scope, level))| Heading {
+            text: "Title".into(),
+            top_level: true,
             id: format!("paragraph-{index}"),
             scope: scope.into(),
             level: NonZeroU32::new(level).unwrap(),
@@ -269,4 +271,106 @@ fn related_span(
         panic!("expected same artifact")
     };
     span.clone()
+}
+
+#[test]
+fn required_sections_use_top_level_decoded_names_at_the_requested_level() {
+    let rule =
+        rules_standard::required_sections(vec!["Behavior".into(), "Out  of scope".into()], 2)
+            .unwrap();
+    for source in [
+        "",
+        "---\ntitle: Widget\n---\n# Widget\n",
+        "## behavior\n### Behavior\n\n> ## Behavior\n\n- ## Out of scope\n\n```md\n## Behavior\n```\n",
+    ] {
+        let document = Document::parse_with_front_matter(source).unwrap();
+        let findings = common::lint(&document, std::slice::from_ref(&rule)).unwrap();
+        assert_eq!(
+            findings
+                .iter()
+                .map(|f| f.message.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Missing required H2 section “Behavior”.",
+                "Missing required H2 section “Out of scope”."
+            ]
+        );
+    }
+    for source in [
+        "## Behavior\n## Examples\n## Out of scope",
+        "Out &nbsp; of\n`scope`\n---\n\n## Examples\n## [**Behav**ior](url)\n## Behavior",
+    ] {
+        assert!(
+            common::lint(&Document::parse(source), std::slice::from_ref(&rule))
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let html =
+        html::Document::parse("<h2><em>Behav</em>ior</h2><h2>Out&nbsp; of scope</h2>").unwrap();
+    assert!(common::lint_html(&html, &[rule]).unwrap().is_empty());
+    let rule = rules_standard::required_sections(vec!["Behavior".into()], 3).unwrap();
+    assert!(
+        common::lint(&Document::parse("### Behavior"), &[rule])
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn required_sections_reject_invalid_policies() {
+    for (names, level) in [
+        (vec![], 2),
+        (vec![" "], 2),
+        (vec!["A", " A "], 2),
+        (vec!["A"], 0),
+        (vec!["A"], 7),
+    ] {
+        assert!(
+            rules_standard::required_sections(names.into_iter().map(String::from).collect(), level)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn project_selects_separate_requirements_for_specs_adrs_and_audits() {
+    use omnicaliber_core::config::Config;
+    use std::path::Path;
+    let config: Config =
+        serde_json::from_str(include_str!("../examples/required-sections.json")).unwrap();
+    let scoped = config
+        .compile(common::opt_in_registry(), Path::new("/project"))
+        .unwrap();
+    let document =
+        Document::parse_with_front_matter("---\ntitle: Example\n---\n# Example").unwrap();
+    for (path, expected) in [
+        (
+            "specs/a.md",
+            vec!["H2 section “Behavior”", "H2 section “Out of scope”"],
+        ),
+        (
+            "docs/adrs/b.md",
+            vec![
+                "H2 section “Context”",
+                "H2 section “Decision”",
+                "H2 section “Consequences”",
+            ],
+        ),
+        ("audits/annual/c.md", vec!["H3 section “Findings”"]),
+        ("other.md", vec![]),
+    ] {
+        let path = Path::new("/project").join(path);
+        let rules = scoped.select(Some(&path), &[]).unwrap().builtin;
+        let findings = common::lint(&document, &rules).unwrap();
+        assert_eq!(findings.len(), expected.len());
+        for name in expected {
+            assert!(
+                findings
+                    .iter()
+                    .any(|finding| finding.message.contains(name)),
+                "{name}: {findings:?}"
+            );
+        }
+    }
 }

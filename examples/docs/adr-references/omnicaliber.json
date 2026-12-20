@@ -2,7 +2,8 @@
   "project": "project.json",
   "rules": {
     "omnicaliber/references-exist": { "enabled": true },
-    "omnicaliber/stale-adr-reference": { "enabled": true }
+    "omnicaliber/stale-adr-reference": { "enabled": true },
+    "omnicaliber/valid-adr-replacement": { "enabled": true }
   },
   "overrides": [
     {

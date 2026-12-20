@@ -26,6 +26,20 @@ comments. The finalizer therefore counts as complete in `--rule-coverage` and
 adds no baseline entry. A Markdown finding beside a PNG shall still
 [match its baseline](finding-management.md#baseline-storage-and-matching).
 
+For every input format, the CLI shall count a [file-set rule](rules.md#rules-over-file-sets)
+as reading only its members. A workflow comparison still reads every workflow
+in its set, even when the command names only one. If a heading rule skips a
+PDF outside that set, both commands shall accept the workflow findings.
+Set membership leaves the [usual parsing requirements](rules.md#rules-that-cant-check-a-file)
+in place when no rule reports a skip.
+
+Like [ESLint](https://eslint.org/docs/latest/use/configure/configuration-files),
+we use file patterns to limit where a rule applies. We check the members
+the planner found because repeating the pattern match could miss exclusions.
+Treating every input as a member would let an unrelated file block the
+baseline. ESLint's configuration guide covers per-file rules and gives no
+evidence about baselines for comparisons across files.
+
 If selection fails or any rule needs media evidence, the CLI shall exit with
 status 2 and leave the existing baseline unchanged. This includes OCR, pixel
 checks and routes that must enumerate embedded images or render PDF pages,
@@ -72,9 +86,14 @@ finalization on media or establishes that adapter output stays stable.
     backslashes, and `.`/`..` components rejected. Globs and directories resolve
     relative to the current directory.
   - **Discovery shall respect ignore files by default.** Walking shall honor
-    `.gitignore`, `.ignore`, `.git/info/exclude`, global gitignore, and ignore
-    files in parent directories, even outside a Git repository. `--no-ignore`
-    shall disable all of these; it shall not change any other default.
+    parent `.ignore` files and global Git ignores. For walks starting in a Git
+    worktree, apply `.gitignore` and `.git/info/exclude` up to and including
+    the nearest repository root. A `.git` file or directory marks that root.
+    Within a Git worktree, the walker also stops inheritance at a nested
+    Jujutsu workspace (`.jj`) so each workspace controls its own exclusions.
+    For walks starting outside Git, continue to honor parent `.gitignore`
+    files. Apply patterns even to tracked files. `--no-ignore` shall disable
+    all these filters without changing other defaults.
   - Discovery shall include hidden files and directories, such as `.github`. It
     shall skip version-control metadata (`.git`, `.hg`, `.jj`, `.sl`, and `.svn`)
     and shall not follow symbolic links, independently of `--no-ignore`. An input
@@ -195,7 +214,7 @@ finalization on media or establishes that adapter output stays stable.
   Output conversion failures shall exit 2 and retain valid sibling findings.
 - `--min-severity <info|warning|error>` shall hide any finding whose resolved
   severity is below the given level, defaulting to `info` so every reportable
-  finding is shown. `--quiet` shall be sugar for `--min-severity error`; the two
+  finding is shown. `--quiet` shall set the same threshold as `--min-severity error`; the two
   options conflict. Both are a view over the already-reported findings, like
   `--show-low-confidence`: they shall change neither which rules run nor the exit
   code. A gating finding is always `error` severity and so is never hidden, so no
@@ -217,6 +236,65 @@ reportable when another check fails. A display filter (`--min-severity`,
 `--quiet`, or `--show-low-confidence`) shall never change the exit code or baseline
 contents. The error threshold also suppresses URL progress. Baseline generation has
 the success semantics in [finding management](finding-management.md).
+
+### Quiet checks
+
+For example, `omnicaliber check --quiet readme.md data.json` with a heading
+rule shall print nothing on a clean run. The same applies to directory and
+glob discovery. Repeated notices about JSON in every commit make a new
+failure harder to spot.
+
+- `--quiet` shall omit routine [rule skip messages](rules.md#rules-that-cant-check-a-file)
+  on standard error, including in watch mode. `--min-severity error` alone
+  shall keep them. Both suppress URL progress.
+- `--verbose` shall request all skip details even with `--quiet`. Plans keep
+  their usual details. Neither changes the finding threshold. Explicit
+  `--rule-coverage` reports and JSON and SARIF skip records shall remain intact.
+- An ignored file falls outside selection. An inapplicable rule skips a
+  selected file that other rules can still check. An incomplete evaluation
+  means a check was due and couldn't finish. Quiet shall retain configuration
+  errors, failures, unread text notices, discovery warnings and the error
+  when an explicit `--rule` matches no input. Silence about routine skips
+  gives no assurance that every rule checked every file.
+
+#### Evidence for quiet output
+
+The verbosity survey
+recommends a single severity threshold. A routine skip has no finding severity,
+so the threshold alone can't express the request for silence.
+
+- [Semgrep](https://docs.semgrep.dev/cli-reference) describes quiet output as
+  findings only. We follow its omission of routine status messages. We keep
+  failures because an empty list of findings can also mean a check failed.
+- [Ruff](https://docs.astral.sh/ruff/configuration/#full-command-line-interface)
+  keeps diagnostics in quiet mode and offers `--silent` to hide them too.
+  We keep error diagnostics and omit the silent option because callers need
+  the reason for a failing exit code.
+- [ESLint](https://eslint.org/docs/latest/use/command-line-interface#--quiet)
+  shows errors and usually skips warning rules. With `--max-warnings` it
+  runs those rules too. We follow the display threshold and always run the
+  selected rules. Skipping them would change baseline inputs, model work
+  and coverage when a user changes only the output.
+- [Stylelint](https://stylelint.io/user-guide/cli/#--quiet) registers only
+  error-level problems. We show the same severity but retain warning findings
+  through baseline matching so a quiet run can generate the same baseline.
+  Its help doesn't establish which rules execute.
+- [Snyk Test](https://docs.snyk.io/developer-tools/snyk-cli/commands/test#--fail-fast)
+  normally continues across projects and reports no vulnerabilities for
+  projects it couldn't scan. We likewise keep results from other inputs.
+  We reject stopping at the first error as offered by `--fail-fast` because
+  that would lose valid findings. This comparison concerns failures, not verbosity.
+- Sadowski et al. describe how developers can find even correct reports
+  unhelpful in [Tricorder](https://research.google.com/pubs/archive/43322.pdf).
+  We let users hide recurring notices but keep them by default because a
+  skip can reveal a configuration mistake. The study concerns review tools
+  and gives no evidence for making quiet output the CLI default.
+
+The issue probes
+found that ESLint 10.16.0 and Ruff 0.17.7 exited 0 with both streams empty
+for a clean file plus an explicitly excluded file under `--quiet`. Neither
+probe tested applicability. The CLI manuals above don't establish what
+happens to a rule that applies to only some selected files.
 
 ### URL check progress
 
@@ -771,6 +849,21 @@ We ran these tools on 2026-12-13, except for the SARIF standard.
 [unmatched-override tests](../../omnicaliber-cli/tests/unmatched_overrides.rs), and
 [interruption tests](../../omnicaliber-cli/tests/plugins.rs) cover this section.
 
+## GitHub CLI installation
+
+[`github/setup`](../../github/setup/action.yml) shall accept an exact numeric
+`major.minor.patch` version independently of the action commit. It shall fetch
+the matching public release at tag `v<version>` for Linux x86-64 or ARM64,
+Apple silicon macOS or Windows x86-64. Unsupported runners, invalid versions
+and unavailable assets shall fail without a fallback.
+
+The [installer](../../github/setup/install.py) shall require one exact archive
+entry in `SHA256SUMS` and verify its SHA-256 digest before extraction. It shall
+write the executable under `RUNNER_TEMP` before appending its directory to
+`GITHUB_PATH`. Setup requires no write permissions on the repository, reporting
+action or cache. [Installer tests](../../github/setup/install_tests.py) cover
+target selection and failure cases.
+
 ## GitHub publishing adapter
 
 [`github/action.yml`](../../github/action.yml) shall accept a built-in SARIF
@@ -817,6 +910,11 @@ to reuse SARIF and reviewdog's GitHub client.
   Other paths in the batch remain explicit inputs. The CLI shall skip
   `--fix` for that batch and explain why on stderr. An invalid configuration
   shall fail the hook even when no document changed.
+- For each explicit directory, including `.`, report a discovery error, name
+  the path and suggest `omnicaliber check --force-exclude .`. Keep
+  `--error-on unmatched-override` in the suggested command when present.
+  Exit 2 and retain findings from valid files. Only the CLI can supply
+  the project directory when it expands a staged root configuration.
 - Treat each other name literally, including `-`, `--fix` and glob characters.
   Use `types: []` and `types_or: [file, symlink]`. Pass the original paths to
   [file-set selection](rules.md#staged-members) before ordinary filtering.
@@ -855,6 +953,22 @@ that cost for CI. A project that needs it locally can use a separate
 `omnicaliber check .` hook with `always_run: true` and
 `pass_filenames: false`. The stock hook treats globs as literal names.
 
+[Prettier](https://prettier.io/docs/cli#file-patterns) accepts mixed files
+and directories and skips symbolic links during expansion. We follow its
+link policy for discovery. We reserve recursive expansion for ordinary
+`check` because a directory in a staged batch could let `--fix` rewrite
+unchanged files. Like [IntelliJ IDEA](https://www.jetbrains.com/help/idea/command-line-code-inspector.html#options),
+we distinguish changes from a directory scope. We reuse the ordinary
+command for directories because [pre-commit](https://pre-commit.com/#pass_filenames)
+already lets a hook turn off filename passing.
+
+The CLI checks the arguments itself because custom hook arguments can
+bypass pre-commit's file filters. This applies the reasoning in
+[End-to-End Arguments in System Design](https://web.mit.edu/Saltzer/www/publications/endtoend/endtoend.pdf)
+by analogy. The paper studies system reliability. Neither it nor the tool
+manuals measure how often a hook silently skips directories or whether
+users prefer rejection to recursion.
+
 ### Search for referring files
 
 When sync can run, search the checkout once for incoming value directives.
@@ -869,11 +983,37 @@ Observe selected referrers. Report listing, ignore, read and resolution
 errors with the surviving results and exit 2. With either baseline option,
 reject a selected outside-directory referrer before checking any files.
 
+For example, suppose an outer repository ignores `*.py` and an independent
+repository inside it tracks `limit.py`, which refers to `setting.json`.
+Checking just `setting.json`, including with `--pre-commit`, must report a
+mismatch at `limit.py`. A matching rule in the inner `.gitignore` excludes
+that source unless the caller passes `--no-ignore`.
+
+We use [ripgrep’s ignore walker](https://docs.rs/ignore/latest/ignore/struct.WalkBuilder.html#method.require_git)
+with repository detection inside Git. Disabling it everywhere lets an
+unrelated checkout hide a mismatch. Requiring Git everywhere would lose
+the filters in a source archive. Unlike [Git](https://git-scm.com/docs/gitignore),
+we match paths without consulting the index so the same local patterns
+work before and after staging.
+
+Like [SonarQube Cloud](https://docs.sonarsource.com/sonarqube-cloud/managing-your-projects/project-analysis/setting-analysis-scope/other-adjustments),
+we honor source control exclusions by default and let callers disable them.
+Its documentation leaves nested repositories unspecified.
+[Rothermel and Harrold](https://doi.org/10.1145/248233.248262) study how
+to select regression tests without missing tests that could reveal a change.
+We apply that goal to eligible referrers by searching beyond the staged
+names. Their analysis concerns program changes and gives no rule for
+where ignore inheritance should stop.
+
 ### Reusing dependency discovery
 
 The CLI has no continuous change feed. Like Git after a gap in monitoring,
 it enumerates eligible files again. Staged names alone miss untracked
-referrers. Recheck the literal marker on every source and use a digest of
+referrers. Within a scan, prepare the rules once per ordered combination
+of matching overrides. Report a failed selection for every affected path.
+Discard those results at the end of the scan.
+
+Recheck the literal marker on every eligible source and use a digest of
 marked bytes, path, format and provider version to reuse parsed links.
 Resolve aliases again and recollect selected sets. Publish the worktree
 index atomically after complete discovery. Ignore missing, incompatible or
@@ -1276,8 +1416,8 @@ Schema violations are findings with exit code 1. The truncation rule warns by de
 roots as the inventory for [project relationships](references.md#project-relationships)
 and the [reference checks](references.md). Its inventory traversal is separate
 from the literal file arguments that select documents to lint. It enables no
-rule. The configuration enables rules such as `omnicaliber/references-exist`
-and `omnicaliber/stale-adr-reference`, and each reports an execution failure
+rule. The configuration enables rules such as `omnicaliber/references-exist`,
+`omnicaliber/valid-adr-replacement` and `omnicaliber/stale-adr-reference`. Each reports an execution failure
 without the inventory or when the inventory
 [can't be built](references.md#cli-project-inputs). Other rules still run. `--project` does not accept stdin. It replaces the configuration's
 `project` file, which the CLI loads otherwise. It does not restrict input
@@ -1397,7 +1537,7 @@ each shall have a single mechanism rather than several overlapping flags or keys
 new flag or configuration key that overlaps an existing control has to clear a bar:
 it must do something the existing control cannot, and the two must declare their
 relationship with `conflicts_with` or `requires` so no run is ambiguous about which
-applies. Sugar for an existing control, such as `--quiet` for `--min-severity error`, shall be defined in terms of that control and conflict with it so the two
+applies. Sugar for an existing control shall be defined in terms of that control and conflict with it so the two
 cannot diverge.
 
 What to avoid: splitting one concern across several capability-named flags that a
@@ -1408,8 +1548,8 @@ accretion Prettier resists by default); and a surface so entangled that no singl
 control can be removed without a breaking change (pre-flat-config ESLint, which its
 maintainers found hard to unwind). When another tool or an existing mechanism is the
 obvious owner of a concern, prefer ceding it to adding a second overlapping control.
-The CLI already follows this: `--min-severity` is the one display filter with
-`--quiet` as enforced sugar, and flag relationships are declared in the parser.
+The parser rejects `--quiet` with `--min-severity` because both set the
+finding threshold. Only `--quiet` also hides routine skip messages.
 
 The configuration-surface discipline survey
 records the comparisons behind this principle and a review checklist to apply when a
@@ -1860,6 +2000,48 @@ shall default to 1,209,600 and accept integers from one through 31,536,000.
 `--cache-namespace` shall default to `default`; a changed value shall force misses.
 `--no-cache` shall bypass cache initialization, reads, writes, and coalescing.
 
+Keep cache paths stable across format changes. Use lowercase names for
+cache directories and files. Put format versions in lookup keys or database
+tables. The `views/` directory holds extracted content, `decisions.sqlite3`
+holds decisions and network observations, and `links-<digest>.index` holds
+the incoming link index for a project.
+
+### Git visibility
+
+When a native cache writer uses the default `.omnicaliber-cache` directory,
+it shall try to add a local `.gitignore` before it writes generated files.
+The rules cover the ignore file itself, sync indexes, view slots and locks,
+and the decision and proposal databases with their SQLite sidecars.
+A check in a fresh repository shall leave Git status unchanged.
+The CLI shall preserve an existing ignore file, skip a symbolic link to a
+cache directory, and leave other cache locations under user control.
+If the CLI cannot install the rules, cache files can appear in Git status.
+An ignore failure shall leave cache reads and writes available.
+
+We follow [pytest's cache provider](https://docs.pytest.org/en/stable/_modules/_pytest/cacheprovider.html)
+by keeping the rules inside the cache. We match generated names because
+pytest's `*` would also hide a user's notes in an existing directory.
+[Git](https://git-scm.com/docs/gitignore) scopes these patterns to that directory
+and continues to track committed files.
+
+[IntelliJ IDEA](https://www.jetbrains.com/help/idea/set-up-a-git-repository.html)
+documents project exclusions and local Git exclusions. We leave both to the
+user. Editing either would change repository settings during a check.
+An [empirical study of GitHub repositories](https://arxiv.org/abs/2605.16701)
+found that projects commonly include `.gitignore`. It did not compare cache
+locations or measure accidental commits. We use Git status and repeat
+checks to verify visibility and reuse.
+
+### Cache reports
+
+Native `check` shall enable [persistent view reuse](prose.md#persistent-view-reuse)
+by default, including for local rules. Use the cache directory, namespace and
+TTL above. Planning and `--no-cache` bypass view storage.
+Report view hits, misses and skipped operations under `view_cache` in the
+accounting ledger. With `--verbose`, print a summary when a view lookup occurs,
+unless the ledger goes to stderr. Verbose watch mode shall print the counts for each
+cycle it reports. An unchanged idle refresh stays silent.
+
 When `check` opens the decision cache, it shall report hits, misses,
 [hit rate and estimated savings](accounting.md#cache-accounting) on stderr. Watch mode
 shall report session totals on exit. A ledger printed to stderr shall contain
@@ -1880,8 +2062,8 @@ The [GitHub cache action](../../github/setup-cache/README.md) sets
 environment. Commands that accept the corresponding flags use these values
 before the built-in defaults. Explicit flags take precedence.
 
-Only `check` accepts `--decision-trace FILE` and `--trace-salt FILE`. Supply
-both together. They conflict with `--no-cache`, `--plan` and `--watch`.
+Only `check` accepts `--decision-trace FILE`. It requires `--trace-salt FILE`
+and conflicts with `--no-cache`, `--plan` and `--watch`.
 When the decision cache opens, the CLI reads 32 random bytes from the salt
 file and creates a [private trace](decisions.md#decision-cache-measurements).
 An existing output file or a salt of the wrong length fails initialization.
@@ -1899,7 +2081,7 @@ URL reachability uses the same directory and SQLite database, with a separate
 shares it across files and watch generations; client-construction failures
 exit with code 2. `--no-cache` also bypasses URL caching. URL observations
 use the [rule's TTL](url-reachability.md#retrieval-cache); the CLI TTL and namespace
-options above apply only to model decisions.
+options above apply to views and model decisions.
 
 Local-only runs and `--plan` shall not open or create a decision cache. Remote
 runs shall still require credentials even when every decision is cached.
@@ -1910,6 +2092,56 @@ writers. Explicit cache options shall not cause local rules to require a provide
 A blank namespace shall fail when opening a cache. Invalid TTL arguments shall
 fail argument parsing. Users may select a new namespace after a model update,
 or bypass caching for independent repeated evaluations.
+
+### Individual cache diagnostics
+
+For one input, `check --cache-diagnostics FILE --trace-salt SALT` shall
+write a separate JSON report, even with `--no-cache`. Require a new file
+(owner access only on Unix) and a private salt of 32 random bytes.
+Reject watch, plan, fix, dry-run fixes and simultaneous decision tracing.
+A report write failure must surface alongside any check error. Leave
+ordinary output, storage policy and provider admission unchanged.
+
+Version 1 identifies the selected input by a salted fingerprint of its
+command-line name. The CLI shall record only the current observations.
+Each report stands alone. Comparing reports requires no source, cache,
+salt file or provider access.
+
+Keep the working directory, input name and salt fixed across captures.
+Before comparing, verify the version and input fingerprint in both reports.
+Reject malformed observations. A damaged report can hide a second candidate
+and make a match look unique.
+
+Match a [view](prose.md#persistent-view-reuse) by step and a
+[decision](decisions.md#persistent-decision-cache) by rule and host artifact
+fingerprint. Request IDs and event positions only identify events within one run.
+Only compare component fingerprints for a unique pair. Distinguish missing
+prior evidence from multiple candidates. Matching inputs cannot establish
+that a cache entry survived or that the two requests target the same passage.
+
+Keep both reports private. Rule IDs, routes and equality patterns are visible.
+Fingerprint source and request components under separate names. Omit raw
+paths, documents, prompts, answers, credentials and credential digests.
+Never submit extra requests to explain a result.
+
+#### Which comparisons apply
+
+- Follow [Gradle and Develocity Build Scans](https://docs.gradle.org/current/userguide/build_cache_debugging.html)
+  in showing which task inputs differ. Keep comparisons local because even
+  pseudonymous reports link activity across runs.
+- Use [Bazel's paired execution logs](https://bazel.build/remote/cache-remote)
+  to isolate one edit. Reject a clean rebuild as a diagnostic prerequisite.
+  Clearing the cache destroys evidence and can force paid calls.
+- Follow [dbt's state selectors](https://docs.getdbt.com/reference/node-selection/methods)
+  in separating categories of change. Reject treating an unseen request as
+  new. A rule can submit several requests without stable node IDs.
+- Follow [Apache UIMA views](https://github.com/apache/uima-uimaj/blob/main/uimaj-documentation/src/docs/asciidoc/tug/tug.multi_views.adoc)
+  in separating one representation from its consumers. A route describes
+  which rules can read a view. It cannot prove that an adapter ran.
+- Borrow dependency fingerprints from the verifying traces in
+  Build Systems à la Carte.
+  Reject using the diagnostic trace to schedule work. Its fields explain
+  differences and can omit dependencies that the real key must retain.
 
 ## Watch mode
 
@@ -2064,6 +2296,132 @@ selection, overrides, baseline and exit-status contracts as other text formats.
 MIME parsing failures shall produce input errors. Rules that email doesn't
 support shall be [skipped](rules.md#rules-that-cant-check-a-file).
 See [Email snapshots](email.md) for decoding and evidence limits.
+
+## Sharing documentation presets
+
+The [reference tool](../../examples/presets/preset.py) demonstrates
+[0076](../decisions/0076-preset-snapshots.md). Use Python 3.11 or later
+and the trusted OmniCaliber 0.12.0 CLI on PATH. Pin those tools separately
+in CI. The tool checks the declared engine against its supported version.
+It assumes the operator installed that binary.
+
+### Try a link
+
+From a trusted checkout with the debug CLI built, set these paths before
+changing to the consuming project's root. A publisher can send a link to
+[docs.json](../../examples/presets/docs.json) at a reviewed commit.
+Save just that file as a local input in place of `$docs`. Never run a
+script supplied with an untrusted preset.
+
+```sh
+export PATH="$PWD/target/debug:$PATH"
+preset="$PWD/examples/presets/preset.py"
+docs="$PWD/examples/presets/docs.json"
+extended="$PWD/examples/presets/extended.json"
+```
+
+Run the following in a scratch directory or use an existing Markdown file.
+
+```sh
+printf '# Guide\n\n### Setup\n' > sample.md
+python3 -I "$preset" inspect "$docs" --file sample.md
+python3 -I "$preset" try "$docs" --file sample.md
+```
+
+Expect exit 1 and an `omnicaliber/heading-increment` error on line 3.
+Change `### Setup` to `## Setup` for exit 0. Neither command changes the
+gate. Repeat `--file` for other inputs.
+
+### Compose and publish
+
+Each file shall contain an array of layers. Supply project defaults first,
+then shared bundles, then local settings. This tool uses only those inputs
+and CLI defaults. It ignores the project's normal lint configuration.
+For example, save this layer as `team.json` and publish the output of
+`python3 -I "$preset" pack "$docs" team.json > guide.json` at a commit
+or as a release asset. It retains the original author's layer.
+
+```json
+[
+  {
+    "id": "team@1",
+    "engine": "0.12.0",
+    "author": "Guide editors",
+    "source": "guides/team.json",
+    "description": "Allow a gradual rollout in agent instructions.",
+    "extends": ["docs@1"],
+    "rules": {},
+    "overrides": [
+      {
+        "files": ["AGENTS.md"],
+        "rules": { "omnicaliber/heading-increment": { "severity": "warning" } }
+      }
+    ]
+  }
+]
+```
+
+- Visit layers in input order, first visiting each layer's `extends` in
+  order. Apply identical IDs once at first visit. Reject cycles, conflicting
+  definitions, multiple versions of one name and duplicate JSON keys.
+  Every supplied layer participates. Use a name made of ASCII letters,
+  digits, dots, underscores or hyphens followed by `@` and a positive integer.
+- Merge base rules by field. First mention enables a rule unless disabled.
+  Later settings replace earlier ones, including the whole options object.
+  Apply all [path overrides](rules.md#path-scoped-overrides) afterward in
+  layer order, relative to the consumer's working directory. In `inspect`,
+  read the winning base settings in `origins.base`. For each path, use
+  `configured_by` indexes in the CLI report to look up `origins.overrides`
+  and the corresponding settings in `config.overrides`. The last matching
+  entry supplying a field wins.
+- Allow only `enabled` and `severity` on `omnicaliber/heading-increment`,
+  `omnicaliber/no-em-dash` and `omnicaliber/em-dash-frequency`. The last
+  also accepts `options.max_per_1000_words`. Reject other settings. Missing
+  layers, incompatible engine declarations and unavailable rules shall
+  prevent adoption and yield exit 2 alongside independent trial results.
+  Invalid structure or conflicting definitions shall stop composition.
+
+### Review and upgrade
+
+```sh
+python3 -I "$preset" inspect guide.json --file AGENTS.md
+python3 -I "$preset" adopt guide.json --approve "$DIGEST"
+python3 -I "$preset" check --pin "$DIGEST" --file AGENTS.md
+```
+
+Set `DIGEST` to the reviewed top-level `sha256` from inspection.
+Commit `preset.lock.json`. Keep the digest outside the checkout in CI
+and repeat the last command there. Each input and the formatted snapshot
+must fit in 1 MiB. To upgrade, repeat inspection with the candidate.
+Review the unified diff of membership, settings, sources and dependencies,
+including the plugin lock, and the effective plan. Adoption shall validate
+the digest and CLI configuration before atomically replacing the snapshot.
+Failure leaves the prior snapshot intact.
+
+### Add a sandboxed phrase check
+
+Pack `"$docs" "$extended"` together to include
+[editorial@1](../../examples/presets/extended.json). Its example repository
+is fictitious. For a real deployment, publish the
+[sample component](../../wasm-sandbox/README.md#install-and-replay-a-release),
+set the repository and tag in the layer and issue a new preset version.
+In a staging directory use `plugin add` or `plugin update` with just
+`--export avoid` and the requested tag. Follow the normal cooldown,
+attestation, host approval and CI pin procedure. Keep the previous host
+approval available until the new snapshot passes review.
+
+Pass `--plugin-lock /path/to/omnicaliber.plugins.lock` to both inspection
+and adoption. Require the requested repository, tag, manifest version,
+`notes-phrases/avoid` prose export and no other grants. The plugin receives
+decoded prose and a snapshot. Inspection shall print the verified lock and
+grants without running the guest. Only a pinned check runs it. The preset
+cannot grant access, select commands or call models. A trial always omits
+the component and reports that omission as an error. A missing cache during
+locked replay shall preserve independent findings. A host that rejects the
+lock can block the invocation entirely.
+
+Run `python3 examples/presets/test_preset.py -v` with the debug CLI built.
+Build the guest first to include offline replay with synthetic attestations.
 
 ## Sandboxed CLI plugins
 
@@ -2504,7 +2862,7 @@ can't check each file, so a rule that runs on no file needs no credentials.
 the library report with `version: 4`, independently of worker protocol envelopes.
 Accepted findings shall remain present with `accepted: true` in JSON. Text and
 SARIF shall omit accepted findings. `--min-severity info|warning|error` shall
-default to `info`. `--quiet` shall mean `--min-severity error` and conflict with an
+default to `info`. `--quiet` shall set the threshold to `error` and conflict with an
 explicit `--min-severity`. Invalid severity values shall fail argument parsing.
 These flags shall filter displayed findings after baseline handling and
 gate computation, retaining error details and execution failures. Fix output
@@ -2947,8 +3305,17 @@ resolved old "guide.md":1:8 "omnicaliber/references-exist" …
 
 Without link evidence
 uncertain old "guide.md":1:8 "omnicaliber/references-exist" …
-  cannot confirm absence (dependency scope extends beyond this artifact or is unknown)
+  cannot confirm absence (missing or inconsistent link lookup evidence). Save both checks again with --save-run and complete project link lookups for this source. The new gate found no blocking findings in the checks it ran.
 ```
+
+Text and the JSON group's `reason` shall give the same
+[recheck advice](finding-management.md#when-a-clean-gate-leaves-a-finding-uncertain).
+Keep the path and the diagnostic's rule ID beside it. If the new check
+omitted `guide.md`, include that file in the new check with the original
+policy, for example `omnicaliber check --save-run after.json guide.md`.
+If the tool or evaluation identity changed, save both revisions under
+matching conditions before comparing again. Keep any
+[model explanation](decisions.md#model-output-in-saved-comparisons) separate.
 
 Show coverage changes by path and rule even when neither run found anything.
 Keep failures and route losses visible. For each rule and named file set,

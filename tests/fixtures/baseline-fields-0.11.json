@@ -1,0 +1,119 @@
+{
+  "version": 4,
+  "entries": {
+    "a.md": {
+      "version": 1,
+      "revision": {
+        "document": {
+          "namespace": "path",
+          "id": "a.md"
+        },
+        "snapshot": "634921992602518d53fe571e155e2ac3cc0c57bba4d3b702457ebcbf93f4897a",
+        "representation": "634921992602518d53fe571e155e2ac3cc0c57bba4d3b702457ebcbf93f4897a:f9fc942b5f3eeb6b9e8f473f89e649b29b6e1c7f64e9cd335be2b40c00dbaa63",
+        "evaluations": [
+          {
+            "check": "13:phrases/avoid-",
+            "semantics": "worker-rule-v1:bfdbcde36f34b12c78d2bae5bc1b2dfe28daead4e2fdd16300f86a47c86f7a2f",
+            "extraction": "source-lines-v1",
+            "scope": "source",
+            "complete": true,
+            "absence_complete": true
+          },
+          {
+            "check": "22:omnicaliber/no-em-dash-",
+            "semantics": "rule-evaluation-v1:302edb2189243886d4a41dab757209bf3454a0f6a758c3f23d49b7827a105c80",
+            "extraction": "source-lines-v1",
+            "scope": "source",
+            "complete": true,
+            "absence_complete": true
+          },
+          {
+            "check": "40:omnicaliber/front-matter-truncated-value-",
+            "semantics": "rule-definition-v2:98ca011c0db55ed9c2193480822ce92950a37f251ed39051b0e7ba3a49aeaf84",
+            "extraction": "source-lines-v1",
+            "scope": "source",
+            "complete": true,
+            "absence_complete": true
+          },
+          {
+            "check": "30:omnicaliber/suppression-reason-",
+            "semantics": "rule-definition-v2:3d73730b07888cc98bc28c8e608f5a7b1e50e197b8fc17974b010c5a412670bb",
+            "extraction": "source-lines-v1",
+            "scope": "source",
+            "complete": true,
+            "absence_complete": true
+          },
+          {
+            "check": "30:omnicaliber/unused-suppression-",
+            "semantics": "rule-evaluation-v1:36a76080f7ba1bde615248c1c76f42e454eee6c90e42ccbde2981610622044fb",
+            "extraction": "source-lines-v1",
+            "scope": "source",
+            "complete": true,
+            "absence_complete": true
+          }
+        ],
+        "occurrences": [
+          {
+            "id": "634921992602518d53fe571e155e2ac3cc0c57bba4d3b702457ebcbf93f4897a:0",
+            "evaluation": {
+              "check": "13:phrases/avoid-",
+              "semantics": "worker-rule-v1:bfdbcde36f34b12c78d2bae5bc1b2dfe28daead4e2fdd16300f86a47c86f7a2f",
+              "extraction": "source-lines-v1",
+              "scope": "source",
+              "complete": true,
+              "absence_complete": true
+            },
+            "anchors": [
+              {
+                "role": "primary",
+                "story": "source",
+                "text": "3:10:An example—aside.",
+                "occurrences": 1
+              }
+            ],
+            "positions": [
+              {
+                "start": 23,
+                "end": 30
+              }
+            ],
+            "locations": [],
+            "message": "Avoid this phrase"
+          },
+          {
+            "id": "634921992602518d53fe571e155e2ac3cc0c57bba4d3b702457ebcbf93f4897a:1",
+            "evaluation": {
+              "check": "22:omnicaliber/no-em-dash-",
+              "semantics": "rule-evaluation-v1:302edb2189243886d4a41dab757209bf3454a0f6a758c3f23d49b7827a105c80",
+              "extraction": "source-lines-v1",
+              "scope": "source",
+              "complete": true,
+              "absence_complete": true
+            },
+            "anchors": [
+              {
+                "role": "primary",
+                "story": "source",
+                "text": "10:13:An example—aside.",
+                "occurrences": 1
+              }
+            ],
+            "positions": [
+              {
+                "start": 30,
+                "end": 33
+              }
+            ],
+            "locations": [],
+            "message": "Avoid em dashes in prose; use a comma, colon, or parentheses."
+          }
+        ],
+        "failures": []
+      },
+      "accepted": [
+        "634921992602518d53fe571e155e2ac3cc0c57bba4d3b702457ebcbf93f4897a:0",
+        "634921992602518d53fe571e155e2ac3cc0c57bba4d3b702457ebcbf93f4897a:1"
+      ]
+    }
+  }
+}

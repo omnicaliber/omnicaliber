@@ -8,6 +8,31 @@ The command-line interface, or CLI, is necessary for this procedure.
 [Install the CLI](/how-to/install/) shows how to put
 the `omnicaliber` program on your `PATH`.
 
+## Keep the cache out of Git
+
+For CLI 0.12.0 and earlier, add this line to the `.gitignore` file at the repository root.
+
+```gitignore
+.omnicaliber-cache/
+```
+
+The pattern matches cache directories at any depth because it has no leading slash.
+Git continues to track files that you committed earlier.
+
+<!-- TODO(release:0.13.0): Verify the default cache exclusions. -->
+
+**Unreleased.** The [CLI from `main`](/how-to/build-cli/) writes `.omnicaliber-cache/.gitignore` if the file does not exist.
+The rules exclude the files that the CLI writes to the cache.
+
+Even a local Markdown check can save readable text in `.omnicaliber-cache/views`.
+Use `omnicaliber check --no-cache document.md` to skip both saved views and model decisions.
+A provider can charge for the same request again.
+See [how to check cache reuse](/how-to/pangram/#verify-reuse-after-a-markup-change).
+
+If you set `--cache-dir` or `OMNICALIBER_CACHE_DIR`, check the location of the new directory.
+If it is inside your repository, add its path to `.gitignore`.
+For example, use `/build/lint-cache/` for `--cache-dir build/lint-cache` when you run the CLI from the repository root.
+
 ## Check the file
 
 1. Open a terminal in the directory that contains your file. If you do not have

@@ -31,12 +31,16 @@ class FactWorkerTests(unittest.TestCase):
                         {
                             "id": "a",
                             "scope": "main",
+                            "text": "Title",
+                            "top_level": True,
                             "level": 1,
                             "span": {"start": 0, "end": 4},
                         },
                         {
                             "id": "b",
                             "scope": "main",
+                            "text": "Title",
+                            "top_level": True,
                             "level": 3,
                             "span": {"start": 5, "end": 10},
                         },

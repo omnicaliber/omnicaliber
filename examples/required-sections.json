@@ -1,0 +1,56 @@
+{
+  "rules": {},
+  "overrides": [
+    {
+      "files": [
+        "**/specs/**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/required-sections": {
+          "severity": "error",
+          "options": {
+            "names": [
+              "Behavior",
+              "Out of scope"
+            ],
+            "level": 2
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "**/adrs/**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/required-sections": {
+          "severity": "error",
+          "options": {
+            "names": [
+              "Context",
+              "Decision",
+              "Consequences"
+            ],
+            "level": 2
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "**/audits/**/*.md"
+      ],
+      "rules": {
+        "omnicaliber/required-sections": {
+          "severity": "error",
+          "options": {
+            "names": [
+              "Findings"
+            ],
+            "level": 3
+          }
+        }
+      }
+    }
+  ]
+}

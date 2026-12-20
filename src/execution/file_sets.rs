@@ -959,7 +959,7 @@ impl Host {
         inline: bool,
     ) -> Result<(), String> {
         let base = self.settings();
-        if base.overrides.is_empty()
+        if !self.configuration().has_overrides()
             && evaluations
                 .iter()
                 .all(|item| base.rules[item.rule.id.as_str()].allow_inline_suppression)

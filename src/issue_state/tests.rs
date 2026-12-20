@@ -263,7 +263,10 @@ async fn each_response_maps_to_a_distinct_outcome() {
 #[tokio::test]
 async fn fresh_observations_make_no_requests_across_services_sharing_a_database() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("cache/decisions.sqlite3");
+    let path = crate::cache_directory::Database::for_workspace(
+        directory.path(),
+        std::path::Path::new(crate::cache_directory::DEFAULT),
+    );
     let clock = Clock::at(1_000);
     let script = Arc::new(
         Script::default()
@@ -285,6 +288,12 @@ async fn fresh_observations_make_no_requests_across_services_sharing_a_database(
         );
     }
     clock.advance(DEFAULT_TTL.as_secs() - 1);
+    assert!(
+        directory
+            .path()
+            .join(".omnicaliber-cache/.gitignore")
+            .is_file()
+    );
     let second = service(&script, IssueCacheStorage::Database(path), &clock);
     let completed = second.lookup(&reference("Owner/Repo#1"), &cancel).await;
     assert_eq!(completed.outcome, IssueOutcome::Completed);
@@ -550,7 +559,7 @@ fn reset_times_are_capped_and_never_overflow() {
 #[tokio::test]
 async fn authenticated_and_anonymous_observations_are_cached_separately() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("decisions.sqlite3");
+    let path = crate::cache_directory::Database::from(directory.path().join("decisions.sqlite3"));
     let clock = Clock::at(1_000);
     let anonymous = Arc::new(Script::default().with(API, status(404)));
     let authenticated = Arc::new(Script {

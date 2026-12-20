@@ -1,0 +1,18 @@
+[
+  {
+    "id": "editorial@1",
+    "author": "OmniCaliber contributors",
+    "source": "examples/presets/extended.json",
+    "description": "Add the sandbox example's phrase check for tea to the documentation rules.",
+    "engine": "0.12.0",
+    "extends": ["docs@1"],
+    "component": {
+      "repository": "example/notes",
+      "tag": "v1",
+      "version": "1.0.0",
+      "rule": "notes-phrases/avoid",
+      "input": "decoded prose and snapshot"
+    },
+    "rules": {}
+  }
+]

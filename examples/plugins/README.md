@@ -458,6 +458,14 @@ the configuration must explicitly accept a new version.
 
 ## Structural facts
 
+To check a spec, enable `"facts/required-sections": {}` in the Markdown
+override of [facts-policy.json](facts-policy.json). The worker reads only
+`omnicaliber/headings@1`. It looks for top-level H2 headings named Behavior
+and Out of scope. A heading like `## **Behavior**` supplies the text
+`Behavior`. Each omission cites the first heading as context. With no headings
+the worker returns an error because it has no fact to cite. Use the
+[built-in rule](../required-sections.json) for file findings on empty outlines.
+
 [facts.py](facts.py) implements omnicaliber/heading-increment and omnicaliber/date-interval using host
 facts. It requires only Python's standard library and never reads the artifact.
 Run both consumers with the same policy:

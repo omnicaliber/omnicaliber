@@ -20,6 +20,8 @@ pub(crate) struct Options {
     output_format: String,
 }
 
+const UNSUPPORTED: &str = "saved runs cannot verify this rule's dependency scope";
+const LINK_GAP: &str = "missing or inconsistent link lookup evidence";
 const REFERENCES: &str = "omnicaliber/references-exist";
 
 pub(crate) fn save(
@@ -136,6 +138,8 @@ struct Finding {
     rule_id: String,
     fingerprint: String,
     message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_explanation: Option<String>,
     severity: String,
     accepted: bool,
     low_confidence: bool,
@@ -307,6 +311,26 @@ impl<'a> LinkIndex<'a> {
     }
 }
 
+fn comparable_links<'a>(
+    old: &[&'a Artifact],
+    new: &[&'a Artifact],
+    rule: &str,
+    reasons: &mut BTreeSet<&'static str>,
+) -> Option<(LinkIndex<'a>, LinkIndex<'a>)> {
+    if rule != REFERENCES || !reasons.is_empty() {
+        return None;
+    }
+    let ([left], [right]) = (old, new) else {
+        reasons.insert("multiple source routes");
+        return None;
+    };
+    let Some((a, b)) = link_checks(left).zip(link_checks(right)) else {
+        reasons.insert(LINK_GAP);
+        return None;
+    };
+    Some((LinkIndex::new(a), LinkIndex::new(b)))
+}
+
 fn declaration_gap(declaration: &Value, missing: &'static str) -> Option<&'static str> {
     let Some(values) = declaration["values"].as_object() else {
         return Some(missing);
@@ -355,6 +379,10 @@ fn document_evidence<'a>(
     Some(evidence)
 }
 
+fn missing_input(input: &Value) -> bool {
+    !input["error"].is_null() || input["snapshot"].is_null()
+}
+
 fn scopes<'a>(run: &'a Run, artifacts: &[&'a Artifact], rule: &str) -> Vec<Scope<'a>> {
     artifacts
         .iter()
@@ -372,12 +400,12 @@ fn scopes<'a>(run: &'a Run, artifacts: &[&'a Artifact], rule: &str) -> Vec<Scope
                 // Each primary snapshot matches its own run. Only external inputs must stay fixed.
                 inputs = None;
             }
-            if (rule == REFERENCES && project.is_none())
-                || (rule != REFERENCES
-                    && worker.is_none()
-                    && !a.local_rules.iter().any(|id| id == rule))
-            {
-                gaps.push("dependency scope extends beyond this artifact or is unknown");
+            if rule == REFERENCES {
+                if project.is_none() {
+                    gaps.push(LINK_GAP);
+                }
+            } else if worker.is_none() && !a.local_rules.iter().any(|id| id == rule) {
+                gaps.push(UNSUPPORTED);
             }
             if !a.snapshot["digest"].is_string() {
                 gaps.push("missing snapshot");
@@ -394,10 +422,7 @@ fn scopes<'a>(run: &'a Run, artifacts: &[&'a Artifact], rule: &str) -> Vec<Scope
             if a.skipped.iter().any(|s| s["rule"] == rule) {
                 gaps.push("skipped");
             }
-            if inputs.is_some_and(|map| {
-                map.values()
-                    .any(|i| !i["error"].is_null() || i["snapshot"].is_null())
-            }) {
+            if inputs.is_some_and(|map| map.values().any(missing_input)) {
                 gaps.push("missing dependency");
             }
             let file_set = run.file_sets.iter().any(|s| s["rule"] == rule);
@@ -435,7 +460,8 @@ fn scopes<'a>(run: &'a Run, artifacts: &[&'a Artifact], rule: &str) -> Vec<Scope
         .collect()
 }
 
-fn scope_changes(old: &[Scope<'_>], new: &[Scope<'_>]) -> BTreeSet<&'static str> {
+fn scope_changes(old: &[Scope<'_>], new: &[Scope<'_>]) -> (BTreeSet<&'static str>, bool) {
+    let mut changed = false;
     let mut reasons = BTreeSet::new();
     if let ([a], [b]) = (old, new) {
         if a.format_override != b.format_override {
@@ -456,6 +482,7 @@ fn scope_changes(old: &[Scope<'_>], new: &[Scope<'_>]) -> BTreeSet<&'static str>
         if a.extraction != b.extraction {
             reasons.insert("extraction changed");
         }
+        changed = !reasons.is_empty();
         if !a.completed {
             reasons.insert("old incomplete");
         }
@@ -471,7 +498,7 @@ fn scope_changes(old: &[Scope<'_>], new: &[Scope<'_>]) -> BTreeSet<&'static str>
             reasons.insert("missing evaluation identity");
         }
     }
-    reasons
+    (reasons, changed)
 }
 
 fn selection_gaps(
@@ -500,6 +527,87 @@ fn selection_gaps(
             .any(|artifact| artifact.skipped.iter().any(|skip| skip["rule"] == rule))
     {
         reasons.insert("skipped");
+    }
+}
+
+struct Comparison<'a> {
+    rule: &'a str,
+    reasons: &'a BTreeSet<&'static str>,
+    old: &'a [Scope<'a>],
+    new: &'a [Scope<'a>],
+    changed: bool,
+    artifacts: &'a [&'a Artifact],
+    clean: bool,
+}
+
+impl Comparison<'_> {
+    fn absence_reason(&self, path: &str) -> String {
+        let reasons = self.reasons;
+        let mut reason = format!(
+            "cannot confirm absence ({})",
+            reasons.iter().copied().collect::<Vec<_>>().join(", ")
+        );
+        if reasons.contains("missing dependency") {
+            for (side, scopes) in [("old", self.old), ("new", self.new)] {
+                for (name, input) in scopes.iter().filter_map(|s| s.inputs).flatten() {
+                    if missing_input(input) {
+                        let _ = write!(reason, ". Missing {side} input {}", json!(name));
+                        if let Some(file) = input["path"].as_str().filter(|p| !p.is_empty()) {
+                            let _ = write!(reason, " at {}", json!(file));
+                        }
+                    }
+                }
+            }
+        }
+        if reasons.contains(UNSUPPORTED) {
+            if self.rule == "omnicaliber/link-text-matches-destination" {
+                reason.push_str(
+                    ". Saved lookups verify only the target. Adding files cannot verify a label repair.",
+                );
+            } else {
+                reason
+                    .push_str(". Adding files alone cannot establish which inputs this rule used.");
+            }
+        } else if reasons.contains(LINK_GAP) {
+            reason.push_str(". Save both checks again with --save-run and complete project link lookups for this source.");
+        } else if reasons.contains("missing dependency") {
+            reason.push_str(
+                ". Restore the missing input and repeat the affected check with --save-run.",
+            );
+        } else if reasons.contains("new rule selection missing") {
+            if self
+                .artifacts
+                .iter()
+                .any(|a| !a.failures.is_empty() || !a.execution_errors.is_empty())
+            {
+                reason.push_str(". Address the reported failures and repeat the new check with --save-run for this path and rule.");
+            } else {
+                let action = if self.artifacts.is_empty() {
+                    "include"
+                } else {
+                    "ensure this rule runs on"
+                };
+                let _ = write!(
+                    reason,
+                    ". If the path still exists, {action} {} in the new check and save it with --save-run under the original policy.",
+                    json!(path)
+                );
+            }
+        } else if reasons.contains("missing worker dependency declaration")
+            || reasons.contains("missing adapter dependency declaration")
+            || reasons.contains("unknown worker dependency value")
+        {
+            reason.push_str(". The worker and any adapter must declare all dependency values before a recheck can verify a repair.");
+        } else if reasons.contains("old incomplete") || reasons.contains("new incomplete") {
+            reason.push_str(". Inspect the reported coverage gaps and repeat the incomplete check with --save-run for this path and rule.");
+        }
+        if self.changed && !reasons.contains(UNSUPPORTED) {
+            if !reason.ends_with('.') {
+                reason.push('.');
+            }
+            reason.push_str(" Save both revisions with --save-run using the same tool, format, policy and external inputs.");
+        }
+        reason
     }
 }
 
@@ -911,7 +1019,7 @@ impl Diff {
             for rule in rules {
                 let prev = scopes(old, a, rule);
                 let next = scopes(new, b, rule);
-                let mut reasons = scope_changes(&prev, &next);
+                let (mut reasons, changed) = scope_changes(&prev, &next);
                 if prev != next
                     || next.iter().any(|s| {
                         !s.completed
@@ -933,22 +1041,20 @@ impl Diff {
                     reasons.insert("tool version changed");
                 }
                 selection_gaps(&prev, &next, b, rule, &mut reasons);
-                let links = match (a, b) {
-                    ([left], [right]) if reasons.is_empty() && rule == REFERENCES => {
-                        link_checks(left)
-                            .zip(link_checks(right))
-                            .map(|(a, b)| (LinkIndex::new(a), LinkIndex::new(b)))
-                    }
-                    _ => None,
-                };
-                if rule == REFERENCES && links.is_none() && reasons.is_empty() {
-                    reasons.insert("multiple source routes");
-                }
+                let links = comparable_links(a, b, rule, &mut reasons);
                 diff.match_rule(
                     path,
                     groups(a, rule, links.as_ref().map(|(old, _)| old)),
                     groups(b, rule, links.as_ref().map(|(_, new)| new)),
-                    &reasons,
+                    &Comparison {
+                        rule,
+                        reasons: &reasons,
+                        old: &prev,
+                        new: &next,
+                        changed: changed || old.tool_version != new.tool_version,
+                        artifacts: b,
+                        clean: new.gate == "clean",
+                    },
                     links.as_ref(),
                     verified.get(rule.as_str()),
                 );
@@ -962,11 +1068,11 @@ impl Diff {
         path: &str,
         old: Groups<'_>,
         new: Groups<'_>,
-        reasons: &BTreeSet<&str>,
+        comparison: &Comparison<'_>,
         links: Option<&(LinkIndex<'_>, LinkIndex<'_>)>,
         sets: Option<&VerifiedSets<'_>>,
     ) {
-        let local = reasons.is_empty() && links.is_none();
+        let local = comparison.reasons.is_empty() && links.is_none();
         // Reserve unique contexts before considering excerpts shared by several findings.
         let exact = old
             .iter()
@@ -1025,7 +1131,7 @@ impl Diff {
                 }
                 _ => {
                     self.counts.uncertain += prior.len();
-                    let reason = if !current.is_empty() {
+                    let mut reason = if !current.is_empty() {
                         format!(
                             "ambiguous match ({} old, {} new, no unique correspondence)",
                             prior.len(),
@@ -1038,11 +1144,13 @@ impl Diff {
                     } else if comparable {
                         "derived fragment lacks unique context".to_owned()
                     } else {
-                        format!(
-                            "cannot confirm absence ({})",
-                            reasons.iter().copied().collect::<Vec<_>>().join(", ")
-                        )
+                        comparison.absence_reason(path)
                     };
+                    if current.is_empty() && comparison.clean {
+                        reason.push_str(
+                            " The new gate found no blocking findings in the checks it ran.",
+                        );
+                    }
                     ("uncertain", Some(reason))
                 }
             };
@@ -1200,6 +1308,9 @@ fn render(diff: &Diff) -> String {
                     f["low_confidence"],
                     f["confidence"]
                 );
+                if let Some(explanation) = f.get("model_explanation") {
+                    let _ = writeln!(text, "  model output: {explanation}");
+                }
                 if let Some(resolution) = group["resolution"].as_str() {
                     let _ = writeln!(text, "  link resolution: {resolution}");
                 }

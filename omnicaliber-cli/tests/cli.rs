@@ -285,6 +285,12 @@ fn rule_coverage_distinguishes_empty_skipped_checked_and_incomplete() {
     scan(&["--write-baseline", "baseline.json", "a.md"], 0);
     let accepted = scan(&["--baseline", "baseline.json", "a.md"], 0);
     assert_eq!(accepted["rule_coverage"][id]["status"], "checked");
+    let quiet = scan(&["--quiet", "--baseline", "baseline.json", "a.md"], 0);
+    assert_eq!(
+        quiet["artifacts"][0]["comparison"]["matches"][0]["accepted"],
+        true
+    );
+    assert_eq!(quiet["rule_coverage"], accepted["rule_coverage"]);
     settings["overrides"] = serde_json::json!([
         {"files": ["a.md"], "rules": {id: {"enabled": false}}},
         {"files": ["other.md"], "rules": {"omnicaliber/heading-increment": {"enabled": true}}}
@@ -1376,24 +1382,13 @@ fn html_stdin_and_explicit_format() {
         Some(0)
     );
     assert_eq!(run(&["--format", "bogus", "-"], b"").status.code(), Some(2));
-    let unsupported = run(
-        &[
-            "--format",
-            "html",
-            "--config",
-            "examples/unslop-jev.json",
-            "--env-file",
-            "missing.env",
-            "-",
-        ],
-        b"<p>Text</p>",
+    let plan = run(
+        &["--format","html","--config","examples/unslop-jev.json","--budget","examples/budget.json5","--plan","--env-file","missing.env","-"],
+        b"<p>The instructions explain how to open the document and edit the first paragraph.</p><script>Hidden words.</script>",
     );
-    assert_eq!(unsupported.status.code(), Some(0));
-    assert!(
-        String::from_utf8(unsupported.stderr)
-            .unwrap()
-            .contains("-: skipped omnicaliber/unslop-jev: does not support HTML")
-    );
+    assert!(plan.status.success(), "{plan:?}");
+    let report: serde_json::Value = serde_json::from_slice(&plan.stdout).unwrap();
+    assert_eq!(report["entries"].as_array().unwrap().len(), 1, "{report}");
 }
 
 #[test]
@@ -1968,22 +1963,13 @@ fn ubiquitous_language_is_listed_and_empty_input_needs_no_remote_request() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let unsupported = run(
-        &[
-            "--config",
-            "examples/ubiquitous-language.json",
-            "--format",
-            "html",
-            "-",
-        ],
-        b"<p>Text.</p>",
+    let plan = run(
+        &["--format","html","--config","examples/ubiquitous-language.json","--budget","examples/budget.json5","--plan","--env-file","missing.env","-"],
+        b"<p>The instructions explain how to open the document and edit the first paragraph.</p><script>Hidden words.</script>",
     );
-    assert_eq!(unsupported.status.code(), Some(0));
-    assert!(
-        String::from_utf8(unsupported.stderr)
-            .unwrap()
-            .contains("does not support HTML")
-    );
+    assert!(plan.status.success(), "{plan:?}");
+    let report: serde_json::Value = serde_json::from_slice(&plan.stdout).unwrap();
+    assert_eq!(report["entries"].as_array().unwrap().len(), 1, "{report}");
 }
 
 #[test]
@@ -2131,7 +2117,7 @@ fn git_plan_reports_hypothetical_savings_for_unchanged_files() {
 }
 
 #[test]
-fn decision_cache_controls_do_not_create_storage_for_local_or_planning_runs() {
+fn local_checks_cache_views_without_decisions_and_plans_write_neither() {
     let root = std::env::temp_dir().join(format!("lint-cache-cli-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let cache = root.join("cache");
@@ -2142,7 +2128,10 @@ fn decision_cache_controls_do_not_create_storage_for_local_or_planning_runs() {
             .code(),
         Some(0)
     );
-    assert!(!cache.exists());
+    assert!(cache.join("views").is_dir());
+    assert!(!cache.join(".gitignore").exists());
+    assert!(!cache.join("decisions.sqlite3").exists());
+    std::fs::remove_dir_all(&cache).unwrap();
     let plan = run(
         &[
             "--config",
@@ -2858,7 +2847,7 @@ fn min_severity_and_quiet_filter_display_without_changing_the_gate() {
     assert!(out.contains("warning: omnicaliber/no-em-dash:"), "{out}");
     assert!(!out.contains("omnicaliber/em-dash-frequency:"), "{out}");
 
-    // `--quiet` (sugar for `--min-severity error`) hides every advisory finding,
+    // Both flags hide every advisory finding,
     // and the run still exits 0 because nothing gated.
     for quiet in [vec!["--quiet"], vec!["--min-severity", "error"]] {
         let hushed = invoke(advisory, &quiet);
@@ -2875,7 +2864,7 @@ fn min_severity_and_quiet_filter_display_without_changing_the_gate() {
     assert_eq!(gated.status.code(), Some(1));
     assert!(out.contains("error: omnicaliber/no-em-dash:"), "{out}");
 
-    // The view filter and the quiet alias are one concern, so they conflict.
+    // Only one flag can set the severity threshold.
     assert_eq!(
         invoke(advisory, &["--quiet", "--min-severity", "warning"])
             .status
@@ -3512,6 +3501,68 @@ fn command_output(root: &std::path::Path, args: &[&str], status: i32) -> Output 
         });
     assert_eq!(output.status.code(), Some(status), "{output:?}");
     output
+}
+
+#[test]
+fn pre_commit_reports_directories_alongside_literal_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(
+        root.join("omnicaliber.json5"),
+        "{rules: {'omnicaliber/no-em-dash': {severity: 'error'}}}",
+    )
+    .unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    let hook = |args: &[&str], code| {
+        discovery_output(
+            root,
+            &[&["--force-exclude", "--pre-commit"][..], args].concat(),
+            code,
+        )
+    };
+    let rejected = |args: &[&str], directory: &str, command: &str| {
+        let output = hook(args, 2);
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(&format!("{directory}: --pre-commit")),
+            "{stderr}"
+        );
+        assert!(stderr.contains(command), "{stderr}");
+        assert!(!stderr.contains("requires a directory"), "{stderr}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let full = "omnicaliber check --force-exclude .";
+    let empty = hook(&["--", "omnicaliber.json5", "docs"], 2);
+    let stderr = String::from_utf8(empty.stderr).unwrap();
+    assert!(stderr.contains("docs: --pre-commit"), "{stderr}");
+    assert!(stderr.contains(full), "{stderr}");
+    assert!(stderr.contains("no lintable files"), "{stderr}");
+
+    std::fs::write(root.join("docs/test.md"), "a—b").unwrap();
+    std::fs::write(root.join("README.md"), "ok").unwrap();
+    std::fs::write(root.join("a[1].md"), "a—b").unwrap();
+    let clean = rejected(&["--", "docs", "README.md"], "docs", full);
+    assert!(!clean.contains("docs/test.md:"), "{clean}");
+    let mixed = rejected(&["--", "a[1].md", "docs"], "docs", full);
+    assert!(mixed.contains("a[1].md:"), "{mixed}");
+    assert!(!mixed.contains("docs/test.md:"), "{mixed}");
+    rejected(
+        &["--error-on", "unmatched-override", "--", "."],
+        ".",
+        "omnicaliber check --force-exclude --error-on unmatched-override .",
+    );
+    let expanded = rejected(&["--", "omnicaliber.json5", "."], ".", full);
+    assert!(expanded.contains("docs/test.md:"), "{expanded}");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("docs", root.join("linked")).unwrap();
+        hook(&["--", "linked", "README.md"], 0);
+    }
+    discovery_output(
+        root,
+        &["--force-exclude", "--error-on", "unmatched-override", "."],
+        1,
+    );
 }
 
 #[cfg(unix)]
@@ -4329,6 +4380,7 @@ fn url_progress_counts_final_results_and_keeps_json_clean() {
             }
             match dead.accept() {
                 Ok((mut socket, _)) => {
+                    socket.set_nonblocking(false).unwrap();
                     socket
                         .set_read_timeout(Some(Duration::from_secs(2)))
                         .unwrap();
@@ -4906,6 +4958,94 @@ fn malformed_input_fails_only_when_a_rule_reads_it_or_nothing_is_skipped() {
             "{stderr}"
         );
     }
+}
+
+#[test]
+fn quiet_hides_routine_skips_but_keeps_errors_and_coverage() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let rule = "omnicaliber/heading-increment";
+    std::fs::write(root.join("a.md"), "# Title\n").unwrap();
+    std::fs::write(root.join("data.json"), "{}").unwrap();
+    std::fs::write(
+        root.join("rules.json5"),
+        common::only_text("{rules: {'omnicaliber/heading-increment': {severity: 'error'}}}"),
+    )
+    .unwrap();
+    let check = |flags: &[&str], paths: &[&str], code| {
+        let output = run_with_input(
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(root)
+                .args(["check", "--no-env-file", "--config", "rules.json5"])
+                .args(flags)
+                .args(paths),
+            b"",
+        );
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let named = ["a.md", "data.json"];
+    for (paths, notice) in [
+        (&["."][..], "Some rules don't apply to 1 file"),
+        (
+            &named[..],
+            "data.json: skipped omnicaliber/heading-increment",
+        ),
+    ] {
+        let normal = check(&[], paths, 0);
+        assert!(normal.1.contains(notice), "{normal:?}");
+        assert_eq!(check(&["--min-severity", "error"], paths, 0), normal);
+        assert_eq!(
+            check(&["--quiet"], paths, 0),
+            (String::new(), String::new())
+        );
+        assert!(
+            check(&["--quiet", "--verbose"], paths, 0)
+                .1
+                .contains("data.json: skipped")
+        );
+    }
+    let budget = workspace_root().join("examples/budget.json5");
+    let (_, plan) = check(
+        &["--quiet", "--plan", "--budget", budget.to_str().unwrap()],
+        &["."],
+        0,
+    );
+    assert!(
+        plan.contains("data.json: skipped omnicaliber/heading-increment"),
+        "{plan}"
+    );
+
+    let json = check(
+        &["--quiet", "--rule-coverage", "--output-format", "json"],
+        &named,
+        0,
+    )
+    .0;
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(report["artifacts"][1]["skipped"][0]["rule"], rule);
+    assert_eq!(report["rule_coverage"][rule]["skipped"], 1);
+    let sarif = check(&["--quiet", "--output-format", "sarif"], &named, 0).0;
+    assert!(sarif.contains("data.json: skipped omnicaliber/heading-increment"));
+    assert!(
+        check(&["--quiet", "--rule", rule], &["data.json"], 2)
+            .1
+            .contains(rule)
+    );
+
+    std::fs::write(root.join("a.md"), "# Title\n\n### Jump\n").unwrap();
+    std::fs::write(root.join("bad.md"), [0xff]).unwrap();
+    let (out, err) = check(&["--quiet"], &["."], 2);
+    assert!(out.contains(rule), "{out}");
+    assert!(err.contains("bad.md"), "{err}");
+    assert!(!err.contains("don't apply"), "{err}");
+
+    std::fs::write(root.join("rules.json5"), "{rules: {'unknown/rule': {}}}").unwrap();
+    let (_, error) = check(&["--quiet"], &named, 2);
+    assert!(error.contains("unknown/rule"), "{error}");
 }
 
 #[test]
@@ -5487,6 +5627,7 @@ fn unread_text_is_reported_without_changing_the_gate() {
     let line = "a.md:5:5: text not checked: CommonMark reads the indented text after \
                 `!!! note` as code";
 
+    assert!(invoke(&["--quiet"]).1.contains(line));
     let (_, stderr) = invoke(&[]);
     assert_eq!(stderr.matches(line).count(), 1, "{stderr}");
 
@@ -5637,6 +5778,25 @@ fn overrides_and_report_keys_follow_each_kind_of_input() {
         severities(&report),
         [("./-".into(), "warning".into())].into()
     );
+}
+
+#[test]
+fn write_baseline_identifies_an_outside_destination_and_suggests_a_local_path() {
+    let (project, work) = overridden_project();
+    let write = |path: &str| run_json(&work, &["--no-env-file", "--write-baseline", path, "."], "");
+    let (code, _, errors) = write("../candidate.json");
+    assert_eq!(code, Some(2), "{errors}");
+    assert!(
+        errors.contains("--write-baseline ../candidate.json is outside the current directory")
+            && errors.contains("such as ./candidate.json")
+            && !errors.contains("baseline inputs"),
+        "{errors}"
+    );
+    assert!(!project.path().join("candidate.json").exists());
+
+    let (code, _, errors) = write("candidate.json");
+    assert_eq!(code, Some(0), "{errors}");
+    assert!(work.join("candidate.json").is_file());
 }
 
 #[test]
@@ -6427,4 +6587,354 @@ result = {'findings':[finding] if r['export'].endswith('internal-links') else []
             assert!(!root.join("deps.json").exists());
         }
     }
+}
+
+#[test]
+fn pangram_plans_decoded_prose_and_png_without_credentials() {
+    let plan = |format: &str, input: &[u8], rule: &str| {
+        let output = run(
+            &[
+                "--config",
+                "examples/docs/pangram/policy.json",
+                "--budget",
+                "examples/docs/pangram/budget.json",
+                "--rule",
+                rule,
+                "--plan",
+                "--env-file",
+                "missing.env",
+                "--format",
+                format,
+                "-",
+            ],
+            input,
+        );
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let prose = "omnicaliber/ai-generated-prose";
+    let hidden = "x ".repeat(800);
+    let short = format!("<script>{hidden}</script><p>{}</p>", "é".repeat(299));
+    assert_eq!(
+        plan("html", short.as_bytes(), prose)["entries"],
+        serde_json::json!([])
+    );
+    let html = format!("<script>{hidden}</script><p>{}</p>", "abc ".repeat(100));
+    let result = plan("html", html.as_bytes(), prose);
+    assert_eq!(result["estimated_usd"], 0.05);
+    assert_eq!(result["entries"][0]["model"], "pangram-4.1");
+    let markdown = format!("~~~\n{hidden}\n~~~\n\n{}", "word ".repeat(101));
+    assert_eq!(
+        plan("markdown", markdown.as_bytes(), prose)["estimated_usd"],
+        0.1
+    );
+    let png = resvg::tiny_skia::Pixmap::new(8, 4)
+        .unwrap()
+        .encode_png()
+        .unwrap();
+    let image = plan("image", &png, "omnicaliber/ai-generated-image");
+    assert_eq!(image["estimated_usd"], 0.25);
+    assert_eq!(image["entries"][0]["model"], "pangram-image-1");
+}
+
+#[test]
+fn pangram_refuses_over_budget_before_submission() {
+    let output = run_with_input(
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(workspace_root())
+            .env("PANGRAM_API_KEY", "test-only")
+            .args([
+                "check",
+                "--config",
+                "examples/docs/pangram/policy.json",
+                "--budget",
+                "examples/docs/pangram/budget.json",
+                "--no-env-file",
+                "--no-cache",
+                "-",
+            ]),
+        "word ".repeat(701).as_bytes(),
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("budget exhausted"),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn pangram_guide_plans_one_five_cent_request_outside_the_repository() {
+    let directory = tempfile::tempdir().unwrap();
+    let example = workspace_root().join("examples/docs/pangram");
+    for file in ["policy.json", "budget.json", "article.md"] {
+        std::fs::copy(example.join(file), directory.path().join(file)).unwrap();
+    }
+    let output = run_with_input(
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(directory.path())
+            .args([
+                "check",
+                "--config",
+                "policy.json",
+                "--budget",
+                "budget.json",
+                "--plan",
+                "article.md",
+            ]),
+        b"",
+    );
+    assert!(output.status.success(), "{output:?}");
+    let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(plan["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(plan["estimated_usd"], 0.05);
+}
+
+#[test]
+fn default_cache_keeps_generated_files_out_of_git() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cache = root.join(".omnicaliber-cache");
+    let run = |program: &str, args: &[&str]| {
+        let output = run_with_input(
+            tokio::process::Command::new(program)
+                .current_dir(root)
+                .env_remove("OMNICALIBER_CACHE_DIR")
+                .args(args),
+            b"",
+        );
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        output
+    };
+    let status = || run("git", &["status", "--porcelain", "--untracked-files=all"]).stdout;
+    let check = |args: &[&str]| {
+        run(
+            env!("CARGO_BIN_EXE_omnicaliber"),
+            &[&["check", "--no-env-file"][..], args].concat(),
+        )
+    };
+    run("git", &["init", "-q"]);
+    std::fs::write(root.join(".gitignore"), "local.txt\n").unwrap();
+    std::fs::write(
+        root.join("omnicaliber.json"),
+        common::only_text(r#"{"rules":{"omnicaliber/sync":{"severity":"error"},"omnicaliber/no-em-dash":{"enabled":true}}}"#),
+    )
+    .unwrap();
+    std::fs::write(root.join("setting.json"), r#"{"max":200}"#).unwrap();
+    std::fs::write(
+        root.join("limit.py"),
+        "# omnicaliber-sync: /setting.json#max\nROOT_LINE_LIMIT = 200\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("sample.md"), "Clean.").unwrap();
+    run("git", &["add", "."]);
+    let staged = status();
+    check(&["--no-cache", "setting.json"]);
+    check(&[
+        "--no-cache",
+        "--rule",
+        "omnicaliber/no-em-dash",
+        "sample.md",
+    ]);
+    assert!(!cache.exists());
+    check(&["setting.json"]);
+    let index = std::fs::read_dir(&cache)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "index"))
+        .unwrap();
+    let modified = index.metadata().unwrap().modified().unwrap();
+    check(&["setting.json"]);
+    assert_eq!(index.metadata().unwrap().modified().unwrap(), modified);
+    assert_eq!(status(), staged);
+
+    std::fs::remove_dir_all(&cache).unwrap();
+    let view = ["--verbose", "--rule", "omnicaliber/no-em-dash", "sample.md"];
+    check(&view);
+    let warm = check(&view);
+    assert!(
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&warm.stdout),
+            String::from_utf8_lossy(&warm.stderr)
+        )
+        .contains("1 hits, 0 misses")
+    );
+    assert_eq!(status(), staged);
+    std::fs::write(cache.join("notes.txt"), "mine").unwrap();
+    assert!(String::from_utf8_lossy(&status()).contains(".omnicaliber-cache/notes.txt"));
+    std::fs::write(cache.join(".gitignore"), "custom\n").unwrap();
+    check(&["setting.json"]);
+    assert_eq!(
+        std::fs::read_to_string(cache.join(".gitignore")).unwrap(),
+        "custom\n"
+    );
+    check(&["--cache-dir", ".", "setting.json"]);
+    assert_eq!(
+        std::fs::read_to_string(root.join(".gitignore")).unwrap(),
+        "local.txt\n"
+    );
+}
+
+#[test]
+fn view_cache_restarts_and_bypass() {
+    let dir = tempfile::tempdir().unwrap();
+    for extension in ["md", "html", "mdx"] {
+        let path = dir.path().join(format!("sample.{extension}"));
+        std::fs::write(&path, "a—b").unwrap();
+        let check = |flags: &[&str]| {
+            let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(dir.path())
+                .args([
+                    "check",
+                    "--no-env-file",
+                    "--rule",
+                    "omnicaliber/no-em-dash",
+                    "--verbose",
+                ])
+                .args(flags)
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+        };
+        assert!(!check(&["--no-cache"]).contains("View cache"));
+        assert!(check(&[]).contains("0 hits, 1 misses"));
+        assert!(check(&[]).contains("1 hits, 0 misses"));
+        assert!(check(&["--cache-namespace", "another"]).contains("0 hits, 1 misses"));
+        std::fs::write(&path, "\n\na—b").unwrap();
+        let changed = check(&[]);
+        assert!(
+            changed.contains("0 hits, 1 misses") && changed.contains(":3:2:"),
+            "{changed}"
+        );
+    }
+}
+
+#[test]
+fn view_cache_keys_include_selected_front_matter() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("article.md");
+    std::fs::write(&path, "---\ntitle: A—B\n---\nNo dash.").unwrap();
+    for (field, hit, finding) in [
+        ("title", false, true),
+        ("author", false, false),
+        ("title", true, true),
+    ] {
+        let policy = serde_json::json!({"structured":{"front_matter_fields":[field]},"rules":{"omnicaliber/no-em-dash":{}}});
+        std::fs::write(dir.path().join("omnicaliber.json"), policy.to_string()).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(dir.path())
+            .args([
+                "check",
+                "--no-env-file",
+                "--verbose",
+                "--rule",
+                "omnicaliber/no-em-dash",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).contains(":2:9:"),
+            finding,
+            "{output:?}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).contains("1 hits"),
+            hit,
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn view_cache_reports_extraction_separately_from_spend() {
+    let dir = tempfile::tempdir().unwrap();
+    let example = workspace_root().join("examples/docs/pangram");
+    std::fs::write(
+        dir.path().join("omnicaliber.json"),
+        r#"{"rules":{"omnicaliber/no-em-dash":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("article.md"), "Some text.").unwrap();
+    for hits in [0, 1] {
+        let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .current_dir(dir.path())
+            .args(["check", "--no-env-file", "--budget"])
+            .arg(example.join("budget.json"))
+            .arg("article.md")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(
+            report["view_cache"],
+            serde_json::json!({"hits":hits,"misses":1-hits,"skipped":0})
+        );
+        assert_eq!(report["entries"], serde_json::json!([]));
+    }
+}
+
+#[test]
+fn cache_diagnostics_capture_one_private_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, data: &[u8]| std::fs::write(dir.path().join(name), data).unwrap();
+    write("salt", &[42; 32]);
+    write("private.md", b"Private sentence.");
+    let check = |file: &str, flags: &[&str]| {
+        run_with_input(
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(dir.path())
+                .args([
+                    "check",
+                    "--no-env-file",
+                    "--rule",
+                    "omnicaliber/no-em-dash",
+                    "--trace-salt",
+                    "salt",
+                    "--cache-diagnostics",
+                    file,
+                    "private.md",
+                ])
+                .args(flags),
+            b"",
+        )
+    };
+    let view = |file: &str| {
+        let data = std::fs::read_to_string(dir.path().join(file)).unwrap();
+        assert!(!data.contains("private.md") && !data.contains("Private sentence"));
+        let report: serde_json::Value = serde_json::from_str(&data).unwrap();
+        report["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["step"] == "markdown")
+            .unwrap()
+            .clone()
+    };
+    assert!(check("first", &[]).status.success());
+    assert!(view("first").get("comparison").is_none());
+    assert_eq!(view("first")["outcome"], "absent");
+    write("private.md", b"**Private** sentence.");
+    assert!(check("second", &[]).status.success());
+    assert_ne!(
+        view("first")["inputs"]["source"],
+        view("second")["inputs"]["source"]
+    );
+    assert_eq!(view("second")["outcome"], "absent");
+    assert!(check("off", &["--no-cache"]).status.success());
+    assert_eq!(view("off")["outcome"], "bypass");
+    assert!(!check("first", &[]).status.success());
+    assert!(check("hit", &[]).status.success());
+    assert_eq!(view("hit")["outcome"], "hit");
+    let rejected = check("invalid", &["--compare-cache", "first"]);
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("--compare-cache"));
+    assert!(!dir.path().join("invalid").exists());
 }

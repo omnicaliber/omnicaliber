@@ -79,7 +79,7 @@
     },
     "sources": {
       "type": "object",
-      "maxProperties": 512,
+      "maxProperties": 1024,
       "propertyNames": {
         "pattern": "^[A-Za-z0-9_.-]+$",
         "maxLength": 64,
@@ -485,7 +485,8 @@
           "type": "string",
           "enum": [
             "openrouter",
-            "system-one"
+            "system-one",
+            "pangram"
           ],
           "default": "openrouter"
         },

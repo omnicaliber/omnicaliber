@@ -60,6 +60,11 @@ fn write(root: &Path, path: &str, source: &str) {
     fs::write(path, source).unwrap();
 }
 
+fn write_decision(root: &Path, path: &str, header: &str) {
+    let sections = "\n## Context\n\n## Decision\n\n## Consequences\n";
+    write(root, path, &format!("{header}{sections}"));
+}
+
 fn run(root: &Path) -> Output {
     run_with_build_exit(root, 0)
 }
@@ -137,7 +142,7 @@ exec "$SELF_LINT_TEST_BINARY" "$@"
     for (path, source) in COPIED {
         write(&root, path, source);
     }
-    write(
+    write_decision(
         &root,
         "docs/decisions/0001-example.md",
         "---\nstatus: accepted\ndate: 2026-12-01\nvisibility: internal\n---\n\n# 0001: Example decision\n",
@@ -371,12 +376,12 @@ fn self_lint_compares_action_versions_across_workflows_and_mirror_templates() {
 #[test]
 fn self_lint_reports_links_to_wholly_superseded_records() {
     let root = fixture("supersession");
-    write(
+    write_decision(
         &root,
         "docs/decisions/0002-replacement.md",
         "---\nstatus: accepted\ndate: 2026-12-02\nvisibility: internal\n---\n\n# 0002: Replacement\n",
     );
-    write(
+    write_decision(
         &root,
         "docs/decisions/0001-example.md",
         "---\nstatus: superseded\ndate: 2026-12-01\nsuperseded_by: 0002\nvisibility: internal\n---\n\n# 0001: Example decision\n",
@@ -402,7 +407,7 @@ fn self_lint_reports_links_to_wholly_superseded_records() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 
     // The record schema keeps the status and the replacement field together.
-    write(
+    write_decision(
         &root,
         "docs/decisions/0001-example.md",
         "---\ndate: 2026-12-01\nsuperseded_by: 0002\nvisibility: internal\n---\n\n# 0001: Example decision\n",
@@ -429,7 +434,7 @@ fn self_lint_checks_spec_references_and_decision_metadata() {
         "docs/requirements/check.md",
         "---\nvisibility: internal\n---\n\nADR 0098 and ADR-0099. See `src/missing.rs`.\n",
     );
-    write(
+    write_decision(
         &root,
         "docs/decisions/0002-other.md",
         "---\nstatus: accepted\ndate: 2026-12-02\nvisibility: internal\n---\n\n# 0002: Other\n",
@@ -439,7 +444,7 @@ fn self_lint_checks_spec_references_and_decision_metadata() {
         "AGENTS.md",
         "[Missing](README.md#absent) [ADR 0001](docs/decisions/0002-other.md) [ADR-0002](README.md)\n",
     );
-    write(
+    write_decision(
         &root,
         "docs/decisions/0001-example.md",
         "---\nvisibility: internal\nstatus: typo\ndate: 2026-02-31\n---\n",

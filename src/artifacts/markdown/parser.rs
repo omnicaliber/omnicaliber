@@ -76,6 +76,7 @@ pub(super) fn parse_body(source: &str, body_start: usize) -> Document<'_> {
         syntax: Syntax::CommonMark,
         front_matter: None,
         prose_fields: std::collections::BTreeSet::new(),
+        decoded: None,
         nodes,
         definitions,
         line_index: SourceIndex::default(),

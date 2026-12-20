@@ -91,8 +91,8 @@ impl FetchCache {
             {
                 return FetchResult::cached(stored.outcome.clone());
             }
-            if let super::CacheStorage::Database(path) = &self.storage
-                && let Some(stored) = super::storage::read(path, url).await
+            if let super::CacheStorage::Database(database) = &self.storage
+                && let Some(stored) = super::storage::read(&database.path, url).await
                 && stored.fresh(ttl)
             {
                 let outcome = stored.outcome.clone();
@@ -105,10 +105,10 @@ impl FetchCache {
                     outcome: outcome.clone(),
                     completed: SystemTime::now(),
                 });
-                if let super::CacheStorage::Database(path) = &self.storage
+                if let super::CacheStorage::Database(database) = &self.storage
                     && let Some(stored) = observation.as_ref()
                 {
-                    super::storage::write(path, url, stored.clone()).await;
+                    super::storage::write(database, url, stored.clone()).await;
                 }
             }
             FetchResult::fresh(outcome)
@@ -417,6 +417,7 @@ mod tests {
                 .as_nanos()
         ));
         let path = directory.join("decisions.sqlite3");
+        let database = crate::cache_directory::Database::from(&path);
         let ttl = Duration::from_secs(300);
         let cancel = Cancellation::default();
         let _decisions = crate::decision_cache::DecisionCache::open(&path, ttl, "default")
@@ -431,7 +432,7 @@ mod tests {
                 calls: AtomicUsize::new(0),
                 outcome: outcome.clone(),
             };
-            let cache = FetchCache::new(super::super::CacheStorage::Database(path.clone()));
+            let cache = FetchCache::new(super::super::CacheStorage::Database(database.clone()));
             assert_eq!(
                 cache
                     .fetch(&stub, url, ttl, 0, Duration::from_secs(10), &cancel)
@@ -440,7 +441,7 @@ mod tests {
                 outcome
             );
             drop(cache);
-            let reopened = FetchCache::new(super::super::CacheStorage::Database(path.clone()));
+            let reopened = FetchCache::new(super::super::CacheStorage::Database(database.clone()));
             assert_eq!(
                 reopened
                     .fetch(&stub, url, ttl, 0, Duration::from_secs(10), &cancel)
@@ -451,7 +452,7 @@ mod tests {
             assert_eq!(stub.calls.load(Ordering::SeqCst), 1);
         }
         super::super::storage::write(
-            &path,
+            &database,
             "expired",
             Observation {
                 outcome: FetchOutcome::Status(404),
@@ -465,7 +466,7 @@ mod tests {
             calls: AtomicUsize::new(0),
             outcome: FetchOutcome::Status(200),
         };
-        let reopened = FetchCache::new(super::super::CacheStorage::Database(path.clone()));
+        let reopened = FetchCache::new(super::super::CacheStorage::Database(database.clone()));
         assert_eq!(
             reopened
                 .fetch(&stub, "expired", ttl, 0, Duration::from_secs(10), &cancel)
@@ -482,7 +483,7 @@ mod tests {
             .await;
         assert_eq!(stub.calls.load(Ordering::SeqCst), 3);
         let unopened = directory.join("unused.sqlite3");
-        let zero = FetchCache::new(super::super::CacheStorage::Database(unopened.clone()));
+        let zero = FetchCache::new(super::super::CacheStorage::Database((&unopened).into()));
         zero.fetch(
             &stub,
             "ok",

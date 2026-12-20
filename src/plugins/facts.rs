@@ -531,7 +531,9 @@ impl Host {
             "omnicaliber/headings@1" => {
                 let facts = match Format::from_extension(&format) {
                     Some(Format::Markdown) => {
-                        crate::artifacts::markdown::Document::parse(source).heading_facts()
+                        crate::artifacts::markdown::Document::parse_with_front_matter(source)
+                            .map_err(|error| error.to_string())?
+                            .heading_facts()
                     }
                     Some(Format::Mdx) => crate::artifacts::markdown::Document::parse_mdx(source)
                         .map_err(|e| e.to_string())?
@@ -553,6 +555,7 @@ impl Host {
                     };
                     validate_span(source, span)?;
                     headings.push(json!({"id": heading.id, "scope": heading.scope,
+                        "text": heading.text, "top_level": heading.top_level,
                         "level": heading.level.get(), "span": {"start": span.start, "end": span.end}}));
                     evidence.insert(
                         heading.id.clone(),

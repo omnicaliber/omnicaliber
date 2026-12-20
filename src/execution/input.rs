@@ -234,7 +234,7 @@ impl InputDocument<'_> {
             Self::Svg(document) => super::lint_svg(document, rules, provider).await,
             Self::Pdf(document) => super::lint_pdf(document, rules),
             Self::Email(document) => super::lint_email(document, rules),
-            Self::Html(document) => super::lint_html(document, rules),
+            Self::Html(document) => super::markup::lint_html_async(document, rules, provider).await,
         }
     }
 }

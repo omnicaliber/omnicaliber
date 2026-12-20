@@ -16,9 +16,10 @@ test('documentation navigation and search work at the domain root', async ({page
   const icon = await page.locator('link[rel~="icon"]').getAttribute('href');
   expect((await request.get(new URL(icon, page.url()).href)).ok()).toBe(true);
   await expect(page.getByRole('heading', {level: 1})).toHaveText('OmniCaliber');
-  await page.getByRole('link', {name: 'Check your first document', exact: true}).first().click();
+  await expect(page.getByRole('link', {name: 'Try the playground', exact: true})).toHaveAttribute('href', '/playground/');
+  await page.getByRole('link', {name: 'Get started in your project', exact: true}).click();
   await expect(page).toHaveURL(new URL('tutorials/first-check/', root).href);
-  await expect(page.getByRole('heading', {level: 1})).toHaveText('Check your first document');
+  await expect(page.getByRole('heading', {level: 1})).toHaveText('Add OmniCaliber to your first project');
   await page.getByRole('button', {name: 'Search', exact: true}).click();
   await page.getByRole('textbox', {name: 'Search', exact: true}).fill('configuration');
   await page.locator('.pagefind-ui__result-link').filter({hasText: /^\s*Configuration\s*$/}).first().click();

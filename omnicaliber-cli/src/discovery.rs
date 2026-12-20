@@ -223,6 +223,23 @@ pub(crate) struct Discovery {
     pub errors: Vec<String>,
 }
 
+// Disabling repository detection also lets Git ignores cross checkout
+// boundaries. Only disable it for walks that start outside Git.
+fn inside_worktree(root: &Path) -> Result<bool, String> {
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", root.display()))?;
+    for directory in root.ancestors() {
+        let marker = directory.join(".git");
+        match marker.symlink_metadata() {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", marker.display())),
+        }
+    }
+    Ok(false)
+}
+
 /// Walk `root`, returning the lintable files that match `matcher` (every file
 /// when `None`) in deterministic order, and whether the configuration excluded
 /// anything. Keep traversal errors alongside the files we can check.
@@ -239,6 +256,19 @@ pub(crate) fn walk(
         return result;
     }
     let respect_ignore = filters.respect_ignore;
+    let require_git = if respect_ignore {
+        match inside_worktree(root) {
+            Ok(inside) => inside,
+            Err(error) => {
+                result
+                    .errors
+                    .push(omnicaliber_core::reporting::escape_line(&error));
+                return result;
+            }
+        }
+    } else {
+        false
+    };
     let mut builder = WalkBuilder::new(root);
     builder
         .hidden(false)
@@ -248,7 +278,7 @@ pub(crate) fn walk(
         .git_exclude(respect_ignore)
         .ignore(respect_ignore)
         .parents(respect_ignore)
-        .require_git(false);
+        .require_git(require_git);
     // Skip an excluded directory without reading it. Filtering its files
     // afterwards would give the same result but walk the whole tree first.
     let pruned = Arc::new(AtomicBool::new(false));

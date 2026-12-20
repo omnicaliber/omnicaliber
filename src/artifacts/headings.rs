@@ -27,6 +27,10 @@ pub struct Heading {
     /// Independent outline. Reusing a scope resumes its previous heading;
     /// a reset must use a fresh scope identity.
     pub scope: String,
+    /// Decoded heading content with whitespace folded to single spaces.
+    pub text: String,
+    /// Eligible for document sections outside Markdown containers.
+    pub top_level: bool,
     /// Positive rank. The contract permits levels beyond HTML's six ranks.
     pub level: NonZeroU32,
     /// Original evidence, never a derived transcript offset.

@@ -1,6 +1,6 @@
 ---
 name: omnicaliber-history
-description: Mine recurring corrections in Git history, files that change together and optional GitHub reviews. Use with omnicaliber-policy to turn supported requirements into tested OmniCaliber rules in the current project.
+description: Mine recurring corrections in Git history, files that change together and optional GitHub reviews. Identify the existing check or review process best suited to each correction.
 ---
 
 # Find corrections worth checking
@@ -92,17 +92,18 @@ a CSV header fix and a revised Markdown table might all correct the same
 export contract. Identify which source owns the field and which versions
 may still use its old name.
 
-Rank by direct evidence, independent recurrence, cost of a miss and ability
-to spare legitimate cases. Cite supporting revisions, contrary examples
+Rank instructions by harm if ignored or out of sync. Report independent
+recurrence, XS to XL enforcement effort and ongoing review cost separately. Cite supporting revisions, contrary examples
 and uncertainty. Drop duplicates
 and isolated preferences. Ask the maintainer about disputed boundaries.
 
-For **each** supported, authorized policy, invoke `$omnicaliber-policy` in
-the consumer checkout. Pass the requirement, scope, evidence links, before
-and after inputs, exceptions and existing coverage. Have it write the rule
-and regression tests, trial it on project files and recommend rollout.
-If the companion is missing, report the blocked implementation. Respect
-analysis-only requests.
+Trace the current linter, type checker, tests, hooks and CI for each
+affected path. Check effective options and exceptions. Keep adequate
+coverage. For a gap, identify the tool with the necessary facts and the
+lowest upkeep. Pass it the clause, evidence links, failing input and
+near miss. Use its test suite for regressions. Use `$omnicaliber-policy`
+for authorized policy changes if available. Report missing evidence and
+respect analysis-only requests.
 
 Return the search limits, ranked decisions, files changed, test and trial
 commands and results, including failures and unchecked files. Explain each
@@ -115,7 +116,8 @@ in billing pages. One restores the term printed on the payment form.
 Support still says "Close the ticket." A generated index changed in both
 fixes and on every unrelated page edit. Ignore that pair.
 
-Pass both patches and the support example to `$omnicaliber-policy`.
+If no existing check covers billing and the project uses OmniCaliber,
+pass both patches and the support example to `$omnicaliber-policy`.
 Use its billing example to test `omnicaliber/preferred-terms` on
 `billing/*.md`. First show the old wording escapes. With the override,
 expect a finding on `ticket` at column 11, a pass for the invoice and no

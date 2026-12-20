@@ -27,8 +27,8 @@ async fn evaluate(args: Args) -> Result<ExitCode, Box<dyn Error>> {
         &["omnicaliber/ubiquitous-language-jev".into()],
     )?;
     dotenvy::dotenv().ok();
-    let key = if config.decisions.requires_key() {
-        std::env::var("OPENROUTER_API_KEY")?
+    let key = if let Some(variable) = config.decisions.credential_variable() {
+        std::env::var(variable)?
     } else {
         String::new()
     };

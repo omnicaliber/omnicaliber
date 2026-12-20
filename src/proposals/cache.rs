@@ -117,6 +117,7 @@ impl ProposalCache {
         tokio::task::spawn_blocking(move || {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                crate::cache_directory::ignore_generated_files(parent);
             }
             let mut db = Connection::open(path.as_ref()).map_err(|e| e.to_string())?;
             db.busy_timeout(Duration::from_secs(5))

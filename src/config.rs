@@ -543,6 +543,7 @@ pub struct OverrideConfig {
 
 #[derive(Clone)]
 struct CompiledOverride {
+    files: Vec<String>,
     structured: Option<crate::artifacts::structured::Selection>,
     include: GlobSet,
     exclude: Exclusions,
@@ -872,7 +873,11 @@ impl Config {
         config.compile_complete(registry, root)
     }
 
-    fn compile_complete(self, registry: &Registry, root: &Path) -> Result<ScopedConfig, String> {
+    fn compile_complete(
+        mut self,
+        registry: &Registry,
+        root: &Path,
+    ) -> Result<ScopedConfig, String> {
         let plugins = Plugins::load(&self, root)?;
         self.validate(registry, Some(&plugins))?;
         let mut file_sets = BTreeMap::new();
@@ -891,7 +896,8 @@ impl Config {
             file_sets.insert(id.clone(), sets);
         }
         let mut overrides = Vec::new();
-        for (index, entry) in self.overrides.iter().enumerate() {
+        // Keep patches in the compiled matchers so each effective config copies only the base.
+        for (index, entry) in std::mem::take(&mut self.overrides).into_iter().enumerate() {
             let compile = || -> Result<CompiledOverride, String> {
                 if entry.files.is_empty() {
                     return Err("files must not be empty".into());
@@ -910,10 +916,11 @@ impl Config {
                 }
                 config.validate(registry, Some(&plugins))?;
                 Ok(CompiledOverride {
-                    structured: entry.structured.clone(),
+                    structured: entry.structured,
                     include: patterns(&entry.files)?,
                     exclude: Exclusions::new(&entry.exclude, root)?,
-                    rules: entry.rules.clone(),
+                    files: entry.files,
+                    rules: entry.rules,
                 })
             };
             overrides.push(compile().map_err(|error| format!("overrides[{index}]: {error}"))?);
@@ -1224,6 +1231,11 @@ impl ScopedConfig {
         &self.base
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn has_overrides(&self) -> bool {
+        !self.overrides.is_empty()
+    }
+
     pub(crate) const fn registry(&self) -> &Registry {
         &self.registry
     }
@@ -1274,30 +1286,60 @@ impl ScopedConfig {
     }
 
     pub(crate) fn effective(&self, path: Option<&Path>) -> Result<Config, String> {
-        self.resolve(path, |_, _, _| {})
+        Ok(self.resolve(&self.matching_overrides(path)?, |_, _, _| {}))
     }
 
-    fn resolve(
-        &self,
-        path: Option<&Path>,
-        mut before_patch: impl FnMut(usize, &Config, &CompiledOverride),
-    ) -> Result<Config, String> {
-        let mut config = self.base.clone();
+    fn matching_overrides(&self, path: Option<&Path>) -> Result<Vec<usize>, String> {
+        let mut matches = Vec::new();
         if let Some(path) = path {
             let path = normalized(path)?;
             if let Some(relative) = self.relative(&path) {
                 for (index, entry) in self.overrides.iter().enumerate() {
                     if entry.include.is_match(&relative) && !entry.exclude.excludes_file(&path) {
-                        before_patch(index, &config, entry);
-                        apply(&mut config.rules, &entry.rules);
-                        if let Some(selection) = &entry.structured {
-                            config.structured = selection.clone();
-                        }
+                        matches.push(index);
                     }
                 }
             }
         }
-        Ok(config)
+        Ok(matches)
+    }
+
+    fn resolve(
+        &self,
+        matches: &[usize],
+        mut before_patch: impl FnMut(usize, &Config, &CompiledOverride),
+    ) -> Config {
+        let mut config = self.base.clone();
+        for &index in matches {
+            let entry = &self.overrides[index];
+            before_patch(index, &config, entry);
+            apply(&mut config.rules, &entry.rules);
+            if let Some(selection) = &entry.structured {
+                config.structured = selection.clone();
+            }
+        }
+        config
+    }
+
+    /// Check one built-in rule across a scan. Paths matching the same ordered
+    /// overrides share the result of preparing the full configuration, including
+    /// any validation error. The returned function requires absolute paths.
+    pub fn builtin_enabled<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl FnMut(&Path) -> Result<bool, String> + 'a {
+        let mut results = BTreeMap::new();
+        move |path| {
+            let matches = self.matching_overrides(Some(path))?;
+            results
+                .entry(matches)
+                .or_insert_with_key(|key| {
+                    self.resolve(key, |_, _, _| {})
+                        .prepare(&self.registry, Some(&self.plugins), &[])
+                        .map(|rules| rules.builtin.iter().any(|rule| rule.id() == id))
+                })
+                .clone()
+        }
     }
 
     pub(crate) fn describe_config(
@@ -1329,7 +1371,7 @@ impl ScopedConfig {
                 },
             );
         }
-        let config = self.resolve(path, |index, config, entry| {
+        let config = self.resolve(&self.matching_overrides(path)?, |index, config, entry| {
             let label = format!("overrides[{index}]");
             for (id, patch) in &entry.rules {
                 let source = sources.entry(id.clone()).or_insert_with(|| RuleOrigin {
@@ -1345,7 +1387,7 @@ impl ScopedConfig {
                 }
                 source.configured_by.push(label.clone());
             }
-        })?;
+        });
         Ok((config, sources))
     }
 
@@ -1367,14 +1409,40 @@ impl ScopedConfig {
     /// # Errors
     /// Rejects relative paths, invalid merged rules, and disabled or unknown selections.
     pub fn select(&self, path: Option<&Path>, selected: &[String]) -> Result<Selected, String> {
+        self.check_file_sets(selected)?;
+        self.effective(path)?
+            .prepare(&self.registry, Some(&self.plugins), selected)
+    }
+
+    fn check_file_sets(&self, selected: &[String]) -> Result<(), String> {
         if let Some(id) = selected
             .iter()
             .find(|id| self.plugins.compares_files(id) && !self.base.enables(id))
         {
             return Err(unselectable(id));
         }
-        self.effective(path)?
-            .prepare(&self.registry, Some(&self.plugins), selected)
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn plan_selections<'a>(
+        &'a self,
+        selected: &'a [String],
+    ) -> impl FnMut(Option<&Path>) -> Result<(Selected, bool), String> + 'a {
+        let valid = self.check_file_sets(selected);
+        let mut prepared = BTreeMap::new();
+        move |path| {
+            valid.clone()?;
+            let matches = self.matching_overrides(path)?;
+            prepared
+                .entry(matches)
+                .or_insert_with_key(|key| {
+                    let config = self.resolve(key, |_, _, _| {});
+                    let rules = config.prepare(&self.registry, Some(&self.plugins), selected)?;
+                    Ok((rules, config.structured.compile()?.has_fields()))
+                })
+                .clone()
+        }
     }
 
     /// Resolve the effective severity and confidence policy for an input path.
@@ -1504,4 +1572,30 @@ impl ScopedConfig {
         }
         Ok(facets)
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn planned_selections_keep_overrides_and_per_file_changes_separate() -> Result<(), String> {
+    let config: Config = serde_json::from_str(
+        r#"{
+        "rules": {"omnicaliber/suppression-reason": {}},
+        "overrides": [
+            {"files": ["docs/**"], "structured": {"fields": ["$.title"]}, "rules": {}},
+            {"files": ["**/*.md"], "rules": {"omnicaliber/suppression-reason": {"enabled": false}}}
+        ]
+    }"#,
+    )
+    .map_err(|error| error.to_string())?;
+    let root = std::env::current_dir().map_err(|error| error.to_string())?;
+    let config = config.compile(crate::test_registry(), &root)?;
+    let mut select = config.plan_selections(&[]);
+    for file in ["docs/a.json", "docs/a.md", "b.json", "docs/b.json"] {
+        let path = root.join(file);
+        let (mut rules, fields) = select(Some(&path))?;
+        assert_eq!(rules.ids(), config.select(Some(&path), &[])?.ids());
+        assert_eq!(fields, config.structured(Some(&path))?.has_fields());
+        rules.builtin.clear();
+    }
+    Ok(())
 }

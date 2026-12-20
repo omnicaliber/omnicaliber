@@ -20,6 +20,7 @@
         {
           "finding": "project/one-action-version",
           "path": "workflows/b.yml",
+          "severity": "error",
           "substring": "checkout@v4"
         }
       ]
@@ -47,6 +48,21 @@
         { "path": "src/app.ts", "text": "isEnabled('beta')" }
       ],
       "expect": []
+    },
+    {
+      "name": "missing action version",
+      "rule": "project/one-action-version",
+      "files": [
+        { "path": "workflows/a.yml", "text": "jobs: {build: {uses: checkout@v5}}" },
+        { "path": "workflows/b.yml", "text": "jobs: {build: {uses: broken}}" }
+      ],
+      "stop": {
+        "rule": "project/one-action-version",
+        "status": "incomplete",
+        "set": "workflows",
+        "member": "workflows/b.yml",
+        "reason_contains": "has no version"
+      }
     }
   ]
 }

@@ -4,7 +4,7 @@
 //! `10000000`, `'a'` equals `"a"`, and `1000` differs from `"1000"`.
 
 /// A declared value, or the reason it cannot be evaluated without running code.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Value {
     /// Decoded string contents.
     String(String),

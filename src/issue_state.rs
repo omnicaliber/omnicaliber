@@ -193,7 +193,7 @@ pub enum IssueCacheStorage {
     Memory,
     /// Persist observations in the `issue_states_v1` table of this `SQLite` database.
     #[cfg(not(target_arch = "wasm32"))]
-    Database(std::path::PathBuf),
+    Database(crate::cache_directory::Database),
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -503,15 +503,17 @@ impl IssueStates {
     #[cfg(not(target_arch = "wasm32"))]
     async fn read(&self, key: &str) -> Option<Entry> {
         match &self.storage {
-            IssueCacheStorage::Database(path) => storage::read(path, key, (self.clock)()).await,
+            IssueCacheStorage::Database(database) => {
+                storage::read(&database.path, key, (self.clock)()).await
+            }
             IssueCacheStorage::Disabled | IssueCacheStorage::Memory => None,
         }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     async fn write(&self, key: &str, entry: &Entry) {
-        if let IssueCacheStorage::Database(path) = &self.storage {
-            storage::write(path, key, entry.clone()).await;
+        if let IssueCacheStorage::Database(database) = &self.storage {
+            storage::write(database, key, entry.clone()).await;
         }
     }
 }

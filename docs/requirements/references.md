@@ -853,20 +853,63 @@ fragment. A reference that resolves to the referring document itself, such as a
 same-page anchor, adds no edge. Neither does a reference to a directory. The
 rule shall then run `stale_references`. A reference shall be an execution failure instead of a finding when its chain head
 carries a record error, when its resolution is unavailable, or when it is
-ambiguous among candidates that include a record. A record error surfaces only
+ambiguous among candidates that include a record. This rule reports a record error only
 through references that reach the record. Without a supersession declaration
 the rule shall report an execution failure. The stale check is a presence rule,
 so it does not consult graph completeness.
 
+### Check replacement declarations
+
+`omnicaliber/valid-adr-replacement` shall check each selected record's own
+replacement field even if nothing cites the record. It uses the type and
+identifier rules above. An absent field passes. Use a front-matter schema to
+require it for a given status. A malformed value, missing target, ambiguous
+identifier or target of the wrong type shall produce a finding at the value.
+A chain may have several steps. Each member of a cycle, including a record
+that replaces itself, shall get a finding. A valid step leading into a cycle
+or a broken declaration shall get none.
+
+A focused check uses the configured inventory but reports only selected files.
+After deleting or renaming a target, check all records to find dangling
+declarations. Missing project inputs, missing supersession configuration
+or an incomplete inventory shall cause an execution failure. The rule shall
+make no absence claims on a partial scan. Other rules still run. If only one
+identifier's resolution is unavailable, report that failure and retain findings
+for independent declarations.
+
+The [example configuration](../../examples/docs/adr-references/omnicaliber.json)
+checks declarations while exempting historical citations from the stale check.
+
 `omnicaliber.json5` names `omnicaliber-project.json` as its project inputs, so
 self-lint and ad-hoc CLI runs both supply the service. It assigns `genre/adr@1` to numbered files in
-`docs/decisions/` and disables the rule for that directory. Landed records are
+`docs/decisions/` and enables replacement checks there while disabling stale citation checks. Landed records are
 append-only, a superseding record links what it replaces, and the index lists
 every record. Its front-matter schema requires `status: superseded` exactly when
 `superseded_by` is present.
 [CLI tests](../../omnicaliber-cli/tests/supersession.rs) cover chains, link
 forms, self-links, ambiguity, declared types, suppressions, record errors,
 cycles, missing context, configured inputs, and `gitignore`.
+
+### Why check declarations separately?
+
+[adr-tools](https://github.com/npryce/adr-tools/blob/master/src/adr-new)
+records supersession in both decisions when the author creates a replacement.
+We also use an explicit declaration. Requiring reciprocal links would force
+edits to historical text. Checking only at creation time would miss a later
+deletion.
+
+[Azure Boards](https://learn.microsoft.com/en-us/azure/devops/boards/queries/link-type-reference?view=azure-devops)
+prevents circular parent-child links. We apply that constraint to replacement
+edges alone. A citation can legitimately point back to an earlier decision.
+Files can change outside the tool, so the check runs against the current inventory.
+
+[Tarjan's research on strongly connected components](https://doi.org/10.1137/0201010)
+gives a way to distinguish cycle members from records that merely reach a cycle.
+We use the graph library's Kosaraju algorithm and check singleton components
+for self-links. Walking from each citation would miss uncited cycles.
+These sources do not establish how often ADR replacements break or how to
+interpret a partial scan. The inventory requirement follows from the evidence
+needed to establish absence.
 
 ## Comparison sources and design choices
 

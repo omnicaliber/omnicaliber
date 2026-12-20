@@ -1,6 +1,6 @@
 //! Exact decision reuse across calls and process restarts.
 use crate::accounting::CacheSavings;
-use crate::decisions::{Citation, Grounded};
+use crate::decisions::{Detection, Grounded};
 use crate::{accounting::RequestContext, execution::ExecutionError};
 use base64::Engine;
 use moka::future::Cache;
@@ -18,7 +18,21 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-type Answers = BTreeMap<String, f64>;
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+pub(crate) enum Cached {
+    Decisions(Grounded),
+    Detection { detection: Detection },
+}
+
+impl Cached {
+    fn complete(&self) -> bool {
+        match self {
+            Self::Decisions(_) => true,
+            Self::Detection { detection } => detection.errors.is_empty(),
+        }
+    }
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 struct Stored {
@@ -29,15 +43,8 @@ struct Stored {
     // A grounded request can return no citations. Mark eligibility at dispatch.
     #[serde(skip_serializing_if = "Option::is_none")]
     snapshot_namespace: Option<String>,
-    answers: Answers,
-    /// Calibrated per-option `choice` scores. Defaulted so a cache row recorded
-    /// before the choice primitive still deserializes as having none.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    choices: BTreeMap<String, crate::decisions::ChoiceAnswer>,
-    /// Web-grounding evidence, absent for an ungrounded answer. Defaulted so a
-    /// pre-grounding (v1) cache row still deserializes as having no citations.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    citations: Vec<Citation>,
+    #[serde(flatten)]
+    result: Cached,
     created: i64,
     expires: i64,
 }
@@ -79,7 +86,8 @@ pub(crate) struct Hit {
 #[derive(Clone)]
 pub struct DecisionCache {
     path: Arc<PathBuf>,
-    namespace: String,
+    pub(crate) namespace: String,
+    pub(crate) diagnostics: Option<crate::cache_diagnostics::Diagnostics>,
     ttl: i64,
     pub(crate) trace: Option<Arc<crate::decision_trace::Trace>>,
     metrics: Arc<std::sync::Mutex<Metrics>>,
@@ -93,7 +101,7 @@ impl DecisionCache {
     /// # Errors
     /// Rejects zero or excessive TTLs, blank namespaces, and storage failures.
     pub async fn open(
-        path: impl AsRef<Path>,
+        path: impl Into<crate::cache_directory::Database>,
         ttl: Duration,
         namespace: &str,
     ) -> Result<Self, String> {
@@ -101,7 +109,7 @@ impl DecisionCache {
     }
 
     async fn open_with_clock(
-        path: impl AsRef<Path>,
+        path: impl Into<crate::cache_directory::Database>,
         ttl: Duration,
         namespace: &str,
         clock: Arc<dyn Fn() -> Result<i64, String> + Send + Sync>,
@@ -115,16 +123,16 @@ impl DecisionCache {
                 "decision cache requires a TTL of 1..31536000 seconds and a namespace".into(),
             );
         }
-        let path =
-            Arc::new(std::path::absolute(path).map_err(|_| "cannot resolve decision cache path")?);
-        let database = path.clone();
+        let mut database = path.into();
+        database.path = std::path::absolute(&database.path)
+            .map_err(|_| "cannot resolve decision cache path")?;
+        let path = Arc::new(database.path.clone());
         let database_clock = clock.clone();
         blocking(move || {
-            if let Some(parent) = database.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent)
-                    .map_err(|_| "cannot create decision cache directory")?;
-            }
-            let connection = connect(&database)?;
+            database
+                .prepare()
+                .map_err(|_| "cannot create decision cache directory")?;
+            let connection = connect(&database.path)?;
             connection
                 .execute_batch(
                     "PRAGMA journal_mode=WAL;
@@ -146,6 +154,7 @@ impl DecisionCache {
         Ok(Self {
             path,
             namespace: namespace.into(),
+            diagnostics: None,
             clock,
             ttl: i64::try_from(ttl.as_secs()).map_err(|_| "invalid cache TTL")?,
             trace: None,
@@ -266,6 +275,30 @@ impl DecisionCache {
         F: Fn() -> Fut,
         Fut: Future<Output = Result<(Grounded, Option<f64>), ExecutionError>>,
     {
+        let (result, hit) = self
+            .lookup(key, context, snapshot_eligible, account, || async {
+                let (answer, cost) = fetch().await?;
+                Ok((Cached::Decisions(answer), cost))
+            })
+            .await?;
+        match result {
+            Cached::Decisions(answer) => Ok((answer, hit)),
+            Cached::Detection { .. } => Err("invalid decision cache result type".into()),
+        }
+    }
+
+    pub(crate) async fn lookup<F, Fut>(
+        &self,
+        key: String,
+        context: &RequestContext,
+        snapshot_eligible: bool,
+        account: Option<&crate::accounting::Account>,
+        fetch: F,
+    ) -> Result<(Cached, Option<Hit>), ExecutionError>
+    where
+        F: Fn() -> Fut,
+        Fut: Future<Output = Result<(Cached, Option<f64>), ExecutionError>>,
+    {
         let record_miss = || -> Result<(), String> {
             self.metrics()?.savings.misses += 1;
             if let Some(account) = account {
@@ -273,33 +306,53 @@ impl DecisionCache {
             }
             Ok(())
         };
+        let observe = |outcome| {
+            if let Some(d) = &self.diagnostics {
+                d.outcome(context, outcome);
+            }
+        };
         let fetched = AtomicBool::new(false);
         loop {
+            let initialized = AtomicBool::new(false);
             let stored = self
                 .memory
                 .try_get_with(key.clone(), async {
-                    if let Some(stored) = self.read(key.clone()).await? {
-                        return Ok::<_, ExecutionError>(stored);
+                    initialized.store(true, Ordering::Relaxed);
+                    match self.read(key.clone()).await {
+                        Ok(Some(stored)) => match self.rejection(&stored)? {
+                            None => {
+                                observe("disk_hit");
+                                return Ok::<_, ExecutionError>(stored);
+                            }
+                            Some(outcome) => observe(outcome),
+                        },
+                        Ok(None) => observe("absent"),
+                        Err(error) => {
+                            observe("lookup_error");
+                            return Err(error.into());
+                        }
                     }
                     fetched.store(true, Ordering::Relaxed);
                     record_miss()?;
-                    let (grounded, cost_usd) = fetch().await?;
+                    let (result, cost_usd) = fetch().await?;
                     let created = (self.clock)()?;
                     let stored = Stored {
                         cost_usd,
                         origin: Some(context.clone()),
                         snapshot_namespace: snapshot_eligible
                             .then(|| digest(self.namespace.as_bytes())),
-                        answers: grounded.answers,
-                        choices: grounded.choices,
-                        citations: grounded.citations,
+                        result,
                         created,
                         expires: created
                             .checked_add(self.ttl)
                             .ok_or("cache expiry overflow")?,
                     };
+                    if !stored.result.complete() {
+                        return Ok(stored);
+                    }
                     self.write(key.clone(), stored.clone())
                         .await
+                        .inspect_err(|_| observe("store_error"))
                         .map_err(|error| ExecutionError::from_request(error, context))?;
                     Ok(stored)
                 })
@@ -307,20 +360,34 @@ impl DecisionCache {
             let stored = match stored {
                 Ok(stored) => stored,
                 Err(error) => {
+                    if !initialized.load(Ordering::Relaxed) {
+                        observe("shared_error");
+                    }
                     if error.origin.is_some() && !fetched.load(Ordering::Relaxed) {
                         record_miss()?;
                     }
                     return Err((*error).clone());
                 }
             };
+            if !stored.result.complete() {
+                self.memory.invalidate(&key).await;
+                return Ok((stored.result, None));
+            }
             // A disk hit can expire sooner than the memory cache's insertion TTL.
-            if self.valid(&stored)? {
+            if let Some(reason) = self.rejection(&stored)? {
+                observe(reason);
+                self.memory.invalidate(&key).await;
+            } else {
+                if !initialized.load(Ordering::Relaxed)
+                    && let Some(d) = &self.diagnostics
+                {
+                    d.record(serde_json::json!({
+                        "kind":"lookup", "id":context.request_id, "outcome":"shared_hit",
+                        "origin":stored.origin.as_ref().map(|o|o.request_id)
+                    }));
+                }
                 return Ok((
-                    Grounded {
-                        answers: stored.answers,
-                        choices: stored.choices,
-                        citations: stored.citations,
-                    },
+                    stored.result,
                     (!fetched.load(Ordering::Relaxed)).then_some(Hit {
                         key,
                         created: stored.created,
@@ -329,16 +396,18 @@ impl DecisionCache {
                     }),
                 ));
             }
-            self.memory.invalidate(&key).await;
         }
     }
 
-    fn valid(&self, stored: &Stored) -> Result<bool, String> {
+    fn rejection(&self, stored: &Stored) -> Result<Option<&'static str>, String> {
         let current = (self.clock)()?;
-        Ok(stored.created >= 0
-            && stored.created <= current
-            && current < stored.expires
-            && current - stored.created < self.ttl)
+        Ok(if stored.created < 0 || stored.created > current {
+            Some("invalid_timestamp")
+        } else if current >= stored.expires || current - stored.created >= self.ttl {
+            Some("expired")
+        } else {
+            None
+        })
     }
 
     async fn read(&self, key: String) -> Result<Option<Stored>, String> {
@@ -359,25 +428,22 @@ impl DecisionCache {
         };
         let stored: Stored =
             serde_json::from_str(&value).map_err(|_| "invalid decision cache entry")?;
-        let answers_valid = stored
-            .answers
-            .values()
-            .all(|value| value.is_finite() && (0.0..=1.0).contains(value));
-        let choices_valid = stored.choices.values().all(|choice| {
-            choice
-                .scores
+        let valid = match &stored.result {
+            Cached::Decisions(answer) => answer
+                .answers
                 .values()
-                .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
-        });
-        if !answers_valid
-            || !choices_valid
+                .chain(answer.choices.values().flat_map(|c| c.scores.values()))
+                .all(|value| (0.0..=1.0).contains(value)),
+            Cached::Detection { detection } => detection.valid_scores(),
+        };
+        if !valid
             || stored
                 .cost_usd
                 .is_some_and(|cost| !cost.is_finite() || cost < 0.0)
         {
             return Err("invalid decision cache entry".into());
         }
-        Ok(self.valid(&stored)?.then_some(stored))
+        Ok(Some(stored))
     }
 
     async fn write(&self, key: String, stored: Stored) -> Result<(), String> {
@@ -473,6 +539,9 @@ mod tests {
         let cache =
             DecisionCache::open_with_clock(&path, Duration::from_secs(3600), "test", clock.clone())
                 .await?;
+        let diagnostics = crate::cache_diagnostics::Diagnostics::new([1; 32], "input");
+        let mut cache = cache;
+        cache.diagnostics = Some(diagnostics.clone());
         let calls = AtomicU32::new(0);
         let fetch = || {
             let value = f64::from(calls.fetch_add(1, Ordering::SeqCst)) / 10.0;
@@ -509,6 +578,11 @@ mod tests {
         let (refreshed, reused) = decide(cache.clone()).await?;
         assert!(reused.is_none());
         assert_ne!(refreshed.answers, first.answers);
+        assert!(
+            diagnostics.report()["events"]
+                .as_array()
+                .is_some_and(|events| events.iter().any(|e| e["outcome"] == "expired"))
+        );
         drop(cache);
 
         let reopened =

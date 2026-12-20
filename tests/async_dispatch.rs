@@ -25,6 +25,13 @@ fn every_provider_gated_prose_rule_fails_loud_without_its_capability() {
     // it: a forgotten dispatch would leave the report clean and empty instead.
     let gated: &[(&str, Rule)] = &[
         (
+            "omnicaliber/ai-generated-prose",
+            common::rule(
+                "omnicaliber/ai-generated-prose",
+                serde_json::json!({"min_characters": 1}),
+            ),
+        ),
+        (
             "omnicaliber/unslop-jev",
             common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
         ),

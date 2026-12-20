@@ -69,6 +69,7 @@ fn rules_that_depend_on_other_files_declare_project() {
             "omnicaliber/sync",
             "omnicaliber/sync-consistency",
             "omnicaliber/unused-suppression",
+            "omnicaliber/valid-adr-replacement",
         ]
     );
 }
@@ -88,6 +89,7 @@ fn rules_that_need_other_files_never_enter_the_incremental_runner() {
         "omnicaliber/stale-adr-reference",
         "omnicaliber/sync",
         "omnicaliber/sync-consistency",
+        "omnicaliber/valid-adr-replacement",
     ] {
         let rule = common::rule(id, serde_json::json!({}));
         assert!(IncrementalLint::new(vec![rule]).is_err(), "{id}");

@@ -212,11 +212,22 @@ pub async fn lint_native(
     references: Option<CommentReferences<'_>>,
     cancellation: &crate::cancellation::Cancellation,
 ) -> Result<RunReport, String> {
-    let mut native = omnicaliber_syntax::extract_comments(
+    let native = omnicaliber_syntax::extract_comments(
         source,
         language,
         omnicaliber_syntax::DEFAULT_CONTEXT_BYTES,
     );
+    lint_parsed(source, native, rules, services, references, cancellation).await
+}
+
+pub(super) async fn lint_parsed(
+    source: &str,
+    mut native: omnicaliber_syntax::Extraction,
+    rules: Vec<crate::rules::Rule>,
+    services: super::Services<'_>,
+    references: Option<CommentReferences<'_>>,
+    cancellation: &crate::cancellation::Cancellation,
+) -> Result<RunReport, String> {
     let errors = std::mem::take(&mut native.errors)
         .into_iter()
         .filter(|_| !rules.is_empty())

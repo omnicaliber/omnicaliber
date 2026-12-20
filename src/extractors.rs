@@ -227,6 +227,10 @@ pub enum ConfiguredPrograms {
 /// it fail as unavailable.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Extractors {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) views: Option<crate::view_cache::ViewCache>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) diagnostics: Option<crate::cache_diagnostics::Diagnostics>,
     entries: BTreeMap<&'static str, Resolved>,
     /// Derivations whose configured program this host won't run, and why. They
     /// have no entry, so no caller can reach the program.
@@ -285,7 +289,14 @@ impl ExtractorConfig {
                 }
             }
         }
-        Ok(Extractors { entries, blocked })
+        Ok(Extractors {
+            entries,
+            blocked,
+            #[cfg(not(target_arch = "wasm32"))]
+            views: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            diagnostics: None,
+        })
     }
 }
 
@@ -489,14 +500,14 @@ impl Resolved {
 }
 
 #[cfg(unix)]
-fn runnable(path: &Path) -> bool {
+pub(crate) fn runnable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     path.metadata()
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 #[cfg(not(unix))]
-fn runnable(path: &Path) -> bool {
+pub(crate) fn runnable(path: &Path) -> bool {
     path.is_file()
 }
 
@@ -579,7 +590,10 @@ mod backends {
         ) -> Result<(Box<dyn OcrBackend + Send + Sync>, String), String> {
             let resolved = self.require("image-ocr")?;
             if let Some(ocr) = &resolved.component_ocr {
-                return Ok((Box::new(ocr.clone()), "eng".into()));
+                return Ok((
+                    self.observe_ocr(Box::new(ocr.clone()), "unsupported"),
+                    "eng".into(),
+                ));
             }
             let language = resolved.language.clone().unwrap_or_else(|| "eng".into());
             let executable = executable(resolved)?;
@@ -595,7 +609,45 @@ mod backends {
                         .with_cancellation(cancel.clone()),
                 ),
             };
-            Ok((backend, language))
+            if let Some(cache) = &self.views
+                && let Some(settings) = crate::view_cache::settings("image-ocr", resolved)
+            {
+                return Ok((
+                    Box::new(crate::view_cache::CachedOcr {
+                        cache: cache.clone(),
+                        settings,
+                        backend,
+                    }),
+                    language,
+                ));
+            }
+            Ok((
+                self.observe_ocr(
+                    backend,
+                    if self.views.is_some() {
+                        "unsupported"
+                    } else {
+                        "bypass"
+                    },
+                ),
+                language,
+            ))
+        }
+
+        fn observe_ocr(
+            &self,
+            backend: Box<dyn OcrBackend + Send + Sync>,
+            outcome: &'static str,
+        ) -> Box<dyn OcrBackend + Send + Sync> {
+            if let Some(d) = &self.diagnostics {
+                Box::new(crate::view_cache::UncachedOcr {
+                    diagnostics: d.clone(),
+                    backend,
+                    outcome,
+                })
+            } else {
+                backend
+            }
         }
 
         /// The `docx-text` backend, bounded by `limit` as well as its own setting.

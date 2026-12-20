@@ -137,6 +137,10 @@ pub(crate) fn original_span(
 
 /// A parsed comment that can contain a suppression directive.
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct SourceComment {
     /// Byte offset of the comment's opening delimiter.
     pub start: usize,

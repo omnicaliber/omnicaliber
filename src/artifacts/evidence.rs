@@ -24,6 +24,7 @@ pub struct ArtifactRef {
 
 /// Content identity of the exact original bytes, independent of paths.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(serde::Deserialize))]
 pub struct Snapshot {
     digest: String,
     byte_length: usize,

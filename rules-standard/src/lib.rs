@@ -1,5 +1,7 @@
 //! First-party structured, document, image, and semantic rule definitions.
 mod acronym_expansion;
+mod ai_generated_image;
+mod ai_generated_prose;
 mod date_interval;
 mod documentation;
 mod documentation_jev;
@@ -41,6 +43,7 @@ mod pdf_title_required;
 mod pdf_unapplied_redaction;
 mod prose_placeholder;
 mod references_exist;
+mod required_sections;
 mod schema_document;
 mod stale_adr_reference;
 mod svg_aspect_ratio;
@@ -55,6 +58,7 @@ mod todo_world_claim;
 mod ubiquitous_language_jev;
 mod unique_values;
 mod url_reachability;
+mod valid_adr_replacement;
 
 pub use acronym_expansion::build as acronym_expansion;
 pub use date_interval::build as date_interval;
@@ -97,6 +101,7 @@ pub use pdf_title_required::build as pdf_title_required;
 pub use pdf_unapplied_redaction::build as pdf_unapplied_redaction;
 pub use prose_placeholder::build as prose_placeholder;
 pub use references_exist::build as references_exist;
+pub use required_sections::build as required_sections;
 pub use stale_adr_reference::build as stale_adr_reference;
 pub use svg_aspect_ratio::build as svg_aspect_ratio;
 pub use svg_unique_ids::build as svg_unique_ids;
@@ -110,6 +115,7 @@ pub use todo_world_claim::build as todo_world_claim;
 pub use ubiquitous_language_jev::build as ubiquitous_language_jev;
 pub use unique_values::build as unique_values;
 pub use url_reachability::build as url_reachability;
+pub use valid_adr_replacement::build as valid_adr_replacement;
 
 /// Compose this package's target-neutral definitions.
 #[must_use]

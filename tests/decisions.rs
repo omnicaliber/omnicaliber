@@ -1049,12 +1049,14 @@ async fn starting_inventory_counts_distinct_disk_hits_across_namespaces() {
 
 #[tokio::test]
 async fn cache_coalesces_concurrent_identical_requests() {
+    let diagnostics = omnicaliber_core::cache_diagnostics::Diagnostics::new([7; 32], "private.md");
     let directory = CacheDirectory::new();
     let (url, requests, worker) = server(vec![(200, "", json!("echo"))]);
     let ledger = account(1.0, false);
     let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url)
         .unwrap()
         .with_cache(directory.open("test").await)
+        .with_cache_diagnostics(diagnostics.clone())
         .with_account(ledger.clone())
         .unwrap();
     let question = questions();
@@ -1082,6 +1084,19 @@ async fn cache_coalesces_concurrent_identical_requests() {
         report.cache_savings.hit_rate_percent,
         Some(11.0 / 12.0 * 100.0)
     );
+    let report = diagnostics.report();
+    let events = report["events"].as_array().unwrap();
+    assert_eq!(events.iter().filter(|e| e["kind"] == "attempt").count(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["outcome"] == "shared_hit")
+            .count(),
+        11
+    );
+    for secret in ["private.md", "test-key", "Same.", "file-0", &url] {
+        assert!(!report.to_string().contains(secret));
+    }
     worker.join().unwrap();
 }
 
@@ -1131,15 +1146,33 @@ async fn host_cache_identity_separates_deployments() {
     assert_eq!(report.cached_decisions, 1);
 }
 
+fn changed_inputs(prior: &Value, report: &Value) -> std::collections::BTreeSet<String> {
+    let inputs = &report["events"][0]["inputs"];
+    let previous = prior["events"][0]["inputs"].as_object().unwrap();
+    assert_eq!(inputs.as_object().unwrap().len(), previous.len());
+    previous
+        .keys()
+        .filter(|k| previous[*k] != inputs[*k])
+        .cloned()
+        .collect()
+}
+
 #[tokio::test]
 async fn cache_keys_cover_questions_context_model_namespace_and_endpoint() {
     let directory = CacheDirectory::new();
     let (url, requests, worker) = server(vec![(200, "", json!("echo")); 5]);
+    let study = || omnicaliber_core::cache_diagnostics::Diagnostics::new([7; 32], "private.md");
+    let first = study();
     let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url)
         .unwrap()
-        .with_cache(directory.open("test").await);
+        .with_cache(directory.open("test").await)
+        .with_artifact("private.md")
+        .with_cache_diagnostics(first.clone());
     let state = json!({"candidate":"Same.", "context":"Before.", "glossary":"Rule"});
     evaluated(client.decide(state.clone(), &questions()).await.unwrap());
+    let prior = first.report();
+    let second = study();
+    let client = client.with_cache_diagnostics(second.clone());
     let changed_question =
         BTreeMap::from([("test".into(), NoulQuestion::new("Different instructions"))]);
     evaluated(
@@ -1148,6 +1181,14 @@ async fn cache_keys_cover_questions_context_model_namespace_and_endpoint() {
             .await
             .unwrap(),
     );
+    let report = second.report();
+    assert_eq!(
+        changed_inputs(&prior, &report),
+        ["questions", "request"].map(String::from).into()
+    );
+    assert_eq!(report["events"][1]["outcome"], "absent");
+    let third = study();
+    let client = client.with_cache_diagnostics(third.clone());
     evaluated(
         client
             .decide(
@@ -1157,6 +1198,20 @@ async fn cache_keys_cover_questions_context_model_namespace_and_endpoint() {
             .await
             .unwrap(),
     );
+    let report = third.report();
+    assert_eq!(
+        changed_inputs(&prior, &report),
+        ["context", "request", "state"].map(String::from).into()
+    );
+    for secret in [
+        "After.",
+        "Before.",
+        "Same.",
+        "private.md",
+        "Different instructions",
+    ] {
+        assert!(!report.to_string().contains(secret));
+    }
     let model = OpenRouter::with_endpoint(
         "test-key",
         OpenRouterConfig {
@@ -1175,6 +1230,18 @@ async fn cache_keys_cover_questions_context_model_namespace_and_endpoint() {
             .decide(state.clone(), &questions())
             .await
             .unwrap(),
+    );
+    let repeated = third.report();
+    let decisions: Vec<_> = repeated["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "decision")
+        .collect();
+    assert_eq!(decisions.len(), 2);
+    assert_ne!(
+        decisions[0]["inputs"]["namespace"],
+        decisions[1]["inputs"]["namespace"]
     );
     assert_eq!(requests.lock().unwrap().len(), 5);
     worker.join().unwrap();
@@ -1321,6 +1388,7 @@ async fn cache_ignores_object_order_and_credentials_but_preserves_arrays_and_tex
 
 #[tokio::test]
 async fn broken_cache_does_not_silently_trigger_paid_work() {
+    let diagnostics = omnicaliber_core::cache_diagnostics::Diagnostics::new([7; 32], "private.md");
     let directory = CacheDirectory::new();
     let cache = directory.open("test").await;
     std::fs::write(directory.0.join("decisions.sqlite3"), b"broken database").unwrap();
@@ -1332,6 +1400,7 @@ async fn broken_cache_does_not_silently_trigger_paid_work() {
     )
     .unwrap()
     .with_cache(cache)
+    .with_cache_diagnostics(diagnostics.clone())
     .with_account(ledger.clone())
     .unwrap();
     let error = client
@@ -1340,6 +1409,10 @@ async fn broken_cache_does_not_silently_trigger_paid_work() {
         .unwrap_err();
     assert!(error.contains("decision cache"), "{error}");
     assert!(ledger.report().unwrap().entries.is_empty());
+    let report = diagnostics.report();
+    let events = report["events"].as_array().unwrap();
+    assert!(events.iter().any(|e| e["outcome"] == "lookup_error"));
+    assert!(!events.iter().any(|e| e["kind"] == "attempt"));
 }
 
 #[tokio::test]
@@ -2862,4 +2935,45 @@ async fn grounded_answer_without_citations_stays_out_of_snapshots() {
     let row: Value = serde_json::from_str(&raw).unwrap();
     assert!(row.get("citations").is_none());
     assert!(row.get("snapshot_namespace").is_none());
+}
+
+#[tokio::test]
+async fn cache_diagnostics_separate_prose_and_threshold_from_submitted_state() {
+    let directory = CacheDirectory::new();
+    let (url, requests, worker) = server(vec![(
+        200,
+        "",
+        json!({"answers":{"terminology":{"type":"noul","noul":0.85}}}),
+    )]);
+    let mut prior = None;
+    for (source, threshold, expected) in [
+        ("Café **checks** &amp; rules are interchangeable.", 0.9, 0),
+        ("Café checks &amp; rules are interchangeable.", 0.8, 1),
+    ] {
+        let study = omnicaliber_core::cache_diagnostics::Diagnostics::new([7; 32], "note.md");
+        let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url)
+            .unwrap()
+            .with_artifact("note.md")
+            .with_cache(directory.open("test").await)
+            .with_cache_diagnostics(study.clone());
+        let result = lint_async(
+            &Document::parse(source),
+            &[language_rule(threshold)],
+            Services::new(Some(&client)),
+            &Cancellation::default(),
+        )
+        .await;
+        let report = evaluated_report(result);
+        assert!(report.execution_errors().is_empty());
+        assert_eq!(report.findings().len(), expected);
+        let trace = study.report();
+        if let Some(previous) = &prior {
+            assert_eq!(&trace["events"][0]["inputs"], previous);
+            assert_eq!(trace["events"][1]["outcome"], "disk_hit");
+            assert_eq!(trace["events"].as_array().unwrap().len(), 2);
+        }
+        prior = Some(trace["events"][0]["inputs"].clone());
+    }
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    worker.join().unwrap();
 }

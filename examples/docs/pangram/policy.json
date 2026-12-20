@@ -1,0 +1,20 @@
+{
+  "decisions": {
+    "provider": "pangram",
+    "concurrency": 1
+  },
+  "rules": {
+    "omnicaliber/ai-generated-prose": {
+      "severity": "error",
+      "confidence_threshold": 0.95,
+      "options": {
+        "min_characters": 300,
+        "include_ai_assisted": false
+      }
+    },
+    "omnicaliber/ai-generated-image": {
+      "severity": "error",
+      "confidence_threshold": 0.95
+    }
+  }
+}

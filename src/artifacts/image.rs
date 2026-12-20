@@ -20,6 +20,10 @@ pub struct BoundingBox {
 
 /// One OCR word and its evidence. Confidence is an engine score, not probability.
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Word {
     /// UTF-8 byte range in the OCR transcript, never in the binary image.
     pub span: Range<usize>,
@@ -58,7 +62,12 @@ pub struct Recognition {
 
 /// Immutable OCR transcript. Hosts retain the image and run the OCR engine.
 #[derive(Debug)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct Document {
+    #[cfg_attr(not(target_arch = "wasm32"), serde(skip))]
     representation: std::sync::OnceLock<super::evidence::Representation>,
     original: Option<(super::evidence::Snapshot, String)>,
     transcript: String,

@@ -13,6 +13,8 @@ pub enum Provider {
     Openrouter,
     /// An unauthenticated, text-only System One server, such as Ollama or Kev.
     SystemOne,
+    /// Dedicated text and image detection tasks.
+    Pangram,
 }
 
 /// Endpoint selection and request limits for the primary decision provider.
@@ -30,10 +32,14 @@ pub struct ProviderConfig {
 }
 
 impl ProviderConfig {
-    /// Whether the host must load an `OpenRouter` credential.
+    /// Environment variable for the selected provider, if it uses a key.
     #[must_use]
-    pub fn requires_key(&self) -> bool {
-        self.provider == Provider::Openrouter
+    pub const fn credential_variable(&self) -> Option<&'static str> {
+        match self.provider {
+            Provider::Openrouter => Some("OPENROUTER_API_KEY"),
+            Provider::Pangram => Some("PANGRAM_API_KEY"),
+            Provider::SystemOne => None,
+        }
     }
 
     /// Construct a native client. System One never sends the supplied key.
@@ -42,6 +48,12 @@ impl ProviderConfig {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn build(self, key: &str) -> Result<OpenRouter, String> {
         match self.provider {
+            Provider::Pangram => {
+                if self.endpoint.is_some() {
+                    return Err("Pangram uses fixed endpoints".into());
+                }
+                super::pangram::client(key, self.settings)
+            }
             Provider::Openrouter => OpenRouter::with_endpoint(
                 key,
                 self.settings,

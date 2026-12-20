@@ -64,11 +64,14 @@ requirements against the runner's available services and input before dispatch.
 
 Full runners shall reject an unsupported selection before extracting prose,
 running OCR, or requesting remote judgments. Hosts that check files
-[leave those rules out](#rules-that-cant-check-a-file) first. HTML and email shall accept their
-own structural rules and synchronous prose rules only. Markdown, SVG, images,
-and selected structured fields shall also support remote prose rules. Custom
-`ProseArtifact` adapters shall use the shared synchronous or async prose runner;
-providing prose alone shall not enable format-specific rules.
+[leave those rules out](#rules-that-cant-check-a-file) first.
+
+HTML and email shall each accept their own structural rules and synchronous
+prose rules. Asynchronous runners shall also support remote prose rules for
+[HTML](html.md#rules-and-hosts), Markdown, SVG, images and selected structured
+fields. Email shall reject remote prose rules. Custom `ProseArtifact` adapters
+shall use the shared synchronous or async prose runner. Providing prose alone
+shall not enable format-specific rules.
 
 Structured prose checks shall require explicit field selectors, including for
 empty input. Schema-only checks shall not require field selectors. Disabled
@@ -138,8 +141,9 @@ the run nor make it incomplete. File selection and parsing shall be the same
 at every verbosity.
 
 The CLI shall report skips on standard error unless
-[rule coverage](cli.md#rule-coverage-for-one-run) replaces the messages. The first matching row applies
-to each skip in text output.
+[rule coverage](cli.md#rule-coverage-for-one-run) replaces the messages. For [quiet checks](cli.md#quiet-checks), omit routine skip messages unless
+`--verbose` requests them. The first matching row applies to each skip in
+ordinary text output.
 
 | Condition                                                                                                            | What the CLI prints                                                                            |
 | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -381,6 +385,7 @@ only when a rule can depend on other files.
 | `omnicaliber/unslop-jev`                                          | `Document`   | Sentence judgments, segmentation, suppressions, word count, provider settings                   |
 | `omnicaliber/sync`, `omnicaliber/sync-consistency`                | `Project`    | The file's directives, declarations, and blocks, and the files they link                        |
 | `omnicaliber/references-exist`, `omnicaliber/stale-adr-reference` | `Project`    | The document's references, the project inventory, and the records they name                     |
+| `omnicaliber/valid-adr-replacement`                               | `Project`    | Record types, replacement declarations and the project identifier inventory                     |
 | `omnicaliber/link-text-matches-destination`                       | `Project`    | Link text and the project paths that local destinations resolve to                              |
 | `omnicaliber/image-alt-jev`                                       | `Project`    | The captured image contexts, and the capture's manifest and image files                         |
 | `omnicaliber/unused-suppression`                                  | `Project`    | Directives, and which findings of the other selected rules they hid                             |
@@ -542,7 +547,7 @@ Tests: [registry contracts](../../tests/registry.rs).
   and is the only way to turn off a default rule. No setting turns them all off.
 - Set `allow_inline_suppression` to `false` to [forbid directives from disabling a rule](finding-management.md#forbidding-inline-suppression). It defaults to `true`.
 - Each rule entry may set `severity` (`error`, `warning`, or `info`) to override
-  the rule's declared default. The visual rules and `omnicaliber/ubiquitous-language-jev` may set
+  the rule's declared default. Visual, Pangram and terminology checks may set
   `confidence_threshold` in `0.0..=1.0`; other rules shall reject it. See
   [Finding severity and confidence](#finding-severity-and-confidence).
 - `omnicaliber/em-dash-frequency` shall require a finite, non-negative
@@ -709,11 +714,12 @@ other, for relevance, or for fix safety. See
   `omnicaliber/pdf-title-required`) default to `info`. `omnicaliber/no-em-dash` defaults to `warning`;
   this repository raises it to `error` in its own configuration.
 - **Confidence** shall be an optional raw probability the check produces: present
-  for single-judgment model checks (`omnicaliber/svg-visual-jev`, `omnicaliber/image-visual-jev`,
+  for single-judgment model checks (including Pangram,`omnicaliber/svg-visual-jev`, `omnicaliber/image-visual-jev`,
   `omnicaliber/ubiquitous-language-jev`, `omnicaliber/sync-consistency`) and absent for deterministic and aggregate checks.
   Confidence shall never be derived from severity nor severity from confidence.
 - **A confidence threshold** shall be configurable per rule only for rules that
   declare support. `omnicaliber/svg-visual-jev` and `omnicaliber/image-visual-jev` default to `0.8`;
+  both Pangram rules default to `0.95` and warning severity.
   `omnicaliber/ubiquitous-language-jev` has no reporting threshold unless configured.
   The optional `confidence_threshold` shall be in `0.0..=1.0`. A model finding below its
   rule's threshold shall be treated as low-confidence: excluded from the gate and
@@ -2098,7 +2104,9 @@ inputs it supplies and enforces resource limits independently of the plugin's
 claims. A dependency declaration never grants access.
 
 A component sees the content the host sends it. It can repeat that content
-in a finding, so treat reports as sensitive when sharing them. Isolation
+in a finding. Reports and cached views inherit the sensitivity of their
+sources. Apply the [derived data threat model](prose.md#threat-model-for-derived-data)
+when storing or sharing them. Isolation
 can't guarantee accurate findings or an honest account of how the plugin
 reached them.
 
@@ -2926,6 +2934,34 @@ digest or error. JSON output shall have these records in `file_sets`, and shall 
 field when there is none. The record shall count toward the run's completion and gate. Related
 evidence shall appear as `relatedLocations` in SARIF.
 
+#### Missing Python worker methods
+
+A rule can call `sets.declare_dependencies({})` with an older Python worker that
+lacks the method. The CLI shall recognize the Python SDK's exact `AttributeError`
+for a missing `CollectedSets.declare_dependencies` or `CollectedSets.report_subjects`
+during comparison, or `Member.declare_dependencies` during collection. Other
+attribute errors, including misspelled methods, shall get no version advice.
+
+Once per report, stderr shall name the missing methods and suggest checking the
+script's `omnicaliber-worker` pin against the CLI version and refreshing the
+[script lock with uv](https://docs.astral.sh/uv/guides/scripts/).
+The hint shall preserve each rule's error, incomplete status, exit code 2 and
+independent findings. The CLI knows its own version. Neither the script's pin
+nor the plugin manifest version tells it which SDK Python loaded. The CLI
+shall leave the script and lock untouched.
+
+[pytest](https://docs.pytest.org/en/latest/reference/reference.html#confval-required_plugins)
+can require plugin versions before running tests.
+[Databricks Connect](https://docs.databricks.com/aws/en/release-notes/dbconnect/)
+specifies a minimum cluster runtime for the client. We follow the practice of
+identifying the packages to check, but reject a startup version check.
+[ADR 0073](../decisions/0073-python-worker-version.md) recommends matching releases
+without defining a compatibility range. A rule that uses only older methods
+can still run. [Watchman](https://doi.org/10.1145/3377811.3380426) monitors
+conflicts between Python dependency constraints. Those constraints can all
+hold while a rule calls a missing method. The exception identifies the missing
+method but cannot establish why it was absent.
+
 #### File sets in each host
 
 - The [MCP server](mcp.md#the-same-rules-as-the-command-line) shall run the same rules as the
@@ -3037,8 +3073,9 @@ adapters for JSON/YAML extensions. Code-comment adapters may explicitly provide
 provide [`omnicaliber/declarations@1`](#declaration-facts), alone with `prose` or
 with both.
 
-`omnicaliber/headings@1` shall expose the complete native heading sequence for Markdown and
-HTML. Each item shall carry its snapshot-local ID, scope, positive rank, and
+`omnicaliber/headings@1` shall expose the complete native heading sequence for Markdown,
+MDX and HTML. Each item shall carry its snapshot-local ID, scope, positive rank,
+[parsed text and top-level flag](#required-sections), and
 original UTF-8 envelope. Array order and outline semantics shall follow
 [omnicaliber/heading-increment](#heading-increment). Package-part evidence is unsupported.
 
@@ -3223,7 +3260,7 @@ Evidence: [planning and resolution](../../src/plugins/planning.rs),
 
 A JSON code inventory shall map portable relative file paths to named
 `sources` and may declare terminal dependency boundaries. It shall contain
-1–512 files. The `adapters` entry for `omnicaliber/code-dependencies@1` or
+1–1024 files. The `adapters` entry for `omnicaliber/code-dependencies@1` or
 `omnicaliber/code-diagnostics@1` shall select the adapter and its options. These capabilities shall use the same source
 capture, evidence, evaluation identity, and outcome contracts as other facts.
 
@@ -3257,7 +3294,7 @@ Evidence: [host validation](../../src/plugins/code_dependencies.rs),
 
 #### Separate local sources
 
-`sources` shall map at most 512 named roles to local paths, resolved relative
+`sources` shall map at most 1024 named roles to local paths, resolved relative
 to the configuration's directory. Role names shall be valid identities of at most 64 bytes;
 `primary` is reserved for the current selected artifact. A fixed or planned input's
 `source` defaults to `primary`. Unknown roles and unsupported source capabilities
@@ -3323,7 +3360,7 @@ resource accounting, and comparisons with Clang, rust-analyzer, Pants, and Bazel
   shared across concurrent evaluations, but derived projections are not. Different
   projections may parse separately. There is no persistent cache or incremental
   invalidation.
-- Heading facts use the native Markdown/HTML eligibility rules and UTF-8 source
+- Heading facts use the native Markdown, MDX and HTML eligibility rules and UTF-8 source
   envelopes. They do not represent a rendered accessibility tree or package-part
   coordinates. Custom prose adapters cannot supply native heading or scalar
   capabilities. Code-comment adapters have a separate extraction contract.
@@ -3491,6 +3528,61 @@ Evidence: [policy validation](../../rules-unslop/src/preferred_terms.rs),
 [adapter opt-in](../../src/artifacts/text.rs),
 [behavior tests](../../tests/preferred_terms.rs), and
 [example policy](../../examples/preferred-terms.json).
+
+## Required sections
+
+A specification can have valid frontmatter and just a title.
+[The project example](../../examples/required-sections.json) uses
+[path-scoped overrides](#path-scoped-overrides) to require Behavior and Out of
+scope in specs, Context, Decision and Consequences in ADRs, and Findings in
+audits. Each declaration sets its own files, severity, names and level. If paths
+overlap, the last matching options replace the earlier list.
+
+The opt-in rule `omnicaliber/required-sections` requires a nonempty list of
+literal `names` and one `level` from 1 through 6. Trim and collapse runs of
+Unicode whitespace to one space in both names and heading text. Reject blank
+or duplicate normalized names. Match case exactly so a project can enforce
+the spelling in its template. For each missing name,
+report the name and expected level at the start of the file. An empty outline
+lacks every name. Extraction failures must fail evaluation.
+
+Both the rule and workers use the same snapshot facts. Each heading has
+`text` and a boolean `top_level`. Only top-level headings at the requested
+level count.
+
+- Markdown and MDX concatenate decoded text and inline code in source order.
+  Link labels and image descriptions contribute text. Formatting delimiters,
+  link targets, raw tags and MDX expressions contribute nothing. Line breaks
+  count as spaces. Both ATX and Setext headings count. Only direct children
+  of the document qualify, so lists, quotes and MDX components can contain
+  examples without satisfying the rule. The worker honors frontmatter like
+  the CLI.
+- Static HTML uses decoded descendant text nodes, skipping template content.
+  Tags and attributes add no text or spaces. Every eligible heading counts as
+  top-level because HTML wrappers do not start new outlines.
+
+[The Python worker](../../examples/plugins/facts.py) checks the two H2 names
+with a set lookup. It cites the first heading for context. An empty outline
+leaves no fact to cite, so it returns an error. A document worker can issue a
+file finding but needs its own parser to identify headings. The built-in can
+report every omission even in an empty file and shares the host parser.
+
+[markdownlint MD043](https://github.com/DavidAnson/markdownlint/blob/main/doc/md043.md)
+checks an ordered pattern, ignores case by default and uses wildcards for
+intervening headings. Its [implementation](https://github.com/DavidAnson/markdownlint/blob/main/lib/md043.mjs)
+reports the first mismatch or the first missing heading at EOF. We report
+all omissions together so authors can complete a draft in one pass. Extra
+headings need no optional list because any order and any additions are valid.
+Duplicates and empty sections satisfy presence. Checking those would require
+separate policies for repeated names and what qualifies as content.
+
+[Confluence templates](https://support.atlassian.com/confluence-cloud/docs/create-a-global-template/)
+guide authors with editor placeholders. The documentation gives no evidence
+of enforcement after editing, so we check the saved outline.
+[Arora's research](https://orbilu.uni.lu/handle/10993/28922) checks natural
+language requirements against templates. We adopt explicit template checks
+but need no language model or grammatical analysis for literal headings.
+Neither source evaluates Markdown heading matching or diagnostic quality.
 
 ## Heading increment
 
@@ -3868,8 +3960,11 @@ Each declaration shall carry its name, kind (`constant`, `static`, `variable`, o
 literal text of the comments directly above it. Values compare by meaning:
 
 - Each language's escape rules decode its strings, so `'a'` and `"a"` are
-  equal. Rust byte and C strings, Python byte and formatted strings, implicit
-  concatenation, and template literals with substitutions are not strings.
+  equal. Rust byte and C strings, Python byte and formatted strings,
+  and template literals with substitutions are unsupported. Python parentheses
+  group one string. For adjacent literals such as `("v" "1")`, decode each
+  piece separately and join the results. One unsupported piece makes the
+  whole string unknown.
 - Numbers are exact decimals in canonical form: an optional `-`, no leading
   zeros, no exponent, and no trailing fractional zeros. The extractor resolves
   digit separators, radix prefixes, type suffixes, and exponents, so `10_000_000`,
@@ -3902,6 +3997,74 @@ Evidence: [code extraction](../../syntax/src/declarations.rs),
 [host validation](../../src/plugins/declarations.rs), and
 [integration tests](../../tests/worker_facts.rs).
 
+### Literal parts in TypeScript and Python
+
+A sensitive-action rule compares labels and descriptions in order. It needs
+the array name, each element's position, the decoded fields and the original
+element to underline. A named option needs two locations. The diagnostic
+belongs on the name in the array even when the object lives elsewhere.
+
+The native providers attach `parts` to TypeScript and TSX arrays and objects
+and to Python lists, tuples and dictionaries. Python lists and tuples use
+the array representation. Dictionaries use object parts with decoded
+string keys. Unpacking and nonliteral keys leave an unknown child. The [Oxc reader](../../syntax/src/typescript.rs)
+uses the same parse and scalar decoder as sync. The scalar `value` of a
+collection remains non-evaluable. Adapters need no new operation.
+
+- Parts appear in preorder. The first part has no parent. Each later part
+  names its parent by evidence ID. Direct children retain source order and
+  duplicate keys. An empty array has an `array` root and no children. A
+  missing declaration has no root.
+- Each part has evidence in the captured UTF-8 source. An `object` child
+  property carries its static `key` and points at the value expression.
+  Comments and trailing commas add no elements. Type assertions such as
+  `as const` leave the contents visible.
+- A `leaf` carries a typed value or a `not-evaluable` reason. A bare name
+  also carries `reference`. TypeScript names and references decode identifier
+  escapes and retain their original spans. An array `spread`, including a
+  starred Python list or tuple element, has unknown length.
+  Holes, dynamic properties and containers
+  beyond 32 levels remain unknown leaves. The limit bounds traversal stack
+  use. Workers shall keep known siblings and report uncertainty when they need
+  an unknown value. File completeness describes parsing. A valid spread can
+  leave a comparison incomplete even in a fully parsed file. Parse failures
+  retain diagnostics and any recovered declarations. Neither the host nor
+  the example runs project code or asks a model to supply unknown values.
+
+The [Python worker](../../examples/plugins/sensitive_actions.py) checks one
+array against a fixed Python tuple. Like the original parity check, it accepts
+multiline fields, escapes, comments, a named object and a named label.
+It follows only unique module constants one step. It reports changed fields
+and extra options at the element, and a short or empty array at the root.
+An extra element at a known position gives a finding even if its value is unknown.
+The original rejects an empty array during extraction. Here the worker can
+prove the array is empty. Missing fields and unsupported elements leave
+the check incomplete. After a spread, an unexpected label still proves
+drift, but its index no longer proves a mismatch. Other unknown elements
+occupy one position. A dynamic object property can override earlier fields.
+Explicit fields after it remain known. The [worker tests](../../tests/worker_facts.rs)
+exercise both results together. The example needs no TypeScript parser or
+file access. Checking the second array and reading the original Python
+tuples would still require reading the Python facts and a second comparison.
+
+#### Why project declarations?
+
+[JetBrains PSI](https://plugins.jetbrains.com/docs/intellij/psi-elements.html)
+lets inspections navigate language-specific trees. We keep the ability to
+point at one occurrence. Shipping the tree would also support rules about
+control flow, but every worker would need to understand parser nodes and
+track changes to their shapes. [typescript-eslint](https://typescript-eslint.io/packages/typescript-estree/)
+offers ranges and options for invalid syntax. We keep ranges in the host
+and always surface parse failures so a missing option cannot pass silently.
+
+We follow the [M³ research model](https://ir.cwi.nl/pub/23160/23160B.pdf)
+in linking extracted facts to source locations. We omit its wider program
+model because this check needs only initializer syntax. The payload grows
+with the projected parts, including unrelated module constants, and excludes
+function bodies and trivia. A small file with many literal entries can still
+produce a large request. These sources give no comparable worker payload
+measurements or guarantees about Oxc recovery.
+
 ## Synced values
 
 `omnicaliber/sync` keeps a constant in agreement with a declaration in another
@@ -3928,6 +4091,65 @@ The directive is a comment line that starts with `omnicaliber-sync:` and names
 one target. Ordinary prose such as "keep in sync with the README" never matches.
 In YAML and TOML the directive is a `#` line above the key. JSON has no comments,
 so a JSON key can be a target but can't carry a directive.
+
+### Sequences and nested entries
+
+`// omnicaliber-sync: settings.py#ADMIN_CHANNELS` above
+`const ADMIN = ["a", "b"] as const` accepts the Python tuple `("a", "b")`
+or list `["a", "b"]`. Compare flat sequences of scalar literals by position,
+type and length. Empty sequences agree. A hole, spread, nested container
+or unknown element makes the whole comparison `not-literal`.
+
+For query parameters whose order can vary, write
+`// omnicaliber-sync: unordered settings.py#PARAMS`. Both sides must
+be sequences. Compare each typed value's count. Reordering passes, but
+losing a repeated entry fails. This follows [DeepDiff's repetition reporting](https://zepworks.com/deepdiff/current/ignore_order.html).
+Its default when ignoring order can hide a duplicate. Keeping this choice
+on the link lets an ordered list in the same file keep its checks.
+
+Use `#MOCK_CONTROL_ROOM.url` or `#REST_FRAMEWORK.DEFAULT_VERSION` to
+select a static entry. To select a local entry too, write
+`// omnicaliber-sync: .version -> settings.py#REST_FRAMEWORK.DEFAULT_VERSION`
+above the object. Put `unordered` first when comparing two such sequences.
+The default target name remains the local declaration name.
+Separate keys with dots. As for configuration keys, write `\.` for a literal
+dot and `\\` for a backslash. Other escapes are malformed. Paths cannot
+contain whitespace. Array indexing and whole-object equality are unsupported.
+
+Each selected key must occur exactly once at its level. Report
+`ambiguous-name` for duplicates instead of choosing the last occurrence.
+A missing key gives `missing-name` only in a known mapping. Computed keys,
+spreads, methods and dictionary unpacking can obscure the selected value,
+so they give `not-literal`. A known sibling's unknown value doesn't matter.
+Both forward and incoming checks cite the selected expressions on drift.
+An unsupported local selection skips the target read. Parse errors leave
+the comparison incomplete.
+
+#### Why stop at literal syntax?
+
+[Semgrep AppSec Platform](https://semgrep.dev/docs/writing-rules/data-flow/constant-propagation)
+tracks constants across functions and files. We use its distinction between
+known and unknown values but avoid assumptions about mutation. The link
+compares initializers. Following references would need binding and control
+flow analysis. [Wegman and Zadeck](https://research.ibm.com/publications/constant-propagation-with-conditional-branches)
+require a propagated constant to hold across executions. We follow their
+conservative treatment of uncertainty within the selected expression.
+Neither source establishes cross-language equality or specifies how to
+diagnose duplicate keys. The [CLI tests](../../omnicaliber-cli/tests/sync.rs)
+check those decisions with both files selected and with the target alone.
+Sync never executes project code or asks a model to decide equality.
+
+Arithmetic stays unsupported. Checked integer multiplication with operand
+and depth limits could cover `16 * 1024`, but folding arbitrary literal
+products as exact decimals could hide TypeScript rounding or overflow.
+Keep the three reported constants as numeric literals until the evaluator
+defines safe operands and intermediate results.
+
+Regex literals and calls such as `re.compile(...)` also stay unsupported.
+Two string constants can already compare exact decoded pattern text.
+Recognizing constructors would require resolving shadowed names and
+deciding how to treat flags and delimiters. Even identical text cannot
+establish equivalent behavior across engines.
 
 ### Incoming value directives
 
@@ -4001,9 +4223,9 @@ Each directive has one outcome:
 | The target file doesn't exist                                                                                                                                   | `missing-file` finding                                            |
 | The complete target declares no such name, or has no such label                                                                                                 | `missing-name` finding                                            |
 | The target declares the name, or labels the region, more than once                                                                                              | `ambiguous-name` finding                                          |
-| Either value is an expression, reference, or collection                                                                                                         | `not-literal` finding, because the directive can never compare it |
+| Either selection contains unsupported syntax                                                                                                                    | `not-literal` finding, because the directive can never compare it |
 | A block changed since the base while its target didn't                                                                                                          | `not-updated` finding                                             |
-| The target has parse errors and the name wasn't recovered                                                                                                       | Execution failure                                                 |
+| Either file in a value comparison has parse errors                                                                                                              | Execution failure                                                 |
 | The checked file, its target, or either one at the base is malformed MDX, or a file deleted since the base was malformed MDX and a block may have moved from it | Execution failure                                                 |
 | No first-party provider reads the target's extension                                                                                                            | Execution failure naming the extension                            |
 | A value directive's target is Markdown, which has no declarations                                                                                               | Execution failure naming the extension                            |

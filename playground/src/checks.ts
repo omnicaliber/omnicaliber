@@ -150,6 +150,10 @@ export function applicableFiles(rule: CatalogRule, files: SourceFile[]) {
 
 export function defaultOptions(rule: CatalogRule): string {
   const known: Record<string, unknown> = {
+    'omnicaliber/required-sections': {
+      names: ['Behavior', 'Out of scope'],
+      level: 2,
+    },
     'omnicaliber/em-dash-frequency': { max_per_1000_words: 1 },
     'omnicaliber/numeric-bound': {
       bounds: { lower: '$.lower', upper: '$.upper', numeric_strings: true },

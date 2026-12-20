@@ -24,6 +24,68 @@ pub struct Change {
     pub occurrence: Occurrence,
     /// Correspondence assessment against the other baseline's complete census.
     pub correspondence: Correspondence,
+    /// Facts about this change and its context. Several may apply.
+    pub observations: Vec<Observation>,
+}
+
+/// Recorded differences do not explain why a rule produced a verdict.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Observation {
+    /// Exact evidence has different acceptance membership.
+    AcceptanceEdit,
+    /// The document has a different source digest.
+    SourceChanged,
+    /// The analysis representation has a different digest.
+    RepresentationChanged,
+    /// The other document has no evaluation for this check.
+    CheckMissing,
+    /// The stored semantics differ, possibly including options or worker code.
+    IdentityChanged,
+    /// The extraction contract differs.
+    ExtractionChanged,
+    /// The dependency scope differs.
+    ScopeChanged,
+    /// The snapshots cannot establish what caused the acceptance difference.
+    CauseUnknown,
+}
+
+/// Totals and references into the detailed groups for a single rule.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct RuleSummary {
+    /// Same identity as the detailed groups.
+    pub rule: String,
+    /// Recording paths with at least one addition or removal.
+    pub affected_files: usize,
+    /// All accepted occurrences, including those in unchanged files.
+    pub counts: Counts,
+    /// Zero-based indices of changed groups.
+    pub groups: Vec<usize>,
+    /// Number of additions and removals carrying each observation.
+    pub observations: BTreeMap<Observation, usize>,
+}
+
+fn summarize(groups: &[Group]) -> Vec<RuleSummary> {
+    let mut summaries = BTreeMap::new();
+    for (index, group) in groups.iter().enumerate() {
+        let summary = summaries.entry(&group.rule).or_insert_with(|| RuleSummary {
+            rule: group.rule.clone(),
+            ..RuleSummary::default()
+        });
+        summary.counts.added += group.counts.added;
+        summary.counts.removed += group.counts.removed;
+        summary.counts.unchanged += group.counts.unchanged;
+        if group.counts.added + group.counts.removed > 0 {
+            summary.groups.push(index);
+            summary.affected_files += 1;
+        }
+        for change in group.added.iter().chain(&group.removed) {
+            for &fact in &change.observations {
+                *summary.observations.entry(fact).or_default() += 1;
+            }
+        }
+    }
+    summaries.into_values().collect()
 }
 
 /// Evidence correspondence, separate from acceptance membership.
@@ -76,6 +138,8 @@ pub struct Diff {
     pub counts: Counts,
     /// Deterministic rule/file groups, including unchanged counts only.
     pub groups: Vec<Group>,
+    /// Cross-file totals in rule order.
+    pub rules: Vec<RuleSummary>,
     /// Changed evaluation scopes of documents with entries in both baselines, even
     /// when neither side accepts findings. Clean documents have no entry.
     pub scope_changes: Vec<ScopeChange>,
@@ -140,7 +204,8 @@ impl Baseline {
             .flat_map(|g| g.added.iter().chain(&g.removed))
             .any(|c| matches!(c.correspondence.state, State::Ambiguous | State::Unassessed));
         Ok(Diff {
-            version: 1,
+            version: 2,
+            rules: summarize(&groups),
             uncertain,
             counts,
             groups,
@@ -192,6 +257,7 @@ fn collect(
         } else {
             let change = Change {
                 occurrence: occurrence.clone(),
+                observations: observations(entry, other, occurrence, &correspondence),
                 correspondence: Correspondence {
                     state: correspondence.state,
                     candidates: correspondence.candidates,
@@ -212,4 +278,62 @@ fn collect(
 
 fn rule_name(check: &str) -> String {
     crate::rule_id::check_rule(check).into()
+}
+
+fn observations(
+    entry: &Acceptance,
+    other: Option<&Acceptance>,
+    item: &Occurrence,
+    correspondence: &Match,
+) -> Vec<Observation> {
+    use Observation::{
+        AcceptanceEdit, CauseUnknown, CheckMissing, ExtractionChanged, IdentityChanged,
+        RepresentationChanged, ScopeChanged, SourceChanged,
+    };
+    let Some(other) = other else {
+        return vec![CauseUnknown];
+    };
+    let mut facts = vec![
+        if correspondence.state == State::Exact && !correspondence.accepted {
+            AcceptanceEdit
+        } else {
+            CauseUnknown
+        },
+    ];
+    if entry.revision.snapshot != other.revision.snapshot {
+        facts.push(SourceChanged);
+    }
+    if entry.revision.representation != other.revision.representation {
+        facts.push(RepresentationChanged);
+    }
+    let evaluation = &item.evaluation;
+    let scopes: Vec<_> = other
+        .revision
+        .evaluations
+        .iter()
+        .filter(|e| e.check == evaluation.check)
+        .collect();
+    if scopes.is_empty() {
+        facts.push(CheckMissing);
+    } else {
+        if scopes
+            .iter()
+            .all(|e| !e.semantics.is_empty() && e.semantics != evaluation.semantics)
+        {
+            facts.push(IdentityChanged);
+        }
+        if scopes
+            .iter()
+            .all(|e| !e.extraction.is_empty() && e.extraction != evaluation.extraction)
+        {
+            facts.push(ExtractionChanged);
+        }
+        if scopes
+            .iter()
+            .all(|e| !e.scope.is_empty() && e.scope != evaluation.scope)
+        {
+            facts.push(ScopeChanged);
+        }
+    }
+    facts
 }

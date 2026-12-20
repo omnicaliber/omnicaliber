@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use omnicaliber_core::execution::rule_executor::PreparedSourceFile;
-use omnicaliber_core::rule_definition::{Metadata, RuleDefinition};
+use omnicaliber_core::rule_definition::{Metadata, RuleDefinition, SourceRequirements};
 
 use crate::evaluation::todo::Day;
 
@@ -18,6 +18,7 @@ pub(crate) struct Options {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const SOURCE_REQUIREMENTS: SourceRequirements = SourceRequirements::Comments;
     const GUIDANCE: Option<&'static str> = Some(
         "Complete due tasks and remove their markers, or set a future YYYY-MM-DD date and explain the change.",
     );

@@ -4,6 +4,40 @@ visibility: public
 
 # Async decisions and semantic rules
 
+## Pangram detection
+
+With `decisions.provider` set to `pangram`, the native host shall use
+`PANGRAM_API_KEY` for [text](https://docs.pangram.com/api-reference/ai-detection)
+and [image](https://docs.pangram.com/api-reference/image-detection) tasks.
+The rules select their models. Custom endpoints, redirects and general decision
+questions are unsupported. On a cache miss, submit once and poll under the same
+deadline and concurrency limit. Respect cancellation. [Budgeting](accounting.md#pangram-tasks) covers each submission.
+
+`omnicaliber/ai-generated-prose` shall evaluate one decoded prose view.
+It shall skip empty views and record an unread region for nonempty views below
+`options.min_characters` (positive, default 300). Count Unicode scalar values
+except whitespace. A suppression at the first prose position skips the request.
+Later suppressions hide findings at their positions. The submitted context
+includes the entire view.
+
+Use the [persistent decision cache](#persistent-decision-cache) before admission.
+The task identity shall include the namespace, adapter version, model selector
+and digest of the exact decoded prose or original PNG bytes. Coalesce concurrent
+requests. Retain only the model version, validated probabilities, and byte ranges
+in decoded prose alongside ordinary cache accounting. Never cache input text,
+image data or a partial detection. Reapply thresholds, assistance policy and
+source mappings on every hit. A markup change that preserves the view shall
+not cause a new charge while the entry is valid. Planning bypasses reuse.
+
+Each window's confidence shall use the AI-generated class probability.
+With `options.include_ai_assisted` (default false), add the AI-assisted
+probability. Never substitute the fraction of the document that Pangram flagged.
+Reject decision cassettes before submission. Map returned offsets through
+whitespace changes. Report the first source span as the finding and any
+remaining spans as related locations.
+Unmapped text, incomplete coverage, invalid probabilities and failed requests
+shall leave the check incomplete. Keep findings from valid windows.
+
 ## Provider contract
 
 `OpenRouter::decide` shall accept JSON state and named `NoulQuestion`s. Requests
@@ -146,6 +180,23 @@ Findings shall include the finding code and every supporting source fragment.
 Model judgments may vary between fresh calls. Exact requests can reuse prior
 probabilities through the decision cache below. There is no run checkpoint. The Python and JavaScript SDKs expose local rules only.
 
+## Model output in saved comparisons
+
+A verdict or score can stand alone. The host shall explain
+[uncertainty in a comparison](finding-management.md#when-a-clean-gate-leaves-a-finding-uncertain)
+from recorded checks. For example, report a changed evaluation identity even
+if a model returned only a score. Never request hidden reasoning or call
+a model to explain a saved result.
+
+Follow [Jacovi and Goldberg](https://aclanthology.org/2020.acl-main.386/)
+in distinguishing plausibility from faithfulness. Their criteria cannot
+establish why a particular model returned a score. Reject a persuasive
+explanation as proof of a repair. If a saved finding explicitly supplies
+`model_explanation`, preserve that field in JSON and label it as model
+output in text. Even a claim that the author fixed the problem shall leave
+the host's reason and classification unchanged. A rule message or a
+confidence value alone doesn't identify model prose.
+
 ## Evidence
 
 [Provider](../../src/decisions.rs), [semantic runner](../../src/semantic.rs),
@@ -199,8 +250,7 @@ uses the rule and detector IDs and source evidence as usual.
 Duplicate selections run once. Findings are sorted by source position. Missing
 or malformed answers and provider failures remain errors; completed local and
 remote findings survive other failures. Synchronous runners reject the rule.
-The Markdown, SVG, and OCR CLI paths support it. The shared Rust async prose API
-also accepts HTML; the HTML CLI path remains synchronous and rejects it. Python
+The Markdown, HTML, SVG, and OCR CLI paths support it. Python
 and JavaScript bindings do not expose this remote rule.
 
 The [example configuration](../../examples/ubiquitous-language.json) contains a
@@ -259,6 +309,27 @@ The existing `decide` convenience method shall allocate context with rule ID
 `direct` and retain its string error contract.
 
 ## Persistent decision cache
+
+[Individual diagnostics](cli.md#individual-cache-diagnostics) shall join
+decision, lookup and transport attempt events by request ID. Report shared
+hits with the originating request ID when known. Count each retry at
+dispatch after admission. Use the ledger for charges. A miss alone proves
+neither dispatch nor payment. A database error must still prevent paid work.
+Only report expiry for an observed stale entry. Pruning at open can leave
+only evidence of absence.
+
+Record fingerprints for namespace, endpoint, model, dialect, questions and submitted state.
+Fingerprint the full request too, so unrecognized fields remain observable.
+Break out known state fields such as candidate and context without copying
+arbitrary field names. A threshold applied after scoring cannot invalidate
+a request. A changed request cannot explain a model's verdict.
+
+[View reuse](prose.md#persistent-view-reuse) applies before request construction.
+For OpenRouter, Jev, Parallel and host-managed worker decisions, compare the
+complete request, including questions and surrounding context. For Pangram,
+compare the model and the exact submitted prose or PNG. In both cases a new
+source map shall leave equivalent requests reusable. Custom workers that
+call providers directly must manage their own reuse.
 
 The CLI shall cache remote decisions by default in
 `.omnicaliber-cache/decisions.sqlite3` under the working directory. Rust clients

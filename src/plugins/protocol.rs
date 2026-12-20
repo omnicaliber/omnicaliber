@@ -1889,6 +1889,13 @@ impl ::std::convert::From<&DecisionResult> for DecisionResult {
 #[doc = "    \"name\": {"]
 #[doc = "      \"type\": \"string\""]
 #[doc = "    },"]
+#[doc = "    \"parts\": {"]
+#[doc = "      \"description\": \"Preorder traversal of an array or object initializer, including its root.\","]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/LiteralPart\""]
+#[doc = "      }"]
+#[doc = "    },"]
 #[doc = "    \"value\": {"]
 #[doc = "      \"$ref\": \"#/$defs/DeclarationValue\""]
 #[doc = "    },"]
@@ -1911,6 +1918,9 @@ pub struct DeclarationFact {
     pub id: ::std::string::String,
     pub kind: DeclarationKind,
     pub name: ::std::string::String,
+    #[doc = "Preorder traversal of an array or object initializer, including its root."]
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub parts: ::std::vec::Vec<LiteralPart>,
     pub value: DeclarationValue,
     #[doc = "Evidence for the value expression, when one exists."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -5007,7 +5017,9 @@ impl ::std::convert::From<&GraphRequest> for GraphRequest {
 #[doc = "    \"id\","]
 #[doc = "    \"level\","]
 #[doc = "    \"scope\","]
-#[doc = "    \"span\""]
+#[doc = "    \"span\","]
+#[doc = "    \"text\","]
+#[doc = "    \"top_level\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
 #[doc = "    \"id\": {"]
@@ -5023,6 +5035,12 @@ impl ::std::convert::From<&GraphRequest> for GraphRequest {
 #[doc = "    },"]
 #[doc = "    \"span\": {"]
 #[doc = "      \"$ref\": \"#/$defs/Span\""]
+#[doc = "    },"]
+#[doc = "    \"text\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"top_level\": {"]
+#[doc = "      \"type\": \"boolean\""]
 #[doc = "    }"]
 #[doc = "  },"]
 #[doc = "  \"additionalProperties\": false"]
@@ -5036,6 +5054,8 @@ pub struct HeadingFact {
     pub level: ::std::num::NonZeroU64,
     pub scope: ::std::string::String,
     pub span: Span,
+    pub text: ::std::string::String,
+    pub top_level: bool,
 }
 impl ::std::convert::From<&HeadingFact> for HeadingFact {
     fn from(value: &HeadingFact) -> Self {
@@ -6012,6 +6032,178 @@ pub struct InputsPlanned {
 impl ::std::convert::From<&InputsPlanned> for InputsPlanned {
     fn from(value: &InputsPlanned) -> Self {
         value.clone()
+    }
+}
+#[doc = "One occurrence in a TypeScript or Python initializer. Parent IDs refer to earlier parts."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"One occurrence in a TypeScript or Python initializer. Parent IDs refer to earlier parts.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"id\","]
+#[doc = "    \"kind\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"id\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"key\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"kind\": {"]
+#[doc = "      \"anyOf\": ["]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"array\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"object\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"leaf\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"spread\""]
+#[doc = "        }"]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"parent\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"reference\": {"]
+#[doc = "      \"description\": \"A bare identifier, without name resolution.\","]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"value\": {"]
+#[doc = "      \"description\": \"Leaves include a reason when their value is unknown.\","]
+#[doc = "      \"$ref\": \"#/$defs/DeclarationValue\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct LiteralPart {
+    pub id: ::std::string::String,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub key: ::std::option::Option<::std::string::String>,
+    pub kind: LiteralPartKind,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub parent: ::std::option::Option<::std::string::String>,
+    #[doc = "A bare identifier, without name resolution."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub reference: ::std::option::Option<::std::string::String>,
+    #[doc = "Leaves include a reason when their value is unknown."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub value: ::std::option::Option<DeclarationValue>,
+}
+impl ::std::convert::From<&LiteralPart> for LiteralPart {
+    fn from(value: &LiteralPart) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`LiteralPartKind`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"anyOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"array\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"object\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"leaf\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"spread\""]
+#[doc = "    }"]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum LiteralPartKind {
+    #[serde(rename = "array")]
+    Array,
+    #[serde(rename = "object")]
+    Object,
+    #[serde(rename = "leaf")]
+    Leaf,
+    #[serde(rename = "spread")]
+    Spread,
+}
+impl ::std::convert::From<&Self> for LiteralPartKind {
+    fn from(value: &LiteralPartKind) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for LiteralPartKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Array => f.write_str("array"),
+            Self::Object => f.write_str("object"),
+            Self::Leaf => f.write_str("leaf"),
+            Self::Spread => f.write_str("spread"),
+        }
+    }
+}
+impl ::std::str::FromStr for LiteralPartKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "array" => Ok(Self::Array),
+            "object" => Ok(Self::Object),
+            "leaf" => Ok(Self::Leaf),
+            "spread" => Ok(Self::Spread),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for LiteralPartKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for LiteralPartKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for LiteralPartKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
     }
 }
 #[doc = "`MappedProse`"]

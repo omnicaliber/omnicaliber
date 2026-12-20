@@ -35,6 +35,7 @@ fn configured(id: &str) -> Rule {
         "omnicaliber/html-title-length" | "omnicaliber/html-description-length" => {
             json!({"max_chars": 100})
         }
+        "omnicaliber/required-sections" => json!({"names":["Behavior"],"level":2}),
         "omnicaliber/max-lines" => json!({"max": 100}),
         "omnicaliber/ubiquitous-language-jev" => {
             json!({"language": {"glossary": "Use customer for a buyer.", "threshold": 0.9}})
@@ -127,6 +128,29 @@ fn catalog_documents_every_rule() {
     }
 }
 
+fn expected_services(id: &str) -> &'static [RuleService] {
+    match id {
+        "omnicaliber/documentation-jev"
+        | "omnicaliber/unslop-jev"
+        | "omnicaliber/ubiquitous-language-jev"
+        | "omnicaliber/image-visual-jev"
+        | "omnicaliber/image-alt-jev"
+        | "omnicaliber/svg-visual-jev"
+        | "omnicaliber/fact-check"
+        | "omnicaliber/ai-generated-image"
+        | "omnicaliber/ai-generated-prose"
+        | "omnicaliber/sync-consistency" => &[RuleService::DecisionModel],
+        "omnicaliber/todo-world-claim" => &[RuleService::DecisionModel, RuleService::WebSearch],
+        "omnicaliber/todo-issue" => &[RuleService::IssueStates],
+        "omnicaliber/url-reachability" => &[RuleService::UrlRetrieval],
+        "omnicaliber/link-text-matches-destination"
+        | "omnicaliber/stale-adr-reference"
+        | "omnicaliber/valid-adr-replacement"
+        | "omnicaliber/references-exist" => &[RuleService::ProjectFiles],
+        _ => &[],
+    }
+}
+
 #[test]
 fn every_builtin_has_the_expected_input_and_execution_contract() {
     use InputKind::{Email, Html, Image, Markdown, Pdf, Prose, Structured, Svg, Website};
@@ -138,7 +162,9 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
             &[Pdf]
         } else if matches!(
             id,
-            "omnicaliber/heading-increment" | "omnicaliber/email-address-policy"
+            "omnicaliber/heading-increment"
+                | "omnicaliber/required-sections"
+                | "omnicaliber/email-address-policy"
         ) {
             &[Markdown, Html]
         } else if id.starts_with("omnicaliber/email-") {
@@ -149,7 +175,10 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
             &[Svg]
         } else if id == "omnicaliber/image-alt-jev" {
             &[Website]
-        } else if id == "omnicaliber/image-visual-jev" {
+        } else if matches!(
+            id,
+            "omnicaliber/image-visual-jev" | "omnicaliber/ai-generated-image"
+        ) {
             &[Image]
         } else if matches!(
             id,
@@ -176,6 +205,7 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
                 | "omnicaliber/url-reachability"
                 | "omnicaliber/link-text-matches-destination"
                 | "omnicaliber/stale-adr-reference"
+                | "omnicaliber/valid-adr-replacement"
                 | "omnicaliber/references-exist"
         ) {
             &[Markdown]
@@ -187,28 +217,17 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
                 | "omnicaliber/unique-values"
         ) {
             &[Structured]
-        } else if id.ends_with("-jev") || id == "omnicaliber/fact-check" {
-            &[Markdown, Prose, Structured, Svg, Image]
+        } else if id.ends_with("-jev")
+            || matches!(
+                id,
+                "omnicaliber/fact-check" | "omnicaliber/ai-generated-prose"
+            )
+        {
+            &[Markdown, Prose, Structured, Html, Svg, Image]
         } else {
             &[Markdown, Prose, Structured, Html, Email, Svg, Image]
         };
-        let services: &[RuleService] = match id {
-            "omnicaliber/documentation-jev"
-            | "omnicaliber/unslop-jev"
-            | "omnicaliber/ubiquitous-language-jev"
-            | "omnicaliber/image-visual-jev"
-            | "omnicaliber/image-alt-jev"
-            | "omnicaliber/svg-visual-jev"
-            | "omnicaliber/fact-check"
-            | "omnicaliber/sync-consistency" => &[RuleService::DecisionModel],
-            "omnicaliber/todo-world-claim" => &[RuleService::DecisionModel, RuleService::WebSearch],
-            "omnicaliber/todo-issue" => &[RuleService::IssueStates],
-            "omnicaliber/url-reachability" => &[RuleService::UrlRetrieval],
-            "omnicaliber/link-text-matches-destination"
-            | "omnicaliber/stale-adr-reference"
-            | "omnicaliber/references-exist" => &[RuleService::ProjectFiles],
-            _ => &[],
-        };
+        let services = expected_services(id);
         assert_eq!(identity.services(), RuleServices::of(services), "{id}");
         let rule = configured(id);
         for input in [

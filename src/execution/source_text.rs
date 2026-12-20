@@ -14,7 +14,7 @@ use super::views::{FileInput, HostServices};
 use super::{
     capture::{self, CheckSink},
     input::{InputDocument, parse_text},
-    linked_source::{self, Text, format_facts},
+    linked_source::{self, Text, format_comments},
     rule_executor::{Executor, attribute, distinct, other_stage},
     run_results::{Failure, FailureSubject, RunReport},
 };
@@ -204,8 +204,8 @@ fn check_directives<'a>(
     // A comment in an MDX import block or expression affects only comment
     // rules, so `comments` leaves it out. It still hides findings.
     let directives = comments.map(|comments| match format {
-        Format::Mdx => match format_facts(format, text.source()) {
-            Ok(Some(facts)) => facts.comments,
+        Format::Mdx => match format_comments(format, text.source()) {
+            Ok(Some(comments)) => comments,
             Ok(None) => comments.all(),
             Err(error) => {
                 incomplete.push(error);
@@ -357,7 +357,7 @@ pub(super) fn native_comments(format: Format, source: &str) -> Result<Comments, 
         }
         Format::Configured(_) => Err("the host runs no plugins".into()),
         Format::Yaml | Format::Toml => {
-            let plain = format_facts(format, source)?.map_or_else(Vec::new, |facts| facts.comments);
+            let plain = format_comments(format, source)?.unwrap_or_default();
             let mut viewed = Vec::new();
             for comment in &plain {
                 if comment.text.contains("<!--") {

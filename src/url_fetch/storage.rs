@@ -49,17 +49,25 @@ pub(super) async fn read(path: &Path, url: &str) -> Option<Observation> {
     .flatten()
 }
 
-pub(super) async fn write(path: &Path, url: &str, observation: Observation) {
-    let path = path.to_owned();
+pub(super) async fn write(
+    database: &crate::cache_directory::Database,
+    url: &str,
+    observation: Observation,
+) {
+    let database = database.clone();
     let key = key(url);
     // Cache I/O cannot turn a completed retrieval into a transport failure.
-    let _ = tokio::task::spawn_blocking(move || write_blocking(&path, &key, &observation)).await;
+    let _ =
+        tokio::task::spawn_blocking(move || write_blocking(&database, &key, &observation)).await;
 }
 
-fn write_blocking(path: &Path, key: &str, observation: &Observation) -> Option<()> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).ok()?;
-    }
+fn write_blocking(
+    database: &crate::cache_directory::Database,
+    key: &str,
+    observation: &Observation,
+) -> Option<()> {
+    database.prepare().ok()?;
+    let path = &database.path;
     let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()?;
     let value = serde_json::to_string(observation).ok()?;
     let mut connection = connect(path).ok()?;

@@ -570,11 +570,30 @@ information about project rules.
 
 The configuration does not check these conditions:
 
-- An ADR or specification contains specified sections, such as "Context" and
-  "Decision".
+- An ADR or specification contains all the [required sections](#require-section-headings).
 - The number in the filename of an ADR agrees with its title.
 - An index contains each ADR.
 - No number is missing from the sequence of ADR numbers.
+
+## Require section headings
+
+<!-- TODO(release:0.13.0): Verify that the required-sections rule shipped. -->
+
+**Unreleased.** To try `omnicaliber/required-sections`, [build the CLI from `main`](/how-to/build-cli/).
+
+In `omnicaliber.json`, find the override for `docs/adr/[0-9][0-9][0-9][0-9]-*.md`.
+Add `omnicaliber/required-sections` to its `rules` object beside `omnicaliber/front-matter-schema`.
+Set `severity` to `error` and `options.level` to `2`.
+Set `options.names` to `["Context", "Decision", "Consequences"]`.
+
+Run `omnicaliber check docs/adr`.
+The CLI reports each missing heading at the start of the file.
+For example, `### Decision` has the wrong level and `## decision` has the wrong case.
+A heading in a list or quotation does not count.
+The sections can be empty or in any order.
+
+For different headings in specifications, add the rule to the override for `docs/specs/**/*.md`.
+The [example configuration](https://github.com/omnicaliber/omnicaliber/blob/main/examples/required-sections.json) uses `Behavior` and `Out of scope`.
 
 ## Check ADR numbers and locations
 

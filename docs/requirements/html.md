@@ -85,9 +85,11 @@ shall not suppress findings. Directive semantics remain in
 including the source-local numeric-range exception, suppressions, ordering, and
 frequency semantics. They shall not contain HTML-specific detection logic.
 
-The Rust CLI shall support HTML diagnostics and baselines. HTML input with
-selected `omnicaliber/front-matter-schema`, `omnicaliber/unslop-jev`, or reference checks shall fail
-explicitly. HTML support does not change the existing Markdown-only Python and
+The Rust CLI shall run selected asynchronous prose rules on decoded HTML
+alongside structural checks, with shared suppressions, diagnostics and baselines.
+Planning shall estimate eligible calls without sending HTML to a provider.
+Synchronous hosts shall continue to reject remote checks. Frontmatter and
+Markdown reference checks remain unavailable for HTML. HTML support does not change the existing Markdown-only Python and
 JavaScript document constructors or incremental Markdown runner.
 
 ## Evidence

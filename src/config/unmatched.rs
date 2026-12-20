@@ -70,8 +70,7 @@ impl ScopedConfig {
                 }
             }
         }
-        self.base
-            .overrides
+        self.overrides
             .iter()
             .zip(matches)
             .enumerate()

@@ -253,8 +253,8 @@ fn mixed_pages() -> PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/pdf/mixed-pages.pdf")
 }
 
-#[test]
-fn ocr_over_rendered_pages_traces_findings_to_their_page() {
+#[tokio::test]
+async fn ocr_over_rendered_pages_traces_findings_to_their_page() {
     let fixture = Fixture::new("chained-ocr");
     let config = common::config_file(
         &fixture.0,
@@ -270,20 +270,55 @@ fn ocr_over_rendered_pages_traces_findings_to_their_page() {
             },
         }),
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-        .arg("check")
-        .args([
-            "--no-env-file",
-            "--rule",
-            "omnicaliber/no-em-dash",
-            "--output-format",
-            "json",
-            "--config",
-        ])
-        .arg(config)
-        .arg(mixed_pages())
-        .output()
-        .unwrap();
+    let salt = fixture.0.join("salt");
+    std::fs::write(&salt, [7; 32]).unwrap();
+    let run = async |name: &str| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command
+            .kill_on_drop(true)
+            .arg("check")
+            .args([
+                "--no-env-file",
+                "--rule",
+                "omnicaliber/no-em-dash",
+                "--output-format",
+                "json",
+                "--config",
+            ])
+            .arg(&config)
+            .args(["--verbose", "--cache-dir"])
+            .arg(&fixture.0)
+            .arg("--trace-salt")
+            .arg(&salt)
+            .arg("--cache-diagnostics")
+            .arg(fixture.0.join(name))
+            .arg(mixed_pages());
+        tokio::time::timeout(std::time::Duration::from_secs(30), command.output())
+            .await
+            .unwrap_or_else(|_| panic!("OCR check timed out"))
+            .unwrap()
+    };
+    let output = run("before.json").await;
+    let repeated = run("again.json").await;
+    assert_ocr_hits(&fixture);
+    assert_eq!(output.stdout, repeated.stdout);
+    assert!(
+        String::from_utf8_lossy(&repeated.stderr).contains("3 hits, 0 misses"),
+        "{repeated:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.0.join("renders.log"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+    let engine = fixture.0.join("ocr");
+    let script = std::fs::read_to_string(&engine).unwrap();
+    common::write_executable(&engine, &script.replace("a—b", "changed"));
+    let changed = run("changed.json").await;
+    assert!(changed.status.success(), "{changed:?}");
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("1 misses"));
     assert_eq!(
         output.status.code(),
         Some(1),
@@ -440,4 +475,71 @@ echo '{"version":1,"method":"test extractor","coverage":"embedded_images","image
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["rule_coverage"][id]["status"], status, "{report}");
     }
+}
+
+#[test]
+fn view_cache_reuses_ocr_after_container_edit_and_retries_partial_extraction() {
+    let fixture = Fixture::new("cached-docx");
+    let path = fixture.0.join("example.docx");
+    let config = common::config_file(
+        &fixture.0,
+        None,
+        &serde_json::json!({
+            "rules": {"omnicaliber/no-em-dash": {
+                "severity": "error",
+                "derivations": ["docx-embedded-images", "image-ocr"],
+            }},
+            "extractors": {
+                "docx-embedded-images": {"backend": "command", "command": fixture.adapter(&[])},
+                "image-ocr": {"backend": "command", "command": ocr_adapter(&fixture)},
+            },
+        }),
+    );
+    let run = |code, stats: &str| {
+        let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .args(["check", "--no-env-file", "--verbose", "--cache-dir"])
+            .arg(&fixture.0)
+            .arg("--config")
+            .arg(&config)
+            .arg("--rule")
+            .arg("omnicaliber/no-em-dash")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(stats),
+            "{result:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains("omnicaliber/no-em-dash"),
+            "{result:?}"
+        );
+    };
+    std::fs::write(&path, b"one").unwrap();
+    run(1, "0 hits, 2 misses");
+    run(1, "2 hits, 0 misses");
+    std::fs::write(&path, b"two").unwrap();
+    run(1, "1 hits, 1 misses");
+    fixture.adapter(&["another image failed"]);
+    for _ in 0..2 {
+        run(2, "1 hits, 1 misses, 1 skipped");
+    }
+}
+
+fn assert_ocr_hits(fixture: &Fixture) {
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture.0.join("again.json")).unwrap()).unwrap();
+    let events = report["events"].as_array().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| e["steps"] == serde_json::json!(["pdf-rendered-pages", "image-ocr"]))
+    );
+    let hits = events
+        .iter()
+        .filter(|e| e["outcome"] == "hit")
+        .map(|e| e["step"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(hits, ["pdf-rendered-pages", "image-ocr", "image-ocr"]);
 }

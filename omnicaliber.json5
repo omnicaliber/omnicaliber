@@ -232,6 +232,9 @@
         "docs/decisions/**"
       ],
       "rules": {
+        "omnicaliber/valid-adr-replacement": {
+          "enabled": true
+        },
         "omnicaliber/stale-adr-reference": {
           "enabled": false
         }
@@ -564,6 +567,33 @@
                 "prerequisites": "",
                 "actions": "Check the file",
                 "results": "Read the exit code"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "files": [
+        "docs-site/src/content/docs/how-to/pangram.md"
+      ],
+      "rules": {
+        "omnicaliber/documentation": {
+          "severity": "error",
+          "options": {
+            "documentation": {
+              "edition": "ASD-STE100 Issue 9",
+              "document_type": "how-to",
+              "mode": "procedural",
+              "atoms": {
+                "ASD-STE100 Issue 9": "Title of the adopted standard under rule 8.6",
+                "omnicaliber": "Product name"
+              },
+              "structure": true,
+              "roles": {
+                "prerequisites": "",
+                "actions": "Estimate the cost",
+                "results": "Read the report"
               }
             }
           }
@@ -951,7 +981,9 @@
     },
     {
       "files": [
-        "docs-site/src/content/docs/tutorials/first-check.md"
+        "docs-site/src/content/docs/tutorials/first-check.md",
+        "docs-site/src/content/docs/tutorials/review-comment.md",
+        "docs-site/src/content/docs/tutorials/sync-docs.md"
       ],
       "rules": {
         "omnicaliber/documentation": {
@@ -970,7 +1002,7 @@
                 "prerequisites": "",
                 "example": "Check the example",
                 "actions": "Check the example",
-                "results": "Change the document"
+                "results": "Check the result"
               }
             }
           }
@@ -1047,6 +1079,13 @@
         "docs/decisions/[0-9][0-9][0-9][0-9]-*.md"
       ],
       "rules": {
+        "omnicaliber/required-sections": {
+          "severity": "error",
+          "options": {
+            "level": 2,
+            "names": ["Context", "Decision", "Consequences"]
+          }
+        },
         "omnicaliber/front-matter-schema": {
           "enabled": true,
           "severity": "error",
@@ -1108,6 +1147,23 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    {
+      // These accepted records discuss consequences under other headings.
+      "files": [
+        "docs/decisions/0036-multi-artifact-worker-sources.md",
+        "docs/decisions/0037-shared-run-results-and-baselines.md",
+        "docs/decisions/0046-browser-result-policy.md"
+      ],
+      "rules": {
+        "omnicaliber/required-sections": {
+          "severity": "error",
+          "options": {
+            "level": 2,
+            "names": ["Context", "Decision"]
           }
         }
       }

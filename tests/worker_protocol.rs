@@ -67,8 +67,16 @@ fn structural_payloads_require_typed_complete_facts_and_explicit_evidence() {
         jsonschema::validator_for(&schema).unwrap().is_valid(value)
     };
     let valid = json!({"source":{"role":"primary","path":"input.md"},"identity":"set", "capability":"omnicaliber/headings@1", "snapshot":{"digest":"abc","byte_length":10},
-        "complete":true,"headings":[{"id":"h","scope":"document","level":1,"span":{"start":0,"end":4}}]});
+        "complete":true,"headings":[{"id":"h","scope":"document","text":"Title","top_level":true,"level":1,"span":{"start":0,"end":4}}]});
     assert!(validate("HeadingFacts", &valid));
+    for field in ["text", "top_level"] {
+        let mut invalid = valid.clone();
+        invalid["headings"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        assert!(!validate("HeadingFacts", &invalid));
+    }
     for (field, value) in [
         ("complete", json!(false)),
         ("capability", json!("headings@2")),

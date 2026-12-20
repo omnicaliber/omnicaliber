@@ -112,6 +112,37 @@ pub(crate) fn validate_finding_code(code: &str) -> Result<(), String> {
 }
 
 impl Host {
+    /// Record route selection and view reuse for this check.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn with_cache_diagnostics(
+        mut self,
+        diagnostics: crate::cache_diagnostics::Diagnostics,
+    ) -> Self {
+        if let Some(cache) = &mut self.extractors.views {
+            cache.diagnostics = Some(diagnostics.clone());
+        }
+        self.extractors.diagnostics = Some(diagnostics);
+        self
+    }
+
+    /// Enable persistence of complete derived views for this host.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn with_view_cache(mut self, cache: crate::view_cache::ViewCache) -> Self {
+        let mut cache = cache;
+        cache.diagnostics.clone_from(&self.extractors.diagnostics);
+        self.extractors.views = Some(cache);
+        self
+    }
+
+    /// Return this host's optional extraction cache.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn view_cache(&self) -> Option<&crate::view_cache::ViewCache> {
+        self.extractors.views.as_ref()
+    }
+
     /// Every rule ID that the host or a pinned plugin defines.
     pub(crate) fn known_rules(&self) -> crate::rule_id::KnownRules {
         self.registry.known_rules(Some(&self.plugins))

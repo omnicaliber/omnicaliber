@@ -72,6 +72,21 @@
         "type": "object",
         "additionalProperties": false
       }
+    },
+    "required-sections": {
+      "guidance": "Include Behavior and Out of scope as top-level H2 headings.",
+      "requires": [
+        "omnicaliber/fact-inputs@1"
+      ],
+      "options_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "inputs": {
+        "document": {
+          "capability": "omnicaliber/headings@1"
+        }
+      }
     }
   }
 }

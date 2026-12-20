@@ -19,6 +19,9 @@ Run `omnicaliber --help` to list commands. Each command has its own `--help`.
 
 Put options after the command. Use `omnicaliber check -- -draft.md` for a path that starts with a hyphen.
 
+Use [`baseline-diff`](#check-a-baseline-after-an-upgrade) to compare accepted findings.
+Use [`run-diff`](#save-and-compare-runs) to compare the results of two checks.
+
 ## Upgrade from 0.9.0 to 0.10.0
 
 - Review [rule tests](/how-to/python-rule/#assert-the-location-and-reason) that match text across comment lines.
@@ -142,14 +145,56 @@ These conditions also apply:
   [suppression comment](/reference/configuration/#suppression-comments)
   can cause exit code 2.
 
-<!-- TODO(release:0.12.0): Verify that the media baseline fix shipped. -->
-
-**Unreleased.** Both baseline options also allow media when only `omnicaliber/unused-suppression` runs and needs no extraction.
+With CLI 0.12.0, both baseline options allow media when only `omnicaliber/unused-suppression` runs and needs no extraction.
 For example, a PNG beside a Markdown file can stay in the directory if no rule needs its text or pixels.
-To try this change, [build the CLI from `main`](/how-to/build-cli/).
+
+<!-- TODO(release:0.13.0): Verify baseline eligibility for file-set members. -->
+
+**Unreleased.** The [CLI from `main`](/how-to/build-cli/) counts only members of a file set as inputs to that comparison.
+For example, a workflow comparison can share a directory with a PDF that all other rules skip.
+If a rule needs the PDF's text, the baseline check still fails.
 
 [Check results and their limits](/explanation/check-results/)
 explains the difference between a finding and a check that does not complete.
+
+## Check a baseline after an upgrade
+
+Run the same check with the existing baseline before you accept any new findings.
+Before you check a directory, add `baseline.json` and `candidate.json` to the [`exclude` array](/reference/configuration/).
+The CLI automatically skips only the baseline that you name in each command.
+Without these exclusions, the next baseline can include findings from the previous baseline file.
+
+```sh
+omnicaliber check --baseline baseline.json .
+```
+
+A finding can appear again if the CLI cannot verify that the rule checked the same inputs.
+For example, 0.11.0 included selected frontmatter fields when it recorded a body finding for `omnicaliber/no-em-dash`.
+Version 0.12.0 evaluates the body separately.
+An upgrade can also affect [Python worker findings](/how-to/python-rule/#compare-saved-findings).
+
+Compare the results from both versions without `--baseline` on the same checkout.
+Check the rule settings and inputs. If the existing baseline still applies, keep it.
+
+To change the accepted findings, use an unused filename inside the current directory.
+Use the same input files for both checks.
+
+```sh
+omnicaliber check --write-baseline candidate.json . &&
+  omnicaliber baseline-diff baseline.json candidate.json
+```
+
+A removal can mean that the new check omitted a file.
+Verify which files and rules the CLI checked before you replace `baseline.json`.
+For evidence of a repair, [compare saved runs](#save-and-compare-runs).
+
+<!-- TODO(release:0.13.0): Verify version 2 of the baseline comparison report. -->
+
+**Unreleased.** The [CLI from `main`](/how-to/build-cli/) changes the JSON report for `baseline-diff --output-format json` from version 1 to version 2.
+If a script reads this report, check its `version` field.
+In version 2, `rules` gives totals by rule and `affected_files` counts files with additions or removals.
+Use the indices in each rule's `groups` array to find the file details in the top-level `groups` array.
+The first index is 0.
 
 ## Rule selection
 
@@ -267,9 +312,7 @@ Invalid input or an unexpected incomplete check takes precedence and gives exit 
 
 ### Test an exemption and a severity level
 
-<!-- TODO(release:0.12.0): Verify that policy assertions shipped. -->
-
-**Unreleased.** To try these assertions, [build the CLI from `main`](/how-to/build-cli/).
+Use CLI 0.12.0 or later.
 
 Save this configuration as `omnicaliber.json`.
 
@@ -312,9 +355,7 @@ Repeat each line and level pair as often as it occurs. Order has no effect.
 
 ### Test a worker failure
 
-<!-- TODO(release:0.12.0): Verify that expected interruptions shipped. -->
-
-**Unreleased.** To try this assertion, [build the CLI from `main`](/how-to/build-cli/).
+Use CLI 0.12.0 or later.
 
 Suppose `team/check` reports `bad-header: missing title` for an article without a title.
 Add `"stop": {"rule":"team/check","status":"failed","reason_contains":"bad-header"}` to the article case.
@@ -370,9 +411,23 @@ Ordinary `--output-format json` reports lack the data for this comparison.
 The text report skips unchanged coverage and explains uncertain findings.
 For example, if a check failed, a missing finding alone cannot confirm a fix.
 
+A clean gate means the checks that ran found no blocking findings.
+If the second check omitted `document.md`, repeat it with that file and `--save-run`.
+For `omnicaliber/link-text-matches-destination`, adding both destination files cannot confirm a label correction.
+The saved link lookup verifies that a target exists. It cannot verify the label.
+
+<!-- TODO(release:0.13.0): Verify the advice for uncertain findings in run-diff. -->
+
+**Unreleased.** The [CLI from `main`](/how-to/build-cli/) gives instructions for uncertain findings in the text report and the JSON `reason` field.
+For example, if the CLI version changed, run both checks again with the same version and policy.
+
 In 0.11.0, a document worker can [declare its dependencies](/how-to/python-rule/#compare-saved-findings).
 If both checks completed under the same policy and the declared values match, a missing finding can count as resolved.
 An unknown or changed dependency leaves the result uncertain.
+
+With 0.12.0, you can [verify a file-set repair](/how-to/pre-commit/#verify-a-file-set-repair) by checking one changed member.
+The worker must compare the same members under the same policy with known dependencies.
+Removing a member leaves the result uncertain.
 
 In 0.10.0, editing one term can move a second finding on the same line without making it new.
 If several findings have identical excerpts, the comparison can remain uncertain.
@@ -395,6 +450,65 @@ The counts start over on each watch cycle. Progress can appear even when the
 report stays the same. JSON and SARIF on standard output stay separate from
 these lines. Use `--quiet` or `--min-severity error` to hide progress and
 findings below error severity.
+
+<!-- TODO(release:0.13.0): Verify quiet output for skipped rules. -->
+
+**Unreleased.** With the [CLI from `main`](/how-to/build-cli/), `--quiet` also stops messages about skipped rules.
+For example, put this rule in `omnicaliber.json` in the directory with your files.
+
+```json
+{"rules": {"omnicaliber/heading-increment": {}}}
+```
+
+The heading rule skips the JSON file without a message in this command.
+
+```sh
+omnicaliber check --quiet --rule omnicaliber/heading-increment readme.md data.json
+```
+
+Use `--min-severity error` alone to keep the usual messages.
+Use `--quiet --verbose` to see all skipped rules and only error findings.
+The CLI still shows errors and identifies text it could not check.
+
+## Diagnose a cache miss
+
+<!-- TODO(release:0.13.0): Verify that cache diagnostics shipped. -->
+
+**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+
+Use one file and change one input between checks. This example uses a
+local rule and makes no model requests. Run it in a shell with OpenSSL.
+
+```sh
+study=$(mktemp -d)
+cd "$study" || exit 1
+openssl rand -out salt 32
+printf '%s\n' 'Read this sentence.' > note.md
+omnicaliber check --rule omnicaliber/no-em-dash --trace-salt salt \
+  --cache-diagnostics before.json note.md
+printf '%s\n' 'Read **this** sentence.' > note.md
+omnicaliber check --rule omnicaliber/no-em-dash --trace-salt salt \
+  --cache-diagnostics after.json note.md
+cat before.json after.json
+```
+
+Find the `markdown` view in each report's `events` array.
+Compare `inputs.source`. The fingerprints differ even though the words stayed the same.
+Repeat the second check with a new output name. Expect a view hit.
+
+To investigate a model rule, use your usual configuration and budget.
+Both checks can cost money. Keep the file name, directory, cache and salt
+the same. Use a new salt for each experiment. Keep reports and salts private.
+
+Read `route` for the rules that share a view. Match a `decision` to its
+`lookup` and `attempt` events by `id`. A `shared_hit` can point to another
+request through `origin`. A view miss with a decision hit needs no new
+provider call for that request. If `context` changed, inspect the text
+your rule sends with the candidate.
+
+An `absent` entry has no recorded cause. Matching fingerprints alone cannot prove that a cache entry survived.
+Use request IDs only within one report. Across reports, match decisions by rule and artifact fingerprint.
+If several candidates match, isolate one candidate before repeating the experiment.
 
 ## Watch mode
 

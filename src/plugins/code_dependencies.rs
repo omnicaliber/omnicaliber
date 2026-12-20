@@ -1,5 +1,6 @@
 //! Dependency facts over policy-bound source captures.
 use super::facts::{FactEvidence, PreparedFacts};
+use super::manifests::MAX_SOURCES;
 use super::{Cancellation, CapturedSource, FactCache, Host, local_name, protocol};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -50,8 +51,8 @@ impl Host {
     ) -> Result<PreparedFacts, String> {
         let declaration: Inventory = serde_json::from_str(inventory.text()?)
             .map_err(|error| format!("invalid code inventory: {error}"))?;
-        if declaration.files.is_empty() || declaration.files.len() > 512 {
-            return Err("code inventory requires 1 to 512 files".into());
+        if declaration.files.is_empty() || declaration.files.len() > MAX_SOURCES {
+            return Err(format!("code inventory requires 1 to {MAX_SOURCES} files"));
         }
         let selection = self
             .settings()

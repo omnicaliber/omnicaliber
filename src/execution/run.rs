@@ -286,8 +286,9 @@ impl RunPlan {
         let mut skips = Applicability::for_run(&due);
         let mut planned = Vec::new();
         let mut members = BTreeMap::new();
+        let mut select = host.configuration().plan_selections(selected);
         for (place, input) in inputs.into_iter().enumerate() {
-            let target = host.target_rules(&input, selected, &due.rules, &due.skipped);
+            let target = host.plan_target(&input, &mut select, &due.rules, &due.skipped);
             let target = match target {
                 // This reason holds whatever the rules are, so it comes before their errors.
                 _ if reject == Reject::Input && !is_editable(&host, &input) => {
@@ -329,6 +330,7 @@ impl RunPlan {
                 fixed: None,
             });
         }
+        drop(select);
         if let Some(incoming) = incoming {
             let ordinary: Vec<_> = selected
                 .iter()

@@ -119,7 +119,7 @@ fn protect_source(
         ));
     }
     if let Some(output) = &args.write_baseline
-        && (super::baseline::file_key(cwd, output)? == super::baseline::file_key(cwd, path)?
+        && (super::baseline::output_key(cwd, output)? == super::baseline::file_key(cwd, path)?
             || same_file::is_same_file(output, path).unwrap_or(false))
     {
         return Err(format!(
@@ -171,6 +171,7 @@ pub(super) fn discover(
     let cache = &args.host.cache.network;
     let mut index = Index::load(&cache.cache_dir, root, cache.no_cache);
 
+    let mut enabled = config.builtin_enabled(RULE);
     for path in walk.found {
         if direct.contains(&path) {
             continue;
@@ -181,12 +182,7 @@ pub(super) fn discover(
             .to_string_lossy()
             .replace('\\', "/");
         let mut inspect = || -> Result<_, String> {
-            if !config
-                .select(Some(&path), &[])?
-                .builtin
-                .iter()
-                .any(|rule| rule.id() == RULE)
-            {
+            if !enabled(&path)? {
                 return Ok(None);
             }
             let source =
@@ -274,7 +270,7 @@ impl Index {
     fn links(&mut self, formats: &Formats<'_>, source: &str) -> Result<&[(usize, String)], String> {
         let name = formats.checked;
         let key = format!(
-            "1:{}:{:?}:{}",
+            "2:{}:{:?}:{}",
             env!("CARGO_PKG_VERSION"),
             formats.format,
             digest(source.as_bytes())
@@ -301,8 +297,11 @@ impl Index {
         let Ok(data) = serde_json::to_vec(&self.current) else {
             return;
         };
-        if std::fs::create_dir_all(dir).is_ok()
-            && let Ok(mut file) = tempfile::NamedTempFile::new_in(dir)
+        if std::fs::create_dir_all(dir).is_err() {
+            return;
+        }
+        omnicaliber_core::cache_directory::ignore_generated_files(dir);
+        if let Ok(mut file) = tempfile::NamedTempFile::new_in(dir)
             && file.write_all(digest(&data).as_bytes()).is_ok()
             && file.write_all(&data).is_ok()
         {

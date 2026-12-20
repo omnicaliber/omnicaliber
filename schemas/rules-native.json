@@ -40,6 +40,80 @@
     "supports_confidence_threshold": false
   },
   {
+    "analysis": "image-pixels",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Ask the contributor for source material. A detector score cannot establish authorship.",
+    "fix_safety": null,
+    "id": "omnicaliber/ai-generated-image",
+    "limitations": [
+      "Requires the Pangram provider and a budget. Detection can misclassify human work."
+    ],
+    "locality": "document",
+    "on_by_default": false,
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A publication policy may require a reviewer to check how contributors created the work.",
+    "semantics": "1",
+    "services": [
+      "decision-model"
+    ],
+    "severity": "warning",
+    "summary": "Pangram estimates whether AI generated or edited a PNG.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": true
+  },
+  {
+    "analysis": "prose",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Ask the contributor for source material. A detector score cannot establish authorship.",
+    "fix_safety": null,
+    "id": "omnicaliber/ai-generated-prose",
+    "limitations": [
+      "Requires the Pangram provider and a budget. Detection can misclassify human work."
+    ],
+    "locality": "document",
+    "on_by_default": false,
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "include_ai_assisted": {
+          "default": false,
+          "description": "Count AI-assisted editing alongside AI generation.",
+          "type": "boolean"
+        },
+        "min_characters": {
+          "default": 300,
+          "description": "Minimum number of non-whitespace Unicode characters to submit.",
+          "format": "uint",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A publication policy may require a reviewer to check how contributors created the work.",
+    "semantics": "1",
+    "services": [
+      "decision-model"
+    ],
+    "severity": "warning",
+    "summary": "Pangram scores passages of decoded prose for signs of AI generation.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": true
+  },
+  {
     "analysis": "structured",
     "asynchronous": false,
     "availability": {
@@ -2154,6 +2228,55 @@
     "supports_confidence_threshold": false
   },
   {
+    "analysis": "headings",
+    "asynchronous": false,
+    "availability": {
+      "available": true
+    },
+    "fix": "Add the named heading or correct its spelling, case or level.",
+    "fix_safety": null,
+    "id": "omnicaliber/required-sections",
+    "limitations": [
+      "Allows extra, repeated and empty sections in any order. Markdown headings inside containers do not count."
+    ],
+    "locality": "document",
+    "on_by_default": false,
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "description": "Heading level shared by all required sections.",
+          "format": "uint8",
+          "maximum": 6,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "names": {
+          "description": "Required heading texts, matched case-sensitively.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "names",
+        "level"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A title and valid metadata can hide missing sections in a specification.",
+    "semantics": "1",
+    "services": [],
+    "severity": "warning",
+    "summary": "A required section heading is missing at the configured level.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
     "analysis": "markdown-structure",
     "asynchronous": true,
     "availability": {
@@ -2337,6 +2460,7 @@
     "limitations": [
       "The directive must be a comment directly above a declaration, with no blank line between. A target starting with `/` is relative to the checkout root; any other path is relative to the file. Without `#name`, the target name is the declaration's own name.",
       "Values compare by type and meaning: `10_000_000`, `1e7`, and `10000000.0` are equal, `'a'` equals `\"a\"`, and `1000` differs from `\"1000\"`. A declaration whose value is an expression or a reference is reported, because the directive can never compare it.",
+      "Compare TypeScript arrays with Python lists or tuples of scalar literals in order. Write `omnicaliber-sync: unordered settings.py#CHANNELS` to ignore order and keep duplicate counts. Select static entries with `.url -> settings.py#SERVER.url`. A spread or dynamic key can prevent comparison.",
       "A block is the lines between `omnicaliber-sync-begin: path#label` and `omnicaliber-sync-end`. Its target is the whole file, or the lines between `omnicaliber-label: label` and `omnicaliber-label-end` in that file. Without a base revision, only the target's existence is checked.",
       "With `omnicaliber check --base <ref>`, a block whose lines changed since the merge-base of HEAD and `<ref>` is reported when its target region didn't change. Directive-only edits and blocks or labels added since the base don't fire. A block that can't be paired with the base, such as one in a file that may have moved from a deleted file, leaves co-change incomplete. Without `--base`, co-change is recorded as not run.",
       "Only files with a first-party provider are read: Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, Markdown, and MDX. Markdown holds blocks and labels in HTML comments but no declarations. MDX holds directives in `{/* */}` comments and in import and export blocks, and its exported constants are declarations. Comments in component props are not read. Directives in other files are not read. A target with another extension is an execution failure, even when a worker adapter supports it.",
@@ -2353,7 +2477,7 @@
       "type": "object"
     },
     "rationale": "Values duplicated across files and languages drift apart when one side changes and the other is forgotten.",
-    "semantics": "2",
+    "semantics": "3",
     "services": [],
     "severity": "error",
     "summary": "A constant marked with an `omnicaliber-sync: path#name` comment differs from the declaration that the comment links, a block between `omnicaliber-sync-begin` and `omnicaliber-sync-end` changed without its target, or the link is broken.",
@@ -2844,6 +2968,38 @@
     "severity": "warning",
     "summary": "A URL in a Markdown link, autolink, or image destination returns a failing HTTP status (by default 404 or 410) when fetched.",
     "supports_comment_bodies": true,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "markdown-structure",
+    "asynchronous": true,
+    "availability": {
+      "available": true
+    },
+    "fix": "Set the replacement field to the identifier of one other record of the declared type. Follow the chain to make sure it ends.",
+    "fix_safety": null,
+    "id": "omnicaliber/valid-adr-replacement",
+    "limitations": [
+      "Configure supersession in the project inputs. Only selected Markdown records with a replacement field are checked. Use a front-matter schema to require the field for a given status.",
+      "Run a full check after deleting or renaming records. A focused check reads the project inventory but reports only declarations in selected files.",
+      "Incomplete inventory or unavailable resolution causes an execution failure."
+    ],
+    "locality": "project",
+    "on_by_default": false,
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A missing or circular replacement can leave readers without a current decision even when no document cites the old record.",
+    "semantics": "1",
+    "services": [
+      "project-files"
+    ],
+    "severity": "error",
+    "summary": "A record declares an invalid replacement or belongs to a supersession cycle.",
+    "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   }
 ]

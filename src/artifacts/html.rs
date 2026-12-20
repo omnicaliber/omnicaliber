@@ -19,6 +19,8 @@ use super::{
     text::{Position, ProseArtifact, SourceComment, SourceIndex, TextSource},
 };
 
+type Decoded = Result<(ProseView, ProseView, Vec<SourceComment>), ProseError>;
+
 /// An HTML snapshot with eligible body prose and parsed suppression comments.
 /// Parsing performs no I/O or script execution. HTML recovery follows SWC.
 #[derive(Debug)]
@@ -61,6 +63,13 @@ impl<'a> Document<'a> {
     /// Rejects oversized input, fatal parse errors, and text whose original
     /// character evidence cannot be recovered unambiguously after tree repair.
     pub fn parse(source: &'a str) -> Result<Self, ProseError> {
+        Self::parse_with(source, |extract| extract())
+    }
+
+    pub(crate) fn parse_with(
+        source: &'a str,
+        load: impl FnOnce(&dyn Fn() -> Decoded) -> Decoded,
+    ) -> Result<Self, ProseError> {
         let end = u32::try_from(source.len())
             .map_err(|_| ProseError("HTML input is too large".into()))?;
         let mut characters = Vec::new();
@@ -86,18 +95,22 @@ impl<'a> Document<'a> {
             roots: &tree.children,
             spans: OnceCell::new(),
         };
-        let mut prose = ProseBuilder::new(source);
-        let mut comments = Vec::new();
-        extract(&tree.children, &characters, &mut prose, &mut comments)?;
-        let mut code = ProseBuilder::new(source);
-        extract_code(&tree.children, &characters, false, &mut code);
-        comments.sort_by_key(|comment| comment.start);
+        let build = || -> Result<_, ProseError> {
+            let mut prose = ProseBuilder::new(source);
+            let mut comments = Vec::new();
+            extract(&tree.children, &characters, &mut prose, &mut comments)?;
+            let mut code = ProseBuilder::new(source);
+            extract_code(&tree.children, &characters, false, &mut code);
+            comments.sort_by_key(|comment| comment.start);
+            Ok((prose.finish(), code.finish(), comments))
+        };
+        let (prose, code, comments) = load(&build)?;
         Ok(Self {
             source,
             tree,
             line_index: SourceIndex::default(),
-            prose: prose.finish(),
-            code: code.finish(),
+            prose,
+            code,
             comments,
         })
     }
@@ -563,6 +576,13 @@ impl super::headings::HeadingArtifact for Document<'_> {
                 "heading has no original source envelope",
             ))?;
             headings.push(Heading {
+                top_level: true,
+                text: element
+                    .text()
+                    .text
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 id: format!("heading-{}", span.start),
                 scope: "document".into(),
                 level: std::num::NonZeroU32::new(level)

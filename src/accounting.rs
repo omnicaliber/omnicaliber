@@ -308,6 +308,18 @@ impl Account {
         let m = &self.assumptions.models[model];
         #[allow(clippy::cast_precision_loss, reason = "token counts are approximate")]
         let tokens = (body.to_string().len() as f64 / m.bytes_per_token).ceil();
+        self.reserve_units(model, tokens, attempt, context)
+    }
+
+    pub(crate) fn reserve_units(
+        &self,
+        model: &str,
+        tokens: f64,
+        attempt: u32,
+        context: &RequestContext,
+    ) -> Result<usize, String> {
+        self.check_model(model)?;
+        let m = &self.assumptions.models[model];
         let estimated = m.per_request
             + (tokens * m.input_per_million + m.output_tokens * m.output_per_million) / 1_000_000.0;
         let mut ledger = self.ledger.lock().map_err(|_| "accounting lock poisoned")?;

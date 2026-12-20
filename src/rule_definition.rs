@@ -169,6 +169,15 @@ pub struct PreparedSuppressionFinalizer;
 #[derive(Clone, Copy)]
 pub struct PreparedSuppressionCheck(pub fn(&Suppressions) -> CheckResult);
 
+/// Facts a linked-source rule needs from the file being checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceRequirements {
+    /// The original text and its comments suffice.
+    Comments,
+    /// Extract declarations too when the language provides them.
+    CommentsAndDeclarations,
+}
+
 /// Typed authoring contract; serialized options stop at this boundary.
 /// A factory's associated prepared type fixes its input stage at compile time.
 ///
@@ -181,6 +190,8 @@ pub struct PreparedSuppressionCheck(pub fn(&Suppressions) -> CheckResult);
 pub trait RuleDefinition: Send + Sync + 'static {
     /// One writing instruction. Only numeric and boolean option slots are supported.
     const GUIDANCE: Option<&'static str> = None;
+    /// The host skips declarations only when every linked-source rule opts out.
+    const SOURCE_REQUIREMENTS: SourceRequirements = SourceRequirements::CommentsAndDeclarations;
     /// Target-neutral options with defaults and structural schema derived together.
     type Options: DeserializeOwned
         + Serialize
@@ -247,6 +258,7 @@ impl ValidatedRule {
 /// Target-neutral definition plus a typed factory adapter.
 #[derive(Clone)]
 pub struct Descriptor {
+    pub(crate) source_requirements: SourceRequirements,
     pub(crate) guidance: Option<&'static str>,
     metadata: Metadata,
     schema: Value,
@@ -282,6 +294,7 @@ impl Descriptor {
         Self {
             metadata,
             guidance: D::GUIDANCE,
+            source_requirements: D::SOURCE_REQUIREMENTS,
             schema: schemars::schema_for!(D::Options).to_value(),
             schema_validator: Arc::default(),
             availability,

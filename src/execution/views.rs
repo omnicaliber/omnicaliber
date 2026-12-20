@@ -363,19 +363,32 @@ fn plan(format: Format, rules: &[Rule]) -> Result<Vec<(Route, Vec<Rule>)>, Strin
 }
 
 /// Whether the selection can complete without consulting media evidence.
+/// A file-set rule runs once for the project and reads only its members.
 /// Extracted text has no suppression comments. A route through embedded
 /// images still needs the container to enumerate its targets.
 #[must_use]
-pub fn skips_media(format: Format, selected: &Selected) -> bool {
-    if selected.builtin.is_empty() {
-        return selected.all_skipped();
+pub fn skips_media(
+    format: Format,
+    target: &super::run::SelectedInput,
+    sets: &super::file_sets::DueFileSets,
+) -> bool {
+    let selected = &target.rules;
+    if !selected.workers.is_empty()
+        || target
+            .input
+            .path()
+            .is_some_and(|path| sets.rules.iter().any(|rule| rule.holds(path)))
+    {
+        return false;
     }
-    selected.plugin_rules().next().is_none()
-        && plan(format, &selected.builtin).is_ok_and(|routes| {
-            routes
-                .iter()
-                .all(|(route, rules)| needs_no_extraction(format, route, rules))
-        })
+    if selected.builtin.is_empty() {
+        return selected.unread_is_reported;
+    }
+    plan(format, &selected.builtin).is_ok_and(|routes| {
+        routes
+            .iter()
+            .all(|(route, rules)| needs_no_extraction(format, route, rules))
+    })
 }
 
 fn needs_no_extraction(format: Format, route: &Route, rules: &[Rule]) -> bool {
@@ -479,7 +492,7 @@ pub async fn lint_file(
         provider: attributed.as_ref().or(services.provider),
         ..services
     };
-    let format = request.format;
+    let (format, input) = (request.format, request.input);
     let workers = request.workers.take();
     let gate = resolve_gate(&request, workers.as_ref(), services).await?;
     let runnable: Vec<_> = workers
@@ -488,7 +501,7 @@ pub async fn lint_file(
         .filter(|rule| gate.admits(rule.id()))
         .cloned()
         .collect();
-    let text = source_text::select(format, request.input, request.rules);
+    let text = source_text::select(format, input, request.rules);
     let (linked, unlinked): (Vec<_>, Vec<_>) = request
         .rules
         .iter()
@@ -496,9 +509,8 @@ pub async fn lint_file(
         .partition(linked_source::reads);
     let linked = gate.admitted(&linked);
     let viewed: Vec<_> = unlinked
-        .iter()
+        .into_iter()
         .filter(|rule| text.is_none() || !source_text::reads(rule))
-        .cloned()
         .collect();
     let views_read = viewed.iter().any(|rule| gate.admits(rule.rule_id()));
 
@@ -528,8 +540,10 @@ pub async fn lint_file(
             others = Some(beside(others, stage.report));
         }
     }
+    let mut native = None;
     if !linked.is_empty() {
-        let stage = linked_stage(&request, &linked, services, cancel).await;
+        let slot = views_read.then_some(&mut native);
+        let stage = linked_stage(&request, &linked, services, cancel, slot).await;
         directives.extend(stage.directives);
         others = Some(beside(others, stage.report));
     }
@@ -552,7 +566,6 @@ pub async fn lint_file(
         others = others.map(|report| with_directive_mistakes(report, &request, services));
     }
 
-    let input = request.input;
     let unread_is_reported =
         request.unread_is_reported || (!gate.unshown && !gate.skipped.is_empty());
     let rules = share_directives(&viewed, directives);
@@ -564,7 +577,7 @@ pub async fn lint_file(
             rules: &rules,
             ..request
         };
-        lint_views(request, &gate, services, cancel).await
+        lint_views(request, &gate, services, cancel, native).await
     };
     let report = match others {
         Some(others) => views
@@ -598,6 +611,7 @@ async fn linked_stage(
     rules: &[Rule],
     services: HostServices<'_>,
     cancel: &Cancellation,
+    native: Option<&mut Option<omnicaliber_syntax::Extraction>>,
 ) -> StageResult {
     let offered = super::Services {
         provider: services.provider,
@@ -624,7 +638,7 @@ async fn linked_stage(
         request.input.bytes(),
         rules,
         request.linked,
-        adapted,
+        linked_source::StageComments { adapted, native },
         Some(offered),
         cancel,
     )
@@ -640,6 +654,10 @@ async fn worker_stage(
 ) -> StageResult {
     match (services.plugins, request.input) {
         (Some(plugins), FileInput::Bytes(bytes)) => {
+            if let Some(d) = services.extractors.and_then(|e| e.diagnostics.as_ref()) {
+                d.record(serde_json::json!({"kind":"route","format":request.format.name(),"view":"worker",
+                    "steps":[],"rules":workers.rules.iter().map(|r|r.id().as_str()).collect::<Vec<_>>() }));
+            }
             plugins
                 .run_stage(request.format, bytes, workers, views, cancel)
                 .await
@@ -714,12 +732,25 @@ async fn resolve_gate(
     type_gate(types, request.format, request.input, &rules, services).await
 }
 
+fn observe_routes(services: HostServices<'_>, format: Format, planned: &[(Route, Vec<Rule>)]) {
+    if let Some(d) = services.extractors.and_then(|e| e.diagnostics.as_ref()) {
+        for (route, rules) in planned {
+            d.record(
+                serde_json::json!({"kind":"route","format":format.name(),"view":route.view.name(),
+                "steps":route.derivations.iter().map(|v|v.name).collect::<Vec<_>>(),
+                "rules":rules.iter().map(|r|r.rule_id().as_str()).collect::<Vec<_>>() }),
+            );
+        }
+    }
+}
+
 /// Run every route that the built-in rules need.
 async fn lint_views(
     request: FileRequest<'_>,
     gate: &TypeGate,
     services: HostServices<'_>,
     cancel: &Cancellation,
+    mut native: Option<omnicaliber_syntax::Extraction>,
 ) -> Result<RunReport, String> {
     let format = request.format;
     if format.is_text()
@@ -743,6 +774,7 @@ async fn lint_views(
         ));
     }
     let mut run = RunReport::new(Vec::new(), false);
+    observe_routes(services, format, &planned);
     let mut done = vec![false; planned.len()];
     for index in 0..planned.len() {
         if done[index] {
@@ -780,7 +812,7 @@ async fn lint_views(
         }
         let report = match services.blocked(route, format) {
             Some(reason) => Err(format!("{} unavailable: {reason}", route.describe(format))),
-            None => run_route(route, &request, rules, services, cancel)
+            None => run_route(route, &request, rules, services, cancel, &mut native)
                 .await
                 .map_err(|message| {
                     if route.derivations.is_empty() && route.view == View::Document {
@@ -886,6 +918,41 @@ fn available<'a>(
     (runnable, failures)
 }
 
+fn extract_images(
+    extractors: &Extractors,
+    first: &Derivation,
+    bytes: &[u8],
+    cancel: &Cancellation,
+) -> Result<crate::image_extraction::Extraction, String> {
+    extractors.images(first, cancel).and_then(|extractor| {
+        let container = crate::extractors::container(first)?;
+        let build = || extractor.extract(bytes, container);
+        if let Some(cache) = &extractors.views
+            && let Some(settings) = extractors
+                .get(first.name)
+                .and_then(|resolved| crate::view_cache::settings(first.name, resolved))
+        {
+            cache.reuse(first.name, bytes, &(settings, container), build, |result| {
+                result.errors.is_empty()
+            })
+        } else {
+            if let Some(d) = &extractors.diagnostics {
+                d.view(
+                    first.name,
+                    if extractors.views.is_some() {
+                        "unsupported"
+                    } else {
+                        "bypass"
+                    },
+                    bytes,
+                    serde_json::Value::Null,
+                );
+            }
+            build()
+        }
+    })
+}
+
 /// Extract images once for every route in `group`, which all start from
 /// `first`, and run pixel rules on the images and prose rules on their OCR
 /// text. A route whose own extractor is missing fails alone.
@@ -947,10 +1014,7 @@ async fn images(
     if rules.is_empty() {
         return run;
     }
-    let extraction = extractors.images(first, cancel).and_then(|extractor| {
-        let container = crate::extractors::container(first)?;
-        extractor.extract(bytes, container)
-    });
+    let extraction = extract_images(extractors, first, bytes, cancel);
     let plan = request
         .types
         .map(|types| types.config.facet_plan(types.path))
@@ -996,12 +1060,49 @@ async fn images(
     run.merge(report)
 }
 
+fn document_view<'a>(
+    source: &'a str,
+    request: &FileRequest<'_>,
+    rules: &[Rule],
+    cache: Option<&crate::view_cache::ViewCache>,
+) -> Result<InputDocument<'a>, String> {
+    let fields = &request.selection.front_matter_fields;
+    if let (Format::Html, Some(cache)) = (request.format, cache) {
+        return crate::artifacts::html::Document::parse_with(source, |build| {
+            cache.reuse(
+                "html",
+                source.as_bytes(),
+                &"html",
+                build,
+                |(text, code, _)| text.unread().is_empty() && code.unread().is_empty(),
+            )
+        })
+        .map(InputDocument::Html)
+        .map_err(|e| e.to_string());
+    }
+    let mut document = parse_text(request.format, source, fields)?;
+    if let (InputDocument::Markdown(doc), Some(cache)) = (&mut document, cache)
+        && reads_prose(rules)
+    {
+        let Ok(view) = cache.reuse(
+            "markdown",
+            source.as_bytes(),
+            &(request.format.name(), fields),
+            || Ok::<_, std::convert::Infallible>(doc.prose()),
+            |view| view.unread().is_empty(),
+        );
+        doc.set_prose(view);
+    }
+    Ok(document)
+}
+
 async fn run_route(
     route: &Route,
     request: &FileRequest<'_>,
     rules: &[Rule],
     services: HostServices<'_>,
     cancel: &Cancellation,
+    native: &mut Option<omnicaliber_syntax::Extraction>,
 ) -> Result<RunReport, String> {
     let bytes = match (request.input, route.view) {
         (FileInput::Capture(document), View::WebsiteCapture) if route.derivations.is_empty() => {
@@ -1022,18 +1123,40 @@ async fn run_route(
         }
         (FileInput::Bytes(bytes), _) => bytes,
     };
+    if route.derivations.is_empty()
+        && let Some(e) = services.extractors
+        && let Some(d) = &e.diagnostics
+    {
+        let cached = route.view == View::Document
+            && (request.format == Format::Html
+                || request.format.input_kind() == crate::formats::InputKind::Markdown
+                    && reads_prose(rules));
+        if !cached || e.views.is_none() {
+            d.view(
+                if cached && request.format != Format::Html {
+                    "markdown"
+                } else if cached {
+                    "html"
+                } else {
+                    route.view.name()
+                },
+                if cached { "bypass" } else { "unsupported" },
+                bytes,
+                serde_json::Value::Null,
+            );
+        }
+    }
     match (route.derivations.as_slice(), route.view) {
         ([], View::Document) => {
             let source = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
-            let document = parse_text(
-                request.format,
-                source,
-                &request.selection.front_matter_fields,
-            )?;
+            let cache = services
+                .extractors
+                .and_then(|extractors| extractors.views.as_ref());
+            let document = document_view(source, request, rules, cache)?;
             Ok(lint_document(&document, request, rules, services, cancel).await)
         }
         ([], View::Comments | View::MappedProse) => {
-            read_source(bytes, request, rules, services, cancel).await
+            read_source(bytes, request, rules, services, cancel, native.take()).await
         }
         ([], View::PdfStructure) => {
             let document = super::prepare_pdf(bytes, rules)?;
@@ -1089,6 +1212,7 @@ async fn read_source(
     rules: &[Rule],
     services: HostServices<'_>,
     cancel: &Cancellation,
+    native: Option<omnicaliber_syntax::Extraction>,
 ) -> Result<RunReport, String> {
     let source = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
     // Resolving references also checks documentation links, so leave the
@@ -1120,9 +1244,16 @@ async fn read_source(
     let services_for_run = run_services(services, request.project.and_then(Result::err).map(Err));
     let view = match request.format {
         Format::Code(language) => {
-            return super::comments::lint_native(
+            let extraction = native.unwrap_or_else(|| {
+                omnicaliber_syntax::extract_comments(
+                    source,
+                    language,
+                    omnicaliber_syntax::DEFAULT_CONTEXT_BYTES,
+                )
+            });
+            return super::comments::lint_parsed(
                 source,
-                language,
+                extraction,
                 rules.to_vec(),
                 services_for_run,
                 references,
@@ -1178,6 +1309,16 @@ async fn derive(
     cancel: &Cancellation,
 ) -> Result<RunReport, String> {
     let extractors = services.extractors.ok_or("the host runs no extractors")?;
+    if !matches!(derivation.service, Service::Ocr)
+        && let Some(d) = &extractors.diagnostics
+    {
+        d.view(
+            derivation.name,
+            "unsupported",
+            bytes,
+            serde_json::Value::Null,
+        );
+    }
     match (derivation.service, view) {
         (Service::PdfText, View::MappedProse) => {
             let extracted = extractors.pdf_text(cancel, None)?.extract(bytes)?;

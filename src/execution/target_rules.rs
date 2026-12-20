@@ -50,6 +50,21 @@ impl Host {
         file_sets: &[FileSetRule],
         without_members: &[RuleId],
     ) -> Result<TargetRules, String> {
+        self.plan_target(
+            input,
+            &mut self.configuration().plan_selections(selected),
+            file_sets,
+            without_members,
+        )
+    }
+
+    pub(super) fn plan_target(
+        &self,
+        input: &RunInput,
+        select: &mut impl FnMut(Option<&std::path::Path>) -> Result<(Selected, bool), String>,
+        file_sets: &[FileSetRule],
+        without_members: &[RuleId],
+    ) -> Result<TargetRules, String> {
         let config = self.configuration();
         let path = input.path();
         let format = config.format(self.named_format.as_deref(), path);
@@ -57,12 +72,11 @@ impl Host {
         {
             return Ok(TargetRules::MemberOnly);
         }
-        let mut rules = config.select(path, selected)?;
+        let (mut rules, fields) = select(path)?;
         let format = match format {
             Ok(format) => format,
             Err(error) => return Ok(TargetRules::Unreadable(error, rules.ids())),
         };
-        let fields = config.structured(path)?.has_fields();
         let mut skipped = views::inapplicable(format, path, &rules.builtin, fields)?;
         for rule in &rules.workers {
             if let Some(reason) = self.worker_rejection(path, rule.id())? {

@@ -33,6 +33,34 @@ impl Kind {
     }
 }
 
+/// An initializer occurrence in source order. A parent indexes an earlier part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiteralPart {
+    /// Original expression or unsupported syntax.
+    pub span: Range<usize>,
+    /// Enclosing array or object, absent for the root.
+    pub parent: Option<usize>,
+    /// Static object property name.
+    pub key: Option<String>,
+    /// Container or scalar syntax.
+    pub kind: LiteralKind,
+}
+
+/// Literal containers retain duplicate keys and unsupported elements in place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiteralKind {
+    /// Array elements follow in source order.
+    Array,
+    /// Object properties follow in source order.
+    Object,
+    /// An array spread has unknown length.
+    Spread,
+    /// A scalar or an unsupported expression.
+    Leaf(Value),
+    /// A bare name without binding resolution.
+    Reference(String),
+}
+
 /// One named declaration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Declaration {
@@ -48,6 +76,8 @@ pub struct Declaration {
     pub value_span: Option<Range<usize>>,
     /// Typed literal value, or why it cannot be evaluated.
     pub value: Value,
+    /// Sequence or mapping initializer in preorder, including its root.
+    pub parts: Vec<LiteralPart>,
     /// Body text of the comments directly above the declaration, with no blank
     /// line between them, in source order.
     pub leading_comments: Vec<Fragment>,
@@ -77,19 +107,30 @@ pub fn extract_declarations(source: &str, language: Language) -> Declarations {
     ) {
         return crate::typescript::declarations(source, language);
     }
-    let tree = match language.parse(source.as_bytes()) {
+    from_tree(source, language, language.parse(source.as_bytes()).as_ref())
+}
+
+pub(crate) fn from_tree(
+    source: &str,
+    language: Language,
+    parsed: Result<&tree_sitter::Tree, &String>,
+) -> Declarations {
+    let tree = match parsed {
         Ok(tree) => tree,
         Err(error) => {
             return Declarations {
                 declarations: Vec::new(),
-                errors: vec![error],
+                errors: vec![error.clone()],
             };
         }
     };
     let root = tree.root_node();
     let mut result = Declarations::default();
     let mut errors = Vec::new();
-    let mut stack = vec![root];
+    let mut stack = Vec::new();
+    if root.has_error() {
+        stack.push(root);
+    }
     while let Some(node) = stack.pop() {
         if node.is_error() || node.is_missing() {
             errors.push(crate::ExtractionError::tree_error(node));
@@ -128,6 +169,15 @@ pub fn extract_declarations(source: &str, language: Language) -> Declarations {
         .declarations
         .sort_by_key(|declaration| declaration.span.start);
     result
+}
+
+fn named_children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    let mut cursor = node.walk();
+    let children: Vec<_> = node
+        .named_children(&mut cursor)
+        .filter(|child| !child.is_extra())
+        .collect();
+    children.into_iter()
 }
 
 struct Reader<'a> {
@@ -243,6 +293,7 @@ impl Reader<'_> {
         kind: Kind,
     ) -> Declaration {
         Declaration {
+            parts: self.python_parts(value),
             name: self.text(name).to_owned(),
             kind,
             span: statement.byte_range(),
@@ -256,10 +307,92 @@ impl Reader<'_> {
         }
     }
 
+    fn python_parts(&self, value: Option<Node<'_>>) -> Vec<LiteralPart> {
+        let mut parts = Vec::new();
+        if self.language == Language::Python
+            && let Some(value) = value
+        {
+            self.collect_python(value, None, None, 32, &mut parts);
+        }
+        parts
+    }
+
+    fn collect_python(
+        &self,
+        mut node: Node<'_>,
+        parent: Option<usize>,
+        key: Option<String>,
+        depth: usize,
+        parts: &mut Vec<LiteralPart>,
+    ) {
+        let span = node.byte_range();
+        while node.kind() == "parenthesized_expression" {
+            let Some(inner) = named_children(node).next() else {
+                break;
+            };
+            node = inner;
+        }
+        let kind = match node.kind() {
+            "list" | "tuple" | "expression_list" | "dictionary" if depth == 0 => {
+                LiteralKind::Leaf(Value::not_evaluable("literal nesting limit"))
+            }
+            "list" | "tuple" | "expression_list" => LiteralKind::Array,
+            "dictionary" => LiteralKind::Object,
+            _ if parent.is_none() => return,
+            "list_splat" | "parenthesized_list_splat" => LiteralKind::Spread,
+            "identifier" => LiteralKind::Reference(self.text(node).to_owned()),
+            _ => LiteralKind::Leaf(self.evaluate(node)),
+        };
+        let index = Some(parts.len());
+        let container = matches!(kind, LiteralKind::Array | LiteralKind::Object);
+        parts.push(LiteralPart {
+            span,
+            parent,
+            key,
+            kind,
+        });
+        if !container {
+            return;
+        }
+        for child in named_children(node) {
+            if node.kind() != "dictionary" {
+                self.collect_python(child, index, None, depth - 1, parts);
+            } else if let Some(key) = child.child_by_field_name("key")
+                && let Value::String(name) = self.evaluate(key)
+                && let Some(value) = child.child_by_field_name("value")
+            {
+                self.collect_python(value, index, Some(name), depth - 1, parts);
+            } else {
+                parts.push(LiteralPart {
+                    span: child.byte_range(),
+                    parent: index,
+                    key: None,
+                    kind: LiteralKind::Leaf(Value::not_evaluable(
+                        "dynamic dictionary key or unpacking",
+                    )),
+                });
+            }
+        }
+    }
+
+    fn joined_string(&self, node: Node<'_>) -> Value {
+        let mut joined = String::new();
+        for child in named_children(node) {
+            if child.kind() != "string" {
+                return Value::not_evaluable("unsupported string component");
+            }
+            match self.python_string(child) {
+                Value::String(text) => joined.push_str(&text),
+                unknown => return unknown,
+            }
+        }
+        Value::String(joined)
+    }
+
     fn evaluate(&self, node: Node<'_>) -> Value {
         let text = self.text(node);
         let inner = || {
-            node.named_child(0).map_or_else(
+            named_children(node).next().map_or_else(
                 || Value::not_evaluable("expression"),
                 |inner| self.evaluate(inner),
             )
@@ -322,7 +455,7 @@ impl Reader<'_> {
             (Language::Python, kind) => match kind {
                 "integer" | "float" => literals::python_number(text),
                 "string" => self.python_string(node),
-                "concatenated_string" => Value::not_evaluable("implicit string concatenation"),
+                "concatenated_string" => self.joined_string(node),
                 "true" => Value::Boolean(true),
                 "false" => Value::Boolean(false),
                 "none" => Value::Null,
@@ -527,6 +660,21 @@ mod tests {
     }
 
     #[test]
+    fn python_grouping_and_concatenation() {
+        let result = extract_declarations(
+            "A = ('ab')\nB = ('a' # join\n 'b')\nC = ('a' f'b')\nD = b'a' b'b'\n",
+            Language::Python,
+        );
+        assert!(result.errors.is_empty(), "{result:?}");
+        let declarations = result.declarations;
+        assert_eq!(declarations[0].value, Value::String("ab".into()));
+        assert_eq!(declarations[0].value, declarations[1].value);
+        for decl in &declarations[2..] {
+            assert!(matches!(decl.value, Value::NotEvaluable(_)));
+        }
+    }
+
+    #[test]
     fn python_module_assignments() {
         let source = "# omnicaliber-sync: /limits.json#upload.max_bytes\nMAX_BYTES: int = 10_000_000\nNAME = 'a\\x41'\nRAW = r'\\d'\nJOINED = 'a' 'b'\nEMPTY = None\nFLAG = True\nA = B = 1\ndef f():\n    LOCAL = 1\n";
         let result = extract_declarations(source, Language::Python);
@@ -542,10 +690,7 @@ mod tests {
                 ("MAX_BYTES", Value::Number("10000000".into())),
                 ("NAME", Value::String("aA".into())),
                 ("RAW", Value::String("\\d".into())),
-                (
-                    "JOINED",
-                    Value::NotEvaluable("implicit string concatenation".into())
-                ),
+                ("JOINED", Value::String("ab".into())),
                 ("EMPTY", Value::Null),
                 ("FLAG", Value::Boolean(true)),
                 ("A", Value::NotEvaluable("chained assignment".into())),

@@ -81,14 +81,21 @@ the repair uncertain. If a rule reads an external input, declare its revision.
 ## Test both rules in one suite
 
 Run `omnicaliber plugin test-suite rules.cases.json` here. In [the suite](rules.cases.json),
-each case names its own `rule`. The first two cases check workflow versions.
-The third checks a feature flag against its registry. Each rule needs a case
-with an empty `expect`.
+each case names its own `rule`. Each rule needs a case that completes with
+an empty `expect`. Use CLI 0.12.0 or later for `severity` and `stop`.
 
 The second case gives the rule two workflows. In a tie, the first path in
 alphabetical order sets the version, so the finding belongs to `workflows/b.yml`.
 Change the expected `path` to `workflows/a.yml` to see both the missing finding
 and the unexpected one.
+
+The version mismatch must have severity `error`. Change the expected level to
+`warning` to see the case fail.
+
+In `missing action version`, the worker cannot compare an action without a version.
+The case passes only if the worker reports the expected interruption for
+`workflows/b.yml`. Replace `broken` with `checkout@v5` and the case fails because
+the comparison now completes.
 
 Each `files` entry supplies a path relative to the configuration and its text.
 Only those files can join the sets. The workflows on disk stay out of the test.

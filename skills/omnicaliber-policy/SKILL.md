@@ -1,6 +1,6 @@
 ---
 name: omnicaliber-policy
-description: Turn a review correction, style guide clause or domain convention into a scoped OmniCaliber check in a consumer repository. Use for rule selection, regression tests, a corpus trial and a rollout decision.
+description: Turn a review correction, style guide clause or domain convention into a tested policy using the project's existing tools. Use for rule selection, regression tests, a corpus trial and a rollout decision.
 ---
 
 # Turn feedback into a tested policy
@@ -13,7 +13,23 @@ Look for a second occurrence or an explicit standing requirement. Keep a
 one-time edit local. If two readings flag different inputs, ask for a case
 that separates them. Does "use invoice" also apply to a support ticket?
 
-Give the clause a stable heading. Define each term in its bounded context.
+## Choose who should enforce it
+
+Before editing, inspect the project's actual linter and type checker
+settings, tests, hooks and CI on the affected paths. Verify exclusions,
+versions and whether findings block changes. If the existing check catches
+the violation and permits the exception, cite the evidence and stop.
+Compare tuning it, extending its framework, using OmniCaliber, adding a
+test or keeping human review. Weigh the harm of a miss against accuracy,
+available semantic facts, rollout effort and ongoing cost. Explain the
+choice. Keep uncertain coverage visible.
+
+For another tool, make only authorized changes in its configuration or
+suite. Verify the bad and good cases and trial the affected paths with
+its own runner. Report results and remaining risks. For manual review,
+identify the owner and decision. Stop here for either outcome.
+
+For an OmniCaliber check, give the clause a stable heading. Define each term in its bounded context.
 Include a bad example, a preferred one and what reviewers still decide.
 Link each enforceable part to its qualified rule ID, configuration and tests.
 Link the rule notes or diagnostic back to the clause. See the

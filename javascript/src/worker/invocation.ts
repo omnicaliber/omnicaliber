@@ -213,9 +213,12 @@ export class Invocation {
       }
       case 'omnicaliber/declarations@1': {
         const ids = projection.declarations.flatMap((item) =>
-          [item.id, item.value_id, item.comment_id].filter(
-            (id): id is string => id !== undefined,
-          ),
+          [
+            item.id,
+            item.value_id,
+            item.comment_id,
+            ...(item.parts ?? []).map((part) => part.id),
+          ].filter((id): id is string => id !== undefined),
         );
         return { ids, targets: ids };
       }
@@ -390,6 +393,18 @@ export class Invocation {
             name: item.name,
             kind: item.kind,
             value: Object.freeze({ ...item.value }),
+            parts: Object.freeze(
+              (item.parts ?? []).map((part) =>
+                Object.freeze({
+                  ...part,
+                  value:
+                    part.value === undefined
+                      ? undefined
+                      : Object.freeze({ ...part.value }),
+                  evidence: this.evidence(name, part.id),
+                }),
+              ),
+            ),
             valueEvidence:
               item.value_id === undefined
                 ? undefined

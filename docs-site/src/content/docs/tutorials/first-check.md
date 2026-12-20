@@ -1,46 +1,98 @@
 ---
 documentation-type: tutorial
-title: Check your first document
-description: Find and remove a problem in the browser playground.
+title: Add OmniCaliber to your first project
+description: Make a project rule, correct a finding in release notes and check each commit.
 ---
 
-In this lesson, you will check an example document. Then you will change its text
-and see the result.
+You will make a small Git repository for release notes.
+A rule will stop a commit if the notes contain an em dash in prose.
 
-A browser is necessary. This lesson uses deterministic checks. No API key or
-repository access is necessary.
+You need Git, [pre-commit](https://pre-commit.com/) and a terminal.
+[Install the CLI](/how-to/install/) and run `omnicaliber --version`.
+Use version 0.12.0 or later. You need no API key or coding agent.
 
 ## Check the example
 
-1. Open the [browser playground](/playground/) in a new tab. <!-- omnicaliber-disable-line omnicaliber/references-exist: Pages copies the playground from a separate build. -->
-2. In "Example", select "Explore the overlay".
-3. Select "Reset example".
-4. Select "Findings".
+1. Start in a directory outside your other projects.
 
-The example has two findings from `omnicaliber/no-em-dash`. This rule identifies an em dash in
-prose. The example also has an em dash in code. The rule does not give a finding for that
-character.
-
-## Find the source
-
-1. Select the last finding.
-2. Examine "Source evidence".
-
-The source shows `&mdash;`. Markdown converts this text to an em dash. The finding
-points to the source text.
-
-## Change the document
-
-1. Replace all text in "Document source" with this sentence:
-
-   ```text
-   The document is ready.
+   ```sh
+   mkdir release-notes
+   cd release-notes
+   git init
    ```
 
-2. Wait for the check to complete.
+2. Save this text in `README.md`.
 
-The status shows "Completed · clean". The selected rules give no findings.
-This result applies only to those rules.
+   ```markdown
+   # Release notes
 
-The lesson is completed. [Check results and their limits](/explanation/check-results/)
-explains what the result means.
+   Version 2 is ready &mdash; download it today.
+   ```
+
+3. Run the check.
+
+   ```sh
+   omnicaliber check README.md
+   ```
+
+The CLI reports a warning from `omnicaliber/no-em-dash`.
+Markdown converts `&mdash;` to an em dash.
+The warning shows the source text that you can change.
+
+## Make the warning an error
+
+1. Save this configuration in `omnicaliber.json` beside `README.md`.
+
+   ```json
+   {
+     "rules": {
+       "omnicaliber/no-em-dash": { "severity": "error" }
+     }
+   }
+   ```
+
+2. Run `omnicaliber check README.md` again.
+
+The CLI finds the configuration automatically.
+The same finding now has severity `error`. The command fails.
+
+## Check the result
+
+1. Save this hook in `.pre-commit-config.yaml`.
+
+   ```yaml
+   repos:
+     - repo: local
+       hooks:
+         - id: omnicaliber
+           name: OmniCaliber
+           entry: omnicaliber check
+           language: system
+           files: '\.md$'
+   ```
+
+2. Install the hook and test it on the file.
+
+   ```sh
+   pre-commit install
+   git add README.md omnicaliber.json .pre-commit-config.yaml
+   pre-commit run omnicaliber
+   ```
+
+   The hook fails with the same error.
+
+3. Replace the sentence in `README.md` with `Download version 2 today.`
+
+4. Stage the correction and repeat the test.
+
+   ```sh
+   git add README.md
+   pre-commit run omnicaliber
+   ```
+
+The hook shows `Passed`. Git now runs the check before each commit with staged Markdown files.
+In an existing project, [add the hook](/how-to/pre-commit/) to your current configuration.
+
+To teach a coding agent a project rule, [install the skills](/how-to/agent-skills/).
+In the [next tutorial](/tutorials/review-comment/), you will use
+`$omnicaliber-policy` to turn a review comment into a check.

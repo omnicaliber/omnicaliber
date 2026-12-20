@@ -398,9 +398,13 @@ impl Plugins {
     }
 }
 
+pub(super) const MAX_SOURCES: usize = 1024;
+
 fn validate_sources(config: &Config) -> Result<(), String> {
-    if config.sources.len() > 512 {
-        return Err("at most 512 auxiliary sources are allowed".into());
+    if config.sources.len() > MAX_SOURCES {
+        return Err(format!(
+            "at most {MAX_SOURCES} auxiliary sources are allowed"
+        ));
     }
     for name in config.sources.keys() {
         config::identity(name)?;

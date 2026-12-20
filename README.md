@@ -20,13 +20,28 @@ supported platforms, checksums, and what a version number promises. To run
 OmniCaliber before each commit, use the
 [pre-commit hook](docs-site/src/content/docs/how-to/pre-commit.md), which installs the CLI.
 
+## Keep local caches out of Git
+
+The CLI on `main` writes a `.gitignore` file inside the default cache directory
+if the file does not exist. For CLI 0.12.0 and earlier, add this line to the
+`.gitignore` file at the repository root.
+
+```gitignore
+.omnicaliber-cache/
+```
+
+The pattern covers the default cache in the root and in subdirectories.
+If you set `--cache-dir` or `OMNICALIBER_CACHE_DIR` to another directory
+inside the repository, ignore that path too. See the
+[local check guide](docs-site/src/content/docs/how-to/check-local-files.md).
+
 ## Write a Python rule
 
-Install the CLI and Python 3.14 or later. For CLI 0.11.0, run this command
+Install the CLI and Python 3.14 or later. For CLI 0.12.0, run this command
 in the virtual environment of your project.
 
 ```sh
-python -m pip install "omnicaliber-worker==0.11.0"
+python -m pip install "omnicaliber-worker==0.12.0"
 ```
 
 The [Python worker](https://pypi.org/project/omnicaliber-worker/) runs rules
@@ -36,9 +51,9 @@ shows how to configure and test the rule.
 ## Add skills to your agent
 
 Install the CLI first. The [history skill](skills/omnicaliber-history/SKILL.md)
-finds repeated corrections and calls the [policy skill](skills/omnicaliber-policy/SKILL.md)
-to write and test checks. The [audit skill](skills/omnicaliber-policy-audit/SKILL.md)
-checks whether rules agree and catch the problems they should.
+finds repeated corrections. The [policy skill](skills/omnicaliber-policy/SKILL.md)
+checks existing tools first. The [audit skill](skills/omnicaliber-policy-audit/SKILL.md)
+ranks instructions by the harm a mistake could cause and estimates the work to enforce each one.
 Use the [regression skill](skills/omnicaliber-regression/SKILL.md) to turn
 a finding into a test and a closely related example that should pass.
 
@@ -54,10 +69,11 @@ restore project skills and remove a skill.
 
 Start a new Codex session in your project. Try this request to check existing rules.
 
-> $omnicaliber-policy-audit Check whether our billing and support rules conflict.
-> Show the evidence for each path. Leave the files unchanged.
+> $omnicaliber-policy-audit Audit our billing and support guides.
+> Rank instructions by business impact. Show XS to XL effort, recurring costs
+> and easy wins. Check for conflicting rules. Leave the files unchanged.
 
-To find new rules, try this request.
+To find recurring mistakes, try this request.
 
 > $omnicaliber-history Inspect the last 100 commits for recurring fixes to our
 > guides. Use Git alone. Implement and test well-supported checks locally.

@@ -123,13 +123,25 @@ pub fn extract_comments(source: &str, language: Language, context_bytes: usize) 
     ) {
         return crate::typescript::comments(source, language, context_bytes);
     }
+    from_tree(
+        source,
+        language.parse(source.as_bytes()).as_ref(),
+        context_bytes,
+    )
+}
+
+pub(crate) fn from_tree(
+    source: &str,
+    parsed: Result<&tree_sitter::Tree, &String>,
+    context_bytes: usize,
+) -> Extraction {
     let data = source.as_bytes();
-    let tree = match language.parse(data) {
+    let tree = match parsed {
         Ok(tree) => tree,
         Err(error) => {
             return Extraction {
                 comments: Vec::new(),
-                errors: vec![error.into()],
+                errors: vec![error.clone().into()],
             };
         }
     };

@@ -8,7 +8,7 @@ use crate::artifacts::{
     declarations::{ConfigFormat, extract_config_declarations},
     evidence::Snapshot,
 };
-use omnicaliber_syntax::{Language, Value};
+use omnicaliber_syntax::{Language, LiteralKind, LiteralPart, Value};
 use serde_json::json;
 use std::{collections::BTreeMap, ops::Range, path::Path};
 
@@ -64,6 +64,16 @@ impl Host {
         source: &str,
         cancellation: &Cancellation,
     ) -> Result<protocol::ExtractedDeclarations, String> {
+        Ok(self.extract_with_parts(path, source, cancellation).await?.0)
+    }
+
+    async fn extract_with_parts(
+        &self,
+        path: &Path,
+        source: &str,
+        cancellation: &Cancellation,
+    ) -> Result<(protocol::ExtractedDeclarations, Vec<Vec<LiteralPart>>), String> {
+        let mut parts = Vec::new();
         let provider = self.declaration_provider(path)?.ok_or_else(|| {
             format!(
                 "no {CAPABILITY} provider for {}; select an adapter in `formats`",
@@ -76,10 +86,16 @@ impl Host {
         let result = match provider {
             // In-process parsing is bounded by the source size. The policy's
             // worker timeout and memory limits apply only to adapter processes.
-            Provider::Code(language) => wire(
-                source,
-                &omnicaliber_syntax::extract_declarations(source, language),
-            ),
+            Provider::Code(language) => {
+                let native = omnicaliber_syntax::extract_declarations(source, language);
+                let result = wire(source, &native);
+                parts = native
+                    .declarations
+                    .into_iter()
+                    .map(|item| item.parts)
+                    .collect();
+                result
+            }
             Provider::Config(format) => wire(source, &extract_config_declarations(source, format)),
             Provider::Adapter => {
                 let format = self.format(path)?;
@@ -106,7 +122,7 @@ impl Host {
             }
         };
         validate(source, &result)?;
-        Ok(result)
+        Ok((result, parts))
     }
 }
 
@@ -120,10 +136,8 @@ impl Host {
         cancellation: &Cancellation,
     ) -> Result<PreparedFacts, String> {
         let source = captured.text()?;
-        let result = self
-            .extract_declarations(path, source, cancellation)
-            .await?;
-        prepare(source, &result)
+        let (result, parts) = self.extract_with_parts(path, source, cancellation).await?;
+        prepare(source, &result, &parts)
     }
 }
 
@@ -285,6 +299,7 @@ pub(crate) fn validate(
 pub(crate) fn prepare(
     source: &str,
     result: &protocol::ExtractedDeclarations,
+    parts: &[Vec<LiteralPart>],
 ) -> Result<PreparedFacts, String> {
     let mut evidence = BTreeMap::new();
     let mut add = |id: String, range: Range<usize>| {
@@ -308,6 +323,40 @@ pub(crate) fn prepare(
         );
         let mut fact = json!({"id": id, "name": declaration.name, "kind": declaration.kind,
             "value": declaration.value});
+        if let Some(nodes) = parts.get(index).filter(|nodes| !nodes.is_empty()) {
+            let part_id = |n: usize| format!("part-{index}-{n}");
+            let mut items = Vec::with_capacity(nodes.len());
+            for (n, node) in nodes.iter().enumerate() {
+                let id = part_id(n);
+                add(
+                    id.clone(),
+                    super::comments::span(source, &span(&node.span))?,
+                );
+                let mut item = json!({"id": id});
+                if let Some(parent) = node.parent {
+                    item["parent"] = json!(part_id(parent));
+                }
+                if let Some(key) = &node.key {
+                    item["key"] = json!(key);
+                }
+                item["kind"] = match &node.kind {
+                    LiteralKind::Array => json!("array"),
+                    LiteralKind::Object => json!("object"),
+                    LiteralKind::Spread => json!("spread"),
+                    LiteralKind::Reference(name) => {
+                        item["reference"] = json!(name);
+                        item["value"] = json!({"kind":"not-evaluable","reason":"identifier"});
+                        json!("leaf")
+                    }
+                    LiteralKind::Leaf(leaf) => {
+                        item["value"] = json!(value(leaf));
+                        json!("leaf")
+                    }
+                };
+                items.push(item);
+            }
+            fact["parts"] = items.into();
+        }
         if let Some(range) = &declaration.value_span {
             let value_id = format!("value-{index}");
             add(value_id.clone(), super::comments::span(source, range)?);
@@ -352,7 +401,7 @@ mod tests {
             &omnicaliber_syntax::extract_declarations(source, Language::Rust),
         );
         validate(source, &result).unwrap();
-        let facts = prepare(source, &result).unwrap().to_wire();
+        let facts = prepare(source, &result, &[]).unwrap().to_wire();
         assert_eq!(facts["declarations"][0]["comment"], "note");
         assert_eq!(
             facts["declarations"][0]["value"],

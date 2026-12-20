@@ -20,23 +20,54 @@ use crate::{
 pub fn lint_html(document: &html::Document<'_>, rules: &[Rule]) -> RunReport {
     let suppressions =
         Suppressions::from_comments(document, document.structure().comments()).for_rules(rules);
-    let result = evaluate(
+    let result = html_checks(document, rules, &suppressions);
+    capture(document, rules, result, &suppressions, None)
+}
+
+pub(super) async fn lint_html_async(
+    document: &html::Document<'_>,
+    rules: &[Rule],
+    provider: Option<&crate::decisions::OpenRouter>,
+) -> RunReport {
+    let suppressions =
+        Suppressions::from_comments(document, document.structure().comments()).for_rules(rules);
+    let (remote, local): (Vec<_>, Vec<_>) = rules
+        .iter()
+        .cloned()
+        .partition(|rule| matches!(rule.executor(), Executor::AsyncProse(_)));
+    let mut result = html_checks(document, &local, &suppressions);
+    let scoped = provider.map(crate::decisions::OpenRouter::for_artifact);
+    let granted = super::Granted::new(super::Services::new(scoped.as_ref()));
+    for rule in distinct(&remote) {
+        if let Executor::AsyncProse(check) = rule.executor() {
+            let output = check(document, granted.to(rule).provider, &suppressions).await;
+            result.merge(super::rule_executor::attribute(output, document, rule.id()));
+        }
+    }
+    capture(document, rules, result, &suppressions, provider)
+}
+
+fn html_checks(
+    document: &html::Document<'_>,
+    rules: &[Rule],
+    suppressions: &Suppressions,
+) -> CheckResult {
+    evaluate(
         document,
         InputKind::Html,
         rules,
-        &suppressions,
+        suppressions,
         |executor| match executor {
-            Executor::Html(check) => Some(check(document, &suppressions)),
-            Executor::Headings(check) => Some(check(document, document, &suppressions)),
+            Executor::Html(check) => Some(check(document, suppressions)),
+            Executor::Headings(check) => Some(check(document, document, suppressions)),
             Executor::EmailAddresses(check) => Some(super::rule_executor::email_addresses(
                 check.as_ref(),
                 document,
-                &suppressions,
+                suppressions,
             )),
             _ => None,
         },
-    );
-    capture(document, rules, result, &suppressions)
+    )
 }
 
 /// Run selected email policies and synchronous prose rules. Duplicate selections
@@ -54,7 +85,7 @@ pub fn lint_email(document: &email::Document<'_>, rules: &[Rule]) -> RunReport {
             _ => None,
         },
     );
-    capture(document, rules, result, &suppressions)
+    capture(document, rules, result, &suppressions, None)
 }
 
 /// `stage` evaluates the format's own executors; prose stages are shared.
@@ -84,21 +115,26 @@ fn evaluate(
         };
         output.merge(super::rule_executor::attribute(result, document, rule.id()));
     }
-    super::synchronous::finalize_suppressions(&mut output, document, suppressions, rules);
+
     output
 }
 
 fn capture(
     document: &impl TextSource,
     rules: &[Rule],
-    result: CheckResult,
+    mut result: CheckResult,
     suppressions: &Suppressions,
+    provider: Option<&crate::decisions::OpenRouter>,
 ) -> RunReport {
+    let planning = provider.is_some_and(crate::decisions::OpenRouter::planning);
+    if !planning {
+        super::synchronous::finalize_suppressions(&mut result, document, suppressions, rules);
+    }
     let mut artifact = super::capture::begin(document, &crate::rules::rule_ids(rules))
         .with_finding_policy(super::capture::rule_policy(rules))
-        .with_identities(super::evaluation_identities(rules));
+        .with_identities(super::identity::run_identities(rules, provider));
     let mut sink = super::capture::CheckSink::new(document, &mut artifact);
     sink.forbidden(suppressions);
     sink.append(result);
-    super::capture::finish(artifact, false)
+    super::capture::finish(artifact, planning)
 }

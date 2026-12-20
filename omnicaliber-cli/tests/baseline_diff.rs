@@ -42,11 +42,22 @@ fn review_text_json_invalid_inputs_and_read_only_contract() {
         report["counts"],
         json!({"added":1,"removed":1,"unchanged":0})
     );
+    assert_eq!(report["version"], 2);
+    let summary = &report["rules"][0];
+    assert_eq!(summary["groups"], json!([0]));
+    assert_eq!(summary["affected_files"], 1);
+    assert_eq!(summary["counts"], report["counts"]);
+    assert_eq!(summary["observations"]["source_changed"], 2);
+    assert_eq!(summary["observations"]["cause_unknown"], 2);
     assert_eq!(report["groups"][0]["rule"], "omnicaliber/test");
     let output = run("text");
     assert_eq!(output.status.code(), Some(0));
     let text = String::from_utf8(output.stdout).unwrap();
     for expected in [
+        "affected files 1, +1 -1 (0 unchanged), starting at group 0",
+        "Group 0:",
+        "cause unknown",
+        "source snapshot changed",
         "old evidence",
         "new evidence",
         "gone.md",
@@ -75,6 +86,7 @@ fn review_text_json_invalid_inputs_and_read_only_contract() {
         let output = run("json");
         assert_eq!(output.status.code(), Some(2));
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["version"], 2);
         assert!(report["error"].is_string());
         assert!(report.get("counts").is_none());
     }

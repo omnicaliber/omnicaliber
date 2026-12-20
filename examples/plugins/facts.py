@@ -49,15 +49,31 @@ def checked_facts(facts: dict) -> tuple[str, dict, list[dict]]:
                 raise ValueError("invalid fact location")
         if capability == "omnicaliber/headings@1":
             if (
-                type(item["level"]) is not int
+                not isinstance(item["text"], str)
+                or type(item["top_level"]) is not bool
+                or type(item["level"]) is not int
                 or not 1 <= item["level"] <= 4294967295
                 or not isinstance(item["scope"], str)
                 or not item["scope"]
             ):
-                raise ValueError("invalid heading rank or scope")
+                raise ValueError("invalid heading text, nesting, rank or scope")
         elif item["value"]["kind"] != "missing" and location is None:
             raise ValueError("present field requires original evidence")
     return capability, snapshot, items
+
+
+def required_sections(headings: list[dict]) -> list[dict]:
+    if not headings:
+        raise ValueError("empty outline has no heading to cite")
+    present = {h["text"] for h in headings if h["top_level"] and h["level"] == 2}
+    return [
+        {
+            "facts": [headings[0]["id"]],
+            "message": f"Missing required H2 section “{name}”.",
+        }
+        for name in ("Behavior", "Out of scope")
+        if name not in present
+    ]
 
 
 def heading_increment(headings: list[dict]) -> list[dict]:
@@ -131,6 +147,8 @@ def check(request: dict) -> dict:
     export = request["export"]
     if export == "heading-increment" and capability == "omnicaliber/headings@1":
         findings = heading_increment(items)
+    elif export == "required-sections" and capability == "omnicaliber/headings@1":
+        findings = required_sections(items)
     elif export == "date-interval" and capability == "omnicaliber/structured-fields@1":
         findings = date_interval(items, request["options"])
     else:

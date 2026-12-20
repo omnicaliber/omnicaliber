@@ -20,6 +20,32 @@
       "title": "Options",
       "type": "object"
     },
+    "omnicaliber/ai-generated-image": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "omnicaliber/ai-generated-prose": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "include_ai_assisted": {
+          "default": false,
+          "description": "Count AI-assisted editing alongside AI generation.",
+          "type": "boolean"
+        },
+        "min_characters": {
+          "default": 300,
+          "description": "Minimum number of non-whitespace Unicode characters to submit.",
+          "format": "uint",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
     "omnicaliber/date-interval": {
       "$defs": {
         "AbsentPolicy": {
@@ -1220,6 +1246,33 @@
       "title": "EmptyOptions",
       "type": "object"
     },
+    "omnicaliber/required-sections": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "description": "Heading level shared by all required sections.",
+          "format": "uint8",
+          "maximum": 6,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "names": {
+          "description": "Required heading texts, matched case-sensitively.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "names",
+        "level"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
     "omnicaliber/stale-adr-reference": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1530,6 +1583,12 @@
           }
         }
       },
+      "title": "Options",
+      "type": "object"
+    },
+    "omnicaliber/valid-adr-replacement": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
       "title": "Options",
       "type": "object"
     }

@@ -568,11 +568,40 @@ succeed. Errors shall preserve an existing baseline. The CLI shall reject a
 baseline output with the same normalized path as an input file that the user
 named. [Discovery](cli.md#inputs-and-output) leaves out the run's baseline files.
 
+### Baseline destination errors
+
+The CLI shall normalize the `--write-baseline` destination the same way it
+normalizes input paths so it can detect attempts to overwrite an input.
+If the destination falls outside the working directory, the CLI shall exit 2
+without writing, name the flag and the supplied path, and suggest a path
+inside the working directory. An outside input shall keep its own diagnostic.
+
+[ESLint](https://github.com/eslint/eslint/blob/8f5174c30536b9eef15fad4251d9ed86f6693414/lib/cli.js)
+names the output path and explains when it points to a directory. We follow
+that pattern and name the flag so users can tell which argument to change.
+[Microsoft's linker](https://learn.microsoft.com/en-us/cpp/error-messages/tool-errors/linker-tools-error-lnk1104?view=msvc-170)
+uses the same file-open error for reads and writes. A shared message here
+would leave users guessing even though the CLI knows which path failed.
+
+[Becker et al.](https://doi.org/10.1145/3344429.3372508)
+review examples in programming error messages and caution that a suggested
+fix can misinterpret intent. We show a local example and leave the choice to
+the user because automatically redirecting the write could replace an existing
+file. The review doesn't test baseline paths or this wording.
+
 ### Upgrading with accepted findings
 
+Discovery skips
+only the baseline named in the current command. Before running these examples
+with `.`, include both `baseline.json` and `candidate.json` in the configuration's
+`exclude` list. Otherwise the candidate can record findings from the committed
+baseline itself. If you name source files explicitly, use the same files for
+both runs.
+
 Update the CLI, hook and matching worker package together. Run the same
-targets with `omnicaliber check --baseline baseline.json .`. An upgrade alone
-shall require neither a write nor a new acceptance. With the same storage
+targets with `omnicaliber check --baseline baseline.json .`. A pin change
+shall preserve each acceptance whose evaluation identity and source evidence
+still match. No write is necessary. With the same storage
 contract, policy, inputs and results, repeated complete writes shall produce
 identical bytes. To check this in a clean checkout, run these commands twice.
 
@@ -582,12 +611,66 @@ git diff --exit-code -- baseline.json
 ```
 
 Review unmatched findings before writing. When accepting new debt or retiring
-old entries, write a candidate outside the input tree, then compare it with
-`omnicaliber baseline-diff baseline.json ../candidate.json`. Check removals
-against the files and rules that actually ran. An omitted target can look like
-a fix. Replace the committed file only after reviewing the candidate.
+old entries, choose an unused name in the working directory.
+
+```sh
+omnicaliber check --write-baseline candidate.json .
+omnicaliber baseline-diff baseline.json candidate.json
+```
+
+Check removals against the files and rules that actually ran. An omitted
+target can look like a fix. Replace the committed file only after reviewing the candidate.
 A storage redesign can change the entire file. Review that change separately.
 We provide no compatibility reader.
+
+#### When an upgrade changes identity
+
+Two releases can print the same diagnostic and write different evaluation
+identities, even within baseline version 4. The matcher shall leave such
+findings visible as unassessed. Compare the unfiltered results on the same
+checkout with both versions. Check the affected rule settings and inputs
+before accepting the candidate. If an input failed, restore it and rerun
+the check first. A stored occurrence missing its required anchors shall
+fail validation.
+
+The [CLI tests](../../omnicaliber-cli/tests/plugins.rs) replay files written by
+the published [0.11.0](https://github.com/omnicaliber/omnicaliber/releases/tag/v0.11.0)
+and [0.12.0](https://github.com/omnicaliber/omnicaliber/releases/tag/v0.12.0)
+CLIs with matching Python workers. Both checked the same Markdown body.
+
+- With no field selection, the body's `no-em-dash` acceptance survived.
+  Selecting `title` in `front_matter_fields` made 0.11.0 include the selection
+  in `rule-evaluation-v1`. Version 0.12.0 used `rule-definition-v2` for the
+  body. The old digest cannot establish which parts of the evaluation changed.
+- The 0.11.0 worker digest covered the raw script, including its package pin.
+  Version 0.12.0 excludes the [recognized pin](#rules-in-one-worker).
+  Both digests say `worker-rule-v1`, but the old digest cannot prove that
+  only the pin changed. Review that finding once. With the 0.12.0 CLI,
+  switching the phrase worker from 0.11.0 to 0.12.0 produced identical files.
+
+Keep the published files intact. To repeat the experiment, use the policy
+and input in `replay_published_baseline`. Copy `phrases.json` and `rule.py`
+from `examples/plugins` at tag `v0.12.0` into a clean directory. Prepend
+the test's script metadata to `rule.py` and install the pinned worker for
+`python3`. Run each release's CLI with
+`check --config policy.json --write-baseline accepted.json a.md`.
+For the 0.12.0 fixture, write with either worker pin and compare the bytes.
+The offline tests use the checkout's Python package. They cover one worker
+and cannot establish that other packages preserve judgments across versions.
+
+For upgrades, we keep [ESLint's file and rule scope](https://eslint.org/docs/latest/use/suppressions)
+and [GitHub code scanning's stable fingerprints](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support).
+Neither an unchanged count nor a matching line fingerprint proves that a
+new version of a rule made the same judgment.
+
+Spacco, Hovemeyer and Pugh
+[paired FindBugs warnings](https://static.aminer.org/pdf/PDF/000/508/970/tracking_defect_warnings_across_versions.pdf)
+with progressively looser criteria. We follow their precise first pass and
+reject a fallback that ignores changed evaluation evidence. Their study
+tracks warnings across program revisions and gives no error rate for
+transferring acceptance across analyzer upgrades.
+
+#### Reviewing generated files
 
 **What changes in Git.** A generated occurrence ID shall combine a digest of
 the check and ordered anchors with an ordinal among identical copies. The ID
@@ -698,10 +781,10 @@ a finding.
 Unchanged occurrences shall contribute counts without their evidence payloads.
 Exact matches recorded under a new path shall count under that new path.
 
-JSON review schema version 1 shall contain `version`, `uncertain`, `counts`,
+JSON review schema version 2 shall contain `version`, `uncertain`, `counts`, `rules`,
 `groups`, and `scope_changes`. Counts shall contain `added`, `removed`, and
 `unchanged`. Groups shall contain `rule`, `file`, `counts`, `added`, and
-`removed`; each change contains `occurrence` and `correspondence`. The latter
+`removed`; each change contains `occurrence`, `observations` and `correspondence`. The latter
 contains `state`, `candidates`, and `reason`. Correspondence is assessed from the
 other baseline toward the occurrence being displayed. Removal membership follows
 the forward OLD-to-NEW comparison. Evaluation scope changes shall retain both
@@ -711,14 +794,67 @@ changed rule configuration isn't reported for clean files. `uncertain` shall fla
 ambiguous or unassessed changed entries. It does not certify completeness of a new
 analysis.
 
+Each entry in `rules` shall give the `rule`, its `counts` across all paths,
+the number of distinct paths with additions or removals (`affected_files`),
+and their zero-based indices in `groups`. A rule with only unchanged
+acceptances shall have no affected paths. Text shall show the rules in order
+before the detailed evidence and identify the first numbered group for each
+changed rule. The summary's `observations` shall count each label once per
+addition or removal that carries it. Labels can overlap.
+
+- `acceptance_edit` requires exact correspondence to an unaccepted occurrence.
+  Otherwise report `cause_unknown`, even if other differences are visible.
+  A reverse exact match to an accepted occurrence cannot overturn a forward
+  refusal to transfer acceptance.
+- For the same logical document, compare the snapshot and representation
+  digests independently (`source_changed`, `representation_changed`).
+  One source edit can change both.
+- Report `check_missing` when the opposite document lacks that check.
+  Otherwise report `identity_changed`, `extraction_changed` or `scope_changed`
+  only when every evaluation of that check on the opposite side records
+  a nonempty, different value for that field. A missing document supports none of
+  these comparisons.
+
 Text shall show totals, changed groups, available evidence, uncertainty reasons,
 and scope changes. Both formats shall order groups by rule then file. The command
 shall exit 0 for a completed report, including differences and reported
 uncertainty; it is a review command, not a lint gate. Invalid input, unsupported
 versions, incomplete stored acceptances, I/O errors, and matcher limits shall
 exit 2. JSON-mode read/validation/comparison errors shall produce
-`{"version":1,"error":"..."}` instead of empty counts. Argument errors shall use
+`{"version":2,"error":"..."}` instead of empty counts. Argument errors shall use
 the CLI's normal stderr diagnostics and exit 2. Exit 1 is unused.
+
+### Why review by rule?
+
+The blog upgrade produced 69 additions and 69 removals alongside 13 unchanged
+acceptances. Both releases printed the same warnings. A reviewer needs to
+see which rules account for the volume and still find a new warning in
+a batch like this one.
+
+[ESLint bulk suppressions](https://eslint.org/docs/latest/use/suppressions)
+count violations by file and rule. We sum those counts across files for
+review. Equal totals can hide a replacement, so the mixed upgrade test
+keeps a new finding visible even when additions balance removals.
+[Qodana](https://www.jetbrains.com/help/qodana/baseline.html) warns that
+refactoring can make an existing problem appear new. We preserve that
+uncertainty but reject a resolved status for removals because neither file
+records a fresh analysis of all targets.
+
+[SonarQube Server 10.8](https://docs.sonarsource.com/sonarqube-server/10.8/user-guide/issues/solution-overview)
+considers rule parameters and implementation upgrades when dating findings.
+We distinguish source and evaluation evidence but cannot backdate a finding
+without line history. The published worker fixtures show the limit of
+version 4. A digest can cover policy, code or model settings together.
+Its value alone cannot identify which input changed. The report shall keep
+messages, including any model comments, separate from observations. It shall
+neither require a rationale nor infer why a verdict changed.
+
+[Spacco, Hovemeyer and Pugh](https://static.aminer.org/pdf/PDF/000/508/970/tracking_defect_warnings_across_versions.pdf)
+study duplicate warnings and progressively looser matching in FindBugs.
+We retain competing candidates but reject fuzzy pairing. Java warning
+history gives no guarantee that a repeated phrase identifies the accepted
+copy. The mixed test checks that both candidates survive. These comparisons
+do not measure how much time reviewers save.
 
 The command shall not migrate older schemas, accept findings, infer renames,
 or evaluate whether missing baseline entries were fixed. See the
@@ -1324,6 +1460,35 @@ example in OmniCaliber. The other tools' results on it are unknown.
   findings before capture, so treat even unrelated directives on that artifact
   as possible interference. See the
   [study of suppressions](https://arxiv.org/abs/2311.07482).
+
+### When a clean gate leaves a finding uncertain
+
+In Open Agent Guide, a link labeled `ADR-0001` opened decision 0002.
+Changing the label to `ADR-0002` cleared the gate even when both checks
+included both decisions. The old finding had no match. The rule
+`omnicaliber/link-text-matches-destination` needs project context, and
+the saved lookup for `omnicaliber/references-exist` establishes only
+whether a target exists. Neither the old related location nor a list of
+checked files supplies a comparable label check. Report that adding files
+cannot verify this repair. A clean gate means the checks that ran found
+nothing blocking. The command can still fail.
+
+Follow [GitHub Code Security's tool status page](https://docs.github.com/en/enterprise-cloud%40latest/code-security/concepts/code-scanning/tool-status-page)
+by showing coverage and failures separately. GitHub can count a partly
+processed file as scanned, so reject file coverage alone as proof for an
+individual rule. Like [coverage.py](https://coverage.readthedocs.io/en/7.18.0/messages.html),
+distinguish a missing input from one that changed. Name a missing dependency
+only when the report identifies it. Neither tool's documentation establishes
+how to compare two label checks.
+
+Follow [Karimi and colleagues](https://arxiv.org/abs/2002.06278) in
+distinguishing a difference from an action that can change the outcome.
+Their work concerns recourse for model decisions. Here we can test the
+action directly. Omit a repaired source from a check for
+`omnicaliber/no-em-dash`. The comparison shall recommend including that
+path. Saving the same check with the source included can confirm the repair.
+Reject a blanket instruction to scan more files because it fails the label
+example. Advice shall never change matching, completion, failures or gates.
 
 ### Verifying a file-set fix
 

@@ -14,7 +14,9 @@ pub use comments::{
     Comment, DEFAULT_CONTEXT_BYTES, Extraction, ExtractionError, Fragment, error_messages,
     extract_comments,
 };
-pub use declarations::{Declaration, Declarations, Kind, extract_declarations};
+pub use declarations::{
+    Declaration, Declarations, Kind, LiteralKind, LiteralPart, extract_declarations,
+};
 pub use embedded::{
     BracketCounter, Brackets, Embedded, has_separate_statements, holds_jsx, holds_text,
     is_complete_javascript,
@@ -135,9 +137,47 @@ impl Language {
     }
 }
 
+/// Extract comments and declarations from one parse of a snapshot.
+#[must_use]
+pub fn extract_comments_and_declarations(
+    source: &str,
+    language: Language,
+    context_bytes: usize,
+) -> (Extraction, Declarations) {
+    if matches!(
+        language,
+        Language::TypeScript | Language::TypeScriptDefinition | Language::Tsx
+    ) {
+        return typescript::both(source, language, context_bytes);
+    }
+    let tree = language.parse(source.as_bytes());
+    (
+        comments::from_tree(source, tree.as_ref(), context_bytes),
+        declarations::from_tree(source, language, tree.as_ref()),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::Language;
+
+    #[test]
+    fn combined_extraction_preserves_comments_declarations_and_errors() {
+        for language in Language::ALL {
+            for source in [
+                "// note\nconst X: i32 = 42;",
+                "# note\nx = 3",
+                "/* note */ const x = 1;",
+                "declare namespace X { declare const y: number; }",
+                "// recovered\nconst broken = (",
+            ] {
+                let (comments, declarations) =
+                    super::extract_comments_and_declarations(source, language, 100);
+                assert_eq!(comments, super::extract_comments(source, language, 100));
+                assert_eq!(declarations, super::extract_declarations(source, language));
+            }
+        }
+    }
 
     #[test]
     fn names_and_extensions_round_trip_case_insensitively() {

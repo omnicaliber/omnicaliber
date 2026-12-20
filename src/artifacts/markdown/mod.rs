@@ -217,6 +217,7 @@ pub struct Document<'a> {
     syntax: Syntax,
     front_matter: Option<FrontMatter>,
     prose_fields: BTreeSet<String>,
+    decoded: Option<Box<ProseView>>,
     nodes: Vec<Node<'a>>,
     definitions: Vec<ReferenceDefinition<'a>>,
     line_index: SourceIndex,
@@ -272,6 +273,7 @@ impl<'a> Document<'a> {
     /// Include the named top-level strings from parsed frontmatter in prose.
     #[must_use]
     pub fn with_front_matter_fields(mut self, fields: &BTreeSet<String>) -> Self {
+        self.decoded = None;
         self.prose_fields.clone_from(fields);
         self
     }
@@ -306,7 +308,15 @@ impl<'a> Document<'a> {
     /// Build an owned decoded prose snapshot with reusable metrics and source mapping.
     #[must_use]
     pub fn prose(&self) -> ProseView {
-        prose::extract(self)
+        self.decoded
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(|| prose::extract(self))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn set_prose(&mut self, view: ProseView) {
+        self.decoded = Some(Box::new(view));
     }
 
     /// Original, unmodified UTF-8 input.
@@ -456,11 +466,22 @@ impl super::headings::HeadingArtifact for Document<'_> {
         let headings = self
             .nodes()
             .iter()
-            .filter_map(|node| {
+            .enumerate()
+            .filter_map(|(id, node)| {
                 let NodeKind::Heading(level) = node.kind() else {
                     return None;
                 };
+                let mut text = String::new();
+                for child in self.descendants_if(id, |_| true) {
+                    match child.kind() {
+                        NodeKind::Text(value) | NodeKind::Code(value) => text.push_str(value),
+                        NodeKind::SoftBreak | NodeKind::HardBreak => text.push(' '),
+                        _ => {}
+                    }
+                }
                 Some(Heading {
+                    top_level: node.parent() == Some(self.root()),
+                    text: text.split_whitespace().collect::<Vec<_>>().join(" "),
                     id: format!("heading-{}", node.span().start),
                     scope: "document".into(),
                     level: std::num::NonZeroU32::new(u32::from(*level))?,

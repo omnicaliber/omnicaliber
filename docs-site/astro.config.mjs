@@ -22,8 +22,16 @@ export default defineConfig({
           label: 'Tutorials',
           items: [
             {
-              label: 'Check your first document',
+              label: 'Add OmniCaliber to your first project',
               slug: 'tutorials/first-check',
+            },
+            {
+              label: 'Turn a review comment into a lint rule',
+              slug: 'tutorials/review-comment',
+            },
+            {
+              label: 'Keep documentation and code in sync',
+              slug: 'tutorials/sync-docs',
             },
           ],
         },
@@ -34,6 +42,10 @@ export default defineConfig({
             { label: 'Add skills to your agent', slug: 'how-to/agent-skills' },
             { label: 'Build the CLI from source', slug: 'how-to/build-cli' },
             { label: 'Check a local file', slug: 'how-to/check-local-files' },
+            {
+              label: 'Check prose and images with Pangram',
+              slug: 'how-to/pangram',
+            },
             {
               label: 'Select rules for a file',
               slug: 'how-to/configure-rules',

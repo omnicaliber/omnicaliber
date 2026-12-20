@@ -31,6 +31,25 @@ pub(crate) fn write(baseline: &Baseline, path: &Path) -> Result<(), String> {
 }
 /// Name `path` relative to `cwd`, the invocation directory, so baselines work across checkouts.
 pub(crate) fn file_key(cwd: &Path, path: &Path) -> Result<String, String> {
+    normalized_key(cwd, path, || {
+        "baseline inputs must be inside the current directory".into()
+    })
+}
+
+pub(crate) fn output_key(cwd: &Path, path: &Path) -> Result<String, String> {
+    normalized_key(cwd, path, || {
+        format!(
+            "--write-baseline {} is outside the current directory. Choose a path inside it, such as ./candidate.json",
+            omnicaliber_core::reporting::escape_line(&path.display().to_string())
+        )
+    })
+}
+
+fn normalized_key(
+    cwd: &Path,
+    path: &Path,
+    outside: impl FnOnce() -> String,
+) -> Result<String, String> {
     let mut normalized = PathBuf::new();
     for component in cwd.join(path).components() {
         match component {
@@ -41,9 +60,7 @@ pub(crate) fn file_key(cwd: &Path, path: &Path) -> Result<String, String> {
             other => normalized.push(other.as_os_str()),
         }
     }
-    let relative = normalized
-        .strip_prefix(cwd)
-        .map_err(|_| "baseline inputs must be inside the current directory")?;
+    let relative = normalized.strip_prefix(cwd).map_err(|_| outside())?;
     relative
         .to_str()
         .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"))

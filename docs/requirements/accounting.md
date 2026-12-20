@@ -26,6 +26,22 @@ context, and inline image data. Output tokens shall use the supplied assumption.
 This heuristic is not a tokenizer or an image billing model. Callers should
 calibrate assumptions against their workloads. No live price lookup occurs.
 
+## Pangram tasks
+
+Pangram execution requires a budget file. For `pangram-4.1`, estimate the
+number of whitespace-separated words in the submitted prose, round up to the
+next multiple of 100 and apply `input_per_million` per million billable words.
+For `pangram-image-1`, use `per_request` per PNG. Set output charges to zero.
+The [example assumptions](../../examples/docs/pangram/budget.json) use the published
+rates on the date recorded in the file. Provider word counts can differ.
+
+On a cache hit, record reuse and the estimated savings from the original
+request. Do not reserve a new charge. On a miss, reserve once before
+submission. Polling incurs no additional reservation.
+Record both completed and failed task responses. Keep the estimate in
+accounted spend and leave provider usage and reported cost unset. The provider's monthly totals can include other runs using the same key.
+Planning needs no credentials and skips short prose before estimating.
+
 ## Planning
 
 `--plan --budget FILE.json5` shall run the same input adapters, rule selection,

@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use omnicaliber_core::execution::rule_executor::PreparedAsyncSourceFile;
-use omnicaliber_core::rule_definition::{Metadata, RuleDefinition};
+use omnicaliber_core::rule_definition::{Metadata, RuleDefinition, SourceRequirements};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -11,6 +11,7 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const SOURCE_REQUIREMENTS: SourceRequirements = SourceRequirements::Comments;
     const GUIDANCE: Option<&'static str> = Some(
         "Link deferred work to its open blocker. Revisit the task when the issue closes or the pull request merges.",
     );

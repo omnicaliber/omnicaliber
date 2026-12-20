@@ -482,6 +482,8 @@ export interface Response {
   version: string;
 }
 export interface HeadingFact {
+  text: string;
+  top_level: boolean;
   id: string;
   scope: string;
   level: number;
@@ -622,6 +624,10 @@ export interface Declarations {
 }
 export interface DeclarationFact {
   /**
+   * Preorder traversal of an array or object initializer, including its root.
+   */
+  parts?: LiteralPart[];
+  /**
    * Evidence for the whole declaration.
    */
   id: string;
@@ -637,6 +643,20 @@ export interface DeclarationFact {
    */
   comment?: string;
   comment_id?: string;
+}
+export interface LiteralPart {
+  id: string;
+  parent?: string;
+  key?: string;
+  kind: 'array' | 'object' | 'leaf' | 'spread';
+  /**
+   * Leaves include a reason when their value is unknown.
+   */
+  value?: StringValue | NumberValue | BooleanValue | NullValue | NotEvaluableValue;
+  /**
+   * A bare identifier, without name resolution.
+   */
+  reference?: string;
 }
 export interface NumberValue {
   kind: 'number';

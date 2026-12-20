@@ -27,7 +27,7 @@ node_modules/
 .env
 .env.*
 !.env.example
-/.omnicaliber-cache/
+.omnicaliber-cache/
 
 /playground/dist/
 /playground/test-results/
@@ -42,3 +42,6 @@ node_modules/
 /docs-site/.astro/
 
 /playground/public/runtime/
+
+# macOS Finder metadata.
+.DS_Store

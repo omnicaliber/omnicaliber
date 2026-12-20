@@ -157,3 +157,27 @@ test('confidence is optional but supplied values must be probabilities', () => {
     0.95,
   );
 });
+
+test('literal evidence belongs to the element in the captured declaration', async () => {
+  const facts = inputs();
+  const projection = facts.declarations;
+  assert.equal(projection.capability, 'omnicaliber/declarations@1');
+  projection.declarations[0].parts = [
+    { id: 'items', kind: 'array' },
+    {
+      id: 'option',
+      parent: 'items',
+      kind: 'leaf',
+      value: { kind: 'string', value: 'refund' },
+    },
+  ];
+  const invocation = new Invocation(facts);
+  const [root, element] =
+    invocation.declarations('declarations').declarations[0].parts;
+  assert.equal(element.parent, root.id);
+  assert.ok(Object.isFrozen(element.value));
+  const result = await invocation.evaluate(() => [
+    invocation.finding('Unexpected option', element.evidence),
+  ]);
+  assert.equal(result.findings[0].facts[0].fact, 'option');
+});

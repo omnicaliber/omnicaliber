@@ -1,0 +1,16 @@
+name: Set up OmniCaliber
+description: Install an exact release of the OmniCaliber CLI
+inputs:
+  version:
+    description: CLI version without the v prefix, for example 0.12.0
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CLI_VERSION: ${{ inputs.version }}
+      run: |
+        interpreter=python3
+        if [[ "$RUNNER_OS" == Windows ]]; then interpreter=python; fi
+        "$interpreter" -I "$GITHUB_ACTION_PATH/install.py"

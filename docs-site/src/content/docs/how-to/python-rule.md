@@ -9,7 +9,7 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 install it.
 Use Python 3.14 or later. The worker does not need Rust.
 
-The examples use CLI 0.11.0 and `omnicaliber-worker` 0.11.0.
+The examples use CLI 0.12.0 and `omnicaliber-worker` 0.12.0.
 Use `omnicaliber --version` to check the CLI version.
 
 A rule can also use only the standard library of Python 3.10 or later.
@@ -25,12 +25,12 @@ package reads the requests and writes the findings. This example rule finds each
 
 1. Install the worker package in the virtual environment of your project.
    Select the [package version on PyPI](https://pypi.org/project/omnicaliber-worker/) that matches your CLI.
-   For CLI 0.11.0, use one of these commands.
+   For CLI 0.12.0, use one of these commands.
 
    ```sh
-   python -m pip install "omnicaliber-worker==0.11.0"
+   python -m pip install "omnicaliber-worker==0.12.0"
    # Or, in a uv project
-   uv add "omnicaliber-worker==0.11.0"
+   uv add "omnicaliber-worker==0.12.0"
    ```
 
    For an unpublished version, run these commands with uv from the same
@@ -222,13 +222,16 @@ The CLI cannot trace Python imports. Without a list, a rule depends on every fil
 Changes to the startup script or plugin version affect every rule.
 Review existing findings when you first add the lists because they change the baseline identities.
 
-<!-- TODO(release:0.12.0): Verify that worker pin changes preserve acceptance. -->
-
-**Unreleased.** To try this behavior, [build the CLI from `main`](/how-to/build-cli/).
+Use CLI 0.12.0 or later.
 
 Update the CLI and the exact `omnicaliber-worker` version in the script header together.
 Run `omnicaliber check --baseline baseline.json .` with your usual inputs.
-For Python scripts up to 1 MiB, changing only this version preserves accepted findings.
+With CLI 0.12.0 on both runs, changing only the exact version below preserves accepted findings.
+The script must be 1 MiB or smaller.
+
+CLI 0.11.0 included the version in its comparison.
+When you upgrade from 0.11.0, the same finding can appear again.
+Compare the results without `--baseline` on the same files with both versions.
 If the upgrade changes what a rule checks, change its module or the plugin version.
 Review new findings before you replace the baseline.
 
@@ -241,7 +244,7 @@ matches your CLI.
 ```python
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["omnicaliber-worker==0.11.0"]
+# dependencies = ["omnicaliber-worker==0.12.0"]
 # ///
 ```
 
@@ -343,6 +346,21 @@ The finding covers `print("😀")`. A node with missing or invalid coordinates
 raises `ValueError`. For example, the module that `ast.parse` returns has no
 source range.
 
+## Read an array in a TypeScript declaration
+
+<!-- TODO(release:0.13.0): Verify declaration parts in the CLI and Python worker. -->
+
+**Unreleased.** Use the [CLI from `main`](/how-to/build-cli/) and the Python worker from the same checkout.
+
+Use the [worker manifest](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/sensitive-actions.json) to request `omnicaliber/declarations@1`.
+The [Python example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/sensitive_actions.py) compares the labels and descriptions in `SENSITIVE_ACTIONS` with a Python catalog.
+
+Read `declaration.parts` to get the array and its elements.
+Match each element's `parent` to the array's `id`.
+Use the element's `evidence` to show the location of an incorrect label.
+A spread such as `...otherActions` can add an unknown number of elements.
+After a spread, report an incomplete comparison if you need the position of an element.
+
 ## Convert a regex match to bytes
 
 If you build a protocol message yourself, use `LocatedText` on the exact string
@@ -429,6 +447,7 @@ facts from each file. The second function runs one time and compares all the fac
 
 
    def collect(workflow, _options):
+       workflow.declare_dependencies({})
        for name, job in workflow.data["jobs"].items():
            for index, step in enumerate(job.get("steps", [])):
                if "uses" not in step:
@@ -442,6 +461,7 @@ facts from each file. The second function runs one time and compares all the fac
 
 
    def compare(sets, _options):
+       sets.declare_dependencies({})
        first = {}
        for use in sets["workflows"].facts:
            action, version = use.value
@@ -450,7 +470,8 @@ facts from each file. The second function runs one time and compares all the fac
                message = (
                    f"{action} is at {version} here and at {example.value[1]} elsewhere."
                )
-               yield use.finding(message, related=[example])
+               yield use.finding(message, related=[example], subject=action)
+       sets.report_subjects(first.keys())
 
 
    rules = {"one-action-version": FileSetRule(collect, compare)}
@@ -464,6 +485,10 @@ A file is incomplete if the CLI cannot read it, or if the rule gives `Incomplete
 it. The CLI does not show findings that this file can change. The exit code is 2. To name the
 sets that a finding needs, use `requires_complete`.
 
+Both stages declare that they use no external inputs.
+The comparison reports each action name once, including actions with no findings.
+This lets [the comparison of saved runs](/how-to/pre-commit/#verify-a-file-set-repair) distinguish a version fix from removing every use of that action.
+
 Do not keep data from `collect` for `compare`. The CLI can run them in different
 processes.
 
@@ -475,6 +500,18 @@ Pass `--project` a project file with `reference_types`. Each match includes
 the full spelling, its UTF-8 byte range, the configured type and the result
 of resolving the target. The [installation path example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#check-installation-paths)
 shows how two commands can name the same file through different paths.
+
+### If a worker method is missing
+
+If Python reports an `AttributeError` for `declare_dependencies` or `report_subjects`, check the worker version that the script uses.
+For a [uv script](#run-a-single-file-with-uv), set the `omnicaliber-worker` version to match the CLI.
+If the script has a lockfile, run `uv lock --script PATH` with the path to the script.
+
+<!-- TODO(release:0.13.0): Verify the missing method message for Python workers. -->
+
+**Unreleased.** The [CLI from `main`](/how-to/build-cli/) shows the missing methods and the CLI version with the original errors.
+The message does not identify the installed worker version.
+The check remains incomplete and the exit code is 2.
 
 ## Read shared data one time
 
@@ -584,12 +621,10 @@ match the same finding. An unknown field in `expect` gives exit code 2.
 
 ### Test an incomplete comparison
 
-<!-- TODO(release:0.12.0): Verify that plugin outcome assertions shipped. -->
+Use CLI 0.12.0 or later.
 
-**Unreleased.** To try these assertions, [build the CLI from `main`](/how-to/build-cli/).
-
-Add this case to the [example suite](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/rules.cases.json).
-Keep the silent case for the same rule.
+Find this case in the [example suite](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/rules.cases.json).
+Keep the case that expects no findings for the same rule.
 
 ```json
 {
@@ -627,14 +662,14 @@ large document in less time. The rule does not change.
 1. Install the worker package with its `msgpack` extra:
 
    ```sh
-   python -m pip install "omnicaliber-worker[msgpack]==0.11.0"
+   python -m pip install "omnicaliber-worker[msgpack]==0.12.0"
    ```
 
    If you run a single file with uv, change the dependency in the script
    instead. Use the same version as before.
 
    ```python
-   # dependencies = ["omnicaliber-worker[msgpack]==0.11.0"]
+   # dependencies = ["omnicaliber-worker[msgpack]==0.12.0"]
    ```
 
 2. Add `encoding` to the manifest in `project.json`. Keep your existing

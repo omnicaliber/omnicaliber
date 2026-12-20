@@ -4,6 +4,8 @@ use omnicaliber_core::rule_definition::Descriptor;
 pub(super) fn suite() -> Vec<Descriptor> {
     vec![
         Descriptor::of::<super::acronym_expansion::Definition>(),
+        Descriptor::of::<super::ai_generated_image::Definition>(),
+        Descriptor::of::<super::ai_generated_prose::Definition>(),
         Descriptor::of::<super::date_interval::Definition>(),
         Descriptor::of::<super::documentation::Definition>(),
         Descriptor::of::<super::documentation_jev::Definition>(),
@@ -43,6 +45,7 @@ pub(super) fn suite() -> Vec<Descriptor> {
         Descriptor::of::<super::pdf_unapplied_redaction::Definition>(),
         Descriptor::of::<super::prose_placeholder::Definition>(),
         Descriptor::of::<super::references_exist::Definition>(),
+        Descriptor::of::<super::required_sections::Definition>(),
         Descriptor::of::<super::stale_adr_reference::Definition>(),
         Descriptor::of::<super::svg_aspect_ratio::Definition>(),
         Descriptor::of::<super::svg_unique_ids::Definition>(),
@@ -56,5 +59,6 @@ pub(super) fn suite() -> Vec<Descriptor> {
         Descriptor::of::<super::ubiquitous_language_jev::Definition>(),
         Descriptor::of::<super::unique_values::Definition>(),
         Descriptor::of::<super::url_reachability::Definition>(),
+        Descriptor::of::<super::valid_adr_replacement::Definition>(),
     ]
 }

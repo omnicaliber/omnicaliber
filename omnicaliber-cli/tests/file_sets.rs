@@ -143,6 +143,22 @@ impl Project {
         command
     }
 
+    fn invoke_with_timeout(&self, args: &[&str]) -> Run {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut command = tokio::process::Command::from(self.cli(args));
+        let output = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(20), command.kill_on_drop(true).output())
+                .await
+                .expect("CLI timed out")
+                .unwrap()
+        });
+        Run {
+            code: output.status.code(),
+            stdout: String::from_utf8(output.stdout).unwrap(),
+            stderr: String::from_utf8(output.stderr).unwrap(),
+        }
+    }
+
     fn invoke(&self, args: &[&str]) -> Run {
         finish(self.cli(args))
     }
@@ -354,6 +370,113 @@ fn a_set_without_facts_is_still_compared() {
 }
 
 #[test]
+fn missing_python_file_set_apis_get_one_hint() {
+    let project = Project(tempfile::tempdir().unwrap());
+    let definition = json!({
+        "sets": {"all": {"requires": ["source"]}},
+        "options_schema": {"type": "object"},
+    });
+    project.write(
+        "project.json",
+        json!({
+            "protocol": 2, "id": "project", "version": "1.0.0",
+            "command": ["python3", "./worker.py"],
+            "rules": {"check": definition, "second": definition},
+        })
+        .to_string(),
+    );
+    let rule = json!({"sets": {"all": {"files": ["*.md"]}}});
+    project.configure(&json!({
+        "project/check": rule, "project/second": rule,
+        "omnicaliber/no-em-dash": {"severity": "error"}
+    }));
+    project.write("a.md", "text");
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../python");
+    let run = |setup: &str, collect: &str, check: &str| {
+        project.write("worker.py", format!(r#"
+import sys
+sys.path.insert(0, {sdk:?})
+from omnicaliber_worker import Worker, FileSetRule
+{setup}
+def collect(member, options):
+    {collect}
+
+def compare(sets, options):
+    {check}
+
+Worker("project", "1.0.0", {{name: FileSetRule(collect, compare) for name in ["check", "second"]}}).serve()
+"#));
+        project.invoke_with_timeout(&["check", "--output-format", "json", "a.md"])
+    };
+    let call = "sets.declare_dependencies({})";
+    let old = "from omnicaliber_worker.document import _Dependencies\ndel _Dependencies.declare_dependencies";
+    for (setup, check) in [("", call), (old, "return sets['all'].facts")] {
+        let result = run(setup, "return []", check);
+        assert_eq!(result.code, Some(0), "{}", result.stderr);
+        assert!(!result.stderr.contains("omnicaliber-worker"));
+    }
+    let unrelated = run("", "return []", "sets.typographical_error()");
+    assert_eq!(unrelated.code, Some(2), "{}", unrelated.stderr);
+    assert!(unrelated.stderr.contains("AttributeError"));
+    assert!(!unrelated.stderr.contains("omnicaliber-worker"));
+
+    let member = run(old, "member.declare_dependencies({})", "return []");
+    assert_eq!(member.code, Some(2), "{}", member.stderr);
+    assert!(
+        member.stderr.contains("Member.declare_dependencies"),
+        "{}",
+        member.stderr
+    );
+
+    let subjects = run(
+        "from omnicaliber_worker import CollectedSets\ndel CollectedSets.report_subjects",
+        "return []",
+        "sets.report_subjects([])",
+    );
+    assert_eq!(subjects.code, Some(2), "{}", subjects.stderr);
+    assert!(subjects.stderr.contains("CollectedSets.report_subjects"));
+
+    project.write("a.md", "Old \u{2014} text.");
+    let result = run(old, "return []", call);
+    assert_eq!(result.code, Some(2), "{}", result.stderr);
+    assert_eq!(result.report()["completion"], "partial");
+    assert_eq!(result.findings().len(), 1);
+    for rule in ["project/check", "project/second"] {
+        let error =
+            "AttributeError: 'CollectedSets' object has no attribute 'declare_dependencies'";
+        assert!(
+            result.stderr.contains(&format!("{rule}: {error}")),
+            "{}",
+            result.stderr
+        );
+    }
+    assert_eq!(result.stderr.matches("omnicaliber-worker").count(), 1);
+    assert!(result.stderr.contains("CollectedSets.declare_dependencies"));
+    assert!(result.stderr.contains(env!("CARGO_PKG_VERSION")));
+    assert!(result.stderr.contains("uv lock --script"));
+
+    project.write(
+        "cases.json",
+        json!({
+            "config": "omnicaliber.json",
+            "cases": [{
+                "name": "fixture", "path": "a.md", "text": "text",
+                "expect": [{"rule": "omnicaliber/no-em-dash", "lines": []}]
+            }]
+        })
+        .to_string(),
+    );
+    let suite = project.invoke_with_timeout(&["test", "cases.json"]);
+    assert_eq!(suite.code, Some(2), "{}", suite.stderr);
+    assert_eq!(
+        suite.stderr.matches("omnicaliber-worker").count(),
+        1,
+        "{}",
+        suite.stderr
+    );
+}
+
+#[test]
 fn an_incomplete_set_preserves_independent_baseline_matches() {
     let worker = "
 if r['operation'] == 'collect':
@@ -421,6 +544,112 @@ fn a_file_set_rule_depends_on_its_declared_files() {
     assert_eq!(project.json(&args).code, Some(0));
     project.write("messages.txt", "first\n");
     assert_eq!(project.json(&args).findings(), ["a.md: first"]);
+}
+
+fn check_workflow_baseline(project: &Project, args: &[&str]) {
+    let written = project.run(&[&["--write-baseline", "baseline.json"][..], args].concat());
+    assert_eq!(written.code, Some(0), "{}", written.stderr);
+    let bytes = fs::read(project.0.path().join("baseline.json")).unwrap();
+    let baseline: Value = serde_json::from_slice(&bytes).unwrap();
+    let entries = baseline["entries"].as_object().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(entries.contains_key("ci/c.yml"));
+    let matched = project.json(&[&["--baseline", "baseline.json"][..], args].concat());
+    assert_eq!(
+        matched.code,
+        Some(0),
+        "{}{}",
+        matched.stdout,
+        matched.stderr
+    );
+    assert_eq!(matched.findings(), [""; 0]);
+    assert_eq!(matched.report()["file_sets"][0]["rule"], ACTIONS);
+}
+
+#[test]
+fn workflow_baselines_allow_unrelated_media() {
+    use omnicaliber_core::formats::Format;
+
+    let project = Project::example();
+    let media: Vec<_> = Format::all()
+        .filter(|format| !format.is_text())
+        .flat_map(Format::extensions)
+        .map(|extension| format!("other.{extension}"))
+        .collect();
+    for path in &media {
+        project.write(path, b"no adapter should read this");
+    }
+    resvg::tiny_skia::Pixmap::new(8, 4)
+        .unwrap()
+        .save_png(project.0.path().join("other.png"))
+        .unwrap();
+    let mut args = vec!["ci/a.yml"];
+    args.extend(media.iter().map(String::as_str));
+    let configure = |rule: &str, files: &[&str]| {
+        project.configure(&json!({
+            ACTIONS: {"sets": {"workflows": {"files": files}}},
+            (rule): {}
+        }));
+    };
+    for rule in [
+        "omnicaliber/unused-suppression",
+        "omnicaliber/heading-increment",
+    ] {
+        configure(rule, &["ci/*.yml"]);
+        check_workflow_baseline(&project, &args);
+    }
+
+    let baseline = project.0.path().join("baseline.json");
+    let original = fs::read(&baseline).unwrap();
+    for (rule, files) in [
+        ("omnicaliber/pdf-title-required", &["ci/*.yml"][..]),
+        (
+            "omnicaliber/unused-suppression",
+            &["ci/*.yml", "other.pdf"][..],
+        ),
+    ] {
+        configure(rule, files);
+        for flag in ["--baseline", "--write-baseline"] {
+            let run = project.run(&[flag, "baseline.json", "ci/a.yml", "other.pdf"]);
+            assert_eq!(run.code, Some(2));
+            assert!(
+                run.stderr
+                    .contains("other.pdf: baselines are not supported"),
+                "{}",
+                run.stderr
+            );
+            assert_eq!(fs::read(&baseline).unwrap(), original);
+        }
+    }
+}
+
+#[test]
+fn workflow_baselines_allow_an_unrelated_website_capture() {
+    use omnicaliber_core::artifacts::evidence::Snapshot;
+
+    let project = Project::example();
+    project.configure_all(&json!({
+        "exclude": ["ci"],
+        "rules": {
+            ACTIONS: {"sets": {"workflows": {"files": ["ci/*.yml"]}}},
+            "omnicaliber/heading-increment": {}
+        }
+    }));
+    let source = br#"{"version":1,"records":[],"errors":[]}"#;
+    project.write("image-alt-contexts.json", source);
+    project.write(
+        "manifest.json",
+        json!({
+            "version": 1, "complete": true, "errors": [],
+            "artifacts": [{"path": "image-alt-contexts.json", "bytes": source.len(),
+                           "sha256": Snapshot::new(source).digest()}]
+        })
+        .to_string(),
+    );
+    check_workflow_baseline(
+        &project,
+        &["--format", "website", "image-alt-contexts.json", "ci"],
+    );
 }
 
 #[test]
@@ -1961,21 +2190,7 @@ else:
 #[test]
 fn suites_require_one_incomplete_member_and_report_withheld_findings() {
     let project = Project::example();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let invoke = |args: &[&str]| {
-        let mut command = tokio::process::Command::from(project.cli(args));
-        let output = runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(20), command.kill_on_drop(true).output())
-                .await
-                .expect("suite timed out")
-                .unwrap()
-        });
-        Run {
-            code: output.status.code(),
-            stdout: String::from_utf8(output.stdout).unwrap(),
-            stderr: String::from_utf8(output.stderr).unwrap(),
-        }
-    };
+    let invoke = |args: &[&str]| project.invoke_with_timeout(args);
     let stop = json!({"rule":ACTIONS,"status":"incomplete","set":"workflows","member":"ci/d.yml","reason_contains":"has no version"});
     let file = |path: &str, uses: &str| json!({"path":path,"text":workflow(uses)});
     let a = file("ci/a.yml", "actions/checkout@v5");

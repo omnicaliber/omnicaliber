@@ -1,7 +1,7 @@
 //! Render stored acceptance changes without running analysis or writing baselines.
 use std::{io::Write, path::PathBuf};
 
-use omnicaliber_core::finding_management::baseline::diff::Diff;
+use omnicaliber_core::finding_management::baseline::diff::{Diff, Observation};
 
 #[derive(clap::Args)]
 pub(crate) struct Options {
@@ -24,7 +24,7 @@ pub(crate) fn run(options: &Options) -> Result<u8, String> {
         ),
         (Ok(diff), _) => (render(&diff), 0),
         (Err(error), "json") => (
-            serde_json::json!({"version": 1, "error": error}).to_string(),
+            serde_json::json!({"version": 2, "error": error}).to_string(),
             2,
         ),
         (Err(error), _) => return Err(error),
@@ -44,6 +44,27 @@ fn render(diff: &Diff) -> String {
         output
             .push_str("Correspondence is uncertain; inspect ambiguous/unassessed entries below.\n");
     }
+    if !diff.rules.is_empty() {
+        output.push_str("By rule (observations count additions and removals and may overlap):\n");
+    }
+    for rule in &diff.rules {
+        let _ = write!(
+            output,
+            "  {}: affected files {}, +{} -{} ({} unchanged)",
+            rule.rule,
+            rule.affected_files,
+            rule.counts.added,
+            rule.counts.removed,
+            rule.counts.unchanged
+        );
+        if let Some(first) = rule.groups.first() {
+            let _ = write!(output, ", starting at group {first}");
+        }
+        output.push('\n');
+        for (fact, count) in &rule.observations {
+            let _ = writeln!(output, "    {}: {count}", label(*fact));
+        }
+    }
     for scope in &diff.scope_changes {
         let _ = writeln!(
             output,
@@ -52,13 +73,13 @@ fn render(diff: &Diff) -> String {
         );
         let _ = writeln!(output, "  old: {:?}\n  new: {:?}", scope.old, scope.new);
     }
-    for group in &diff.groups {
+    for (index, group) in diff.groups.iter().enumerate() {
         if group.counts.added == 0 && group.counts.removed == 0 {
             continue;
         }
         let _ = writeln!(
             output,
-            "\n{} / {:?}: +{} -{} ({} unchanged)",
+            "\nGroup {index}: {} / {:?}: +{} -{} ({} unchanged)",
             group.rule,
             group.file,
             group.counts.added,
@@ -76,6 +97,9 @@ fn render(diff: &Diff) -> String {
                     change.correspondence.reason,
                     change.correspondence.candidates
                 );
+                for fact in &change.observations {
+                    let _ = writeln!(output, "    {}", label(*fact));
+                }
                 for anchor in &item.anchors {
                     let _ = writeln!(
                         output,
@@ -90,4 +114,17 @@ fn render(diff: &Diff) -> String {
         }
     }
     output
+}
+
+fn label(fact: Observation) -> &'static str {
+    match fact {
+        Observation::AcceptanceEdit => "acceptance edited",
+        Observation::CauseUnknown => "cause unknown",
+        Observation::SourceChanged => "source snapshot changed",
+        Observation::RepresentationChanged => "analysis representation changed",
+        Observation::CheckMissing => "check missing on opposite side",
+        Observation::IdentityChanged => "stored rule identity changed",
+        Observation::ExtractionChanged => "extraction changed",
+        Observation::ScopeChanged => "scope changed",
+    }
 }

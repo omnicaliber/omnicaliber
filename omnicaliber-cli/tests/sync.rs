@@ -27,15 +27,25 @@ impl Fixture {
     }
 
     fn check(&self, args: &[&str], files: &[&str]) -> Output {
-        std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
+        command
+            .kill_on_drop(true)
             .arg("check")
             .current_dir(&self.0)
             .args(["--no-env-file", "--config", "omnicaliber.json"])
             .args(args)
             .arg("--")
-            .args(files)
-            .output()
+            .args(files);
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
             .unwrap()
+            .block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(30), command.output())
+                    .await
+                    .unwrap_or_else(|_| panic!("check timed out for {files:?}"))
+                    .unwrap()
+            })
     }
 
     fn json(&self, files: &[&str]) -> serde_json::Value {
@@ -1323,6 +1333,165 @@ fn a_suppressed_block_makes_no_model_call() {
     assert_eq!(decisions.requests(), 0);
 }
 
+fn nested_values(name: &str) -> (Fixture, Fixture) {
+    let outer = Fixture::new(name, SYNC);
+    let inner = Fixture(outer.0.join("inner"));
+    fs::create_dir_all(&inner.0).unwrap();
+    fs::copy(
+        outer.0.join("omnicaliber.json"),
+        inner.0.join("omnicaliber.json"),
+    )
+    .unwrap();
+    inner.write("setting.json", r#"{"max":201}"#);
+    inner.write(
+        "limit.py",
+        "# omnicaliber-sync: /setting.json#max\nROOT_LINE_LIMIT = 200\n",
+    );
+    (outer, inner)
+}
+
+#[test]
+fn incoming_values_stop_git_ignores_at_the_inner_checkout() {
+    let (outer, inner) = nested_values("nested-git");
+    outer.git(&["init", "-q"]);
+    outer.write(".gitignore", "*.py\n");
+    inner.git(&["init", "-q"]);
+    inner.commit("Track the referring file");
+
+    for args in [
+        &["--no-cache"][..],
+        &["--no-cache", "--pre-commit"],
+        &["--cache-dir", ".cache"],
+        &["--cache-dir", ".cache", "--pre-commit"],
+    ] {
+        let run = inner.check(args, &["setting.json"]);
+        assert_eq!(run.status.code(), Some(1), "{args:?}: {}", text(&run));
+        assert!(text(&run).contains("limit.py"), "{}", text(&run));
+        assert!(text(&run).contains("omnicaliber/sync"), "{}", text(&run));
+    }
+}
+
+#[test]
+fn nested_jujutsu_workspace_stops_git_ignore_inheritance() {
+    let f = Fixture::new("nested-jj", SYNC);
+    f.git(&["init", "-q"]);
+    f.write(".gitignore", "*.py\n");
+    f.write("setting.json", r#"{"max":201}"#);
+    f.write(
+        "sub/limit.py",
+        "# omnicaliber-sync: /setting.json#max\nROOT_LINE_LIMIT = 200\n",
+    );
+    assert!(f.check(&[], &["setting.json"]).status.success());
+
+    fs::create_dir(f.0.join("sub/.jj")).unwrap();
+    let run = f.check(&[], &["setting.json"]);
+    assert_eq!(run.status.code(), Some(1), "{}", text(&run));
+    assert!(text(&run).contains("limit.py"), "{}", text(&run));
+}
+
+#[test]
+fn incoming_values_respect_local_git_ignores_even_for_tracked_files() {
+    let (_outer, f) = nested_values("local-ignore");
+    f.git(&["init", "-q"]);
+    f.commit("Track the referring file");
+    f.write(".gitignore", "*.py\n");
+    assert!(f.check(&[], &["setting.json"]).status.success());
+    assert_eq!(
+        f.check(&["--no-ignore"], &["setting.json"]).status.code(),
+        Some(1)
+    );
+}
+
+#[test]
+fn incoming_values_inherit_parent_git_ignores_outside_git() {
+    let (outer, inner) = nested_values("no-git");
+    outer.write(".gitignore", "*.py\n");
+    assert!(inner.check(&[], &["setting.json"]).status.success());
+    assert_eq!(
+        inner
+            .check(&["--no-ignore"], &["setting.json"])
+            .status
+            .code(),
+        Some(1)
+    );
+}
+
+#[test]
+fn shared_selection_errors_keep_both_paths_and_valid_findings() {
+    let f = Fixture::new("incoming-errors", SYNC);
+    let config = r#"{
+        rules: {"omnicaliber/sync": {}, "omnicaliber/no-em-dash": {enabled: false}},
+        overrides: [
+            {files: ["bad*"], rules: {"omnicaliber/no-em-dash": {requires: "genre/other@1"}}},
+            {files: ["*.py"], rules: {"omnicaliber/no-em-dash": {enabled: true}}}
+        ]
+    }"#;
+    f.write("omnicaliber.json", &common::only_text(config));
+    f.write("bad1.py", "");
+    f.write("bad2.py", "");
+    f.write("ok.py", "# omnicaliber-sync: b.json#B\nA = 1\n");
+    f.write("b.json", r#"{"B":2}"#);
+    let output = f.check(&["--output-format", "json"], &["b.json"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let artifact = |path: &str| {
+        report["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["path"] == path)
+            .unwrap()
+    };
+    for path in ["bad1.py", "bad2.py"] {
+        assert!(
+            artifact(path)["failures"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("reserved type genre/other@1")
+        );
+    }
+    assert_eq!(artifact("ok.py")["findings"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn repeated_searches_refresh_inputs_and_respect_overlapping_overrides() {
+    let f = Fixture::new("incoming-refresh", SYNC);
+    let config = r#"{
+        rules: {"omnicaliber/sync": {}},
+        overrides: [
+            {files: ["*.py"], rules: {"omnicaliber/sync": {enabled: false}}},
+            {files: ["live*.py"], rules: {"omnicaliber/sync": {enabled: true}}}
+        ]
+    }"#;
+    f.write("omnicaliber.json", &common::only_text(config));
+    let check = |code| {
+        let output = f.check(&[], &["b.json"]);
+        assert_eq!(output.status.code(), Some(code), "{}", text(&output));
+    };
+    let link = "# omnicaliber-sync: b.json#B\nA = 1\n";
+    f.write("b.json", r#"{"B":2}"#);
+    f.write("disabled.py", link);
+    f.write("live.py", "# omnicaliber-sync: b.json#B\nA = 2\n");
+    check(0);
+    f.write("live2.py", link);
+    check(1);
+    f.write(".ignore", "live2.py\n");
+    check(0);
+    f.write(".ignore", "");
+    check(1);
+    f.write("live2.py", &link.replace("b.json", "c.json"));
+    check(0);
+    f.write("b.json", r#"{"B":1}"#);
+    check(1);
+    fs::remove_file(f.0.join("live.py")).unwrap();
+    check(0);
+    fs::write(f.0.join("live2.py"), [0xff]).unwrap();
+    check(2);
+    fs::remove_file(f.0.join("live2.py")).unwrap();
+    fs::remove_file(f.0.join("b.json")).unwrap();
+    check(2);
+}
+
 #[test]
 fn target_only_checks_cover_only_incoming_values() {
     let f = Fixture::new("incoming", SYNC);
@@ -1378,7 +1547,10 @@ fn hook_refreshes_aliases_and_survives_a_corrupt_index() {
         assert_eq!(f.check(&args, &[path]).status.code(), Some(1));
     }
     for entry in fs::read_dir(f.0.join(".omnicaliber-cache")).unwrap() {
-        fs::write(entry.unwrap().path(), "interrupted").unwrap();
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "index") {
+            fs::write(path, "interrupted").unwrap();
+        }
     }
     assert_eq!(f.check(&args, &["pins.data"]).status.code(), Some(1));
     fs::remove_file(f.0.join("b.json")).unwrap();
@@ -1434,4 +1606,144 @@ fn referrers_keep_their_format_and_cannot_be_baseline_outputs() {
     let output = f.check(&["--write-baseline", "a.py"], &["b.json"]);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(fs::read_to_string(f.0.join("a.py")).unwrap(), source);
+}
+
+#[test]
+fn synced_sequences_keep_types_and_multiplicity() {
+    let f = Fixture::new("sequences", SYNC);
+    for (option, typescript, python, outcome) in [
+        ("", "['a', 'b']", "('a', 'b')", "equal"),
+        ("", "['a', 'b']", "['b', 'a']", "value-mismatch"),
+        ("unordered ", "['a', 'b']", "['b', 'a']", "equal"),
+        ("unordered ", "['a', 'b']", "['a']", "value-mismatch"),
+        (
+            "unordered ",
+            "['a', 'b']",
+            "['a','b','b']",
+            "value-mismatch",
+        ),
+        ("unordered ", "['a', 'b']", "['a', *more]", "not-literal"),
+        ("", "['a', 'b']", "['a', 1]", "value-mismatch"),
+        ("unordered ", "['a','b','a']", "('b','a','a')", "equal"),
+        (
+            "unordered ",
+            "['a','b','a']",
+            "('b','a','b')",
+            "value-mismatch",
+        ),
+        ("", "[]", "()", "equal"),
+        ("", "[1]", "['1']", "value-mismatch"),
+        ("", "[1, true, null]", "[1.0, True, None]", "equal"),
+        ("", "['a', ...rest]", "['a']", "not-literal"),
+        ("", "['a', , 'b']", "['a','b']", "not-literal"),
+    ] {
+        f.write(
+            "a.ts",
+            &format!(
+                "// omnicaliber-sync: {option}b.py#CHANNELS\nconst ADMIN = {typescript} as const;\n"
+            ),
+        );
+        f.write("b.py", &format!("CHANNELS = {python}\n"));
+        for paths in [&["a.ts", "b.py"][..], &["b.py"][..]] {
+            let report = f.json(paths);
+            let source = report["artifacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["path"] == "a.ts")
+                .unwrap();
+            assert_eq!(source["value_checks"][0]["outcome"], outcome, "{report}");
+            assert_eq!(
+                source["findings"].as_array().unwrap().len(),
+                usize::from(outcome != "equal")
+            );
+        }
+    }
+}
+
+#[test]
+fn synced_entries_use_static_keys_and_original_locations() {
+    let f = Fixture::new("entries", SYNC);
+    f.write(
+        "a.py",
+        r#"# omnicaliber-sync: .DEFAULT_VERSION  ->  b.ts#MOCK_CONTROL_ROOM.inner.a\.b\\c
+REST_FRAMEWORK = {"DEFAULT_VERSION": ("v" # prefix
+    "1")}
+"#,
+    );
+    for (object, outcome) in [
+        (r"{'a.b\\c': 'v1'}", "equal"),
+        (r"{'a.b\\c': 'v2'}", "value-mismatch"),
+        (r"{'a.b\\c': 'v1','a.b\\c': 'v1'}", "ambiguous-name"),
+        ("{}", "missing-name"),
+        (r"{'a.b\\c': 'v1', ...other}", "not-literal"),
+        ("{[key]: 'v1'}", "not-literal"),
+        (r"{'a.b\\c': getVersion()}", "not-literal"),
+    ] {
+        let target = format!("const MOCK_CONTROL_ROOM = {{inner:\n  {object}}} as const;\n");
+        f.write("b.ts", &target);
+        for paths in [&["a.py", "b.ts"][..], &["b.ts"][..]] {
+            let report = f.json(paths);
+            let source = report["artifacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["path"] == "a.py")
+                .unwrap();
+            assert_eq!(source["value_checks"][0]["outcome"], outcome, "{report}");
+            if outcome == "value-mismatch" {
+                let location = &source["findings"][0]["related"][1]["CrossArtifact"];
+                assert_eq!(location["artifact"]["path"], "b.ts");
+                let range: std::ops::Range<usize> =
+                    serde_json::from_value(location["anchor"].clone()).unwrap();
+                assert_eq!(&target[range], "'v2'");
+            }
+        }
+    }
+}
+
+#[test]
+fn incoming_dictionary_checks_preserve_unknown_inputs() {
+    let f = Fixture::new("unknown-entries", SYNC);
+    f.write(
+        "a.ts",
+        "// omnicaliber-sync: b.py#REST_FRAMEWORK.DEFAULT_VERSION\nconst VERSION = 'v1';\n",
+    );
+    for (mapping, outcome) in [
+        ("{'DEFAULT_VERSION': ('v' '1'), 'other': call()}", "equal"),
+        ("{'DEFAULT_VERSION': 'v1', **extra}", "not-literal"),
+        ("{name: 'v1'}", "not-literal"),
+        (
+            "{'DEFAULT_VERSION': 'v1', 'DEFAULT_VERSION': 'v1'}",
+            "ambiguous-name",
+        ),
+        ("{'DEFAULT_VERSION': re.compile('v1')}", "not-literal"),
+        ("{'DEFAULT_VERSION': 16 * 1024}", "not-literal"),
+        ("{'DEFAULT_VERSION': 'v1'}\nbroken = (", "failed"),
+    ] {
+        f.write("b.py", &format!("REST_FRAMEWORK = {mapping}\n"));
+        let report = f.json(&["b.py"]);
+        let source = report["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["path"] == "a.ts")
+            .unwrap();
+        assert_eq!(source["value_checks"][0]["outcome"], outcome, "{report}");
+    }
+}
+
+#[test]
+fn bad_key_escapes_are_malformed_even_on_scalars() {
+    let f = Fixture::new("bad-key", SYNC);
+    f.write(
+        "a.ts",
+        "// omnicaliber-sync: .bad\\q -> b.py#B\nconst A = 1;\n",
+    );
+    f.write("b.py", "B = 1\n");
+    let report = f.json(&["a.ts"]);
+    assert_eq!(
+        report["artifacts"][0]["value_checks"][0]["outcome"], "malformed",
+        "{report}"
+    );
 }

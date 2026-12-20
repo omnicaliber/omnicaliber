@@ -83,10 +83,9 @@ can compare a public claim with evidence from the web.
 For this check, OmniCaliber sends selected claims to an external provider.
 Requests can cost money even when the result is inconclusive.
 
-In the browser playground, **Semantic overlay** shows possible claims
-and document structure. Select a claim to see its source.
-The [first check tutorial](/tutorials/first-check/)
-shows how to open the playground.
+Open the [browser playground](/playground/) and select "Explore the overlay". <!-- omnicaliber-disable-line omnicaliber/references-exist: Pages copies the playground from a separate build. -->
+**Semantic overlay** shows possible claims and document structure.
+Select a claim to see its source.
 
 The graph of decisions is also an overlay. It records relationships
 between documents without changes to the source files.

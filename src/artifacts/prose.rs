@@ -32,6 +32,10 @@ pub enum TextIndex {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 struct Segment {
     text: Range<usize>,
     source: Range<usize>,
@@ -53,6 +57,10 @@ pub struct Occurrence {
 /// Source that may hold prose but that the adapter couldn't identify as prose.
 /// Expected exclusions, such as ordinary code blocks, are not listed.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct UnreadRegion {
     /// Original UTF-8 source range.
     pub span: Range<usize>,
@@ -65,6 +73,10 @@ pub struct UnreadRegion {
 /// Adapters choose eligible text and block boundaries. Rules use decoded UTF-8
 /// ranges; occurrences retain original source fragments in reading order.
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(serde::Serialize, serde::Deserialize)
+)]
 pub struct ProseView {
     text: String,
     segments: Vec<Segment>,
@@ -72,7 +84,9 @@ pub struct ProseView {
     breaks: Vec<usize>,
     unread: Vec<UnreadRegion>,
     words: usize,
+    #[cfg_attr(not(target_arch = "wasm32"), serde(skip))]
     scalar_offsets: OnceLock<Vec<usize>>,
+    #[cfg_attr(not(target_arch = "wasm32"), serde(skip))]
     utf16_offsets: OnceLock<Vec<usize>>,
 }
 

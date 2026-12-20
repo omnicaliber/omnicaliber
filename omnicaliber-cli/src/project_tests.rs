@@ -1,8 +1,8 @@
 //! Check each fixture with the project policy before comparing selected results.
 use super::{
     Arguments, Cancellation, PreparedRun, ReadLog, Run, RunInput, RunReport, RunSettings, Texts,
-    inputs, model_services, network, prepare_run, project_inputs, read_account, read_config,
-    report_errors, sandbox, write_accounting,
+    errors_with_worker_hint, inputs, model_services, network, prepare_run, project_inputs,
+    read_account, read_config, sandbox, write_accounting,
 };
 use clap::Parser;
 use omnicaliber_core::{
@@ -280,7 +280,7 @@ pub(super) async fn run(path: &Path, budget: Option<PathBuf>) -> Result<u8, Stri
                     .as_ref()
                     .is_some_and(|s| s.matches(&report, Some(&case.path)));
                 if report.completion() != Completion::Complete {
-                    let details = report_errors(&report).join("; ");
+                    let details = errors_with_worker_hint(&report).join("; ");
                     eprintln!("INCOMPLETE {label}: {}", escape_line(&details));
                     if !matched {
                         status = 2;
@@ -312,6 +312,7 @@ pub(super) async fn run(path: &Path, budget: Option<PathBuf>) -> Result<u8, Stri
         &cache,
         &std::collections::BTreeMap::new(),
         &[],
+        None,
         None,
     )
     .await?;

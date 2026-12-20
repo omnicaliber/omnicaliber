@@ -80,7 +80,7 @@ pub struct ReferenceInputs {
     index: ReferenceIndex,
     configuration: String,
     targets: BTreeMap<PathBuf, ArtifactRef>,
-    supersession: Option<SupersessionOverlay>,
+    supersession: Option<Box<SupersessionOverlay>>,
     /// Why the inventory can't support any conclusion, when an entry is missing
     /// from it.
     unavailable: Option<String>,
@@ -208,11 +208,7 @@ impl ReferenceInputs {
                         log.note_below(root, &record.target.path);
                     }
                 }
-                Ok::<_, String>(SupersessionOverlay::build(
-                    records,
-                    &declaration.reference_type,
-                    &index,
-                ))
+                Ok::<_, String>(SupersessionOverlay::build(records, &declaration, &index))
             })
             .transpose()
             .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -220,7 +216,7 @@ impl ReferenceInputs {
             configuration: configuration_digest(&source, &roots),
             index,
             targets,
-            supersession,
+            supersession: supersession.map(Box::new),
             unavailable: gaps.message(),
         })
     }
@@ -250,7 +246,7 @@ impl ReferenceInputs {
                 .and_then(|path| self.targets.get(&path)),
             configuration: &self.configuration,
             index: &self.index,
-            supersession: self.supersession.as_ref(),
+            supersession: self.supersession.as_deref(),
         }
     }
 }

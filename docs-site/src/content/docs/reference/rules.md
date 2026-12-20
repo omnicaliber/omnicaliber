@@ -20,6 +20,34 @@ Limitations:
 
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
+## `omnicaliber/ai-generated-image`
+
+Pangram estimates whether AI generated or edited a PNG.
+
+A publication policy may require a reviewer to check how contributors created the work.
+
+Ask the contributor for source material. A detector score cannot establish authorship.
+
+Limitations:
+
+- Requires the Pangram provider and a budget. Detection can misclassify human work.
+
+Default severity: `warning`. Required analysis: `image-pixels`. Locality: `document`.
+
+## `omnicaliber/ai-generated-prose`
+
+Pangram scores passages of decoded prose for signs of AI generation.
+
+A publication policy may require a reviewer to check how contributors created the work.
+
+Ask the contributor for source material. A detector score cannot establish authorship.
+
+Limitations:
+
+- Requires the Pangram provider and a budget. Detection can misclassify human work.
+
+Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
+
 ## `omnicaliber/date-interval`
 
 A selected YYYY-MM-DD interval starts after its end, or on an exclusive end date.
@@ -516,6 +544,20 @@ Limitations:
 
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
+## `omnicaliber/required-sections`
+
+A required section heading is missing at the configured level.
+
+A title and valid metadata can hide missing sections in a specification.
+
+Add the named heading or correct its spelling, case or level.
+
+Limitations:
+
+- Allows extra, repeated and empty sections in any order. Markdown headings inside containers do not count.
+
+Default severity: `warning`. Required analysis: `headings`. Locality: `document`.
+
 ## `omnicaliber/stale-adr-reference`
 
 A link or symbolic reference names a record that another record wholly supersedes.
@@ -604,6 +646,7 @@ Limitations:
 
 - The directive must be a comment directly above a declaration, with no blank line between. A target starting with \`/\` is relative to the checkout root; any other path is relative to the file. Without \`#name\`, the target name is the declaration's own name.
 - Values compare by type and meaning: \`10_000_000\`, \`1e7\`, and \`10000000.0\` are equal, \`'a'\` equals \`"a"\`, and \`1000\` differs from \`"1000"\`. A declaration whose value is an expression or a reference is reported, because the directive can never compare it.
+- Compare TypeScript arrays with Python lists or tuples of scalar literals in order. Write \`omnicaliber-sync: unordered settings.py#CHANNELS\` to ignore order and keep duplicate counts. Select static entries with \`.url -> settings.py#SERVER.url\`. A spread or dynamic key can prevent comparison.
 - A block is the lines between \`omnicaliber-sync-begin: path#label\` and \`omnicaliber-sync-end\`. Its target is the whole file, or the lines between \`omnicaliber-label: label\` and \`omnicaliber-label-end\` in that file. Without a base revision, only the target's existence is checked.
 - With \`omnicaliber check --base \<ref>\`, a block whose lines changed since the merge-base of HEAD and \`\<ref>\` is reported when its target region didn't change. Directive-only edits and blocks or labels added since the base don't fire. A block that can't be paired with the base, such as one in a file that may have moved from a deleted file, leaves co-change incomplete. Without \`--base\`, co-change is recorded as not run.
 - Only files with a first-party provider are read: Rust, JavaScript, TypeScript, TSX, Python, JSON, YAML, TOML, Markdown, and MDX. Markdown holds blocks and labels in HTML comments but no declarations. MDX holds directives in \`{/\* \*/}\` comments and in import and export blocks, and its exported constants are declarations. Comments in component props are not read. Directives in other files are not read. A target with another extension is an execution failure, even when a worker adapter supports it.
@@ -736,3 +779,19 @@ Dead links decay a document's credibility and strand readers; checking them befo
 Point the link at a live destination, or remove it. Widen failed_status_codes for stricter checking; suppress a link a backend cannot reach without authentication.
 
 Default severity: `warning`. Required analysis: `markdown-structure`. Locality: `document`.
+
+## `omnicaliber/valid-adr-replacement`
+
+A record declares an invalid replacement or belongs to a supersession cycle.
+
+A missing or circular replacement can leave readers without a current decision even when no document cites the old record.
+
+Set the replacement field to the identifier of one other record of the declared type. Follow the chain to make sure it ends.
+
+Limitations:
+
+- Configure supersession in the project inputs. Only selected Markdown records with a replacement field are checked. Use a front-matter schema to require the field for a given status.
+- Run a full check after deleting or renaming records. A focused check reads the project inventory but reports only declarations in selected files.
+- Incomplete inventory or unavailable resolution causes an execution failure.
+
+Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.

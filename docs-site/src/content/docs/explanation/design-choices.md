@@ -316,6 +316,15 @@ OmniCaliber's `baseline-diff` reads two baselines without accepting findings or
 writing either input. A removed acceptance does not mean that the defect was
 fixed. Errors and uncertain correspondence remain visible.
 
+<!-- TODO(release:0.13.0): Verify that the rule summary shipped. -->
+
+**Unreleased.** To try the rule summary, [build the CLI from `main`](/how-to/build-cli/).
+
+Run `omnicaliber baseline-diff old.json new.json`. Start with the count of
+affected files for each rule. Go to the first group for that rule to see
+the evidence. If the stored rule identity changed, check the rule settings
+and the worker code. The identity alone cannot tell you which changed.
+
 A file without findings has no entry in a new baseline. Thus, a baseline
 does not give you a list of all the files that the CLI checked.
 `baseline-diff` shows changes to the scope of a rule only for files that

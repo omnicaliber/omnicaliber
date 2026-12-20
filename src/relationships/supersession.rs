@@ -87,6 +87,10 @@ pub struct SupersessionOverlay {
     /// `(successor, predecessor)` pairs.
     edges: Vec<(ArtifactRef, ArtifactRef)>,
     errors: BTreeMap<ArtifactRef, String>,
+    unavailable: BTreeMap<ArtifactRef, String>,
+    cycles: BTreeSet<ArtifactRef>,
+    /// Configured field that holds the replacement identifier.
+    pub field: String,
 }
 
 impl SupersessionOverlay {
@@ -97,10 +101,11 @@ impl SupersessionOverlay {
     #[must_use]
     pub fn build(
         records: Vec<SupersessionRecord>,
-        reference_type: &str,
+        declaration: &SupersessionDeclaration,
         index: &ReferenceIndex,
     ) -> Self {
         let mut overlay = Self {
+            field: declaration.field.clone(),
             records: records.iter().map(|record| record.target.clone()).collect(),
             ..Self::default()
         };
@@ -113,7 +118,7 @@ impl SupersessionOverlay {
                     continue;
                 }
             };
-            let error = match id.resolve(reference_type, index, &record.target) {
+            let error = match id.resolve(&declaration.reference_type, index, &record.target) {
                 Resolution::Resolved(successor) if overlay.records.contains(&successor) => {
                     overlay.edges.push((successor, record.target));
                     continue;
@@ -138,12 +143,40 @@ impl SupersessionOverlay {
                     )
                 }
                 Resolution::Unavailable(reason) => {
-                    format!("supersession value {id} cannot be resolved: {reason}")
+                    overlay.unavailable.insert(
+                        record.target,
+                        format!("supersession value {id} cannot be resolved: {reason}"),
+                    );
+                    continue;
                 }
             };
             overlay.errors.insert(record.target, error);
         }
+        // Only records inside a cycle declare cyclic edges. A chain that
+        // leads into the cycle can still have a valid first step.
+        let graph = overlay.builder().build().graph;
+        for component in petgraph::algo::kosaraju_scc(&graph) {
+            for &node in &component {
+                if component.len() > 1 || graph.contains_edge(node, node) {
+                    overlay.cycles.insert(graph[node].artifact.clone());
+                }
+            }
+        }
         overlay
+    }
+
+    /// The declaration's defect, or a failure to determine its validity.
+    ///
+    /// # Errors
+    /// Returns the resolver's reason when it lacked evidence.
+    pub fn declaration_error(&self, target: &ArtifactRef) -> Result<Option<&str>, &str> {
+        if let Some(reason) = self.unavailable.get(target) {
+            return Err(reason);
+        }
+        if self.cycles.contains(target) {
+            return Ok(Some("replacement creates a supersession cycle"));
+        }
+        Ok(self.error(target))
     }
 
     /// Whether `target` is a record of the declared type.
@@ -157,7 +190,10 @@ impl SupersessionOverlay {
     /// that reaches it always ends there.
     #[must_use]
     pub fn error(&self, target: &ArtifactRef) -> Option<&str> {
-        self.errors.get(target).map(String::as_str)
+        self.errors
+            .get(target)
+            .or_else(|| self.unavailable.get(target))
+            .map(String::as_str)
     }
 
     /// A graph builder holding every record and supersession edge, to which a

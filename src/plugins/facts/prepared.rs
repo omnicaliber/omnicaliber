@@ -411,7 +411,7 @@ mod tests {
         let cases = [
             (
                 "headings",
-                json!({"headings":[{"id":"h","scope":"document","level":1,"span":{"start":0,"end":2}}]}),
+                json!({"headings":[{"id":"h","scope":"document","text":"Title","top_level":true,"level":1,"span":{"start":0,"end":2}}]}),
             ),
             (
                 "email-addresses",

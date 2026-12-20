@@ -136,6 +136,13 @@ The formula follows the [WCAG contrast definition](https://www.w3.org/TR/WCAG22/
 and [relative luminance definition](https://www.w3.org/TR/WCAG22/#dfn-relative-luminance).
 The OCR interchange follows [Tesseract TSV output](https://tesseract-ocr.github.io/tessdoc/Command-Line-Usage.html#tsv-output).
 
+## Pangram image detection
+
+`omnicaliber/ai-generated-image` shall send the original PNG to Pangram Image 1
+and report the model likelihood against the whole image. A missing numeric
+likelihood, including a provenance-only response, leaves the check incomplete.
+The rule needs no OCR. See [Pangram detection](decisions.md#pangram-detection).
+
 ## Website image alternatives
 
 The [website capture contract](websites.md#semantic-image-alt-correspondence)
@@ -368,3 +375,18 @@ Evidence: [adapters](../../src/image_extraction.rs),
 
 PDF rendered-page locations shall contain `kind: "pdf_page"` and a positive
 `page`, without an embedded image number.
+
+## Reuse of images and OCR
+
+With [view caching](prose.md#persistent-view-reuse), identify each image
+derivation by the container bytes, container format, extraction method,
+backend settings and executable identity. Resolve programs on the search
+path and include their bytes. If a program cannot be identified, run the
+ordinary extraction path. Do not reuse a partial image inventory.
+
+Key OCR separately by the exact image bytes, backend, executable and
+language. A changed container can reuse recognition of the same pixels
+when the encoded image is identical. Preserve each occurrence's current
+page or relationship. A change to an OCR program must invalidate the
+transcript without forcing another rendering. A host must authorize the
+extractor before it can reuse its results.

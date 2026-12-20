@@ -18,6 +18,10 @@ pub mod runtime_time;
 pub mod accounting;
 pub mod artifacts;
 pub mod audio;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cache_diagnostics;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cache_directory;
 pub mod cancellation;
 pub mod claims;
 pub mod classify;
@@ -71,6 +75,8 @@ pub mod rules;
 pub mod semantic;
 pub mod severity;
 pub mod texts;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod view_cache;
 
 pub use severity::Severity;
 

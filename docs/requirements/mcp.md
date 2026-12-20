@@ -28,8 +28,9 @@ what runs without one.
   `--cache-dir DIR`, `--cache-ttl-seconds`, `--cache-namespace`, and `--no-cache`
   shall govern decision caching as they do for CLI checks. URL caching shall
   share the selected directory and bypass setting. Relative cache, dotenv, and
-  budget paths shall resolve against the workspace root. A call that needs no
-  model shall not read credentials.
+  budget paths shall resolve against the workspace root. The default cache
+  shall follow the [CLI Git exclusions](cli.md#git-visibility) in that workspace.
+  A call that needs no model shall not read credentials.
 - The server shall find configuration with the CLI's
   [configuration search](cli.md#configuration-search), starting from the
   workspace root, so it can use a file above that root in the same Git work tree.

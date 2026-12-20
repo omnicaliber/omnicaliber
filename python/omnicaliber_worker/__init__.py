@@ -205,6 +205,17 @@ class LeadingComment:
 
 
 @dataclass(frozen=True)
+class LiteralPart:
+    id: str
+    parent: str | None
+    key: str | None
+    kind: str
+    value: DeclaredValue | None
+    reference: str | None
+    evidence: Field | Evidence
+
+
+@dataclass(frozen=True)
 class Declaration:
     id: str
     name: str
@@ -212,6 +223,7 @@ class Declaration:
     value: DeclaredValue
     value_evidence: Field | Evidence | None
     comment: LeadingComment | None
+    parts: tuple[LiteralPart, ...]
     evidence: Field | Evidence
 
 
@@ -297,6 +309,7 @@ class Invocation(_TargetCount):
                         item["id"],
                         item.get("value_id"),
                         item.get("comment_id"),
+                        *(part["id"] for part in item.get("parts", ())),
                     )
                     if fact
                 ]
@@ -395,6 +408,10 @@ class Invocation(_TargetCount):
 
     def declarations(self, name: str) -> DeclarationsView:
         projection = self._projection(name, "omnicaliber/declarations@1")
+
+        def scalar(value: dict) -> DeclaredValue:
+            return DeclaredValue(value["kind"], value.get("value"), value.get("reason"))
+
         return DeclarationsView(
             projection["complete"],
             tuple(
@@ -402,11 +419,7 @@ class Invocation(_TargetCount):
                     item["id"],
                     item["name"],
                     item["kind"],
-                    DeclaredValue(
-                        item["value"]["kind"],
-                        item["value"].get("value"),
-                        item["value"].get("reason"),
-                    ),
+                    scalar(item["value"]),
                     self.evidence(name, item["value_id"])
                     if item.get("value_id") is not None
                     else None,
@@ -416,6 +429,18 @@ class Invocation(_TargetCount):
                     if item.get("comment_id") is not None
                     and item.get("comment") is not None
                     else None,
+                    tuple(
+                        LiteralPart(
+                            part["id"],
+                            part.get("parent"),
+                            part.get("key"),
+                            part["kind"],
+                            scalar(part["value"]) if "value" in part else None,
+                            part.get("reference"),
+                            self.evidence(name, part["id"]),
+                        )
+                        for part in item.get("parts", ())
+                    ),
                     self.evidence(name, item["id"]),
                 )
                 for item in projection["declarations"]

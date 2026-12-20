@@ -15,8 +15,9 @@ With OmniCaliber, your coding agent can run those rules after each edit,
 fix problems, and check again. Your AI reviewer can then look for risks
 that no rule covers yet.
 
-[Try OmniCaliber in your browser](/tutorials/first-check/)
-or [check pull requests in GitHub Actions](/how-to/github-pull-requests/).
+[Try the playground](/playground/) for a browser demo without installation or an API key. <!-- omnicaliber-disable-line omnicaliber/references-exist: Pages copies the playground from a separate build. -->
+
+[Get started in your project](/tutorials/first-check/) with a local check before each commit.
 
 [Add skills to your coding agent](/how-to/agent-skills/)
 to find corrections in Git, write rules or check that rules agree.
@@ -82,12 +83,14 @@ the network or environment variables.
 
 ## Tutorials
 
-[Check your first document in the browser](/tutorials/first-check/).
-No installation or API key is necessary.
+- [Add OmniCaliber to your first project](/tutorials/first-check/)
+- [Turn a review comment into a lint rule](/tutorials/review-comment/)
+- [Keep documentation and code in sync](/tutorials/sync-docs/)
 
 ## How-to guides
 
 - [Install the CLI](/how-to/install/)
+- [Add skills to your coding agent](/how-to/agent-skills/)
 - [Build the CLI from source](/how-to/build-cli/)
 - [Check a local file](/how-to/check-local-files/)
 - [Select rules for a file](/how-to/configure-rules/)
@@ -98,6 +101,9 @@ No installation or API key is necessary.
 - [Use OmniCaliber in a Python or JavaScript project](/how-to/python-javascript-projects/)
 - [Check files before each commit](/how-to/pre-commit/)
 - [Check pull requests in GitHub Actions](/how-to/github-pull-requests/)
+- [Reuse model decisions in GitHub Actions](/how-to/github-cache/)
+- [Check prose and images with Pangram](/how-to/pangram/)
+- [Install a sandboxed plugin](/how-to/sandboxed-plugin/)
 - [Write a rule in Python](/how-to/python-rule/)
 - [Write a rule in JavaScript](/how-to/javascript-rule/)
 - [Run OmniCaliber from Python or JavaScript](/how-to/run-from-code/)
@@ -106,6 +112,7 @@ No installation or API key is necessary.
 
 - [Command line](/reference/command-line/)
 - [Configuration](/reference/configuration/)
+- [Rules](/reference/rules/)
 - [Integrations](/reference/integrations/)
 - [Terms](/reference/terms/)
 - [Project documents](/reference/project-documents/)

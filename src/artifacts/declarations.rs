@@ -49,13 +49,14 @@ impl ConfigFormat {
 /// A file that does not parse yields an error and no declarations.
 #[must_use]
 pub fn extract_config_declarations(source: &str, format: ConfigFormat) -> Declarations {
-    config_facts(source, format).0
+    config_facts(source, format, true).0
 }
 
 /// Include unnamed scalar spans so a comment reader can skip their contents.
 pub(crate) fn config_facts(
     source: &str,
     format: ConfigFormat,
+    declarations: bool,
 ) -> (Declarations, Vec<Range<usize>>) {
     let mut walker = Walker {
         source,
@@ -63,9 +64,10 @@ pub(crate) fn config_facts(
         values: Vec::new(),
     };
     let result = match format {
+        ConfigFormat::Json if !declarations => Ok(()),
         ConfigFormat::Json => walker.json(),
-        ConfigFormat::Yaml => walker.yaml(),
-        ConfigFormat::Toml => walker.toml(),
+        ConfigFormat::Yaml => walker.yaml(declarations),
+        ConfigFormat::Toml => walker.toml(declarations),
     };
     if let Err(error) = result {
         return (
@@ -75,6 +77,9 @@ pub(crate) fn config_facts(
             },
             Vec::new(),
         );
+    }
+    if !declarations {
+        return (Declarations::default(), walker.values);
     }
     if format != ConfigFormat::Json {
         walker.attach_comments();
@@ -122,6 +127,7 @@ impl Walker<'_> {
             self.values.push(span.clone());
         }
         self.declarations.push(Declaration {
+            parts: Vec::new(),
             name: key_path(path),
             kind: Kind::Key,
             span: name_span.start..end,
@@ -201,26 +207,34 @@ impl Walker<'_> {
         Ok(())
     }
 
-    fn yaml(&mut self) -> Result<(), String> {
+    fn yaml(&mut self, declarations: bool) -> Result<(), String> {
         let root =
             front_matter::load_file(self.source).map_err(|error| error.in_file(self.source))?;
         let Some(root) = root else {
             return Ok(());
         };
         if matches!(root.value, FrontMatterValue::Mapping(_)) {
-            self.yaml_mapping(&root, &mut Vec::new());
+            self.yaml_mapping(&root, &mut Vec::new(), declarations);
         } else {
             self.yaml_scalars(&root);
         }
         Ok(())
     }
 
-    fn yaml_mapping(&mut self, node: &FrontMatterNode, path: &mut Vec<String>) {
+    fn yaml_mapping(&mut self, node: &FrontMatterNode, path: &mut Vec<String>, declarations: bool) {
         let FrontMatterValue::Mapping(entries) = &node.value else {
             return;
         };
         for (key, value) in entries {
             let Some(name) = key.as_str() else { continue };
+            if !declarations {
+                if matches!(value.value, FrontMatterValue::Mapping(_)) {
+                    self.yaml_mapping(value, path, false);
+                } else {
+                    self.yaml_scalars(value);
+                }
+                continue;
+            }
             path.push(name.to_owned());
             let scalar = Some(value.span.clone());
             let (span, typed) = match &value.value {
@@ -238,7 +252,7 @@ impl Walker<'_> {
                 FrontMatterValue::Mapping(_) => (None, Value::NotEvaluable("mapping".into())),
             };
             self.declare(path, key.span.clone(), span, typed);
-            self.yaml_mapping(value, path);
+            self.yaml_mapping(value, path, true);
             path.pop();
         }
     }
@@ -297,15 +311,25 @@ impl Walker<'_> {
         }
     }
 
-    fn toml(&mut self) -> Result<(), String> {
+    fn toml(&mut self, declarations: bool) -> Result<(), String> {
         let document =
             toml_edit::Document::parse(self.source).map_err(|error| error.to_string())?;
-        self.toml_table(document.as_table(), &mut Vec::new());
+        self.toml_table(document.as_table(), &mut Vec::new(), declarations);
         Ok(())
     }
 
-    fn toml_table(&mut self, table: &toml_edit::Table, path: &mut Vec<String>) {
+    fn toml_table(&mut self, table: &toml_edit::Table, path: &mut Vec<String>, declarations: bool) {
         for (name, item) in table {
+            if !declarations {
+                match item {
+                    toml_edit::Item::Table(child) => self.toml_table(child, path, false),
+                    toml_edit::Item::Value(value) if value.span().is_some() => {
+                        self.values.extend(value.span());
+                    }
+                    _ => self.toml_scalars(item),
+                }
+                continue;
+            }
             path.push(name.to_owned());
             let name_span = table.key(name).and_then(toml_edit::Key::span);
             match item {
@@ -314,7 +338,7 @@ impl Walker<'_> {
                     if let Some(name_span) = name_span {
                         self.declare(path, name_span, None, Value::NotEvaluable("table".into()));
                     }
-                    self.toml_table(child, path);
+                    self.toml_table(child, path, true);
                 }
                 toml_edit::Item::ArrayOfTables(_) => {
                     // Its tables have no key path, but their text is never a comment.

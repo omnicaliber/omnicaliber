@@ -694,6 +694,143 @@ async fn a_python_data_argument_is_part_of_the_worker_policy() {
     }
 }
 
+async fn replay_published_baseline(
+    baseline: &str,
+    fields: bool,
+    pin: &str,
+    change_worker: bool,
+) -> Value {
+    let fixture = Fixture::new();
+    let mut policy = json!({
+        "plugins": [{"manifest":"phrases.json","version":"1.0.0"}],
+        "rules": {"phrases/avoid":{"options":{"phrase":"example"}},"omnicaliber/no-em-dash":{}}
+    });
+    if fields {
+        policy["structured"] = json!({"front_matter_fields":["title"]});
+    }
+    fixture.write("policy.json", &policy);
+    fs::write(
+        fixture.0.join("phrases.json"),
+        include_str!("../../tests/fixtures/baseline-phrases.json"),
+    )
+    .unwrap();
+    let mut script =
+        include_str!("../../tests/fixtures/baseline-rule.py.txt").replace("\r\n", "\n");
+    if change_worker {
+        script = script.replace(
+            "document.prose.find(phrase)",
+            "document.prose.rfind(phrase)",
+        );
+    }
+    fs::write(
+        fixture.0.join("rule.py"),
+        format!("# /// script\n# dependencies = [\"omnicaliber-worker=={pin}\"]\n# ///\n{script}"),
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.join("a.md"),
+        "---\ntitle: Test\n---\nAn example—aside.\n",
+    )
+    .unwrap();
+    fs::write(fixture.0.join("accepted.json"), baseline).unwrap();
+    let output = tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+            .kill_on_drop(true)
+            .current_dir(&fixture.0)
+            .env(
+                "PYTHONPATH",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../python"),
+            )
+            .args([
+                "check",
+                "--config",
+                "policy.json",
+                "--output-format",
+                "json",
+                "--baseline",
+                "accepted.json",
+                "a.md",
+            ])
+            .output(),
+    )
+    .await
+    .expect("baseline replay timed out")
+    .unwrap();
+    assert!(matches!(output.status.code(), Some(0 | 1)), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let artifact = &report["artifacts"][0];
+    assert_eq!(
+        artifact["comparison"]["matches"].as_array().unwrap().len(),
+        2,
+        "{report}"
+    );
+    assert_eq!(artifact["failures"], json!([]));
+    assert_eq!(
+        fs::read_to_string(fixture.0.join("accepted.json")).unwrap(),
+        baseline
+    );
+    artifact.clone()
+}
+
+#[tokio::test]
+async fn published_baseline_keeps_only_comparable_markdown_acceptances() {
+    let plain = replay_published_baseline(
+        include_str!("../../tests/fixtures/baseline-0.11.json"),
+        false,
+        "0.12.0",
+        false,
+    )
+    .await;
+    assert_eq!(plain["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(plain["findings"][0]["rule_id"], "phrases/avoid");
+    let selected = replay_published_baseline(
+        include_str!("../../tests/fixtures/baseline-fields-0.11.json"),
+        true,
+        "0.12.0",
+        false,
+    )
+    .await;
+    assert_eq!(selected["findings"].as_array().unwrap().len(), 2);
+    assert!(
+        selected["comparison"]["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["state"] == "unassessed")
+    );
+}
+
+#[tokio::test]
+async fn published_baseline_ignores_only_the_worker_pin() {
+    let baseline = include_str!("../../tests/fixtures/baseline-0.12.json");
+    for pin in ["0.11.0", "0.12.0"] {
+        let artifact = replay_published_baseline(baseline, true, pin, false).await;
+        assert_eq!(artifact["findings"], json!([]), "{artifact}");
+        assert!(
+            artifact["comparison"]["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|m| m["accepted"] == true)
+        );
+    }
+    let changed = replay_published_baseline(baseline, true, "0.12.0", true).await;
+    assert_eq!(changed["findings"].as_array().unwrap().len(), 1);
+    assert_eq!(changed["findings"][0]["rule_id"], "phrases/avoid");
+}
+
+#[test]
+fn published_baseline_without_source_evidence_is_invalid() {
+    use omnicaliber_core::finding_management::baseline::Baseline;
+
+    let mut stored: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/baseline-0.12.json")).unwrap();
+    stored["entries"]["a.md"]["revision"]["occurrences"][0]["anchors"] = json!([]);
+    let error = Baseline::from_json(&stored.to_string()).unwrap_err();
+    assert!(error.contains("evidence"), "{error}");
+}
+
 #[test]
 fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
     let fixture = Fixture::new();

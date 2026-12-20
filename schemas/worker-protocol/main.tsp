@@ -489,6 +489,8 @@ model ErrorResponse extends Response {
 
 /** One ordered heading with an opaque identity and original UTF-8 envelope. */
 model HeadingFact {
+  text: string;
+  top_level: boolean;
   id: string;
   scope: string;
   @minValue(1)
@@ -832,8 +834,21 @@ model ExtractedDeclarations {
   errors: string[];
 }
 model ExtractDeclarationsResponse extends Response { result: ExtractedDeclarations; }
+/** One occurrence in a TypeScript or Python initializer. Parent IDs refer to earlier parts. */
+model LiteralPart {
+  id: string;
+  parent?: string;
+  key?: string;
+  kind: "array" | "object" | "leaf" | "spread";
+  /** Leaves include a reason when their value is unknown. */
+  value?: DeclarationValue;
+  /** A bare identifier, without name resolution. */
+  reference?: string;
+}
 /** Host-validated declaration evidence for rules. */
 model DeclarationFact {
+  /** Preorder traversal of an array or object initializer, including its root. */
+  parts?: LiteralPart[];
   /** Evidence for the whole declaration. */
   id: string;
   name: string;

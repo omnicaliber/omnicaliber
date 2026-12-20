@@ -64,8 +64,7 @@ The check is incomplete even if the parser found some declarations.
    ```
 
    The command checks the links in all the files of the repository that the rule can
-   read. This includes hidden files, such as the workflows in `.github`. It does not
-   check files that Git ignores. To check only some files, write their names
+   read. This includes hidden files, such as the workflows in `.github`. Ignore patterns also apply to tracked files. To check only some files, write their names
    in the command.
 
    The command fails if it cannot read a file that can contain links. An example is
@@ -90,11 +89,35 @@ or name that does not exist gives a finding. A value that the rule cannot read,
 for example an expression, gives a `not-literal` finding. These findings do not
 show that the values agree.
 
+## Compare lists and object entries
+
+<!-- TODO(release:0.13.0): Verify that sequence and entry comparisons shipped. -->
+
+**Unreleased.** To try these links, [build the CLI from `main`](/how-to/build-cli/).
+
+By default, a TypeScript array must have the same items in the same order as a Python list or tuple.
+Use `unordered` if the order can change. Each item must still occur the same number of times.
+
+```typescript
+// omnicaliber-sync: unordered settings.py#CHANNELS
+const CHANNELS = ["a", "b"] as const;
+
+// omnicaliber-sync: .version -> settings.py#REST_FRAMEWORK.DEFAULT_VERSION
+const API = { version: "v1" };
+```
+
+The second link compares one object entry with one dictionary entry.
+Both links agree with this file.
+
+```python
+# settings.py
+CHANNELS = ("b", "a")
+REST_FRAMEWORK = {"DEFAULT_VERSION": "v1"}
+```
+
 ## Check only the changed setting
 
-<!-- TODO(release:0.12.0): Verify incoming value checks for a single target. -->
-
-**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+Use CLI 0.12.0 or later.
 
 Keep the Python comment and remove the optional comment in the TOML file.
 Change only `timeout_seconds` to 60, leaving `TIMEOUT_SECONDS` at 30.
@@ -106,6 +129,18 @@ omnicaliber check --config sync-rules.json deploy/worker.toml
 
 The finding points to the unchanged Python comment.
 Set `timeout_seconds` to 30 and repeat the command to check the repair.
+
+If the mismatch does not appear, repeat the check with `--no-ignore`.
+
+```sh
+omnicaliber check --no-ignore --config sync-rules.json deploy/worker.toml
+```
+
+<!-- TODO(release:0.13.0): Verify ignore handling in nested checkouts. -->
+
+**Unreleased.** The [CLI from `main`](/how-to/build-cli/) stops reading parent Git exclusions at the nearest checkout boundary.
+For example, an outer repository can ignore `*.py` without hiding `worker/settings.py` in a nested Git repository.
+The inner repository's exclusions, parent `.ignore` files and global Git patterns still apply.
 
 The [rules reference](/reference/rules/) describes
 blocks of lines that must change together and the `--base` option.

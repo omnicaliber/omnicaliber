@@ -437,6 +437,8 @@ mod tests {
                     identity: "projection".into(),
                     complete: true,
                     headings: vec![HeadingFact {
+                        text: "Title".into(),
+                        top_level: true,
                         id: "h1".into(),
                         level: 1.try_into().unwrap(),
                         scope: "document".into(),

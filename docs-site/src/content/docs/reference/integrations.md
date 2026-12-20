@@ -42,11 +42,15 @@ installs the CLI. A second hook uses the CLI on your `PATH`. See
 
 ## GitHub Actions
 
-The GitHub action shows the findings of a SARIF report from the CLI. It writes
+The reporting action shows the findings of a SARIF report from the CLI. It writes
 review comments on the lines that a pull request adds, or annotations on the
-workflow run. The job summary also gives the findings. The action does not install
-the CLI. See
-[Check pull requests in GitHub Actions](/how-to/github-pull-requests/).
+workflow run. The job summary also gives the findings.
+Install the CLI separately before the workflow runs the check.
+Use [`github/setup-cache`](/how-to/github-cache/) to reuse model decisions across runs.
+
+<!-- TODO(release:0.13.0): Verify availability of the setup action. -->
+
+**Unreleased.** The separate [`github/setup` action](/how-to/github-pull-requests/) installs the CLI version that you specify.
 
 ## Agent and editor protocols
 

@@ -1,0 +1,109 @@
+{
+  "version": 4,
+  "entries": {
+    "a.md": {
+      "version": 1,
+      "revision": {
+        "document": {
+          "namespace": "path",
+          "id": "a.md"
+        },
+        "snapshot": "634921992602518d53fe571e155e2ac3cc0c57bba4d3b702457ebcbf93f4897a",
+        "representation": "634921992602518d53fe571e155e2ac3cc0c57bba4d3b702457ebcbf93f4897a:f9fc942b5f3eeb6b9e8f473f89e649b29b6e1c7f64e9cd335be2b40c00dbaa63",
+        "evaluations": [
+          {
+            "check": "13:phrases/avoid-",
+            "semantics": "worker-rule-v1:c11d850dcbd01df80b06e65c71ab251887287947329c8503f1e8e9f14b82f991",
+            "extraction": "source-lines-v1",
+            "scope": "source",
+            "complete": true,
+            "absence_complete": true
+          },
+          {
+            "check": "22:omnicaliber/no-em-dash-",
+            "semantics": "rule-definition-v2:c05b9a7462f29387b2f9b3b37fefe984126489e1011af405d58797d4a9d0a424",
+            "extraction": "source-lines-v1",
+            "scope": "source",
+            "complete": true,
+            "absence_complete": true
+          },
+          {
+            "check": "30:omnicaliber/suppression-reason-",
+            "semantics": "rule-definition-v2:3d73730b07888cc98bc28c8e608f5a7b1e50e197b8fc17974b010c5a412670bb",
+            "extraction": "source-lines-v1",
+            "scope": "source",
+            "complete": true,
+            "absence_complete": true
+          },
+          {
+            "check": "30:omnicaliber/unused-suppression-",
+            "semantics": "rule-evaluation-v1:36a76080f7ba1bde615248c1c76f42e454eee6c90e42ccbde2981610622044fb",
+            "extraction": "source-lines-v1",
+            "scope": "source",
+            "complete": true,
+            "absence_complete": true
+          },
+          {
+            "check": "40:omnicaliber/front-matter-truncated-value-",
+            "semantics": "rule-definition-v2:98ca011c0db55ed9c2193480822ce92950a37f251ed39051b0e7ba3a49aeaf84",
+            "extraction": "source-lines-v1",
+            "scope": "source",
+            "complete": true,
+            "absence_complete": true
+          }
+        ],
+        "occurrences": [
+          {
+            "id": "5a726c7f43f36da90e3b6b2e5110c83c003387951e62f501a57a993cf5b16184:0",
+            "evaluation": {
+              "check": "13:phrases/avoid-",
+              "semantics": "worker-rule-v1:c11d850dcbd01df80b06e65c71ab251887287947329c8503f1e8e9f14b82f991",
+              "extraction": "source-lines-v1",
+              "scope": "source",
+              "complete": true,
+              "absence_complete": true
+            },
+            "anchors": [
+              {
+                "role": "primary",
+                "story": "source",
+                "text": "3:10:An example—aside.",
+                "occurrences": 1
+              }
+            ],
+            "positions": [],
+            "locations": [],
+            "message": "Avoid this phrase"
+          },
+          {
+            "id": "ace3ddf9188125c4fcbefbefb1cff90c456a5d7f2befbbfd18056962d18559a4:0",
+            "evaluation": {
+              "check": "22:omnicaliber/no-em-dash-",
+              "semantics": "rule-definition-v2:c05b9a7462f29387b2f9b3b37fefe984126489e1011af405d58797d4a9d0a424",
+              "extraction": "source-lines-v1",
+              "scope": "source",
+              "complete": true,
+              "absence_complete": true
+            },
+            "anchors": [
+              {
+                "role": "primary",
+                "story": "source",
+                "text": "10:13:An example—aside.",
+                "occurrences": 1
+              }
+            ],
+            "positions": [],
+            "locations": [],
+            "message": "Avoid em dashes in prose; use a comma, colon, or parentheses."
+          }
+        ],
+        "failures": []
+      },
+      "accepted": [
+        "5a726c7f43f36da90e3b6b2e5110c83c003387951e62f501a57a993cf5b16184:0",
+        "ace3ddf9188125c4fcbefbefb1cff90c456a5d7f2befbbfd18056962d18559a4:0"
+      ]
+    }
+  }
+}

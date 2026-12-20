@@ -17,8 +17,8 @@ use omnicaliber_core::{
     execution::{
         Finding, RelatedLocation,
         linked_source::{
-            BaseFile, BaseRevision, Declaration, Linked, LinkedFile, LinkedFiles, SourceFacts,
-            SourceFile, Value, has_source_facts,
+            BaseFile, BaseRevision, Declaration, Kind, Linked, LinkedFile, LinkedFiles,
+            LiteralKind, SourceFacts, SourceFile, Value, has_source_facts,
         },
     },
     finding_management::suppressions::Suppressions,
@@ -31,11 +31,39 @@ const LABEL: &str = "omnicaliber-label";
 /// Project namespace for linked files in finding evidence.
 const PROJECT: &str = "checkout";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Link<'a> {
+    target: &'a str,
+    local: Option<&'a str>,
+    unordered: bool,
+}
+
+fn parse_link(text: &str) -> Result<Directive<'_>, String> {
+    let rest = text.strip_prefix("unordered ");
+    let text = rest.unwrap_or(text).trim();
+    let (local, target) = match text.split_once(" -> ") {
+        Some((local, target)) => (
+            Some(
+                one(local.trim(), "local path")?
+                    .strip_prefix('.')
+                    .ok_or("start a local key path with a dot")?,
+            ),
+            target,
+        ),
+        None => (None, text),
+    };
+    Ok(Directive::Value(Link {
+        target: one(target.trim(), "target")?,
+        local,
+        unordered: rest.is_some(),
+    }))
+}
+
 /// One parsed directive comment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Directive<'a> {
     /// `omnicaliber-sync: target` above a declaration.
-    Value(&'a str),
+    Value(Link<'a>),
     /// `omnicaliber-sync-begin: target` opening a block.
     Begin(&'a str),
     /// `omnicaliber-sync-end` closing a block.
@@ -80,7 +108,7 @@ pub fn value_targets(path: &str, facts: &SourceFacts) -> Vec<(usize, String)> {
             let Directive::Value(raw) = parse(&fragment.text)?.ok()? else {
                 return None;
             };
-            let (target, _) = resolved(path, raw)?;
+            let (target, _) = resolved(path, raw.target)?;
             Some((fragment.span.start, target))
         })
         .collect()
@@ -160,7 +188,7 @@ fn parse(text: &str) -> Option<Result<Directive<'_>, String>> {
             .map(str::trim)
     };
     let directive = if let Some(target) = argument(PREFIX) {
-        one(target, "target").map(Directive::Value)
+        parse_link(target)
     } else if let Some(target) = argument(&format!("{PREFIX}-begin")) {
         one(target, "target").map(Directive::Begin)
     } else if let Some(name) = argument(LABEL) {
@@ -331,7 +359,7 @@ fn check_values(
                 attached.insert(line(file.source, fragment.span.start));
                 let before = report.findings.len();
                 let errors = report.errors.len();
-                check_value(
+                let skipped_read = check_value(
                     file,
                     files,
                     declaration,
@@ -339,14 +367,7 @@ fn check_values(
                     fragment.span.clone(),
                     report,
                 );
-                let destination = resolved(file.path, target);
-                let skipped_read = if destination.is_none() {
-                    Some("invalid target")
-                } else if matches!(declaration.value, Value::NotEvaluable(_)) {
-                    Some("local value is not literal")
-                } else {
-                    None
-                };
+                let destination = resolved(file.path, target.target);
                 let outcome = if report.errors.len() > errors {
                     "failed"
                 } else {
@@ -378,91 +399,290 @@ fn check_values(
     attached
 }
 
+#[derive(Debug, PartialEq)]
+enum Comparable<'a> {
+    Scalar(&'a Value),
+    Sequence(Vec<&'a Value>),
+}
+
+impl Comparable<'_> {
+    fn display(&self, typed: bool) -> String {
+        match self {
+            Self::Scalar(value) => describe(value, typed),
+            Self::Sequence(items) => {
+                let values = items
+                    .iter()
+                    .map(|item| describe(item, false))
+                    .collect::<Vec<_>>();
+                format!("[{}]", values.join(", "))
+            }
+        }
+    }
+}
+
+struct Selection<'a> {
+    value: Comparable<'a>,
+    span: Range<usize>,
+}
+
+struct Problem {
+    code: &'static str,
+    reason: String,
+    span: Range<usize>,
+}
+
+impl Problem {
+    fn message(&self, subject: &str) -> String {
+        if self.code == "not-literal" {
+            format!("{subject} isn't a literal value ({})", self.reason)
+        } else {
+            format!("{subject}: {}", self.reason)
+        }
+    }
+}
+
+fn scalar(kind: &LiteralKind) -> Result<&Value, String> {
+    match kind {
+        LiteralKind::Leaf(Value::NotEvaluable(reason)) => Err(reason.clone()),
+        LiteralKind::Leaf(value) => Ok(value),
+        LiteralKind::Spread => Err("sequence spread".into()),
+        LiteralKind::Reference(name) => Err(format!("reference to '{name}'")),
+        _ => Err("expected a scalar literal".into()),
+    }
+}
+
+fn keys(path: &str) -> Option<Vec<String>> {
+    let mut keys = Vec::new();
+    let mut key = String::new();
+    let mut chars = path.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '.' => keys.push(std::mem::take(&mut key)),
+            '\\' => match chars.next()? {
+                escaped @ ('.' | '\\') => key.push(escaped),
+                _ => return None,
+            },
+            _ => key.push(c),
+        }
+    }
+    keys.push(key);
+    Some(keys)
+}
+
+fn select<'a>(
+    decl: &'a Declaration,
+    path: Option<&str>,
+    unordered: bool,
+) -> Result<Selection<'a>, Problem> {
+    let parts = &decl.parts;
+    let mut span = decl
+        .value_span
+        .clone()
+        .unwrap_or_else(|| decl.name_span.clone());
+    let unknown = |span, reason: String| Problem {
+        code: "not-literal",
+        reason,
+        span,
+    };
+    let selection_keys = path
+        .map(|path| {
+            keys(path).ok_or_else(|| Problem {
+                code: "malformed",
+                reason: "invalid key escape".into(),
+                span: span.clone(),
+            })
+        })
+        .transpose()?;
+    if parts.is_empty() {
+        if let Value::NotEvaluable(reason) = &decl.value {
+            return Err(unknown(span, reason.clone()));
+        }
+        if path.is_some() || unordered {
+            return Err(unknown(span, "expected a collection".into()));
+        }
+        return Ok(Selection {
+            value: Comparable::Scalar(&decl.value),
+            span,
+        });
+    }
+    let mut index = 0;
+    if let Some(keys) = selection_keys {
+        for key in keys {
+            if !matches!(parts[index].kind, LiteralKind::Object) {
+                return Err(unknown(span, "expected an object or dictionary".into()));
+            }
+            let mut found = None;
+            for (i, part) in parts
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.parent == Some(index))
+            {
+                let Some(name) = &part.key else {
+                    return Err(unknown(
+                        part.span.clone(),
+                        "dynamic property or unpacking could override the key".into(),
+                    ));
+                };
+                if name == &key && found.replace(i).is_some() {
+                    return Err(Problem {
+                        code: "ambiguous-name",
+                        reason: format!("duplicate key {key:?}"),
+                        span: part.span.clone(),
+                    });
+                }
+            }
+            index = found.ok_or_else(|| Problem {
+                code: "missing-name",
+                reason: format!("missing key {key:?}"),
+                span: span.clone(),
+            })?;
+            span = parts[index].span.clone();
+        }
+    }
+    let kind = &parts[index].kind;
+    let value = if matches!(kind, LiteralKind::Array) {
+        let mut items = parts
+            .iter()
+            .filter(|p| p.parent == Some(index))
+            .map(|p| scalar(&p.kind).map_err(|reason| unknown(p.span.clone(), reason)))
+            .collect::<Result<Vec<_>, _>>()?;
+        if unordered {
+            items.sort_unstable();
+        }
+        Comparable::Sequence(items)
+    } else {
+        let value = scalar(kind).map_err(|reason| unknown(span.clone(), reason))?;
+        if unordered {
+            return Err(unknown(span, "unordered requires a sequence".into()));
+        }
+        Comparable::Scalar(value)
+    };
+    Ok(Selection { value, span })
+}
+
+fn select_target<'a>(
+    linked: &'a LinkedFile,
+    path: &str,
+    name: &str,
+    unordered: bool,
+    span: &Range<usize>,
+    report: &mut CheckResult,
+) -> Option<Selection<'a>> {
+    let Some(declarations) = &linked.facts.declarations else {
+        report.errors.push(
+            format!(
+                "`{path}#{name}`: no first-party omnicaliber/declarations@1 provider reads `.{}` files",
+                extension(path)
+            )
+            .into(),
+        );
+        return None;
+    };
+    let (root, path_keys) = match name.split_once('.') {
+        Some((root, keys))
+            if declarations
+                .declarations
+                .iter()
+                .any(|decl| decl.kind != Kind::Key && decl.name == root) =>
+        {
+            (root, Some(keys))
+        }
+        _ => (name, None),
+    };
+    let target = find(linked, declarations, path, root, span, report)?;
+    match select(target, path_keys, unordered) {
+        Ok(value) => Some(value),
+        Err(problem) => {
+            report.findings.push(finding(
+                problem.code,
+                problem.message(&format!("`{name}` in `{path}`")),
+                span.clone(),
+                vec![cited(linked, problem.span)],
+            ));
+            None
+        }
+    }
+}
+
+/// Return the reason for skipping a read, if the local side already decided the outcome.
 fn check_value(
     file: &SourceFile<'_>,
     files: &dyn LinkedFiles,
     declaration: &Declaration,
-    directive: &str,
+    directive: Link<'_>,
     span: Range<usize>,
     report: &mut CheckResult,
-) {
-    let Some((path, name)) = target(file, directive, &span, report) else {
-        return;
+) -> Option<&'static str> {
+    let Some((path, name)) = target(file, directive.target, &span, report) else {
+        return Some("invalid target");
     };
     let name = name.unwrap_or(&declaration.name);
-    if let Value::NotEvaluable(reason) = &declaration.value {
-        report.findings.push(finding(
-            "not-literal",
+    if let Some(facts) = &file.facts.declarations
+        && !facts.errors.is_empty()
+    {
+        report.errors.push(
             format!(
-                "`{}` isn't a literal value ({reason}), so this directive can never compare it",
-                declaration.name
-            ),
-            span,
-            Vec::new(),
-        ));
-        // One outcome per directive: the target can't change this one.
-        return;
+                "{} has parse errors: {}",
+                file.path,
+                facts.errors.join("; ")
+            )
+            .into(),
+        );
+        return Some("local parse errors");
     }
-    let Some(linked) = open(
+    let local_name = directive.local.map_or_else(
+        || declaration.name.clone(),
+        |key| format!("{}.{key}", declaration.name),
+    );
+    let local = match select(declaration, directive.local, directive.unordered) {
+        Ok(value) => value,
+        Err(problem) => {
+            report.findings.push(finding(
+                problem.code,
+                problem.message(&format!("`{local_name}`")),
+                span,
+                vec![RelatedLocation::SameArtifact(problem.span)],
+            ));
+            return Some(if problem.code == "not-literal" {
+                "local value is not literal"
+            } else {
+                "invalid local selection"
+            });
+        }
+    };
+    let linked = open(
         file,
         files,
         &path,
         "omnicaliber/declarations@1",
         &span,
         report,
-    ) else {
-        return;
-    };
-    let Some(declarations) = &linked.facts.declarations else {
-        report.errors.push(
-            format!(
-                "`{path}#{name}`: no first-party omnicaliber/declarations@1 provider reads `.{}` files",
-                extension(&path)
-            )
-            .into(),
-        );
-        return;
-    };
-    let Some(target) = find(&linked, declarations, &path, name, &span, report) else {
-        return;
-    };
-    if let Value::NotEvaluable(reason) = &target.value {
-        report.findings.push(finding(
-            "not-literal",
-            format!(
-                "`{name}` in `{path}` isn't a literal value ({reason}), so this directive can never compare it"
-            ),
-            span,
-            vec![cited(&linked, target.value_span.clone().unwrap_or(target.name_span.clone()))],
-        ));
-        return;
+    )?;
+    let remote = select_target(&linked, &path, name, directive.unordered, &span, report)?;
+    if local.value == remote.value {
+        return None;
     }
-    if declaration.value == target.value {
-        return;
-    }
-    let mut related = Vec::new();
-    if let Some(value) = &declaration.value_span {
-        related.push(RelatedLocation::SameArtifact(value.clone()));
-    }
-    related.push(cited(
-        &linked,
-        target
-            .value_span
-            .clone()
-            .unwrap_or(target.name_span.clone()),
-    ));
-    let typed = std::mem::discriminant(&declaration.value) != std::mem::discriminant(&target.value);
+    let related = vec![
+        RelatedLocation::SameArtifact(local.span),
+        cited(&linked, remote.span),
+    ];
+    let typed = match (&local.value, &remote.value) {
+        (Comparable::Scalar(a), Comparable::Scalar(b)) => {
+            std::mem::discriminant(*a) != std::mem::discriminant(*b)
+        }
+        _ => false,
+    };
     report.findings.push(finding(
         "value-mismatch",
         format!(
-            "`{}` is {} here but {} in `{path}#{name}`",
-            declaration.name,
-            describe(&declaration.value, typed),
-            describe(&target.value, typed),
+            "`{local_name}` is {} here but {} in `{path}#{name}`",
+            local.value.display(typed),
+            remote.value.display(typed),
         ),
         span,
         related,
     ));
+    None
 }
 
 /// Check that a block's target exists and, with a base revision, that the
@@ -993,29 +1213,29 @@ fn find<'a>(
     span: &Range<usize>,
     report: &mut CheckResult,
 ) -> Option<&'a Declaration> {
+    if !declarations.errors.is_empty() {
+        report.errors.push(
+            format!(
+                "`{path}` has parse errors: {}",
+                declarations.errors.join("; ")
+            )
+            .into(),
+        );
+        return None;
+    }
     let matches: Vec<_> = declarations
         .declarations
         .iter()
         .filter(|candidate| candidate.name == name)
         .collect();
     match matches.as_slice() {
-        [] if declarations.errors.is_empty() => {
+        [] => {
             report.findings.push(finding(
                 "missing-name",
                 format!("`{path}` declares no `{name}`"),
                 span.clone(),
                 Vec::new(),
             ));
-            None
-        }
-        [] => {
-            report.errors.push(
-                format!(
-                    "`{path}` has parse errors and `{name}` wasn't recovered: {}",
-                    declarations.errors.join("; ")
-                )
-                .into(),
-            );
             None
         }
         [target] => Some(*target),

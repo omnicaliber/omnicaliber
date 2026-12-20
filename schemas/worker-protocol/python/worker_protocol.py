@@ -277,6 +277,8 @@ class ErrorResponse(Response):
 
 @dataclass
 class HeadingFact:
+    text: str
+    top_level: bool
     id: str
     scope: str
     level: int
@@ -391,11 +393,11 @@ class CommentFact:
     context_id: str | None = None
 
 
-class DeclarationKind(Enum):
-    constant = "constant"
-    static = "static"
-    variable = "variable"
-    key = "key"
+class Kind10(Enum):
+    array = "array"
+    object = "object"
+    leaf = "leaf"
+    spread = "spread"
 
 
 @dataclass
@@ -408,6 +410,13 @@ class NumberValue:
 class NotEvaluableValue:
     kind: Literal["not-evaluable"]
     reason: str
+
+
+class DeclarationKind(Enum):
+    constant = "constant"
+    static = "static"
+    variable = "variable"
+    key = "key"
 
 
 @dataclass
@@ -424,7 +433,7 @@ class RelationshipEdge:
     evidence: str
 
 
-class Kind10(Enum):
+class Kind11(Enum):
     module = "module"
     stdlib = "stdlib"
     terminal = "terminal"
@@ -434,7 +443,7 @@ class Kind10(Enum):
 @dataclass
 class DependencyNode:
     id: str
-    kind: Kind10
+    kind: Kind11
     file: str | None = None
 
 
@@ -539,7 +548,7 @@ class DependencySource:
     snapshot: Snapshot
 
 
-class Kind11(Enum):
+class Kind12(Enum):
     runtime = "runtime"
     type_only = "type-only"
 
@@ -550,7 +559,7 @@ class DependencyImport:
     target: str
     file: str
     span: Span
-    kind: Kind11
+    kind: Kind12
 
 
 @dataclass
@@ -956,14 +965,13 @@ class FileReferences:
 
 
 @dataclass
-class DeclarationFact:
+class LiteralPart:
     id: str
-    name: str
-    kind: DeclarationKind
-    value: DeclarationValue
-    value_id: str | None = None
-    comment: str | None = None
-    comment_id: str | None = None
+    kind: Kind10
+    parent: str | None = None
+    key: str | None = None
+    value: DeclarationValue | None = None
+    reference: str | None = None
 
 
 @dataclass
@@ -993,6 +1001,18 @@ class CollectRequest(ExportRequest):
     front_matter: FrontMatter | None = None
     data: ParsedData | None = None
     references: FileReferences | None = None
+
+
+@dataclass
+class DeclarationFact:
+    id: str
+    name: str
+    kind: DeclarationKind
+    value: DeclarationValue
+    parts: list[LiteralPart] | None = None
+    value_id: str | None = None
+    comment: str | None = None
+    comment_id: str | None = None
 
 
 @dataclass

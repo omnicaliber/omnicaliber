@@ -448,6 +448,12 @@ fn watch_reports_changed_skip_summaries_once() {
         "data",
         &[("data/a.json", "{}")],
     );
+    {
+        let quiet = Session::with(&project, &["--output-format", "text", "--quiet"]);
+        let next = || quiet.errors.recv_timeout(Duration::from_secs(15)).unwrap();
+        assert!(next().contains("watching 1 path"));
+        assert_eq!(next(), "omnicaliber: no findings");
+    }
     let session = Session::with(&project, &["--output-format", "text"]);
     let next = || {
         session

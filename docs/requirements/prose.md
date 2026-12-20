@@ -425,3 +425,87 @@ concept kinds, unavailable producers and partial extraction must remain explicit
 incomplete outcomes, with valid sibling findings preserved. A structural
 section label does not establish word sense. Model-derived scope quality needs
 separate labeled evaluation before automatic acceptance or exclusion.
+
+## Persistent view reuse
+
+Native `check` shall cache complete views locally by default.
+Planning and `--no-cache` bypass reads and writes. A new view can still
+reuse an identical model request under the
+[decision contract](decisions.md#persistent-decision-cache).
+
+| Input                                           | What a hit avoids                                                | What still runs                                               |
+| ----------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------- |
+| Markdown and MDX                                | Decoding prose, measuring words and building the source map      | Parsing the current document and applying its field selection |
+| HTML                                            | Walking the parsed tree for prose, code and suppression comments | Parsing the current tree                                      |
+| PDF and DOCX images                             | Extracting embedded images or rendering PDF pages                | Applying the current rules to each occurrence                 |
+| OCR commands and Tesseract                      | Recognizing the same image again                                 | Linking words and boxes to the current parent                 |
+| Other inputs, component OCR and worker adapters | No persistent view reuse                                         | The host runs the configured adapter                          |
+
+The key shall cover the exact source bytes, view kind, cache format, core
+version and namespace. Include the selected frontmatter fields for Markdown
+and MDX. For image dependencies see [image extraction](images.md#reuse-of-images-and-ocr).
+Increment the cache format when a change to an adapter or its dependencies
+can change extraction within a release.
+
+Source edits and tracked extractor changes invalidate views automatically.
+The cache cannot detect every change to external data, fonts or libraries.
+After such a change, clear `views` under `--cache-dir` to rebuild views
+and keep reusable decisions. Change `--cache-namespace` to invalidate both
+views and decisions if a provider's behavior also changes.
+
+[Cache diagnostics](cli.md#individual-cache-diagnostics) shall list selected
+built-in routes with their rules and ordered derivations. Record each shared
+extraction once, then each OCR lookup against its own image bytes. Distinguish
+a hit, an absent key, a slot collision, observed expiry and a read error.
+An unsupported adapter has no persistent lookup. A bypass skips an available
+cache. Report failed writes separately from the lookup. Record fingerprints for source bytes,
+namespace, version and the relevant field selection or extractor settings
+when available. A Markdown hit still parses the document.
+
+### Threat model for derived data
+
+Derived data inherits the sensitivity of its sources. A view of a public
+document is public. A view that includes confidential material is
+confidential. Apply the same access and retention rules to the derived
+data as to the inputs. When a cache combines sources, limit access to
+readers authorized for all of them. Use separate cache directories across
+trust boundaries. A namespace partitions lookups and grants no access rights.
+
+Store views under `--cache-dir` in `views`. The lookup key includes the
+storage format version so incompatible source mappings cannot be reused. Entries can contain prose,
+comments, source ranges, OCR words and normalized pictures. Digests detect
+accidental damage. They do not encrypt the data or authenticate writers.
+Use only trusted writers, even for public inputs. Delete the directory
+to erase stored views. Expiration limits reuse and does not guarantee deletion.
+
+### Storage and reporting
+
+Honor the shorter of the stored lifetime and the current
+`--cache-ttl-seconds`. The first three hexadecimal digits of the digest
+select a file slot. Check the complete key and checksum before reuse.
+Collisions can displace data. Writers replace files atomically. Concurrent
+readers wait up to five seconds for the same slot, then extract independently.
+Never hold a view lock while calling a decision provider.
+
+On a miss, rebuild from current inputs. Return failures and incomplete
+evidence to the caller and never store them as complete. Skip storage of
+entries above 8 MiB. Report hits, misses and skipped operations under the
+[CLI caching options](cli.md#caching-options). A miss that produces a partial or oversized view also counts as
+skipped. An unavailable cache must leave extraction available. The decision
+cache retains its own error policy and cost accounting.
+
+### Alternatives for derived data
+
+[Bazel](https://bazel.build/remote/caching) separates action results from
+content-addressed outputs. [Promptfoo](https://www.promptfoo.dev/docs/configuration/caching/)
+reuses model responses. We apply each approach where its inputs match
+what OmniCaliber needs to verify.
+
+| Criterion                       | Bazel approach                                                                                    | Promptfoo approach                                                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Dependencies and stale evidence | Adopt exact action inputs for extraction. The same decoded text can have different source ranges. | Adopt full request identity for decisions. A paragraph alone omits questions and surrounding context.         |
+| Source mapping                  | Keep each map with its source snapshot. A changed source needs a new extraction.                  | Reuse scores in model coordinates. Rebuild findings against the current map.                                  |
+| Privacy                         | Keep outputs local by default. Share them only with authorized readers of the sources.            | Keep responses local and separate from view files. Hash request content and exclude credentials.              |
+| Cost                            | A hit avoids extraction. A miss need not incur a model charge.                                    | Reuse a validated sample before budget admission. Apply current thresholds afterward.                         |
+| Concurrency                     | Use local slot locks and atomic writes. A shared build service would add a deployment dependency. | Keep the existing per-request coalescing for paid work. Independent processes can both submit a cold request. |
+| Operations                      | Bound disk use with replaceable slots. Avoid a remote store and a separate garbage collector.     | Keep the existing decision database, expiry and ledger. A second response store would split savings reports.  |

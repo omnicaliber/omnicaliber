@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use omnicaliber_core::execution::rule_executor::PreparedAsyncSourceFile;
-use omnicaliber_core::rule_definition::{Metadata, RuleDefinition};
+use omnicaliber_core::rule_definition::{Metadata, RuleDefinition, SourceRequirements};
 
 use crate::evaluation::todo_world_claim::TodoWorldClaimPolicy;
 
@@ -16,6 +16,7 @@ pub(crate) struct Options {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const SOURCE_REQUIREMENTS: SourceRequirements = SourceRequirements::Comments;
     const GUIDANCE: Option<&'static str> = Some(
         "Name a specific public event that will unblock the task. Check whether it has already happened.",
     );

@@ -1,15 +1,15 @@
 //! TypeScript and TSX extraction. Oxc spans index the original UTF-8 source.
 use crate::{
     Comment, Declaration, Declarations, Extraction, ExtractionError, Fragment, Kind, Language,
-    Value, comments, literals,
+    LiteralKind, LiteralPart, Value, comments, literals,
 };
 use oxc_allocator::Allocator;
 use oxc_ast::{
     AstKind,
-    ast::{self, BindingPattern, Expression, Program, Statement, VariableDeclarationKind},
+    ast::{self, BindingPattern, Expression, Statement, VariableDeclarationKind},
 };
 use oxc_ast_visit::Visit;
-use oxc_parser::Parser;
+use oxc_parser::{Parser, ParserReturn};
 use oxc_span::{GetSpan, SourceType, Span};
 use std::ops::Range;
 
@@ -23,18 +23,20 @@ enum Purpose {
     Declarations,
 }
 
-fn parse<'a>(
-    allocator: &'a Allocator,
-    source: &'a str,
-    language: Language,
-    purpose: Purpose,
-) -> (Program<'a>, Vec<ExtractionError>) {
+fn parse<'a>(allocator: &'a Allocator, source: &'a str, language: Language) -> ParserReturn<'a> {
     let dialect = match language {
         Language::Tsx => SourceType::tsx(),
         Language::TypeScriptDefinition => SourceType::d_ts(),
         _ => SourceType::ts(),
     };
-    let parsed = Parser::new(allocator, source, dialect).parse();
+    Parser::new(allocator, source, dialect).parse()
+}
+
+fn diagnostics(
+    parsed: &ParserReturn<'_>,
+    language: Language,
+    purpose: Purpose,
+) -> Vec<ExtractionError> {
     // Oxc reports TS1038 while parsing but keeps the declaration and its comments.
     let allow_nested_declare = matches!(purpose, Purpose::Comments)
         && language == Language::TypeScriptDefinition
@@ -69,7 +71,7 @@ fn parse<'a>(
                 .into(),
         );
     }
-    (parsed.program, errors)
+    errors
 }
 
 #[derive(Default)]
@@ -120,10 +122,34 @@ impl<'a> Visit<'a> for Contexts {
 
 pub(crate) fn comments(source: &str, language: Language, maximum: usize) -> Extraction {
     let allocator = Allocator::default();
-    let (program, mut errors) = parse(&allocator, source, language, Purpose::Comments);
+    read_comments(
+        source,
+        language,
+        maximum,
+        &parse(&allocator, source, language),
+    )
+}
+
+pub(crate) fn both(source: &str, language: Language, maximum: usize) -> (Extraction, Declarations) {
+    let allocator = Allocator::default();
+    let parsed = parse(&allocator, source, language);
+    (
+        read_comments(source, language, maximum, &parsed),
+        read_declarations(source, language, &parsed),
+    )
+}
+
+fn read_comments(
+    source: &str,
+    language: Language,
+    maximum: usize,
+    parsed: &ParserReturn<'_>,
+) -> Extraction {
+    let program = &parsed.program;
+    let mut errors = diagnostics(parsed, language, Purpose::Comments);
     let mut contexts = Contexts::default();
     if maximum > 0 && !program.comments.is_empty() {
-        contexts.visit_program(&program);
+        contexts.visit_program(program);
     }
     let data = source.as_bytes();
     // Oxc visits parents before children. Sweep the ordered comments once,
@@ -175,7 +201,12 @@ pub(crate) fn comments(source: &str, language: Language, maximum: usize) -> Extr
 
 pub(crate) fn declarations(source: &str, language: Language) -> Declarations {
     let allocator = Allocator::default();
-    let (program, mut errors) = parse(&allocator, source, language, Purpose::Declarations);
+    read_declarations(source, language, &parse(&allocator, source, language))
+}
+
+fn read_declarations(source: &str, language: Language, parsed: &ParserReturn<'_>) -> Declarations {
+    let program = &parsed.program;
+    let mut errors = diagnostics(parsed, language, Purpose::Declarations);
     let mut declarations = Vec::new();
     for statement in &program.body {
         let variables = match statement {
@@ -202,7 +233,7 @@ pub(crate) fn declarations(source: &str, language: Language) -> Declarations {
             };
             let name_span = range(name.span);
             declarations.push(Declaration {
-                name: source[name_span.clone()].to_owned(),
+                name: name.name.to_string(),
                 name_span,
                 kind,
                 span: span.clone(),
@@ -211,6 +242,7 @@ pub(crate) fn declarations(source: &str, language: Language) -> Declarations {
                     || Value::not_evaluable("no value"),
                     |value| evaluate(source, value),
                 ),
+                parts: literal_parts(source, variable.init.as_ref()),
                 leading_comments: leading.clone(),
             });
         }
@@ -218,6 +250,98 @@ pub(crate) fn declarations(source: &str, language: Language) -> Declarations {
     Declarations {
         declarations,
         errors: crate::error_messages(source, errors),
+    }
+}
+
+fn literal_parts(source: &str, init: Option<&Expression<'_>>) -> Vec<LiteralPart> {
+    let mut parts = Vec::new();
+    if let Some(expr) = init.map(Expression::get_inner_expression)
+        && matches!(
+            expr,
+            Expression::ArrayExpression(_) | Expression::ObjectExpression(_)
+        )
+    {
+        collect_parts(source, expr, None, None, 32, &mut parts);
+    }
+    parts
+}
+
+fn collect_parts(
+    source: &str,
+    expr: &Expression<'_>,
+    parent: Option<usize>,
+    key: Option<String>,
+    depth: usize,
+    parts: &mut Vec<LiteralPart>,
+) {
+    let inner = expr.get_inner_expression();
+    let kind = match inner {
+        Expression::ArrayExpression(_) if depth > 0 => LiteralKind::Array,
+        Expression::ObjectExpression(_) if depth > 0 => LiteralKind::Object,
+        Expression::ArrayExpression(_) | Expression::ObjectExpression(_) => {
+            LiteralKind::Leaf(Value::not_evaluable("literal nesting limit"))
+        }
+        Expression::Identifier(name) => LiteralKind::Reference(name.name.to_string()),
+        _ => LiteralKind::Leaf(evaluate(source, inner)),
+    };
+    let index = Some(parts.len());
+    parts.push(LiteralPart {
+        span: range(expr.span()),
+        parent,
+        key,
+        kind,
+    });
+    if depth == 0 {
+        return;
+    }
+    let unknown = |span, kind| LiteralPart {
+        span: range(span),
+        parent: index,
+        key: None,
+        kind,
+    };
+    match inner {
+        Expression::ArrayExpression(array) => {
+            for item in &array.elements {
+                if let Some(value) = item.as_expression() {
+                    collect_parts(source, value, index, None, depth - 1, parts);
+                } else {
+                    parts.push(unknown(
+                        item.span(),
+                        if item.is_spread() {
+                            LiteralKind::Spread
+                        } else {
+                            LiteralKind::Leaf(Value::not_evaluable("array hole"))
+                        },
+                    ));
+                }
+            }
+        }
+        Expression::ObjectExpression(object) => {
+            for item in &object.properties {
+                if let ast::ObjectPropertyKind::ObjectProperty(property) = item
+                    && !property.computed
+                    && !property.method
+                    && property.kind == ast::PropertyKind::Init
+                    && let Some(name) = property.key.static_name()
+                {
+                    collect_parts(
+                        source,
+                        &property.value,
+                        index,
+                        Some(name.into_owned()),
+                        depth - 1,
+                        parts,
+                    );
+                } else {
+                    parts.push(unknown(
+                        item.span(),
+                        LiteralKind::Leaf(Value::not_evaluable("dynamic object property")),
+                    ));
+                }
+            }
+        }
+        _ => {}
     }
 }
 

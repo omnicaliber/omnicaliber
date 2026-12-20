@@ -4,20 +4,53 @@ title: Check pull requests in GitHub Actions
 description: Run OmniCaliber on each pull request and show the findings as review comments.
 ---
 
-OmniCaliber supplies an action for GitHub Actions. The action reads a report from
-the command-line interface, or CLI. It writes review comments on the lines that a
-pull request adds.
+Use GitHub Actions to run the OmniCaliber command-line interface (CLI) on each pull request.
+You must have permission to add workflows to the repository.
 
-You must have permission to add workflows to a GitHub repository. The CLI is also
-necessary on your computer. Use CLI version 0.11.0 for the commands in this guide.
-[Install the CLI](/how-to/install/) shows how to put the
-`omnicaliber` program on your `PATH`. The workflow in this guide downloads the CLI
-for GitHub Actions, because the action does not install it.
+## Check files without review comments
 
-For checks that use a model provider, you can
-[reuse decisions from the default branch](/how-to/github-cache/).
+<!-- TODO(release:0.13.0): Verify that the public repository includes github/setup. -->
+
+**Unreleased.** Both workflows on this page need the new `github/setup` action.
+Use a commit that contains this action when it is available in the public repository.
+
+Put this workflow in `.github/workflows/omnicaliber.yml` to run the check with read permission only.
+
+```yaml
+name: OmniCaliber
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: omnicaliber/omnicaliber/github/setup@COMMIT
+        with:
+          version: "0.12.0"
+      - run: omnicaliber check .
+```
+
+Replace `COMMIT` with the full commit hash for the setup action.
+Set `version` to the exact CLI version from the
+[releases page](https://github.com/omnicaliber/omnicaliber/releases).
+Omit the initial `v`. You can change the CLI version without changing the action.
+
+The setup action uses Bash and Python 3 on the runner.
+It compares the archive checksum with the value in `SHA256SUMS` before it installs the CLI.
+The next step can run `omnicaliber` from `PATH`.
+
+To reuse model decisions, add [`github/setup-cache`](/how-to/github-cache/) before the check.
+Give the job `actions: read` and `checks: read` permissions.
+Use a trusted workflow to publish decisions on pushes to the default branch.
 
 ## Add the workflow
+
+The reporting action reads the CLI report and adds comments to new lines.
+[Install the CLI](/how-to/install/) on your computer to test the check locally.
 
 1. Make `.github/workflows/omnicaliber.yml` in your repository. Put this text in
    the file:
@@ -45,18 +78,9 @@ For checks that use a model provider, you can
            with:
              ref: ${{ github.event.pull_request.head.sha }}
              persist-credentials: false
-         - name: Install the CLI
-           env:
-             VERSION: "0.11.0"
-           run: |
-             cd "$RUNNER_TEMP"
-             name="omnicaliber-$VERSION-x86_64-unknown-linux-gnu"
-             url="https://github.com/omnicaliber/omnicaliber/releases/download/v$VERSION"
-             curl -fsSLO "$url/$name.tar.gz"
-             curl -fsSLO "$url/SHA256SUMS"
-             sha256sum --check --ignore-missing SHA256SUMS
-             tar -xzf "$name.tar.gz"
-             echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+         - uses: omnicaliber/omnicaliber/github/setup@COMMIT
+           with:
+             version: "0.12.0"
          - name: Check the files
            id: check
            run: |
@@ -70,11 +94,9 @@ For checks that use a model provider, you can
              lint-exit-code: ${{ steps.check.outputs.exit-code }}
    ```
 
-2. Set `VERSION` to a version from the
-   [releases page](https://github.com/omnicaliber/omnicaliber/releases).
+2. Set `version` as in the first workflow.
 
-3. Replace `COMMIT` with the full hash of the commit for that release. The releases
-   page has a link to the commit.
+3. Replace each `COMMIT` with the full commit hash for that action.
 
 4. To check only some files, replace the `.` in the `omnicaliber` command with
    their paths. Write each path from the root directory, for example `docs`. Do not

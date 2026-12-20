@@ -230,8 +230,16 @@ fn retain_valid_results_and_explain_lost_coverage() {
     new = old.clone();
     new["artifacts"][0]["findings"] = json!([]);
     new["artifacts"][0]["inputs"] =
-        json!({"omnicaliber/no-em-dash":{"source":{"error":"missing"}}});
-    assert_eq!(check(&new, 0)["counts"]["resolved"], 0);
+        json!({"omnicaliber/no-em-dash":{"source":{"path":"policy.txt","error":"missing"}}});
+    let missing = check(&new, 0);
+    assert_eq!(missing["counts"]["resolved"], 0);
+    let reason = missing["findings"][0]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains(r#"Missing new input "source" at "policy.txt""#)
+            && reason.contains("--save-run"),
+        "{reason}"
+    );
+    assert!(compare_text(dir, "old").contains(reason));
     new["artifacts"][0]["failures"] = json!([{"message":"extractor failed"}]);
     new["artifacts"][0]["completed"] = json!([]);
     new["artifacts"][1]["findings"] = old["artifacts"][0]["findings"].clone();
@@ -259,8 +267,14 @@ fn retain_valid_results_and_explain_lost_coverage() {
     assert_eq!(failed["new"]["command"]["outcome"], "failed");
     assert_eq!(failed["new"]["gate"], "clean");
     new["tool_version"] = json!("other");
-    assert_eq!(check(&new, 0)["counts"]["resolved"], 0);
-    assert!(compare_text(dir, "old").contains("cannot confirm absence (tool version changed)"));
+    let changed = check(&new, 0);
+    assert_eq!(changed["counts"]["resolved"], 0);
+    let reason = changed["findings"][0]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("tool version changed") && reason.contains("same tool"),
+        "{reason}"
+    );
+    assert!(compare_text(dir, "old").contains(reason));
     new["version"] = json!(999);
     assert!(check(&new, 2)["error"].is_string());
 }
@@ -478,6 +492,157 @@ fn a_broken_replacement_outside_the_usage_line_counts_as_new() {
 }
 
 #[test]
+fn a_model_score_needs_no_explanation_and_prose_cannot_verify_a_repair() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mut old = save_two_files(dir);
+    let rule = "omnicaliber/unslop-jev";
+    let a = &mut old["artifacts"][0];
+    a["selected"] = json!([rule]);
+    a["completed"] = json!([rule]);
+    a["local_rules"] = json!([rule]);
+    a["evaluation_identities"] = json!({(rule): "policy"});
+    let finding = &mut a["findings"][0];
+    finding["rule_id"] = json!(rule);
+    finding["confidence"] = json!(0.91);
+    finding["message"] = json!("Puffery");
+    fs::write(dir.join("old"), old.to_string()).unwrap();
+    let mut new = old.clone();
+    new["gate"] = json!("clean");
+    new["artifacts"][0]["findings"] = json!([]);
+    new["artifacts"][0]["evaluation_identities"][rule] = json!("different");
+    fs::write(dir.join("new"), new.to_string()).unwrap();
+    let scored = compare(dir, 0);
+    assert_eq!(scored["counts"]["uncertain"], 1);
+    let group = &scored["findings"][0];
+    assert_eq!(group["old"][0]["confidence"], 0.91);
+    assert!(
+        group["reason"]
+            .as_str()
+            .unwrap()
+            .contains("evaluation identity changed")
+    );
+    assert!(!compare_text(dir, "old").contains("model output"));
+    old["artifacts"][0]["findings"][0]["model_explanation"] = json!("Already fixed");
+    fs::write(dir.join("old"), old.to_string()).unwrap();
+    let explained = compare(dir, 0);
+    assert_eq!(explained["counts"], scored["counts"]);
+    assert_eq!(explained["findings"][0]["reason"], group["reason"]);
+    assert_eq!(
+        explained["findings"][0]["old"][0]["model_explanation"],
+        "Already fixed"
+    );
+    assert!(compare_text(dir, "old").contains(r#"model output: "Already fixed""#));
+}
+
+#[test]
+fn a_failed_read_does_not_mean_the_rule_was_disabled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    save_two_files(dir);
+    fs::remove_file(dir.join("a.md")).unwrap();
+    invoke(
+        dir,
+        Command::new(CLI).args(["check", "--save-run", "new", "a.md", "clean.md"]),
+        2,
+    );
+    let diff = compare(dir, 0);
+    assert_eq!(diff["new"]["gate"], "error");
+    assert_eq!(diff["counts"]["uncertain"], 1);
+    let reason = diff["findings"][0]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("reported failures") && !reason.contains("enable"),
+        "{reason}"
+    );
+    assert!(compare_text(dir, "old").contains(reason));
+}
+
+#[test]
+fn rechecking_the_omitted_source_can_confirm_a_repair() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    save_two_files(dir);
+    fs::write(dir.join("a.md"), "Fixed.").unwrap();
+    invoke(
+        dir,
+        Command::new(CLI).args(["check", "--save-run", "new", "clean.md"]),
+        0,
+    );
+    let diff = compare(dir, 0);
+    let reason = diff["findings"][0]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("include \"a.md\"") && reason.contains("--save-run"),
+        "{reason}"
+    );
+    assert!(compare_text(dir, "old").contains(reason));
+    let report = dir.join("new");
+    let mut other: Value = serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    other["tool_version"] = json!("other");
+    fs::write(report, other.to_string()).unwrap();
+    let combined = compare(dir, 0);
+    let advice = combined["findings"][0]["reason"].as_str().unwrap();
+    assert!(
+        advice.contains(r#"include "a.md""#) && advice.contains("Save both revisions"),
+        "{advice}"
+    );
+    assert!(compare_text(dir, "old").contains(advice));
+    invoke(
+        dir,
+        Command::new(CLI).args(["check", "--save-run", "new", "clean.md", "a.md"]),
+        0,
+    );
+    assert_eq!(compare(dir, 0)["counts"]["resolved"], 1);
+}
+
+#[test]
+fn including_both_destinations_cannot_verify_a_label_edit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let rule = "omnicaliber/link-text-matches-destination";
+    fs::write(dir.join("omnicaliber.json"),json!({"project":"project.json","rules":{
+        (rule):{"options":{"patterns":[{"name":"adr","label":"ADR-(?P<id>[0-9]{4})","destination":"^(?P<id>[0-9]{4})[.]md$"}]}},
+        "omnicaliber/references-exist":{}
+    }}).to_string()).unwrap();
+    fs::write(
+        dir.join("project.json"),
+        r#"{"projects":[{"name":"local","root":".","revision":"test"}]}"#,
+    )
+    .unwrap();
+    for file in ["0001.md", "0002.md"] {
+        fs::write(dir.join(file), "# Decision\n").unwrap();
+    }
+    for (name, id, status) in [("old", "0001", 1), ("new", "0002", 0)] {
+        fs::write(dir.join("guide.md"), format!("[ADR-{id}](0002.md)\n")).unwrap();
+        invoke(
+            dir,
+            Command::new(CLI).args([
+                "check",
+                "--save-run",
+                name,
+                "guide.md",
+                "0001.md",
+                "0002.md",
+            ]),
+            status,
+        );
+    }
+    let diff = compare(dir, 0);
+    assert_eq!(diff["counts"]["uncertain"], 1);
+    assert_eq!(diff["counts"]["resolved"], 0);
+    assert_eq!(diff["new"]["gate"], "clean");
+    let group = &diff["findings"][0];
+    assert_eq!(group["path"], "guide.md");
+    assert_eq!(group["old"][0]["rule_id"], rule);
+    let reason = group["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("Adding files") && reason.contains("no blocking findings"),
+        "{reason}"
+    );
+    assert!(!reason.contains("0002.md"));
+    assert!(compare_text(dir, "old").contains(reason));
+}
+
+#[test]
 fn repaired_project_link_needs_project_evidence() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
@@ -522,7 +687,13 @@ fn repaired_project_link_needs_project_evidence() {
         text.contains("1 uncertain") && text.contains("gate \"clean\""),
         "{text}"
     );
-    assert!(text.contains("uncertain old \"guide.md\"") && text.contains("\n  cannot confirm absence (dependency scope extends beyond this artifact or is unknown"), "{text}");
+    assert!(
+        text.contains("uncertain old \"guide.md\"")
+            && text.contains(
+                "\n  cannot confirm absence (missing or inconsistent link lookup evidence"
+            ),
+        "{text}"
+    );
 }
 
 #[test]
