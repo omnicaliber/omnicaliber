@@ -9,7 +9,7 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 install it.
 Use Python 3.14 or later. The worker does not need Rust.
 
-The examples use CLI 0.13.0 and `omnicaliber-worker` 0.13.0.
+The examples use CLI 0.14.0 and `omnicaliber-worker` 0.14.0.
 Use `omnicaliber --version` to check the CLI version.
 
 A rule can also use only the standard library of Python 3.10 or later.
@@ -25,12 +25,12 @@ package reads the requests and writes the findings. This example rule finds each
 
 1. Install the worker package in the virtual environment of your project.
    Select the [package version on PyPI](https://pypi.org/project/omnicaliber-worker/) that matches your CLI.
-   For CLI 0.13.0, use one of these commands.
+   For CLI 0.14.0, use one of these commands.
 
    ```sh
-   python -m pip install "omnicaliber-worker==0.13.0"
+   python -m pip install "omnicaliber-worker==0.14.0"
    # Or, in a uv project
-   uv add "omnicaliber-worker==0.13.0"
+   uv add "omnicaliber-worker==0.14.0"
    ```
 
    For an unpublished version, run these commands with uv from the same
@@ -244,7 +244,7 @@ matches your CLI.
 ```python
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["omnicaliber-worker==0.13.0"]
+# dependencies = ["omnicaliber-worker==0.14.0"]
 # ///
 ```
 
@@ -501,11 +501,7 @@ shows how two commands can name the same file through different paths.
 
 ### Compare values in declarations
 
-<!-- TODO(release:0.14.0): Verify that declarations for file sets shipped. -->
-
-**Unreleased.** To try this feature, [build the CLI from `main`](/how-to/build-cli/).
-
-Use the worker package from the same checkout.
+Use CLI 0.14.0 and the matching worker package.
 Set `"requires": ["declarations"]` on each file set that needs declarations.
 Read `member.declarations` during `collect`.
 Use `member.declaration_fact(part.evidence, value)` to attach the location of a literal to a fact.
@@ -675,14 +671,14 @@ large document in less time. The rule does not change.
 1. Install the worker package with its `msgpack` extra:
 
    ```sh
-   python -m pip install "omnicaliber-worker[msgpack]==0.13.0"
+   python -m pip install "omnicaliber-worker[msgpack]==0.14.0"
    ```
 
    If you run a single file with uv, change the dependency in the script
    instead. Use the same version as before.
 
    ```python
-   # dependencies = ["omnicaliber-worker[msgpack]==0.13.0"]
+   # dependencies = ["omnicaliber-worker[msgpack]==0.14.0"]
    ```
 
 2. Add `encoding` to the manifest in `project.json`. Keep your existing

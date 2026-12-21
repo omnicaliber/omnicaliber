@@ -633,10 +633,6 @@ The sections can be empty or in any order.
 For different headings in specifications, add the rule to the override for `docs/specs/**/*.md`.
 The [example configuration](https://github.com/omnicaliber/omnicaliber/blob/main/examples/required-sections.json) uses `Behavior` and `Out of scope`.
 
-<!-- TODO(release:0.14.0): Verify that heading locations and separate baseline matches shipped. -->
-
-**Unreleased.** To try this output, [build the CLI from `main`](/how-to/build-cli/).
-
 Try **Markdown · Misplaced and missing ADR sections** in the playground.
 Only one heading matches the name when you ignore case. The finding points to `### Decision`.
 If both `### Decision` and `## decision` occur, the finding points to the start of the file.

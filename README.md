@@ -22,7 +22,7 @@ OmniCaliber before each commit, use the
 
 ## Keep local caches out of Git
 
-CLI 0.13.0 writes a `.gitignore` file inside the default cache directory
+CLI 0.14.0 writes a `.gitignore` file inside the default cache directory
 if the file does not exist. For CLI 0.12.0 and earlier, add this line to the
 `.gitignore` file at the repository root.
 
@@ -37,11 +37,11 @@ inside the repository, ignore that path too. See the
 
 ## Write a Python rule
 
-Install the CLI and Python 3.14 or later. For CLI 0.13.0, run this command
+Install the CLI and Python 3.14 or later. For CLI 0.14.0, run this command
 in the virtual environment of your project.
 
 ```sh
-python -m pip install "omnicaliber-worker==0.13.0"
+python -m pip install "omnicaliber-worker==0.14.0"
 ```
 
 The [Python worker](https://pypi.org/project/omnicaliber-worker/) runs rules

@@ -157,10 +157,6 @@ explains the difference between a finding and a check that does not complete.
 
 ### Locate an invalid rule option
 
-<!-- TODO(release:0.14.0): Verify that rule option locations shipped. -->
-
-**Unreleased.** To try this output, [build the CLI from `main`](/how-to/build-cli/).
-
 If an option fails schema validation in JSON or JSON5, the CLI exits with code 2.
 The error gives the rule ID and the option path.
 For an override, it includes the override index.
@@ -206,10 +202,6 @@ If a script reads this report, check its `version` field.
 In version 2, `rules` gives totals by rule and `affected_files` counts files with additions or removals.
 Use the indices in each rule's `groups` array to find the file details in the top-level `groups` array.
 The first index is 0.
-
-<!-- TODO(release:0.14.0): Verify that grouped evaluation differences shipped. -->
-
-**Unreleased.** To try this output, [build the CLI from `main`](/how-to/build-cli/).
 
 New baselines keep settings only for checks that produced findings.
 The first rewrite can remove old settings even if all accepted findings stay the same.
@@ -395,10 +387,6 @@ The command shows the error even when the case passes. A second error fails the 
 
 ## Reuse workers between test cases
 
-<!-- TODO(release:0.14.0): Verify that worker reuse in test suites shipped. -->
-
-**Unreleased.** To try this setting, [build the CLI from `main`](/how-to/build-cli/).
-
 By default, `omnicaliber plugin test-suite` starts separate workers for each case.
 To reuse a process, put `"reuse_workers": ["phrases"]` beside `config` as in the
 [example suite](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/phrases.cases.json).
@@ -494,13 +482,7 @@ report stays the same. JSON and SARIF on standard output stay separate from
 these lines. Use `--quiet` or `--min-severity error` to hide progress and
 findings below error severity.
 
-In CLI 0.13.0, use `--quiet` to hide messages about skipped rules.
-
-<!-- TODO(release:0.14.0): Verify that checks hide routine rule skips by default. -->
-
-**Unreleased.** To try this default, [build the CLI from `main`](/how-to/build-cli/).
-
-Checks hide routine rule skips by default. To try the example, put this
+CLI 0.14.0 hides routine rule skips by default. To try the example, put this
 configuration in `omnicaliber.json` in the directory with your files.
 
 ```json
@@ -521,10 +503,6 @@ Use `--quiet --verbose` to see all skipped rules and only error findings.
 The CLI still shows errors and identifies text it could not check.
 
 ## Share a cache across Git worktrees
-
-<!-- TODO(release:0.14.0): Verify that worktree caching shipped. -->
-
-**Unreleased.** To try this setting, [build the CLI from `main`](/how-to/build-cli/).
 
 Set `cache.scope` in `omnicaliber.json5`. Keep your existing rules.
 

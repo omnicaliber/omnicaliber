@@ -343,20 +343,15 @@ processes.
 The [file-set example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md)
 also has a rule with two sets.
 
-To check how a guide spells a path, use the CLI and worker package from
-`main`. Set `"requires": ["references"]` on the Markdown or MDX set and
-pass `--project` a project file with `reference_types`. Each match includes
+To check how a guide spells a path, set `"requires": ["references"]` on the Markdown or MDX set.
+Pass `--project` a project file with `reference_types`. Each match includes
 the full spelling, its UTF-8 byte range, the configured type and the result
 of resolving the target. The [installation path example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#check-installation-paths)
 shows how two commands can name the same file through different paths.
 
 ### Compare values in declarations
 
-<!-- TODO(release:0.14.0): Verify that declarations for file sets shipped. -->
-
-**Unreleased.** To try this feature, [build the CLI from `main`](/how-to/build-cli/).
-
-Use the worker package from the same checkout.
+Use CLI 0.14.0 and the matching worker package.
 Set `"requires": ["declarations"]` on each file set that needs declarations.
 Read `member.declarations` during `collect`.
 Use `member.declarationFact(part.evidence, value)` to attach the location of a literal to a fact.

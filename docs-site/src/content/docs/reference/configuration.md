@@ -48,10 +48,6 @@ See [how to check local reuse](/how-to/check-local-files/#check-local-reuse) and
 
 ### Git worktrees
 
-<!-- TODO(release:0.14.0): Verify that the cache scope setting shipped. -->
-
-**Unreleased.** To try this setting, [build the CLI from `main`](/how-to/build-cli/).
-
 The optional `cache.scope` setting applies to the native `check` command.
 The default value, `worktree`, keeps the cache in the current directory.
 The value `repository` selects storage in the common Git directory.
