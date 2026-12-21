@@ -46,6 +46,36 @@ class Request:
     operation: str
 
 
+class Action(Enum):
+    get = "get"
+    put = "put"
+    invalidate = "invalidate"
+
+
+@dataclass
+class CacheCall:
+    operation: Literal["cache@1"]
+    id: str
+    action: Action
+    source: str
+    revision: str
+    ttl_seconds: int
+    value: str | None = None
+
+
+@dataclass
+class CacheResult:
+    status: str
+    age_seconds: int | None = None
+    value: str | None = None
+
+
+@dataclass
+class CacheReply:
+    id: str
+    result: CacheResult
+
+
 @dataclass
 class ReferenceTarget:
     project: str
@@ -651,6 +681,8 @@ class CheckRequest(Request):
     root: str
     snapshot: Snapshot
     checks: list[RuleCheck]
+    cache_reply: CacheReply | None = None
+    cache_enabled: bool | None = None
     path: str | None = None
     prose: Prose | None = None
     source: str | None = None

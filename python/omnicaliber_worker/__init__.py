@@ -910,14 +910,18 @@ class Worker:
         return rule.result(document, options)
 
     def respond(
-        self, request: dict, decisions: Decisions | None = None
+        self,
+        request: dict,
+        decisions: Decisions | None = None,
+        *,
+        exchange: Callable[[dict], object] | None = None,
     ) -> Generator[dict]:
         """Yield each export's response as soon as it's ready.
 
         An exception fails only the export that raised it.
         """
         if request["operation"] == "check":
-            document = Document(request)
+            document = Document(request, exchange)
             work = [
                 (
                     check["export"],
@@ -952,5 +956,7 @@ class Worker:
         with standard_streams() as channel:
             decisions = Decisions(channel.exchange)
             while (request := channel.read()) is not None:
-                for response in self.respond(request, decisions):
+                for response in self.respond(
+                    request, decisions, exchange=channel.exchange
+                ):
                     channel.write(response)

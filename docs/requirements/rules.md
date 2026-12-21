@@ -2051,7 +2051,8 @@ compiled interface before sending content. It shall send one selected
 `prose-rule` export per check and omit the source, real path and project
 root. The `adapt` entry point handles `mapped-prose@1` and `image-ocr@1`.
 Core shall check response identity, mappings and suggested edits as it does
-for command workers. A component cannot request callbacks or apply edits.
+for command workers. A component can request only
+[local cache callbacks](#local-worker-cache) and cannot apply edits.
 
 Each call shall start in a fresh store with no directories, network or
 environment. The host shall reject requests above 256 MiB of linear memory,
@@ -2128,6 +2129,120 @@ retries. Missing usage stays unknown. The runner's budget uses estimates
 and covers only the calls it makes. A callback doesn't prevent a command
 worker from also making direct calls.
 
+A grant of [local storage](#local-worker-cache) lets a component pass data
+between checks, even between different rules from the same plugin. Give
+each trust context a private directory outside untrusted checkouts. Never
+mount it in an untrusted job. A component can repeat a cached value in a
+finding, so keep inputs with different audiences in separate scopes. The
+host limits only the storage it manages. A command worker can still read
+and write anything the operating system allows the user to access.
+
+### Local worker cache
+
+A native host grants storage to document rules with
+`Host::with_worker_cache` or the [CLI flags](cli.md#worker-storage).
+A protocol 2 `check` with a `checks` array advertises the grant with
+`cache_enabled: true`. The grant is optional. A rule can compute
+normally without it. Declaring [dependencies](#declaring-worker-dependencies)
+grants nothing.
+
+For example, a custom rule can send this callback before its final answer.
+
+```json
+{
+  "operation": "cache@1",
+  "id": "read",
+  "action": "get",
+  "source": "public/catalog/releases",
+  "revision": "published-numeric-v1",
+  "ttl_seconds": 300
+}
+```
+
+A Python `DocumentRule` can call
+`document.cache("get", "public/catalog/releases", "published-numeric-v1", ttl_seconds=300)`.
+It gets the result dictionary directly. On a miss, compute the value and
+call the same method with `"put"` and `value=json.dumps(versions)`.
+
+A command worker reads the reply on its input channel. A component returns
+the callback from `check`. The host invokes a fresh instance with the same
+projected request and the latest reply in `cache_reply`. No filesystem,
+network, environment or credentials cross that boundary. Use a distinct
+callback ID for each step, for example `read` then `write`. IDs contain
+1 to 128 UTF-8 bytes. A component can make four callbacks per check to
+bound repeated execution. Each invocation still has its fuel, memory and
+time limits. A process uses the existing limit of 1,024 callbacks per answer.
+
+- On a hit the reply looks like
+  `{"id":"read","result":{"status":"hit","age_seconds":12,"value":"[1,2]"}}`.
+  The host measures age in whole seconds since storage. It requires age
+  below both the original and reader lifetimes. A clock before the write,
+  a zero lifetime or reaching either limit gives `expired`. Reads never
+  renew an entry. A missing key gives `miss`.
+- To write, change the ID, set `action` to `put` and add a string `value`.
+  Store only complete observations. Record the source and selection
+  revision as nonempty strings. Include any visibility or option changes
+  within the host grant that can change the answer. Omit credentials.
+  A successful write returns `stored`.
+- Use `invalidate` with the same fields as a read to remove every revision
+  of that source in this scope. Expect `invalidated`. For an explicit
+  refresh, bypass reuse even if invalidation fails.
+- Treat `disabled`, `invalid`, `unavailable`, `oversized` and `full` as
+  storage failures. Report the status without the key or payload. Keep
+  valid findings after a failed write. If the rule needs evidence and
+  cannot obtain it, report an execution failure alongside local findings.
+
+The host partitions by plugin ID, version, component digest when present,
+canonical project root and host trust label. It charges all scopes and
+versions of a plugin ID in the store together. The plugin cannot choose the
+partition. The [store](../../src/plugins/cache.rs) serializes access under
+one file lock, including admission and atomic replacement. Concurrent
+misses can duplicate computation. Share a pending request in the worker
+when the source is expensive. Never hold the storage lock over a lookup.
+
+`CacheLimits` defaults to 64 KiB per encoded row, enough for thousands of
+short tags, and 512 KiB per plugin, enough for eight maximum rows. The
+8 MiB store reserves half for replacement, leaving room for eight such
+plugins at their limits. Hosts can set all three byte limits. Count actual
+encoded bytes including keys, escaping, metadata and line endings. The
+only other file is an empty lock. Filesystem allocation rounding and
+directory metadata are outside the byte limit. A crash leaves at most one
+staging file. There are no growing indexes or journals.
+
+Writes reclaim expired rows and replace the matching key. Reject further
+growth at either limit. Never evict another plugin's live data. If the
+committed file exceeds a newly lowered limit, return `full` until the
+operator clears the store with all writers stopped.
+
+#### Comparisons and sharing
+
+[Bazel](https://bazel.build/remote/caching) separates action results from
+content. We follow its use of explicit input identity, but skip a blob
+store for small values. A release list changes without a file edit, so a
+content hash alone cannot authorize reuse.
+
+[Build Systems à la Carte](https://simon.peytonjones.org/assets/pdfs/build-systems-original.pdf)
+explains early cutoff when a recomputed value stays the same. We follow
+that distinction in run-diff. A new maintenance tag changes the evidence.
+If the rule compares only the highest version and that stays unchanged,
+declare the same comparison value. Age and refresh status belong in
+diagnostics. Recheck freshness before making that comparison.
+
+[Nx Cloud](https://nx.dev/docs/kb/access-tokens) recommends giving
+read-write tokens only to trusted environments. We separate local use
+from publication because even read access could disclose private inputs.
+There is no worker import or export. Keep the
+[decision snapshot](decisions.md#portable-decision-snapshots) separate.
+A worker can store arbitrary text and the host cannot infer its audience.
+Do not copy stores between worktrees, machines or runners.
+
+[URL retrieval](url-reachability.md#retrieval-cache) can reuse transport
+failures. [Issue state](todo-conditions.md#cache) can revalidate a stale
+answer with an entity tag. Those services own the requests and know what
+their responses mean. Here the rule must validate completeness and decide
+whether a source supports conditional requests. A hit alone never proves
+that a check succeeded.
+
 ### Declaring worker dependencies
 
 A document rule can tell [run-diff](finding-management.md#verifying-a-worker-fix)
@@ -2171,6 +2286,24 @@ The host records both declarations under the primary input's `evaluation`
 for each rule. The rule's evaluation identity includes the prose adapter's
 implementation and options. Watch mode still reruns checks. Named-input
 and file-set workers don't support this declaration.
+
+#### External state and cache lifetime
+
+For example, a worker that compares a note with the latest published CLI
+can declare `{"published-cli": "0.12.0"}` as its dependency values. That
+records which version the worker used. The declaration neither fetches
+the release list nor sets a time to live (TTL). The worker must decide
+when to refresh the list. If a newly announced tag is missing, even a
+recent response can be stale. Report an incomplete check and declare
+the value unknown if the worker cannot verify it.
+
+Different sources have different freshness policies. The
+[URL retrieval cache](url-reachability.md#retrieval-cache) applies the
+calling rule's TTL. The [issue cache](todo-conditions.md#cache) can
+revalidate a stale observation with an ETag. Neither cache exports those
+observations in [decision snapshots](decisions.md#portable-decision-snapshots).
+A restored snapshot cannot establish that a worker's external inputs
+are still current.
 
 ### How workers count targets
 

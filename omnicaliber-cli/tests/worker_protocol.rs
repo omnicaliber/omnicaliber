@@ -1161,3 +1161,62 @@ result = {'findings': [{'location': {'kind': 'file'}, 'message': r['prose']['tex
         ]
     );
 }
+
+#[tokio::test]
+async fn document_worker_reuses_an_observation_only_within_its_grant() {
+    let project = Project::new(
+        &[("catalog", &["source"])],
+        r"
+def ask(action, **kwargs):
+    call = dict(operation='cache@1', id=action, source='catalog', revision='v1',
+                ttl_seconds=300, action=action, **kwargs)
+    print(json.dumps(call), flush=True)
+    return json.loads(sys.stdin.readline())['result']
+answer = ask('get', plugin='someone-else')
+if answer['status'] == 'hit':
+    assert answer['value'] == 'computed'
+    status = 'reused'
+else:
+    status = ask('put', value='computed')['status']
+result = {'findings': [{'location': {'kind': 'file'}, 'message': status}]}
+",
+    );
+    project.write("first.md", "A");
+    project.write("second.md", "B");
+    let check = |project: &Project, scope: Option<&str>| {
+        let mut command = project.command(&["--jobs", "1", "first.md", "second.md"]);
+        if let Some(scope) = scope {
+            command.args(["--worker-cache", "store", "--worker-cache-scope", scope]);
+        }
+        let mut process = tokio::process::Command::from(command);
+        process.kill_on_drop(true);
+        async move {
+            let output = tokio::time::timeout(std::time::Duration::from_secs(30), process.output())
+                .await
+                .expect("worker cache test timed out")
+                .unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(1),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        }
+    };
+    assert_eq!(check(&project, None).await.matches("disabled").count(), 2);
+    assert!(!project.0.path().join("store").exists());
+    let first = check(&project, Some("local")).await;
+    assert!(
+        first.contains("stored") && first.contains("reused"),
+        "{first}"
+    );
+    assert_eq!(
+        check(&project, Some("local"))
+            .await
+            .matches("reused")
+            .count(),
+        2
+    );
+    assert!(check(&project, Some("ci")).await.contains("stored"));
+}

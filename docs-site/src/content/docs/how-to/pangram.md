@@ -4,9 +4,7 @@ title: Check prose and images with Pangram
 description: Estimate the cost of a check and review passages or images that Pangram flags.
 ---
 
-<!-- TODO(release:0.13.0): Verify that Pangram and view caching shipped. -->
-
-**Unreleased.** To try these rules, [build the CLI from `main`](/how-to/build-cli/).
+Use CLI 0.13.0 or later.
 
 Use this procedure to check for signs of artificial intelligence (AI) in a document or image.
 A high score can help you select passages for review.

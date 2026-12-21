@@ -162,6 +162,8 @@ mod tests {
         );
         check(
             CheckRequest {
+                cache_enabled: None,
+                cache_reply: None,
                 checks: vec![RuleCheck {
                     export: export.clone(),
                     options: options.clone(),

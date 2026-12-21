@@ -21,7 +21,7 @@ If your computer does not have one, [use your own CLI](#use-your-own-cli).
    ```yaml
    repos:
      - repo: https://github.com/omnicaliber/omnicaliber-pre-commit
-       rev: v0.12.0
+       rev: v0.13.0
        hooks:
          - id: omnicaliber
    ```
@@ -60,12 +60,12 @@ If a rule imports
 ```yaml
 repos:
   - repo: https://github.com/omnicaliber/omnicaliber-pre-commit
-    rev: v0.12.0
+    rev: v0.13.0
     hooks:
       - id: omnicaliber
         args: ["--no-env-file", "--"]
         language_version: python3.14
-        additional_dependencies: ["omnicaliber-worker==0.12.0"]
+        additional_dependencies: ["omnicaliber-worker==0.13.0"]
 ```
 
 Omit `language_version` and `additional_dependencies` if the hook's Python environment does not need the worker.
@@ -74,7 +74,7 @@ Omit `language_version` and `additional_dependencies` if the hook's Python envir
 
 The hook installs the CLI. For a rule that uses the Python worker package,
 use the version that matches the CLI.
-For CLI 0.12.0, use Python 3.14 or later with `omnicaliber-worker==0.12.0`.
+For CLI 0.13.0, use Python 3.14 or later with `omnicaliber-worker==0.13.0`.
 [Add the dependency to the script](/how-to/python-rule/#run-a-single-file-with-uv)
 and set the worker command in the manifest. Make sure Git can find `uv` on `PATH`.
 The hook can then run the rule without an active virtual environment.
@@ -96,7 +96,7 @@ excluded file. To omit that file from a comparison, use the set's `exclude` arra
 
 ## Check a changed dependency
 
-Use either hook at version 0.12.0. If you change only `uv.lock`,
+Use either hook at version 0.13.0. If you change only `uv.lock`,
 a file-set rule can report a conflicting version in an unchanged Dockerfile.
 Keep `--` last in custom arguments, for example `args: ["--no-env-file", "--"]`.
 
@@ -171,9 +171,7 @@ If the pattern excludes a lockfile, a change to that file alone cannot start a c
 If your hook passes a directory such as `.`, override the hook entry.
 With CLI 0.12.0, `--pre-commit` can skip the directory when you also pass a file.
 
-<!-- TODO(release:0.13.0): Verify directory errors in staged batches. -->
-
-**Unreleased.** The [CLI from `main`](/how-to/build-cli/) reports each directory and exits with code 2.
+CLI 0.13.0 reports each directory and exits with code 2.
 It still shows findings for valid files.
 
 Use these settings to check the full project on every commit.

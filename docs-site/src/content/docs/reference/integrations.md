@@ -48,9 +48,7 @@ workflow run. The job summary also gives the findings.
 Install the CLI separately before the workflow runs the check.
 Use [`github/setup-cache`](/how-to/github-cache/) to reuse model decisions across runs.
 
-<!-- TODO(release:0.13.0): Verify availability of the setup action. -->
-
-**Unreleased.** The separate [`github/setup` action](/how-to/github-pull-requests/) installs the CLI version that you specify.
+The separate [`github/setup` action](/how-to/github-pull-requests/) installs the CLI version that you specify.
 
 ## Agent and editor protocols
 

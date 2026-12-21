@@ -418,6 +418,32 @@ Worker("test", "1", {"rule": DocumentRule(rule)}).serve()
         self.assertEqual(len(expected), 4)
         self.assertIn(b"printed", result.stderr)
 
+    def test_cache_callbacks_require_a_grant_and_follow_the_request_encoding(self):
+        script = """
+from omnicaliber_worker import DocumentRule, Worker
+def check(document, options):
+    reply = document.cache("get", "catalog", "1", ttl_seconds=60)
+    if reply["status"] == "miss":
+        reply = document.cache("put", "catalog", "1", ttl_seconds=60, value="ok")
+    yield document.file_finding(reply["status"])
+Worker("test", "1", {"rule": DocumentRule(check)}).serve()
+"""
+        messages = [
+            request(1, ["rule"]),
+            request(2, ["rule"], cache_enabled=True),
+            {"id": "1", "result": {"status": "miss"}},
+            {"id": "2", "result": {"status": "full"}},
+        ]
+        for replies in (
+            serve(script, *messages)[0],
+            list(unframe(run(script, b"".join(map(frame, messages))).stdout)),
+        ):
+            disabled, read, write, result = replies
+            self.assertEqual(disabled["result"]["findings"][0]["message"], "disabled")
+            self.assertEqual(read["operation"], "cache@1")
+            self.assertEqual(write["value"], "ok")
+            self.assertEqual(result["result"]["findings"][0]["message"], "full")
+
     def test_a_decision_uses_the_format_of_its_request(self):
         worker = """
 from omnicaliber_worker._channel import standard_streams

@@ -9,7 +9,7 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 install it.
 Use Python 3.14 or later. The worker does not need Rust.
 
-The examples use CLI 0.12.0 and `omnicaliber-worker` 0.12.0.
+The examples use CLI 0.13.0 and `omnicaliber-worker` 0.13.0.
 Use `omnicaliber --version` to check the CLI version.
 
 A rule can also use only the standard library of Python 3.10 or later.
@@ -25,12 +25,12 @@ package reads the requests and writes the findings. This example rule finds each
 
 1. Install the worker package in the virtual environment of your project.
    Select the [package version on PyPI](https://pypi.org/project/omnicaliber-worker/) that matches your CLI.
-   For CLI 0.12.0, use one of these commands.
+   For CLI 0.13.0, use one of these commands.
 
    ```sh
-   python -m pip install "omnicaliber-worker==0.12.0"
+   python -m pip install "omnicaliber-worker==0.13.0"
    # Or, in a uv project
-   uv add "omnicaliber-worker==0.12.0"
+   uv add "omnicaliber-worker==0.13.0"
    ```
 
    For an unpublished version, run these commands with uv from the same
@@ -244,7 +244,7 @@ matches your CLI.
 ```python
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["omnicaliber-worker==0.12.0"]
+# dependencies = ["omnicaliber-worker==0.13.0"]
 # ///
 ```
 
@@ -348,9 +348,7 @@ source range.
 
 ## Read an array in a TypeScript declaration
 
-<!-- TODO(release:0.13.0): Verify declaration parts in the CLI and Python worker. -->
-
-**Unreleased.** Use the [CLI from `main`](/how-to/build-cli/) and the Python worker from the same checkout.
+Use version 0.13.0 or later of both the CLI and the Python worker.
 
 Use the [worker manifest](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/sensitive-actions.json) to request `omnicaliber/declarations@1`.
 The [Python example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/sensitive_actions.py) compares the labels and descriptions in `SENSITIVE_ACTIONS` with a Python catalog.
@@ -507,9 +505,7 @@ If Python reports an `AttributeError` for `declare_dependencies` or `report_subj
 For a [uv script](#run-a-single-file-with-uv), set the `omnicaliber-worker` version to match the CLI.
 If the script has a lockfile, run `uv lock --script PATH` with the path to the script.
 
-<!-- TODO(release:0.13.0): Verify the missing method message for Python workers. -->
-
-**Unreleased.** The [CLI from `main`](/how-to/build-cli/) shows the missing methods and the CLI version with the original errors.
+CLI 0.13.0 shows the missing methods and the CLI version with the original errors.
 The message does not identify the installed worker version.
 The check remains incomplete and the exit code is 2.
 
@@ -662,14 +658,14 @@ large document in less time. The rule does not change.
 1. Install the worker package with its `msgpack` extra:
 
    ```sh
-   python -m pip install "omnicaliber-worker[msgpack]==0.12.0"
+   python -m pip install "omnicaliber-worker[msgpack]==0.13.0"
    ```
 
    If you run a single file with uv, change the dependency in the script
    instead. Use the same version as before.
 
    ```python
-   # dependencies = ["omnicaliber-worker[msgpack]==0.12.0"]
+   # dependencies = ["omnicaliber-worker[msgpack]==0.13.0"]
    ```
 
 2. Add `encoding` to the manifest in `project.json`. Keep your existing

@@ -19,9 +19,7 @@ For CLI 0.12.0 and earlier, add this line to the `.gitignore` file at the reposi
 The pattern matches cache directories at any depth because it has no leading slash.
 Git continues to track files that you committed earlier.
 
-<!-- TODO(release:0.13.0): Verify the default cache exclusions. -->
-
-**Unreleased.** The [CLI from `main`](/how-to/build-cli/) writes `.omnicaliber-cache/.gitignore` if the file does not exist.
+CLI 0.13.0 writes `.omnicaliber-cache/.gitignore` if the file does not exist.
 The rules exclude the files that the CLI writes to the cache.
 
 Even a local Markdown check can save readable text in `.omnicaliber-cache/views`.

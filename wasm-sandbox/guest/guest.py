@@ -41,6 +41,24 @@ def _apply_stress(request: dict) -> None:
         raise types.Err("opened a socket")
 
 
+def _cache_probe(payload: dict) -> tuple[str | None, str]:
+    """Exercise host storage without importing a WASI service."""
+    reply = payload.get("cache_reply", {})
+    key = payload["prose"]["text"]
+    call = {"operation": "cache@1", "source": key, "revision": "1", "ttl_seconds": 300}
+    if not reply:
+        return json.dumps(dict(call, id="read", action="get")), ""
+    result = reply["result"]
+    if reply["id"] == "read":
+        if result["status"] == "hit" and result["value"] != "tea":
+            raise types.Err("unexpected cached value")
+        value = "x" * 65536 if "oversized" in key else "tea"
+        return json.dumps(
+            dict(call, action="put", id=result["status"], value=value)
+        ), ""
+    return None, f" ({reply['id']}, {result['status']})"
+
+
 class Worker(WorkerExport):
     """The exported `worker` interface: `check` for rules, `adapt` for formats."""
 
@@ -54,6 +72,11 @@ class Worker(WorkerExport):
             text = payload["prose"]["text"].encode("utf-8")
             # A request can name several rules. This guest has one, so it answers one.
             (check,) = payload["checks"]
+            diagnostic = ""
+            if payload.get("cache_enabled") and text.startswith(b"cache probe"):
+                callback, diagnostic = _cache_probe(payload)
+                if callback:
+                    return callback
             phrase = check["options"]["phrase"].encode("utf-8")
             if not phrase:
                 raise types.Err("phrase must not be empty")
@@ -75,7 +98,7 @@ class Worker(WorkerExport):
                 )
                 finding = {
                     "location": {"kind": "prose", "span": span},
-                    "message": "Avoid this phrase",
+                    "message": "Avoid this phrase" + diagnostic,
                 }
                 findings.append(finding if fix is None else {**finding, "fix": fix})
             return json.dumps(

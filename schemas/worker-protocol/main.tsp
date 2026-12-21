@@ -118,12 +118,39 @@ model RuleCheck {
   options: Record<unknown>;
 }
 
+/** Local storage callback. Only the host chooses the storage partition. */
+model CacheCall {
+  operation: "cache@1";
+  id: string;
+  action: "get" | "put" | "invalidate";
+  source: string;
+  revision: string;
+  ttl_seconds: uint32;
+  value?: string;
+}
+
+model CacheResult {
+  status: string;
+  @minValue(0)
+  age_seconds?: integer;
+  value?: string;
+}
+
+model CacheReply {
+  id: string;
+  result: CacheResult;
+}
+
 /**
  * Run rules on one document. The worker writes one response for each entry of
  * `checks`, in order, as soon as that rule finishes. The host can then keep the
  * finished rules' findings when a later rule crashes or runs out of time.
  */
 model CheckRequest extends Request {
+  /** Last callback reply when resuming a sandboxed check. */
+  cache_reply?: CacheReply;
+  /** The host offers local storage for this check. */
+  cache_enabled?: boolean;
   operation: "check";
 
   /** Absolute path of the configuration's directory. */

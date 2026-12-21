@@ -13,6 +13,11 @@ export type AdaptRequest = ExportRequest & {
   snapshot: Snapshot;
 };
 export type CheckRequest = Request & {
+  cache_reply?: CacheReply;
+  /**
+   * The host offers local storage for this check.
+   */
+  cache_enabled?: boolean;
   operation: 'check';
   /**
    * Absolute path of the configuration's directory.
@@ -241,6 +246,24 @@ export interface RuleCheck {
    */
   export: string;
   options: RecordUnknown;
+}
+export interface CacheCall {
+  operation: 'cache@1';
+  id: string;
+  action: 'get' | 'put' | 'invalidate';
+  source: string;
+  revision: string;
+  ttl_seconds: number;
+  value?: string;
+}
+export interface CacheResult {
+  status: string;
+  age_seconds?: number;
+  value?: string;
+}
+export interface CacheReply {
+  id: string;
+  result: CacheResult;
 }
 export interface FileReferences {
   origin: ReferenceTarget;

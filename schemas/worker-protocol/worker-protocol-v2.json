@@ -225,9 +225,101 @@
       ],
       "description": "One rule to run on a document."
     },
+    "CacheCall": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "cache@1"
+        },
+        "id": {
+          "type": "string"
+        },
+        "action": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "get"
+            },
+            {
+              "type": "string",
+              "const": "put"
+            },
+            {
+              "type": "string",
+              "const": "invalidate"
+            }
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "ttl_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation",
+        "id",
+        "action",
+        "source",
+        "revision",
+        "ttl_seconds"
+      ],
+      "description": "Local storage callback. Only the host chooses the storage partition."
+    },
+    "CacheResult": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "age_seconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status"
+      ]
+    },
+    "CacheReply": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/CacheResult"
+        }
+      },
+      "required": [
+        "id",
+        "result"
+      ]
+    },
     "CheckRequest": {
       "type": "object",
       "properties": {
+        "cache_reply": {
+          "$ref": "#/$defs/CacheReply",
+          "description": "Last callback reply when resuming a sandboxed check."
+        },
+        "cache_enabled": {
+          "type": "boolean",
+          "description": "The host offers local storage for this check."
+        },
         "operation": {
           "type": "string",
           "const": "check"

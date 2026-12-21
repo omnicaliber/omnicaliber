@@ -99,6 +99,7 @@ impl Host {
         mut request: protocol::CheckRequest,
         cancellation: &Cancellation,
     ) -> Vec<Result<Value, String>> {
+        request.cache_enabled = self.cache.as_ref().map(|_| true);
         let exports: Vec<_> = request
             .checks
             .iter()
@@ -111,7 +112,7 @@ impl Host {
         let limits = Limits {
             timeout: worker.timeout,
             bytes: ANSWER_BYTES,
-            callbacks: false,
+            callbacks: true,
         };
         let limits = (limits, usize::MAX);
         Box::pin(self.exchange(worker, request, &exports, limits, None, cancellation)).await
@@ -199,11 +200,24 @@ impl Host {
             return Err(Stop::All("the request's facts exceed 8 MiB".into()));
         }
         session.request(message);
+        let partition = if limits.callbacks && decisions.is_none() {
+            self.partition(worker)
+        } else {
+            None
+        };
         for (index, export) in exports.iter().enumerate() {
             let answer = session
                 .answer(limits, |message| async {
                     match decisions {
                         Some(decisions) => decisions.answer(message).await,
+                        None if message["operation"] == "cache@1" => {
+                            let cache = partition.clone();
+                            tokio::task::spawn_blocking(move || {
+                                super::cache::answer(cache.as_ref(), message)
+                            })
+                            .await
+                            .map_err(|e| e.to_string())
+                        }
                         None => Err("the rule declares no services".into()),
                     }
                 })

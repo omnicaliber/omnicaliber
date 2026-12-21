@@ -148,9 +148,7 @@ These conditions also apply:
 With CLI 0.12.0, both baseline options allow media when only `omnicaliber/unused-suppression` runs and needs no extraction.
 For example, a PNG beside a Markdown file can stay in the directory if no rule needs its text or pixels.
 
-<!-- TODO(release:0.13.0): Verify baseline eligibility for file-set members. -->
-
-**Unreleased.** The [CLI from `main`](/how-to/build-cli/) counts only members of a file set as inputs to that comparison.
+CLI 0.13.0 counts only members of a file set as inputs to that comparison.
 For example, a workflow comparison can share a directory with a PDF that all other rules skip.
 If a rule needs the PDF's text, the baseline check still fails.
 
@@ -188,9 +186,7 @@ A removal can mean that the new check omitted a file.
 Verify which files and rules the CLI checked before you replace `baseline.json`.
 For evidence of a repair, [compare saved runs](#save-and-compare-runs).
 
-<!-- TODO(release:0.13.0): Verify version 2 of the baseline comparison report. -->
-
-**Unreleased.** The [CLI from `main`](/how-to/build-cli/) changes the JSON report for `baseline-diff --output-format json` from version 1 to version 2.
+CLI 0.13.0 changes the JSON report for `baseline-diff --output-format json` from version 1 to version 2.
 If a script reads this report, check its `version` field.
 In version 2, `rules` gives totals by rule and `affected_files` counts files with additions or removals.
 Use the indices in each rule's `groups` array to find the file details in the top-level `groups` array.
@@ -416,9 +412,7 @@ If the second check omitted `document.md`, repeat it with that file and `--save-
 For `omnicaliber/link-text-matches-destination`, adding both destination files cannot confirm a label correction.
 The saved link lookup verifies that a target exists. It cannot verify the label.
 
-<!-- TODO(release:0.13.0): Verify the advice for uncertain findings in run-diff. -->
-
-**Unreleased.** The [CLI from `main`](/how-to/build-cli/) gives instructions for uncertain findings in the text report and the JSON `reason` field.
+CLI 0.13.0 gives instructions for uncertain findings in the text report and the JSON `reason` field.
 For example, if the CLI version changed, run both checks again with the same version and policy.
 
 In 0.11.0, a document worker can [declare its dependencies](/how-to/python-rule/#compare-saved-findings).
@@ -451,9 +445,7 @@ report stays the same. JSON and SARIF on standard output stay separate from
 these lines. Use `--quiet` or `--min-severity error` to hide progress and
 findings below error severity.
 
-<!-- TODO(release:0.13.0): Verify quiet output for skipped rules. -->
-
-**Unreleased.** With the [CLI from `main`](/how-to/build-cli/), `--quiet` also stops messages about skipped rules.
+With CLI 0.13.0, `--quiet` also stops messages about skipped rules.
 For example, put this rule in `omnicaliber.json` in the directory with your files.
 
 ```json
@@ -472,9 +464,7 @@ The CLI still shows errors and identifies text it could not check.
 
 ## Diagnose a cache miss
 
-<!-- TODO(release:0.13.0): Verify that cache diagnostics shipped. -->
-
-**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+Use CLI 0.13.0 or later.
 
 Use one file and change one input between checks. This example uses a
 local rule and makes no model requests. Run it in a shell with OpenSSL.

@@ -131,6 +131,27 @@ test "$(cat "${12}")" = "$3 signed"
             with self.subTest(command=args[0]):
                 self.invoke(2, "plugin", *args, error="sandbox-only policy")
 
+    def test_private_cache_survives_fresh_components(self) -> None:
+        self.invoke(0, "plugin", "fetch", "--locked", "--from", str(self.assets))
+        store = self.host / "observations"
+        for index in range(12):
+            (self.project / f"{index}.notes").write_text(
+                f"text: cache probe {index} tea"
+            )
+        (self.project / "big.notes").write_text("text: cache probe oversized tea")
+        args = ("check", "--worker-cache", str(store), "--worker-cache-scope")
+        files = [f"{index}.notes" for index in range(12)]
+        output = self.invoke(1, *args, "local", "big.notes", *files)
+        self.assertIn("miss, oversized", output)
+        self.assertEqual(output.count("miss, stored"), len(files))
+        size = (store / "entries").stat().st_size
+        for _ in range(2):
+            output = self.invoke(1, *args, "local", *files)
+            self.assertEqual(output.count("hit, stored"), len(files))
+            self.assertEqual((store / "entries").stat().st_size, size)
+        self.assertIn("miss, stored", self.invoke(1, *args, "ci", "0.notes"))
+        self.assertNotIn("stored", self.invoke(1, "check", "0.notes"))
+
     def test_offline_and_development_agree(self) -> None:
         manifest = str(self.assets / "manifest.json")
         args = ("--output-format", "json")

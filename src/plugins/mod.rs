@@ -6,6 +6,10 @@ mod adapters;
 mod admission;
 mod browser;
 #[cfg(not(target_arch = "wasm32"))]
+mod cache;
+#[cfg(not(target_arch = "wasm32"))]
+pub use cache::CacheLimits;
+#[cfg(not(target_arch = "wasm32"))]
 mod calls;
 #[cfg(not(target_arch = "wasm32"))]
 mod component;
@@ -95,6 +99,8 @@ pub struct Host {
     inputs: admission::Inputs,
     #[cfg(not(target_arch = "wasm32"))]
     pool: pool::Pool,
+    #[cfg(not(target_arch = "wasm32"))]
+    cache: Option<cache::Store>,
     #[cfg(not(target_arch = "wasm32"))]
     component: Option<Arc<dyn Component>>,
 }
@@ -187,6 +193,8 @@ impl Host {
             inputs: admission::Inputs::default(),
             #[cfg(not(target_arch = "wasm32"))]
             pool: pool::Pool::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            cache: None,
             #[cfg(not(target_arch = "wasm32"))]
             component: None,
         })

@@ -316,9 +316,7 @@ OmniCaliber's `baseline-diff` reads two baselines without accepting findings or
 writing either input. A removed acceptance does not mean that the defect was
 fixed. Errors and uncertain correspondence remain visible.
 
-<!-- TODO(release:0.13.0): Verify that the rule summary shipped. -->
-
-**Unreleased.** To try the rule summary, [build the CLI from `main`](/how-to/build-cli/).
+Use CLI 0.13.0 or later.
 
 Run `omnicaliber baseline-diff old.json new.json`. Start with the count of
 affected files for each rule. Go to the first group for that rule to see

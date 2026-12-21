@@ -201,6 +201,12 @@ struct Arguments {
     /// Maximum files checked in parallel; defaults to available CPUs, capped at 8.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=256))]
     jobs: Option<u16>,
+    /// Allow document workers to cache values in this private host directory.
+    #[arg(long, requires = "worker_cache_scope", conflicts_with_all = ["no_cache", "plugin_override"])]
+    worker_cache: Option<PathBuf>,
+    /// Identify the trust context for local worker data.
+    #[arg(long, requires = "worker_cache", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    worker_cache_scope: Option<String>,
     /// Record pseudonymous cache lookups in a new file for offline replay.
     #[arg(long, value_name="FILE", requires="trace_salt", conflicts_with_all=["no_cache","plan","enabled"])]
     #[arg(group = "study")]
@@ -1327,7 +1333,15 @@ struct PreparedRun {
     models: model_services::ModelServices,
 }
 
-fn attach_views(host: Host, args: &Arguments) -> Host {
+fn attach_caches(host: Host, args: &Arguments) -> Host {
+    let host = match (&args.worker_cache, &args.worker_cache_scope) {
+        (Some(path), Some(scope)) if !args.plan => host.with_worker_cache(
+            path.clone(),
+            scope.clone(),
+            omnicaliber_core::plugins::CacheLimits::default(),
+        ),
+        _ => host,
+    };
     let host = if let Some(d) = &args.diagnostics {
         host.with_cache_diagnostics(d.clone())
     } else {
@@ -1381,7 +1395,7 @@ async fn prepare_run(
     )?
     .with_format(args.format.as_deref())
     .with_jobs(worker_count(args.jobs));
-    let host = attach_views(host, args);
+    let host = attach_caches(host, args);
     let host = if args.dependencies.enabled() {
         host.with_dependency_report()
     } else {
@@ -2077,7 +2091,7 @@ mod tests {
             rows.join("\n"),
             r"omnicaliber
 omnicaliber baseline-diff <old> <new> output-format=text|json
-omnicaliber check <files> accounting-report base baseline budget cache-diagnostics cache-dir cache-namespace cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds write-baseline
+omnicaliber check <files> accounting-report base baseline budget cache-diagnostics cache-dir cache-namespace cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope write-baseline
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root

@@ -301,9 +301,7 @@ the CLI how to find these references and the records that they identify.
    `omnicaliber/stale-adr-reference` for the records, because a new record usually
    refers to the record that it replaces:
 
-   <!-- TODO(release:0.13.0): Verify that the rule shipped. -->
-
-   **Unreleased.** To try `omnicaliber/valid-adr-replacement`, [build the CLI from `main`](/how-to/build-cli/).
+   CLI 0.13.0 adds `omnicaliber/valid-adr-replacement`.
    With an earlier CLI, omit that rule.
 
    <!-- example: examples/docs/adr-references/omnicaliber.json -->

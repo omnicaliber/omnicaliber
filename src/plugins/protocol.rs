@@ -431,6 +431,240 @@ impl ::std::convert::From<&BooleanValue> for BooleanValue {
         value.clone()
     }
 }
+#[doc = "Local storage callback. Only the host chooses the storage partition."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Local storage callback. Only the host chooses the storage partition.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"action\","]
+#[doc = "    \"id\","]
+#[doc = "    \"operation\","]
+#[doc = "    \"revision\","]
+#[doc = "    \"source\","]
+#[doc = "    \"ttl_seconds\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"action\": {"]
+#[doc = "      \"anyOf\": ["]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"get\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"put\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"invalidate\""]
+#[doc = "        }"]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"id\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"operation\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"cache@1\""]
+#[doc = "    },"]
+#[doc = "    \"revision\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"source\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"ttl_seconds\": {"]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"maximum\": 4294967295.0,"]
+#[doc = "      \"minimum\": 0.0"]
+#[doc = "    },"]
+#[doc = "    \"value\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct CacheCall {
+    pub action: CacheCallAction,
+    pub id: ::std::string::String,
+    pub operation: ::std::string::String,
+    pub revision: ::std::string::String,
+    pub source: ::std::string::String,
+    pub ttl_seconds: u32,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub value: ::std::option::Option<::std::string::String>,
+}
+impl ::std::convert::From<&CacheCall> for CacheCall {
+    fn from(value: &CacheCall) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`CacheCallAction`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"anyOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"get\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"put\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"invalidate\""]
+#[doc = "    }"]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum CacheCallAction {
+    #[serde(rename = "get")]
+    Get,
+    #[serde(rename = "put")]
+    Put,
+    #[serde(rename = "invalidate")]
+    Invalidate,
+}
+impl ::std::convert::From<&Self> for CacheCallAction {
+    fn from(value: &CacheCallAction) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for CacheCallAction {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Get => f.write_str("get"),
+            Self::Put => f.write_str("put"),
+            Self::Invalidate => f.write_str("invalidate"),
+        }
+    }
+}
+impl ::std::str::FromStr for CacheCallAction {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "get" => Ok(Self::Get),
+            "put" => Ok(Self::Put),
+            "invalidate" => Ok(Self::Invalidate),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for CacheCallAction {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for CacheCallAction {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CacheCallAction {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "`CacheReply`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"id\","]
+#[doc = "    \"result\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"id\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"result\": {"]
+#[doc = "      \"$ref\": \"#/$defs/CacheResult\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct CacheReply {
+    pub id: ::std::string::String,
+    pub result: CacheResult,
+}
+impl ::std::convert::From<&CacheReply> for CacheReply {
+    fn from(value: &CacheReply) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`CacheResult`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"status\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"age_seconds\": {"]
+#[doc = "      \"type\": \"integer\","]
+#[doc = "      \"minimum\": 0.0"]
+#[doc = "    },"]
+#[doc = "    \"status\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"value\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct CacheResult {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub age_seconds: ::std::option::Option<u64>,
+    pub status: ::std::string::String,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub value: ::std::option::Option<::std::string::String>,
+}
+impl ::std::convert::From<&CacheResult> for CacheResult {
+    fn from(value: &CacheResult) -> Self {
+        value.clone()
+    }
+}
 #[doc = "Run rules on one document. The worker writes one response for each entry of\n`checks`, in order, as soon as that rule finishes. The host can then keep the\nfinished rules' findings when a later rule crashes or runs out of time."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
@@ -451,6 +685,14 @@ impl ::std::convert::From<&BooleanValue> for BooleanValue {
 #[doc = "    \"snapshot\""]
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
+#[doc = "    \"cache_enabled\": {"]
+#[doc = "      \"description\": \"The host offers local storage for this check.\","]
+#[doc = "      \"type\": \"boolean\""]
+#[doc = "    },"]
+#[doc = "    \"cache_reply\": {"]
+#[doc = "      \"description\": \"Last callback reply when resuming a sandboxed check.\","]
+#[doc = "      \"$ref\": \"#/$defs/CacheReply\""]
+#[doc = "    },"]
 #[doc = "    \"checks\": {"]
 #[doc = "      \"description\": \"Rules that require the same inputs.\","]
 #[doc = "      \"type\": \"array\","]
@@ -495,6 +737,12 @@ impl ::std::convert::From<&BooleanValue> for BooleanValue {
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct CheckRequest {
+    #[doc = "The host offers local storage for this check."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub cache_enabled: ::std::option::Option<bool>,
+    #[doc = "Last callback reply when resuming a sandboxed check."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub cache_reply: ::std::option::Option<CacheReply>,
     #[doc = "Rules that require the same inputs."]
     pub checks: ::std::vec::Vec<RuleCheck>,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]

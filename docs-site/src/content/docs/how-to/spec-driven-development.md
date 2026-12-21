@@ -577,9 +577,7 @@ The configuration does not check these conditions:
 
 ## Require section headings
 
-<!-- TODO(release:0.13.0): Verify that the required-sections rule shipped. -->
-
-**Unreleased.** To try `omnicaliber/required-sections`, [build the CLI from `main`](/how-to/build-cli/).
+Use CLI 0.13.0 or later for `omnicaliber/required-sections`.
 
 In `omnicaliber.json`, find the override for `docs/adr/[0-9][0-9][0-9][0-9]-*.md`.
 Add `omnicaliber/required-sections` to its `rules` object beside `omnicaliber/front-matter-schema`.

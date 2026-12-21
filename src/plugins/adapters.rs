@@ -314,6 +314,8 @@ impl Host {
         Ok((
             worker,
             protocol::CheckRequest {
+                cache_enabled: None,
+                cache_reply: None,
                 operation: protocol::CheckRequestOperation::Check,
                 protocol: worker.manifest.protocol.into(),
                 request: requests::UNNUMBERED,

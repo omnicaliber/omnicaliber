@@ -9,10 +9,7 @@ You must have permission to add workflows to the repository.
 
 ## Check files without review comments
 
-<!-- TODO(release:0.13.0): Verify that the public repository includes github/setup. -->
-
-**Unreleased.** Both workflows on this page need the new `github/setup` action.
-Use a commit that contains this action when it is available in the public repository.
+Both workflows use the `github/setup` action available from `v0.13.0`.
 
 Put this workflow in `.github/workflows/omnicaliber.yml` to run the check with read permission only.
 
@@ -30,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: omnicaliber/omnicaliber/github/setup@COMMIT
         with:
-          version: "0.12.0"
+          version: "0.13.0"
       - run: omnicaliber check .
 ```
 
@@ -80,7 +77,7 @@ The reporting action reads the CLI report and adds comments to new lines.
              persist-credentials: false
          - uses: omnicaliber/omnicaliber/github/setup@COMMIT
            with:
-             version: "0.12.0"
+             version: "0.13.0"
          - name: Check the files
            id: check
            run: |

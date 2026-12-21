@@ -2093,6 +2093,16 @@ A blank namespace shall fail when opening a cache. Invalid TTL arguments shall
 fail argument parsing. Users may select a new namespace after a model update,
 or bypass caching for independent repeated evaluations.
 
+### Worker storage
+
+Only `check` accepts `--worker-cache DIR --worker-cache-scope LABEL`.
+Supply both to grant [local worker storage](rules.md#local-worker-cache).
+Choose a dedicated private directory and a nonempty label for the trust
+context. The directory is relative to the working directory. A plan never
+opens it. The grant conflicts with `--no-cache` and `--plugin-override`.
+The decision cache
+directory, namespace, TTL and GitHub action have no effect on this store.
+
 ### Individual cache diagnostics
 
 For one input, `check --cache-diagnostics FILE --trace-salt SALT` shall

@@ -92,9 +92,47 @@ class _Dependencies:
 class Document(_TargetCount, _Dependencies):
     """One rule's view of the checked file."""
 
-    def __init__(self, request: Mapping) -> None:
+    def __init__(
+        self, request: Mapping, exchange: Callable[[dict], object] | None = None
+    ) -> None:
+        self._exchange = exchange if request.get("cache_enabled") is True else None
+        self._cache_calls = 0
         self._request = request
         self._dependencies: dict[str, str | None] | None = None
+
+    def cache(
+        self,
+        action: Literal["get", "put", "invalidate"],
+        source: str,
+        revision: str,
+        *,
+        ttl_seconds: int,
+        value: str | None = None,
+    ) -> dict:
+        """Read or update a local observation. Only a hit supplies a value."""
+        if self._exchange is None:
+            return {"status": "disabled"}
+        self._cache_calls += 1
+        identity = str(self._cache_calls)
+        call = {
+            "operation": "cache@1",
+            "id": identity,
+            "action": action,
+            "source": source,
+            "revision": revision,
+            "ttl_seconds": ttl_seconds,
+        }
+        if value is not None:
+            call["value"] = value
+        reply = self._exchange(call)
+        if not isinstance(reply, dict) or reply.get("id") != identity:
+            raise ValueError("cache callback identity mismatch")
+        result = reply.get("result")
+        if not isinstance(result, dict) or not isinstance(result.get("status"), str):
+            raise ValueError("invalid cache callback result")
+        if result["status"] == "hit" and not isinstance(result.get("value"), str):
+            raise ValueError("missing cached value")
+        return result
 
     @property
     def path(self) -> str | None:

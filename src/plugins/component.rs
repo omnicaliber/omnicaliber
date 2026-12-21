@@ -107,6 +107,9 @@ fn project(request: &Value, export: &str) -> Result<Value, String> {
                 .and_then(|items| items.iter().find(|item| item["export"] == export))
                 .ok_or("missing approved rule")?;
             message["operation"] = json!("check");
+            if request["cache_enabled"] == true {
+                message["cache_enabled"] = json!(true);
+            }
             message["root"] = json!("/");
             message["checks"] = json!([check]);
             message["prose"] = request["prose"].clone();
@@ -158,10 +161,28 @@ impl Host {
         export: &str,
     ) -> Result<Value, String> {
         let transport = self.component.clone().ok_or("missing sandbox transport")?;
-        let message = project(request.as_ref().map_err(Clone::clone)?, export)?;
-        let answer = tokio::task::spawn_blocking(move || transport.invoke(message))
-            .await
-            .map_err(|e| e.to_string())??;
+        let mut message = project(request.as_ref().map_err(Clone::clone)?, export)?;
+        let cache = self.partition(worker);
+        let answer = tokio::task::spawn_blocking(move || {
+            let mut ids = std::collections::BTreeSet::new();
+            loop {
+                let answer = transport.invoke(message.clone())?;
+                if message["operation"] != "check" || answer["operation"] != "cache@1" {
+                    return Ok::<_, String>(answer);
+                }
+                let id = answer["id"]
+                    .as_str()
+                    .ok_or("missing cache callback id")?
+                    .to_owned();
+                if id.is_empty() || id.len() > 128 || !ids.insert(id.clone()) || ids.len() > 4 {
+                    return Err("invalid or excessive component cache callbacks".into());
+                }
+                let result = super::cache::answer(cache.as_ref(), answer);
+                message["cache_reply"] = json!({"id":id,"result":result});
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())??;
         let result = calls::result(worker, 1, export, answer)??;
         for field in ["findings", "fragments"] {
             if result[field]

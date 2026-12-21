@@ -91,9 +91,7 @@ show that the values agree.
 
 ## Compare lists and object entries
 
-<!-- TODO(release:0.13.0): Verify that sequence and entry comparisons shipped. -->
-
-**Unreleased.** To try these links, [build the CLI from `main`](/how-to/build-cli/).
+Use CLI 0.13.0 or later.
 
 By default, a TypeScript array must have the same items in the same order as a Python list or tuple.
 Use `unordered` if the order can change. Each item must still occur the same number of times.
@@ -136,9 +134,7 @@ If the mismatch does not appear, repeat the check with `--no-ignore`.
 omnicaliber check --no-ignore --config sync-rules.json deploy/worker.toml
 ```
 
-<!-- TODO(release:0.13.0): Verify ignore handling in nested checkouts. -->
-
-**Unreleased.** The [CLI from `main`](/how-to/build-cli/) stops reading parent Git exclusions at the nearest checkout boundary.
+CLI 0.13.0 stops reading parent Git exclusions at the nearest checkout boundary.
 For example, an outer repository can ignore `*.py` without hiding `worker/settings.py` in a nested Git repository.
 The inner repository's exclusions, parent `.ignore` files and global Git patterns still apply.
 
