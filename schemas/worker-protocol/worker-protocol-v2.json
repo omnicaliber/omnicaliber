@@ -412,6 +412,10 @@
         "references": {
           "$ref": "#/$defs/FileReferences",
           "description": "Configured matches in this snapshot, present only for sets requiring references."
+        },
+        "declarations": {
+          "$ref": "#/$defs/Declarations",
+          "description": "Present only for sets requiring declarations."
         }
       },
       "required": [
@@ -619,6 +623,265 @@
         "reason"
       ],
       "additionalProperties": false
+    },
+    "Declarations": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/SourceIdentity"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "capability": {
+          "type": "string",
+          "const": "omnicaliber/declarations@1"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "declarations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeclarationFact"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "identity",
+        "capability",
+        "snapshot",
+        "complete",
+        "errors",
+        "declarations"
+      ]
+    },
+    "SourceIdentity": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "path"
+      ],
+      "description": "Complete heading extraction under the native adapter eligibility contract."
+    },
+    "DeclarationFact": {
+      "type": "object",
+      "properties": {
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LiteralPart"
+          },
+          "description": "Preorder traversal of an array or object initializer, including its root."
+        },
+        "id": {
+          "type": "string",
+          "description": "Evidence for the whole declaration."
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/DeclarationKind"
+        },
+        "value": {
+          "$ref": "#/$defs/DeclarationValue"
+        },
+        "value_id": {
+          "type": "string",
+          "description": "Evidence for the value expression, when one exists."
+        },
+        "comment": {
+          "type": "string",
+          "description": "Leading comment text joined with newlines, with evidence, when present."
+        },
+        "comment_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "value"
+      ],
+      "description": "Host-validated declaration evidence for rules."
+    },
+    "LiteralPart": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "array"
+            },
+            {
+              "type": "string",
+              "const": "object"
+            },
+            {
+              "type": "string",
+              "const": "leaf"
+            },
+            {
+              "type": "string",
+              "const": "spread"
+            }
+          ]
+        },
+        "value": {
+          "$ref": "#/$defs/DeclarationValue",
+          "description": "Leaves include a reason when their value is unknown."
+        },
+        "reference": {
+          "type": "string",
+          "description": "A bare identifier, without name resolution."
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "description": "One occurrence in a TypeScript or Python initializer. Parent IDs refer to earlier parts."
+    },
+    "DeclarationValue": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/StringValue"
+        },
+        {
+          "$ref": "#/$defs/NumberValue"
+        },
+        {
+          "$ref": "#/$defs/BooleanValue"
+        },
+        {
+          "$ref": "#/$defs/NullValue"
+        },
+        {
+          "$ref": "#/$defs/NotEvaluableValue"
+        }
+      ]
+    },
+    "StringValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "description": "Named scalar projection. Decimal values preserve original JSON spelling.",
+      "additionalProperties": false
+    },
+    "NumberValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "number"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "description": "A declared value compared by meaning. Numbers are exact decimals in canonical\nform: an optional `-`, no leading zeros, no exponent, and no trailing\nfractional zeros, so `10_000_000`, `1e7`, and `10000000.0` are all `10000000`."
+    },
+    "BooleanValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "boolean"
+        },
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "NullValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "null"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "NotEvaluableValue": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "not-evaluable"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "description": "A value that is not a literal, such as an expression, reference, or collection."
+    },
+    "DeclarationKind": {
+      "type": "string",
+      "enum": [
+        "constant",
+        "static",
+        "variable",
+        "key"
+      ],
+      "description": "Declaration forms: Rust/JS `const`, Rust `static`, other bindings, and configuration keys."
     },
     "CollectedFile": {
       "type": "object",
@@ -918,6 +1181,30 @@
       "description": "`check` result: every finding that one rule produced.",
       "additionalProperties": false
     },
+    "DeclarationLocation": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "declaration"
+          ]
+        },
+        "identity": {
+          "type": "string"
+        },
+        "fact": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "identity",
+        "fact"
+      ],
+      "description": "Evidence from this member's declaration projection.",
+      "additionalProperties": false
+    },
     "Fact": {
       "type": "object",
       "properties": {
@@ -929,6 +1216,9 @@
             },
             {
               "$ref": "#/$defs/SourceLocation"
+            },
+            {
+              "$ref": "#/$defs/DeclarationLocation"
             }
           ],
           "description": "Where the fact is. A finding on a fact without one reports the whole file."
@@ -1332,22 +1622,6 @@
       "description": "One ordered heading with an opaque identity and original UTF-8 envelope.",
       "additionalProperties": false
     },
-    "SourceIdentity": {
-      "type": "object",
-      "properties": {
-        "role": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "role",
-        "path"
-      ],
-      "description": "Complete heading extraction under the native adapter eligibility contract."
-    },
     "AvailableSource": {
       "type": "object",
       "properties": {
@@ -1528,24 +1802,6 @@
         "reason"
       ]
     },
-    "StringValue": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "string"
-        },
-        "value": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "kind",
-        "value"
-      ],
-      "description": "Named scalar projection. Decimal values preserve original JSON spelling.",
-      "additionalProperties": false
-    },
     "DecimalValue": {
       "type": "object",
       "properties": {
@@ -1560,36 +1816,6 @@
       "required": [
         "kind",
         "value"
-      ],
-      "additionalProperties": false
-    },
-    "BooleanValue": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "boolean"
-        },
-        "value": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "kind",
-        "value"
-      ],
-      "additionalProperties": false
-    },
-    "NullValue": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "null"
-        }
-      },
-      "required": [
-        "kind"
       ],
       "additionalProperties": false
     },
@@ -1923,201 +2149,6 @@
         "documentation"
       ],
       "description": "Host-validated comment and syntax evidence for semantic rules."
-    },
-    "Declarations": {
-      "type": "object",
-      "properties": {
-        "source": {
-          "$ref": "#/$defs/SourceIdentity"
-        },
-        "identity": {
-          "type": "string"
-        },
-        "capability": {
-          "type": "string",
-          "const": "omnicaliber/declarations@1"
-        },
-        "snapshot": {
-          "$ref": "#/$defs/Snapshot"
-        },
-        "complete": {
-          "type": "boolean"
-        },
-        "errors": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "declarations": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/DeclarationFact"
-          }
-        }
-      },
-      "required": [
-        "source",
-        "identity",
-        "capability",
-        "snapshot",
-        "complete",
-        "errors",
-        "declarations"
-      ]
-    },
-    "DeclarationFact": {
-      "type": "object",
-      "properties": {
-        "parts": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/LiteralPart"
-          },
-          "description": "Preorder traversal of an array or object initializer, including its root."
-        },
-        "id": {
-          "type": "string",
-          "description": "Evidence for the whole declaration."
-        },
-        "name": {
-          "type": "string"
-        },
-        "kind": {
-          "$ref": "#/$defs/DeclarationKind"
-        },
-        "value": {
-          "$ref": "#/$defs/DeclarationValue"
-        },
-        "value_id": {
-          "type": "string",
-          "description": "Evidence for the value expression, when one exists."
-        },
-        "comment": {
-          "type": "string",
-          "description": "Leading comment text joined with newlines, with evidence, when present."
-        },
-        "comment_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "name",
-        "kind",
-        "value"
-      ],
-      "description": "Host-validated declaration evidence for rules."
-    },
-    "LiteralPart": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "parent": {
-          "type": "string"
-        },
-        "key": {
-          "type": "string"
-        },
-        "kind": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "array"
-            },
-            {
-              "type": "string",
-              "const": "object"
-            },
-            {
-              "type": "string",
-              "const": "leaf"
-            },
-            {
-              "type": "string",
-              "const": "spread"
-            }
-          ]
-        },
-        "value": {
-          "$ref": "#/$defs/DeclarationValue",
-          "description": "Leaves include a reason when their value is unknown."
-        },
-        "reference": {
-          "type": "string",
-          "description": "A bare identifier, without name resolution."
-        }
-      },
-      "required": [
-        "id",
-        "kind"
-      ],
-      "description": "One occurrence in a TypeScript or Python initializer. Parent IDs refer to earlier parts."
-    },
-    "DeclarationValue": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/StringValue"
-        },
-        {
-          "$ref": "#/$defs/NumberValue"
-        },
-        {
-          "$ref": "#/$defs/BooleanValue"
-        },
-        {
-          "$ref": "#/$defs/NullValue"
-        },
-        {
-          "$ref": "#/$defs/NotEvaluableValue"
-        }
-      ]
-    },
-    "NumberValue": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "number"
-        },
-        "value": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "kind",
-        "value"
-      ],
-      "description": "A declared value compared by meaning. Numbers are exact decimals in canonical\nform: an optional `-`, no leading zeros, no exponent, and no trailing\nfractional zeros, so `10_000_000`, `1e7`, and `10000000.0` are all `10000000`."
-    },
-    "NotEvaluableValue": {
-      "type": "object",
-      "properties": {
-        "kind": {
-          "type": "string",
-          "const": "not-evaluable"
-        },
-        "reason": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "kind",
-        "reason"
-      ],
-      "description": "A value that is not a literal, such as an expression, reference, or collection."
-    },
-    "DeclarationKind": {
-      "type": "string",
-      "enum": [
-        "constant",
-        "static",
-        "variable",
-        "key"
-      ],
-      "description": "Declaration forms: Rust/JS `const`, Rust `static`, other bindings, and configuration keys."
     },
     "RelationshipFacts": {
       "type": "object",

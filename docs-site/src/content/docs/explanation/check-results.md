@@ -35,10 +35,9 @@ Refer to the documentation of the rule.
 
 ## Rules that cannot check a file
 
-Some rules cannot check some types of file. For rules you configure, the CLI
-shows details for files you name and a count for files it finds in directories
-or through globs. Use `--verbose` to see all skips, including default rules you
-did not request and file sets with no matching inputs.
+A heading rule can check Markdown and skip JSON in the same run.
+Use `--verbose` to see why a rule skipped a file.
+Use `--rule-coverage` to compare the number of files each rule checked and skipped.
 
 A skip is not a failure, and the run can still be complete.
 A run with no findings can therefore contain files that a rule did not check.

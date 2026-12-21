@@ -80,7 +80,6 @@ pub(crate) async fn run(
 ) -> Result<u8, String> {
     let super::PreparedInputs {
         inputs,
-        named,
         discovery_notes: discovery,
         loaded,
         ..
@@ -108,7 +107,6 @@ pub(crate) async fn run(
         active: super::config_file::find(args.config.as_deref(), &cwd)?.path,
         args,
         inputs,
-        named,
         cwd,
         network,
         budget,
@@ -190,7 +188,6 @@ struct Session {
     active: Option<PathBuf>,
     args: Arguments,
     inputs: Vec<RunInput>,
-    named: HashSet<String>,
     /// The working directory that `inputs` were resolved from.
     cwd: PathBuf,
     network: super::Network,
@@ -333,10 +330,19 @@ impl Session {
     /// backend and provider so this cycle's extraction and decisions abort when it
     /// is raised.
     async fn prepare(&mut self, cancel: &Cancellation) -> Result<Prepared, String> {
+        let loaded = super::read_config(&self.args)?;
+        if let Some(options) =
+            super::worktree_cache::change(&self.args, loaded.0.cache.scope).await?
+        {
+            self.network = super::network_at(&options, &self.cwd)?;
+            self.cache = super::model_services::SharedCache::default();
+            self.args.host.cache.network = options;
+        }
         let args = &self.args;
         let account = self.budget.as_ref().map(Budget::account).transpose()?;
         let super::PreparedRun { plan, models } =
-            super::prepare_run(args, &self.inputs, None, account, &self.cache, None).await?;
+            super::prepare_run(args, &self.inputs, Some(loaded), account, &self.cache, None)
+                .await?;
         let host = plan.host();
         let adapted = |input: &RunInput| {
             host.configuration()
@@ -393,7 +399,7 @@ impl Session {
             discovery.print(&self.args, Some(report));
         }
         // Edits rarely change which rules apply, so repeat the summary only then.
-        let summary = super::skip_summary(&self.args, &self.named, &finished.outcome.skips, report);
+        let summary = super::skip_summary(&self.args, &finished.outcome.skips, report);
         if summary != self.skips {
             for line in &summary {
                 eprintln!("{}", omnicaliber_core::reporting::escape_lines(line));

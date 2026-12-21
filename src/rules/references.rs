@@ -61,7 +61,7 @@ pub fn check_references(
         if !suppressions.suppressed(document, rule_id, reference.span.start) {
             report.findings.push(Finding {
                 rule_id: crate::rule_id::RuleId::from_static(rule_id),
-                finding_code: Some(finding_code),
+                finding_code: Some(finding_code.into()),
                 reference_type: match &reference.kind {
                     ReferenceKind::Path { reference_type, .. }
                     | ReferenceKind::Symbol { reference_type, .. } => Some(reference_type.clone()),

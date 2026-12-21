@@ -102,11 +102,12 @@ pub(crate) struct DocumentInputs {
     pub front_matter: bool,
     pub data: bool,
     pub references: bool,
+    pub declarations: bool,
 }
 impl DocumentInputs {
     /// Read a `requires` array, which names each input at most once.
     pub(crate) fn parse(requires: &[String]) -> Option<Self> {
-        Self::parse_set(requires).filter(|inputs| !inputs.references)
+        Self::parse_set(requires).filter(|inputs| !inputs.references && !inputs.declarations)
     }
 
     pub(crate) fn parse_set(requires: &[String]) -> Option<Self> {
@@ -116,6 +117,7 @@ impl DocumentInputs {
                 "prose" => &mut inputs.prose,
                 "source" => &mut inputs.source,
                 "data" => &mut inputs.data,
+                "declarations" => &mut inputs.declarations,
                 "references" => &mut inputs.references,
                 "front_matter" => &mut inputs.front_matter,
                 _ => return None,
@@ -194,11 +196,23 @@ pub(crate) fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, Str
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 pub(crate) fn schema(schema: &Value, value: &Value, name: &str) -> Result<(), String> {
+    schema_with_location(schema, value, name, |_, message| message)
+}
+
+pub(crate) fn schema_with_location(
+    schema: &Value,
+    value: &Value,
+    name: &str,
+    locate: impl FnOnce(&str, String) -> String,
+) -> Result<(), String> {
     let validator = jsonschema::validator_for(schema)
         .map_err(|e| format!("{name}: invalid options schema: {e}"))?;
-    validator
-        .validate(value)
-        .map_err(|e| format!("{name}: invalid options at {}: {e}", e.instance_path()))
+    validator.validate(value).map_err(|e| {
+        locate(
+            e.instance_path().as_str(),
+            format!("{name}: invalid options at {}: {e}", e.instance_path()),
+        )
+    })
 }
 pub(crate) fn identity(id: &str) -> Result<(), String> {
     if id.is_empty()

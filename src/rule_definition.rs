@@ -326,14 +326,18 @@ impl Descriptor {
     /// # Errors
     /// Rejects invalid structure and semantic relationships, including disabled settings.
     pub fn validate(&self, options: Value) -> Result<ValidatedRule, String> {
-        self.finish_validation(self.parse_options(options)?)
+        self.finish_validation(self.parse_options(options, |_, message| message)?)
     }
-    fn parse_options(&self, options: Value) -> Result<ParsedRule, String> {
+    fn parse_options(
+        &self,
+        options: Value,
+        locate: impl FnOnce(&str, String) -> String,
+    ) -> Result<ParsedRule, String> {
         self.validator()?.validate(&options).map_err(|error| {
-            format!(
-                "{}: options{}: {error}",
-                self.metadata.id,
-                error.instance_path()
+            let path = error.instance_path().as_str();
+            locate(
+                path,
+                format!("{}: options{path}: {error}", self.metadata.id),
             )
         })?;
         (self.parse)(options).map_err(|error| format!("{}: options: {error}", self.metadata.id))
@@ -722,6 +726,15 @@ impl Registry {
     /// # Errors
     /// Rejects unknown identities or invalid options.
     pub fn validate(&self, id: &str, options: Value) -> Result<ValidatedRule, String> {
+        self.validate_with_location(id, options, |_, message| message)
+    }
+
+    pub(crate) fn validate_with_location(
+        &self,
+        id: &str,
+        options: Value,
+        locate: impl FnOnce(&str, String) -> String,
+    ) -> Result<ValidatedRule, String> {
         let descriptor = self.get(id).ok_or_else(|| format!("unknown rule: {id}"))?;
         let key = cache_key(id, &options);
         let mut cache = self
@@ -731,7 +744,7 @@ impl Registry {
         if let Some(validated) = cache.get(&key) {
             return Ok(validated.clone());
         }
-        let parsed = descriptor.parse_options(options)?;
+        let parsed = descriptor.parse_options(options, locate)?;
         let normalized_key = cache_key(id, &parsed.options);
         if let Some(validated) = cache.get(&normalized_key).cloned() {
             cache.insert(key, validated.clone());

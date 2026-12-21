@@ -14,6 +14,7 @@ use omnicaliber_core::reporting::escape_lines;
 
 mod composition;
 mod config_file;
+mod worktree_cache;
 use config_file::{Loaded, read_config_from};
 
 #[cfg(test)]
@@ -173,8 +174,9 @@ struct Arguments {
     save_run: Option<PathBuf>,
     #[command(flatten)]
     dependencies: dependencies::Options,
-    /// Show which runner produced each finding, and its full evidence as JSON,
-    /// and list every skipped rule and symlink in text output.
+    /// List skipped rules and symlinks on stderr, even with --quiet.
+    /// Checks hide routine rule skips by default. In text output, also
+    /// show each finding's runner and full evidence as JSON.
     #[arg(long)]
     verbose: bool,
     /// Summarize rule coverage for this run on stderr or in the JSON report.
@@ -201,11 +203,14 @@ struct Arguments {
     /// Maximum files checked in parallel; defaults to available CPUs, capped at 8.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=256))]
     jobs: Option<u16>,
+    /// Share cached views, decisions and network observations across trusted Git worktrees.
+    #[arg(long, value_name = "LABEL", conflicts_with_all = ["cache_dir", "plugin_override"], group = "worker_storage")]
+    worktree_cache: Option<String>,
     /// Allow document workers to cache values in this private host directory.
-    #[arg(long, requires = "worker_cache_scope", conflicts_with_all = ["no_cache", "plugin_override"])]
+    #[arg(long, group = "worker_storage", requires = "worker_cache_scope", conflicts_with_all = ["no_cache", "plugin_override"])]
     worker_cache: Option<PathBuf>,
     /// Identify the trust context for local worker data.
-    #[arg(long, requires = "worker_cache", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    #[arg(long, conflicts_with_all = ["no_cache", "plugin_override"], value_parser = clap::builder::NonEmptyStringValueParser::new())]
     worker_cache_scope: Option<String>,
     /// Record pseudonymous cache lookups in a new file for offline replay.
     #[arg(long, value_name="FILE", requires="trace_salt", conflicts_with_all=["no_cache","plan","enabled"])]
@@ -252,13 +257,10 @@ struct NetworkArguments {
     #[arg(long)]
     no_cache: bool,
     /// Cache directory, relative to the working directory or the MCP workspace root.
-    #[arg(
-        long,
-        env = "OMNICALIBER_CACHE_DIR",
-        default_value = omnicaliber_core::cache_directory::DEFAULT,
-        value_name = "DIR"
-    )]
-    cache_dir: PathBuf,
+    #[arg(long, env = "OMNICALIBER_CACHE_DIR", value_name = "DIR")]
+    cache_dir: Option<PathBuf>,
+    #[arg(skip)]
+    shared: Option<Arc<worktree_cache::Shared>>,
 }
 
 #[derive(Clone, clap::Args)]
@@ -399,7 +401,7 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
             args.local_test = true;
             check(args, Some(manifest)).await
         }
-        Command::Plugin(options) => plugin_cli::run(options).await,
+        Command::Plugin(options) => Box::pin(plugin_cli::run(options)).await,
         Command::Rule(plugin_cli::RuleCommand::List) => print_builtin_rules().map(|()| 0),
         Command::Rule(plugin_cli::RuleCommand::Explain { id }) => {
             print_rule_explanation(&id).map(|()| 0)
@@ -438,13 +440,22 @@ async fn check(mut args: Arguments, test: Option<PathBuf>) -> Result<u8, String>
 }
 
 async fn lint(mut args: Arguments) -> Result<u8, String> {
-    let network = network(&args)?;
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let selected = prepare_check(&mut args, &cwd)?;
+    let mut selected = prepare_check(&mut args, &cwd)?;
     validate_fix(&args, &selected.inputs)?;
     if args.watch.enabled {
+        let network = network(&args)?;
         return Box::pin(watch::run(args, selected, cwd, network)).await;
     }
+    if selected.loaded.is_none() {
+        selected.loaded = Some(read_config(&args)?);
+    }
+    if let Some((config, _)) = &selected.loaded
+        && let Some(options) = worktree_cache::change(&args, config.cache.scope).await?
+    {
+        args.host.cache.network = options;
+    }
+    let network = network(&args)?;
     let Some(path) = &args.cache_diagnostics else {
         return Box::pin(lint_once(args, selected, cwd, network)).await;
     };
@@ -494,7 +505,6 @@ async fn lint_once(
 ) -> Result<u8, String> {
     let PreparedInputs {
         inputs,
-        named,
         loaded,
         whole_project,
         discovery_notes,
@@ -542,7 +552,7 @@ async fn lint_once(
         fix_or_check(&args, prepared, network, settings, &presentation),
     )
     .await?;
-    report_skips(&args, &named, &skips, &mut report);
+    report_skips(&args, &skips, &mut report);
     // Checks without a cancellation point can finish after Ctrl-C.
     let interrupted = cancel.cancelled();
     let finalized = finalize(&args, report, unmatched, interrupted, discovery_notes)?;
@@ -805,14 +815,13 @@ fn print_file(
 }
 
 /// Combine skips known at planning time with those found after reading file
-/// types. Count each discovered input once, even when both stages skipped it.
+/// types. Record both even when the CLI omits the details.
 fn report_skips(
     args: &Arguments,
-    named: &HashSet<String>,
     skips: &omnicaliber_core::execution::run::skips::Applicability,
     report: &mut RunReport,
 ) {
-    for line in skip_summary(args, named, skips, report)
+    for line in skip_summary(args, skips, report)
         .into_iter()
         .chain(unread_notes(report))
     {
@@ -823,47 +832,22 @@ fn report_skips(
 
 fn skip_summary(
     args: &Arguments,
-    named: &HashSet<String>,
     skips: &omnicaliber_core::execution::run::skips::Applicability,
     report: &RunReport,
 ) -> Vec<String> {
-    if !args.verbose && (args.rule_coverage || (args.output.quiet && !args.plan)) {
+    if !args.verbose && !args.plan {
         return Vec::new();
     }
-    let full =
-        args.plan || args.verbose || args.output_format.is_some_and(OutputFormat::is_aggregate);
-    let mut discovered = HashSet::new();
-    let mut detail = |key: &str| {
-        if full || named.contains(key) {
-            true
-        } else {
-            discovered.insert(key.to_owned());
-            false
-        }
-    };
-    let mut lines = if full {
-        skips.summary()
-    } else {
-        skips.requested_summary(&mut detail)
-    };
+    let mut lines = skips.summary();
     for artifact in report.artifacts() {
-        if !artifact.skipped().is_empty() && detail(artifact.path()) {
-            lines.extend(artifact.skipped().iter().map(|skip| {
-                format!(
-                    "{}: skipped {}: {}",
-                    artifact.path(),
-                    skip.rule,
-                    skip.reason
-                )
-            }));
-        }
-    }
-    let count = discovered.len();
-    if count > 0 {
-        let noun = if count == 1 { "file" } else { "files" };
-        lines.push(format!(
-            "Some rules don't apply to {count} {noun}. Use --verbose to list them."
-        ));
+        lines.extend(artifact.skipped().iter().map(|skip| {
+            format!(
+                "{}: skipped {}: {}",
+                artifact.path(),
+                skip.rule,
+                skip.reason
+            )
+        }));
     }
     lines
 }
@@ -1333,13 +1317,25 @@ struct PreparedRun {
     models: model_services::ModelServices,
 }
 
-fn attach_caches(host: Host, args: &Arguments) -> Host {
+fn attach_caches(host: Host, args: &Arguments) -> Result<Host, String> {
+    let cache_args = &args.host.cache;
     let host = match (&args.worker_cache, &args.worker_cache_scope) {
         (Some(path), Some(scope)) if !args.plan => host.with_worker_cache(
             path.clone(),
             scope.clone(),
             omnicaliber_core::plugins::CacheLimits::default(),
         ),
+        (None, Some(scope)) if !args.plan => host.with_worktree_worker_cache(
+            cache_args.network.directory().join("workers"),
+            scope.clone(),
+            omnicaliber_core::plugins::CacheLimits::default(),
+            cache_args
+                .network
+                .shared
+                .as_ref()
+                .map(|shared| shared.checkout.as_path())
+                .ok_or("missing Git checkout")?,
+        )?,
         _ => host,
     };
     let host = if let Some(d) = &args.diagnostics {
@@ -1347,16 +1343,15 @@ fn attach_caches(host: Host, args: &Arguments) -> Host {
     } else {
         host
     };
-    let cache_args = &args.host.cache;
-    if !args.plan && !cache_args.network.no_cache {
+    Ok(if !args.plan && !cache_args.network.no_cache {
         host.with_view_cache(omnicaliber_core::view_cache::ViewCache::new(
-            &cache_args.network.cache_dir,
+            cache_args.network.directory(),
             &cache_args.cache_namespace,
             std::time::Duration::from_secs(cache_args.cache_ttl_seconds),
         ))
     } else {
         host
-    }
+    })
 }
 
 fn report_views(cache: Option<&omnicaliber_core::view_cache::ViewCache>) {
@@ -1395,7 +1390,7 @@ async fn prepare_run(
     )?
     .with_format(args.format.as_deref())
     .with_jobs(worker_count(args.jobs));
-    let host = attach_caches(host, args);
+    let host = attach_caches(host, args)?;
     let host = if args.dependencies.enabled() {
         host.with_dependency_report()
     } else {
@@ -1601,7 +1596,6 @@ impl DiscoveryNotes {
 struct PreparedInputs {
     discovery_notes: DiscoveryNotes,
     inputs: Vec<RunInput>,
-    named: HashSet<String>,
     /// The configuration, when discovery read it.
     loaded: Option<(Config, PathBuf)>,
     /// Whether the arguments cover the whole project.
@@ -1761,14 +1755,6 @@ fn prepare_inputs(
             }
         }
     }
-    // A baseline can give a literal and a discovered path the same key.
-    // Remember the request even when discovery supplied the first spelling.
-    let paths: HashSet<_> = args.files.iter().map(PathBuf::as_path).collect();
-    let named = inputs
-        .iter()
-        .filter(|input| paths.contains(std::path::Path::new(input.display())))
-        .map(|input| input.key().to_owned())
-        .collect();
     let mut seen = HashSet::new();
     inputs.retain(|input| seen.insert(input.key().to_owned()));
     if !discovery_notes.failed() {
@@ -1778,7 +1764,6 @@ fn prepare_inputs(
         whole_project: whole_project && !discovery_notes.traversal_failed(),
         discovery_notes,
         inputs,
-        named,
         loaded,
     })
 }
@@ -1866,13 +1851,31 @@ fn network(args: &Arguments) -> Result<Network, String> {
     network_at(&args.host.cache.network, std::path::Path::new("."))
 }
 
+impl NetworkArguments {
+    fn directory(&self) -> &std::path::Path {
+        self.cache_dir
+            .as_deref()
+            .or_else(|| self.shared.as_ref().map(|s| s.directory.as_path()))
+            .unwrap_or_else(|| std::path::Path::new(omnicaliber_core::cache_directory::DEFAULT))
+    }
+
+    fn database(&self, root: &std::path::Path) -> omnicaliber_core::cache_directory::Database {
+        let database =
+            omnicaliber_core::cache_directory::Database::for_workspace(root, self.directory());
+        if self.shared.is_some() {
+            database.coordinate_processes()
+        } else {
+            database
+        }
+    }
+}
+
 /// Network services whose caches live under `root`. Both share the decision
 /// database; `--no-cache` disables both caches.
 fn network_at(args: &NetworkArguments, root: &std::path::Path) -> Result<Network, String> {
     use omnicaliber_core::issue_state::{GitHubTransport, IssueCacheStorage, IssueStates};
     use omnicaliber_core::url_fetch::{CacheStorage, HttpFetcher, UrlRetrieval};
-    let database =
-        omnicaliber_core::cache_directory::Database::for_workspace(root, &args.cache_dir);
+    let database = args.database(root);
     let (urls, issues) = if args.no_cache {
         (CacheStorage::Disabled, IssueCacheStorage::Disabled)
     } else {
@@ -2091,7 +2094,7 @@ mod tests {
             rows.join("\n"),
             r"omnicaliber
 omnicaliber baseline-diff <old> <new> output-format=text|json
-omnicaliber check <files> accounting-report base baseline budget cache-diagnostics cache-dir cache-namespace cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope write-baseline
+omnicaliber check <files> accounting-report base baseline budget cache-diagnostics cache-dir cache-namespace cache-ttl-seconds config decision-trace dependency-report dependency-rule dependency-target env-file error-on=skipped-symlink|unmatched-override estimate-reuse-from files-from fix fix-dry-run force-exclude format jobs min-severity=info|warning|error no-cache no-env-file no-ignore null output-format=text|json|sarif plan plugin-override pre-commit project quiet rule rule-coverage sandbox-only save-run show-low-confidence trace-salt unsafe-fixes verbose watch watch-debounce-ms watch-poll watch-refresh-seconds worker-cache worker-cache-scope worktree-cache write-baseline
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root
@@ -2328,7 +2331,7 @@ omnicaliber test <suite> budget"
         let digest = Snapshot::new(b"captured pixels").digest().to_owned();
         let finding = Finding {
             rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/image-alt-jev"),
-            finding_code: Some("unrelated-alt"),
+            finding_code: Some("unrelated-alt".into()),
             reference_type: None,
             structured: None,
             message: "Alternative describes another image".into(),

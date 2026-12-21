@@ -16,6 +16,14 @@
         "registry": { "requires": ["data"] }
       },
       "options_schema": { "type": "object", "additionalProperties": false }
+    },
+    "action-parity": {
+      "sets": {
+        "typescript": { "requires": ["declarations"] },
+        "python": { "requires": ["declarations"] }
+      },
+      "guidance": "Keep ACTIONS in the same order in TypeScript and Python.",
+      "options_schema": { "type": "object", "additionalProperties": false }
     }
   }
 }

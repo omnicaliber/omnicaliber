@@ -18,6 +18,29 @@ fn schema() -> JsonSchema {
 }
 
 #[test]
+fn cache_scope_agrees_with_the_schema_and_cannot_grant_storage() {
+    let validator = schema();
+    for (policy, valid) in [
+        (json!({}), true),
+        (json!({"scope":"repository"}), true),
+        (json!({"scope":"worktree"}), true),
+        (json!({"scope":"global"}), false),
+        (json!({"scope":null}), false),
+        (
+            json!({"scope":"repository","worker_cache_scope":"dev"}),
+            false,
+        ),
+        (json!({"directory":"/tmp/cache"}), false),
+    ] {
+        let value = json!({"rules": {}, "cache": policy});
+        let source = value.to_string();
+        let document = Document::parse_json(&source).unwrap();
+        assert_eq!(validator.validate(&document).is_empty(), valid, "{value}");
+        assert_eq!(serde_json::from_value::<Config>(value).is_ok(), valid);
+    }
+}
+
+#[test]
 fn bounds_schema_and_runtime_accept_null_inheritance_and_reject_bad_policies() {
     let validator = schema();
     let valid = json!({"rules":{"omnicaliber/numeric-bound":{ "options": { "bounds":{"lower":"$.a","upper":"$.b"} } }},"overrides":[{"files":["*.json"],"rules":{"omnicaliber/numeric-bound":{ "options": null }}}]});
@@ -135,6 +158,7 @@ fn plugin_configs_match_schema() {
         "plugins/dependencies/python-policy.json",
         "plugins/dependencies/typescript-policy.json",
         "examples/docs/adr-references/omnicaliber.json",
+        "examples/docs/adr-sections/omnicaliber.json",
         "examples/docs/javascript-worker/policy.json",
         "examples/docs/pangram/policy.json",
         "examples/docs/path-references/omnicaliber.json",

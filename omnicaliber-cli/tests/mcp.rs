@@ -890,7 +890,7 @@ fn tools_report_rules_skipped_for_the_type_of_a_file() {
         &unreachable_provider(),
         &[],
     );
-    let output = command_line(&client, &["draft.md"]);
+    let output = command_line(&client, &["--verbose", "draft.md"]);
     let expected = String::from_utf8(output.stderr).unwrap();
     for tool in ["lint", "fix"] {
         let response = client.request(

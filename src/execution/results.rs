@@ -56,7 +56,7 @@ pub struct Finding {
     /// Stable rule identifier.
     pub rule_id: crate::rule_id::RuleId,
     /// Stable code for the kind of finding within the rule.
-    pub finding_code: Option<&'static str>,
+    pub finding_code: Option<std::borrow::Cow<'static, str>>,
     /// Configured reference type that matched this occurrence, if any.
     pub reference_type: Option<String>,
     /// Structured record and field identity, when the input supplies it.
@@ -93,7 +93,7 @@ impl FindingOrder for Finding {
         (
             self.span.start,
             self.rule_id.as_str(),
-            self.finding_code,
+            self.finding_code.as_deref(),
             &self.message,
         )
     }

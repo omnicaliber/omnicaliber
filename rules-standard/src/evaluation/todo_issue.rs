@@ -167,7 +167,7 @@ pub(crate) async fn check(
 fn finding(finding_code: &'static str, message: String, span: Range<usize>) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        finding_code: Some(finding_code),
+        finding_code: Some(finding_code.into()),
         reference_type: None,
         structured: None,
         message,

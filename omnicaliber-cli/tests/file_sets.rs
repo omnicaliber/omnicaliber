@@ -736,7 +736,7 @@ fn a_run_without_a_member_skips_the_rule() {
     let expected = format!(
         "readme.md: skipped {ACTIONS}: checks sets of files, and this run has none of them"
     );
-    assert!(skipped.stderr.contains(&expected), "{}", skipped.stderr);
+    assert!(!skipped.stderr.contains(&expected), "{}", skipped.stderr);
     let verbose = project.run(&["--verbose", "readme.md"]);
     assert!(verbose.stderr.contains(&expected), "{}", verbose.stderr);
     let report = skipped.report();
@@ -746,7 +746,7 @@ fn a_run_without_a_member_skips_the_rule() {
     project.configure_all(&json!({"exclude": ["readme.md"], "rules": {
         ACTIONS: {"sets": {"workflows": {"files": ["ci/*.yml"]}}}
     }}));
-    let unchecked = project.json(&["--force-exclude", "readme.md"]);
+    let unchecked = project.json(&["--verbose", "--force-exclude", "readme.md"]);
     assert_eq!(unchecked.code, Some(0), "{}", unchecked.stderr);
     let expected = format!("skipped {ACTIONS}: checks sets of files");
     assert!(unchecked.stderr.contains(&expected), "{}", unchecked.stderr);
@@ -2819,4 +2819,207 @@ fn dockerfile_repair_is_independent_of_an_unrelated_failed_input() {
         .report();
     assert_eq!(diff["counts"]["resolved"], 1, "{diff}");
     assert!(diff.to_string().contains("missing.md"));
+}
+
+fn parity_project(path: &str) -> Project {
+    let project = Project::example();
+    project.configure(&json!({"project/action-parity": {"sets":{
+        "typescript":{"files":[path]}, "python":{"files":["actions.py"]}
+    }}}));
+    project.write(path, "const ACTIONS = [\n  'é', 'Save',\n] as const;");
+    project.write("actions.py", "ACTIONS = ('é', 'Save')");
+    project
+}
+
+#[test]
+fn declaration_parity_runs_once_from_either_member() {
+    let project = parity_project("actions.ts");
+    for mismatch in [false, true] {
+        if mismatch {
+            project.write("actions.py", "ACTIONS = ('é', 'Open')");
+        }
+        for args in [
+            &["."][..],
+            &["actions.ts"],
+            &["actions.py"],
+            &["actions.ts", "actions.py"],
+        ] {
+            let run = project
+                .invoke_with_timeout(&[&["check", "--output-format", "json"], args].concat());
+            assert_eq!(
+                run.code,
+                Some(i32::from(mismatch)),
+                "{args:?}: {} {}",
+                run.stderr,
+                run.stdout
+            );
+            let report = run.report();
+            assert_eq!(report["file_sets"].as_array().unwrap().len(), 1);
+            if !mismatch {
+                assert_eq!(run.findings(), Vec::<String>::new());
+                continue;
+            }
+            assert_eq!(run.findings(), ["actions.ts: ACTIONS differs from Python"]);
+            let finding = report["artifacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|artifact| artifact["findings"].as_array().unwrap())
+                .next()
+                .unwrap();
+            let fragments = &finding["fragments"];
+            assert_eq!(fragments[1]["path"], "actions.py");
+            for (index, text, start) in [(0, "'Save'", 26), (1, "'Open'", 17)] {
+                let fragment = &fragments[index];
+
+                assert_eq!(fragment["excerpt"], text);
+                assert_eq!(
+                    fragment["span"],
+                    json!({"start":start,"end":start+text.len()})
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn declaration_gaps_do_not_pass_or_erase_known_differences() {
+    let project = parity_project("actions.ts");
+    let mismatch = "actions.ts: ACTIONS differs from Python";
+    for (text, expected) in [
+        ("const OTHER = [];", None),
+        ("const ACTIONS = [;", None),
+        ("const ACTIONS = ['é', ...more];", None),
+        ("const ACTIONS = [...more, 'Save'];", None),
+        (
+            "const ACTIONS = [...more, 'x'];",
+            Some("actions.ts: Unexpected action"),
+        ),
+        ("const ACTIONS = ['x', ...more];", Some(mismatch)),
+        ("const ACTIONS = [unknown, 'x'];", Some(mismatch)),
+    ] {
+        project.write("actions.ts", text);
+        let run = project.invoke_with_timeout(&["check", "--output-format", "json", "actions.py"]);
+        assert_eq!(run.code, Some(2), "{text}: {}", run.stdout);
+        assert_ne!(run.failures(), Vec::<String>::new());
+        assert_eq!(
+            run.findings(),
+            expected.as_slice(),
+            "{text}: {}",
+            run.stdout
+        );
+    }
+    let project = parity_project("actions.md");
+    let run = project.invoke_with_timeout(&["check", "--output-format", "json", "actions.py"]);
+    assert_eq!(run.code, Some(2));
+    assert!(
+        run.failures()
+            .join(" ")
+            .contains("omnicaliber/declarations@1"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn a_spread_keeps_length_differences_in_the_fixed_prefix() {
+    for (ts, py, message) in [
+        ("['é', 'Open', ...more, 'é']", "('é',)", "Extra action"),
+        ("['é']", "('é', 'Open', *more, 'é')", "Missing action"),
+    ] {
+        let project = parity_project("actions.ts");
+        project.write("actions.ts", format!("const ACTIONS = {ts};"));
+        project.write("actions.py", format!("ACTIONS = {py}"));
+        let run = project.invoke_with_timeout(&["check", "--output-format", "json", "actions.py"]);
+        assert_eq!(run.code, Some(2), "{}", run.stdout);
+        assert_eq!(run.findings(), [format!("actions.ts: {message}")]);
+        assert!(run.failures().join(" ").contains("spread"));
+    }
+}
+
+#[test]
+fn recovered_declarations_keep_the_parser_error_and_located_mismatch() {
+    let project = parity_project("actions.ts");
+    project.write("actions.ts", "const ACTIONS = ['é','X']; const B;");
+    let run = project.invoke_with_timeout(&["check", "actions.py"]);
+    assert_eq!(run.code, Some(2));
+    let output = format!("{}{}", run.stdout, run.stderr);
+    assert!(
+        output.contains("actions.ts: parse error: Missing initializer"),
+        "{output}"
+    );
+    assert!(
+        output
+            .contains("actions.ts:1:23: error: project/action-parity: ACTIONS differs from Python"),
+        "{output}"
+    );
+    assert!(output.contains("\"'X'\""), "{output}");
+    assert!(output.contains("actions.py:1:18: \"'Save'\""), "{output}");
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires git and pre-commit on PATH"]
+fn staged_declarations_through_pre_commit() {
+    let project = parity_project("actions.ts");
+    let root = project.0.path();
+    let scratch = tempfile::tempdir().unwrap();
+    let run = hook_commands(scratch.path());
+    configure_hook(&project, scratch.path(), &run);
+    commit_fixture(root, &run);
+    for (path, text) in [
+        ("actions.ts", "const ACTIONS = ['é', 'Open'];"),
+        ("actions.py", "ACTIONS = ('é', 'Open')"),
+    ] {
+        project.write(path, text);
+        run(root, "git", &["add", "--", path], 0);
+        let output = run(
+            root,
+            "pre-commit",
+            &["run", "omnicaliber", "--color=never"],
+            1,
+        );
+        assert_eq!(
+            output.matches("ACTIONS differs from Python").count(),
+            1,
+            "{output}"
+        );
+        run(root, "git", &["restore", "--staged", "--worktree", path], 0);
+    }
+}
+
+#[test]
+fn declaration_locations_require_the_requested_projection_and_valid_evidence() {
+    for requires in ["source", "declarations"] {
+        let project = Project::with_worker(
+            &[requires],
+            &["data.ts"],
+            r"
+if r['operation'] == 'collect':
+    if 'source' in r:
+        assert 'declarations' not in r
+        identity = 'unrequested'
+    else:
+        assert 'source' not in r
+        identity = r['declarations']['identity']
+    result = {'facts': [
+        {'value': 1, 'location': {'kind': 'declaration', 'identity': token, 'fact': name}}
+        for token, name in [('stale', 'part-0-0'), (identity, 'unknown')]
+    ]}
+else:
+    assert not r['sets']['all']['files'][0]['facts']
+    result = {'findings': []}
+",
+        );
+        project.write("data.ts", "const A = [];");
+        let run = project.invoke_with_timeout(&["check", "--output-format", "json", "data.ts"]);
+        assert_eq!(run.code, Some(2));
+        let errors = run.failures().join(" ");
+        if requires == "source" {
+            assert!(errors.contains("set must require declarations"), "{errors}");
+        } else {
+            assert!(errors.contains("declaration identity mismatch"), "{errors}");
+            assert!(errors.contains("unknown declaration evidence"), "{errors}");
+        }
+    }
 }

@@ -31,7 +31,6 @@ struct Skip {
     format: Format,
     rule: String,
     reason: String,
-    requested: bool,
 }
 
 /// Files of one kind that skipped the same rules for the same reason.
@@ -107,7 +106,6 @@ impl Applicability {
             key: input.key().into(),
             format,
             rule: skip.rule.to_string(),
-            requested: !skip.unrequested && !self.skipped_by_run.contains(&skip.rule),
             reason: skip.reason,
         }));
         self.applied.extend(rules.ids());
@@ -122,7 +120,6 @@ impl Applicability {
             format,
             rule: rule.to_string(),
             reason: NO_MEMBERS.into(),
-            requested: false,
         });
     }
 
@@ -266,7 +263,7 @@ impl Applicability {
     #[must_use]
     pub fn summary(&self) -> Vec<String> {
         let without_files = self.skipped_without_files();
-        self.lines(|_| true)
+        self.lines()
             .into_iter()
             .chain(self.unoffered.iter().map(|((rule, missing), paths)| {
                 let subject = subject(paths);
@@ -284,18 +281,10 @@ impl Applicability {
             .collect()
     }
 
-    /// Group skips for configured or explicitly selected rules on the input
-    /// keys that `include` accepts. Omit file-set rules with no members.
-    #[must_use]
-    pub fn requested_summary(&self, mut include: impl FnMut(&str) -> bool) -> Vec<String> {
-        self.lines(|skip| skip.requested && include(&skip.key))
-    }
-
-    fn lines(&self, mut include: impl FnMut(&Skip) -> bool) -> Vec<String> {
+    fn lines(&self) -> Vec<String> {
         let skips = self
             .skips
             .iter()
-            .filter(|skip| include(skip))
             .map(|skip| (skip.format.name(), &*skip.path, &*skip.rule, &*skip.reason));
         group(skips)
             .into_iter()

@@ -144,3 +144,39 @@ test('Python and TOML files compare values by meaning', async ({page}) => {
   await expect(page.locator('.finding')).toHaveCount(1);
   await expect(page.locator('.finding')).toContainText('is 60 here but 30 in `worker/settings.py#TIMEOUT_SECONDS`');
 });
+
+test('list sync preserves source order and counts repeated coupons', async ({page}) => {
+  await page.goto('./');
+  await page.locator('#examples').selectOption('sync-lists');
+  await page.locator('#run-checks').click();
+  const findings = page.locator('.finding');
+  await expect(findings).toHaveCount(2);
+  await expect(findings.filter({hasText: 'STEPS'})).toContainText('["cart", "payment", "shipping"] here but ["cart", "shipping", "payment"]');
+  await expect(findings.filter({hasText: 'COUPONS'})).toContainText('["SAVE5", "SHIP", "SAVE5"] here but ["SHIP", "SAVE5"]');
+
+  await page.getByRole('tab', {name: 'Edit source', exact: true}).click();
+  const editor = page.locator('#editor');
+  const source = await editor.inputValue();
+  await editor.fill(source.replace('"payment", "shipping"', '"shipping", "payment"').replace('"SHIP", "SAVE5"', '"SHIP"'));
+  await page.locator('#run-checks').click();
+  await expect(page.locator('.run-toolbar')).toContainText('Run finished');
+  await expect(page.locator('#errors')).toBeEmpty();
+  await expect(findings).toHaveCount(0);
+});
+
+test('nested sync compares only the linked retry delay', async ({page}) => {
+  await page.goto('./');
+  await page.locator('#examples').selectOption('sync-nested');
+  await page.locator('#run-checks').click();
+  await expect(page.locator('#errors')).toBeEmpty();
+  await expect(page.locator('.finding')).toHaveCount(1);
+  await expect(page.locator('.finding')).toContainText('is 250 here but 500 in `settings.py#HTTP.retry.delay_ms`');
+  await expect(page.locator('.finding .linked-text code')).toHaveText('500');
+  await page.getByRole('tab', {name: 'Edit source', exact: true}).click();
+  const editor = page.locator('#editor');
+  await editor.fill((await editor.inputValue()).replace('delayMs: 250', 'delayMs: 500'));
+  await page.locator('#run-checks').click();
+  await expect(page.locator('.run-toolbar')).toContainText('Run finished');
+  await expect(page.locator('#errors')).toBeEmpty();
+  await expect(page.locator('.finding')).toHaveCount(0);
+});

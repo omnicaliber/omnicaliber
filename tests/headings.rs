@@ -186,16 +186,17 @@ fn custom_binary_adapter_resumes_scopes_and_resets_with_new_scope_ids() {
     assert_eq!(facts.snapshot(), &Snapshot::new(b"PK\x00\xff"));
 }
 
+struct Partial;
+impl HeadingArtifact for Partial {
+    fn heading_facts(&self) -> Result<HeadingFacts, HeadingError> {
+        Err(HeadingError::Incomplete("selected fragment omits headings"))
+    }
+}
+
 #[test]
 fn unsupported_and_incomplete_extraction_are_errors() {
     struct Unsupported;
     impl HeadingArtifact for Unsupported {}
-    struct Partial;
-    impl HeadingArtifact for Partial {
-        fn heading_facts(&self) -> Result<HeadingFacts, HeadingError> {
-            Err(HeadingError::Incomplete("selected fragment omits headings"))
-        }
-    }
     assert_eq!(
         Unsupported.heading_facts().unwrap_err(),
         HeadingError::Unsupported
@@ -297,6 +298,7 @@ fn required_sections_use_top_level_decoded_names_at_the_requested_level() {
         );
     }
     for source in [
+        "### Behavior\n## behavior\n## Behavior\n## Out of scope",
         "## Behavior\n## Examples\n## Out of scope",
         "Out &nbsp; of\n`scope`\n---\n\n## Examples\n## [**Behav**ior](url)\n## Behavior",
     ] {
@@ -315,6 +317,91 @@ fn required_sections_use_top_level_decoded_names_at_the_requested_level() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn required_sections_point_only_to_a_unique_top_level_candidate() {
+    let rule = rules_standard::required_sections(vec!["Decision".into()], 2).unwrap();
+    for (heading, observed) in [
+        ("### Decision", "H3 “Decision”"),
+        ("## decision", "H2 “decision”"),
+        ("### **DECISION**", "H3 “DECISION”"),
+    ] {
+        let source = format!("# Café\n\n> ## Decision\n\n- ## Decision\n\n{heading}");
+        let findings =
+            common::lint(&Document::parse(&source), std::slice::from_ref(&rule)).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(&source[findings[0].span().clone()], heading);
+        assert_eq!(
+            findings[0].message,
+            format!("Expected H2 section “Decision”. Found {observed}.")
+        );
+    }
+    for source in [
+        "# Title\n\n> ## Decision\n\n- ## Decision",
+        "# Title\n### Decision\n## decision",
+        "# Title\n### Decision\n### Decision",
+    ] {
+        let findings = common::lint(&Document::parse(source), std::slice::from_ref(&rule)).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].span(), 0..0);
+        assert_eq!(
+            findings[0].message,
+            "Missing required H2 section “Decision”."
+        );
+    }
+}
+
+#[test]
+fn required_sections_respect_suppression_at_the_heading() {
+    let rule =
+        rules_standard::required_sections(vec!["Decision".into(), "Context".into()], 2).unwrap();
+    let source = "# Title\n\n<!-- omnicaliber-disable-next-line omnicaliber/required-sections -->\n### Decision";
+    let findings = common::lint(&Document::parse(source), &[rule]).unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(
+        findings[0].message,
+        "Missing required H2 section “Context”."
+    );
+}
+
+#[test]
+fn required_sections_preserve_incomplete_extraction() {
+    use omnicaliber_core::{
+        execution::rule_executor::Executor, finding_management::suppressions::Suppressions,
+    };
+    let rule = rules_standard::required_sections(vec!["Decision".into()], 2).unwrap();
+    let Executor::Headings(check) = rule.executor() else {
+        unreachable!()
+    };
+    let document = Document::parse("# Title");
+    let result = check(&Partial, &document, &Suppressions::new(&document));
+    assert!(result.findings.is_empty());
+    assert_eq!(result.errors.len(), 1);
+    assert!(
+        result.errors[0]
+            .message
+            .contains("selected fragment omits headings")
+    );
+}
+
+#[test]
+fn section_codes_use_level_and_normalized_utf8_name() {
+    let codes = |names: &[&str], level| {
+        let rule = rules_standard::required_sections(
+            names.iter().map(|name| (*name).to_owned()).collect(),
+            level,
+        )
+        .unwrap();
+        common::lint(&Document::parse(""), &[rule])
+            .unwrap()
+            .iter()
+            .map(|finding| finding.finding_code.clone().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(codes(&[" É  A ", "A"], 2), ["h2-41", "h2-c3892041"]);
+    assert_eq!(codes(&["É A"], 2), ["h2-c3892041"]);
+    assert_eq!(codes(&["É A"], 3), ["h3-c3892041"]);
 }
 
 #[test]

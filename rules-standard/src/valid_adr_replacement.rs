@@ -94,7 +94,7 @@ fn check(
     if !suppressions.suppressed(document, ID, value.span.start) {
         report.findings.push(Finding {
             rule_id: RuleId::from_static(ID),
-            finding_code: Some("invalid-replacement"),
+            finding_code: Some("invalid-replacement".into()),
             message: message.to_owned(),
             span: value.span.clone(),
             reference_type: None,

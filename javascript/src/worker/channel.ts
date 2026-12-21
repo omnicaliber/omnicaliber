@@ -15,7 +15,8 @@ const json: Format = {
 };
 
 const PROTOTYPE_KEY = Buffer.from('__proto__');
-const BYTE_ORDER_MARK = Buffer.from('\u{FEFF}');
+const BOM = '\u{FEFF}';
+const BYTE_ORDER_MARK = Buffer.from(BOM);
 
 /**
 Restore raw strings and remove the temporary prefix from each map key.

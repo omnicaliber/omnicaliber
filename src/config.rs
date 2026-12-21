@@ -1,6 +1,7 @@
 //! JSON/JSON5 rule configuration and path-scoped selection.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "no plugin runs"))]
 mod file_sets;
+mod option_source;
 pub(crate) mod plugins;
 mod unmatched;
 pub(crate) use file_sets::CompiledSet;
@@ -144,6 +145,26 @@ const fn default_facet_threshold() -> f64 {
     0.6
 }
 
+/// Where native checks persist reusable results.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CacheScope {
+    /// Keep each working directory independent.
+    #[default]
+    Worktree,
+    /// Share storage across linked Git worktrees.
+    Repository,
+}
+
+/// Project cache policy. Only the host can grant storage to workers.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CachePolicy {
+    /// Select a local store for native checks.
+    #[serde(default)]
+    pub scope: CacheScope,
+}
+
 /// A rule configuration. The [default rules][`Metadata::on_by_default`] that it omits
 /// stay on, and other omitted rules are off.
 ///
@@ -151,9 +172,14 @@ const fn default_facet_threshold() -> f64 {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(skip)]
+    source: Option<Arc<option_source::Source>>,
     /// Where an editor finds the JSON Schema for this file. Nothing here reads it.
     #[serde(default, rename = "$schema")]
     pub schema: String,
+    /// Storage scope for reusable results.
+    #[serde(default)]
+    pub cache: CachePolicy,
     /// Field and record selection for structured inputs.
     #[serde(default)]
     pub structured: crate::artifacts::structured::Selection,
@@ -228,7 +254,9 @@ fn parallel_defaults() -> crate::decisions::OpenRouterConfig {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            source: None,
             schema: String::new(),
+            cache: CachePolicy::default(),
             structured: crate::artifacts::structured::Selection::default(),
             exclude: Vec::new(),
             overrides: Vec::new(),
@@ -297,23 +325,36 @@ impl Config {
 
     /// Validate every entry. `plugins` is absent on hosts that have only the
     /// configuration text; worker rules stay unchecked there and can't run.
-    fn validate(&self, registry: &Registry, plugins: Option<&Plugins>) -> Result<(), String> {
+    fn validate(
+        &self,
+        registry: &Registry,
+        plugins: Option<&Plugins>,
+        override_index: Option<usize>,
+    ) -> Result<(), String> {
         self.structured.compile()?;
         self.extractors.resolve(
             Path::new("/"),
             crate::extractors::ConfiguredPrograms::Allowed,
         )?;
         for (id, settings) in &self.rules {
+            let locate = |path: &str, message: String| {
+                self.source
+                    .as_ref()
+                    .and_then(|source| {
+                        source.diagnostic(override_index, id, &settings.options, path, &message)
+                    })
+                    .unwrap_or(message)
+            };
             let Some(descriptor) = registry.get(id) else {
                 if id.starts_with("omnicaliber/") {
                     return Err(format!("unknown rule: {id}"));
                 }
                 if let Some(plugins) = plugins {
-                    plugins.validate_rule(id, settings)?;
+                    plugins.validate_rule(id, settings, locate)?;
                 }
                 continue;
             };
-            registry.validate(id, settings.options.clone())?;
+            registry.validate_with_location(id, settings.options.clone(), locate)?;
             if settings.projections.is_some() {
                 return Err(format!(
                     "{id}: projections are for worker rules; set this rule's selectors in options"
@@ -365,7 +406,7 @@ impl Config {
         plugins: Option<&Plugins>,
         selected: &[String],
     ) -> Result<Selected, String> {
-        self.validate(registry, plugins)?;
+        self.validate(registry, plugins, None)?;
         let compares_files = |id: &str| plugins.is_some_and(|plugins| plugins.compares_files(id));
         for id in selected {
             // An override turns off a file-set rule only for findings in this file, so
@@ -818,14 +859,19 @@ impl Config {
     pub fn read(path: &Path) -> Result<Self, String> {
         let name = |error: String| format!("{}: {error}", path.display());
         let text = std::fs::read_to_string(path).map_err(|error| name(error.to_string()))?;
-        if path
+        let mut config: Self = if path
             .extension()
             .is_some_and(|extension| extension == "json5")
         {
             json5::from_str(&text).map_err(|error| name(error.to_string()))
         } else {
             serde_json::from_str(&text).map_err(|error| name(error.to_string()))
-        }
+        }?;
+        config.source = Some(Arc::new(option_source::Source {
+            path: path.to_owned(),
+            text,
+        }));
+        Ok(config)
     }
 
     /// Extensions that `formats` maps to adapters, for hosts that expand their
@@ -879,7 +925,7 @@ impl Config {
         root: &Path,
     ) -> Result<ScopedConfig, String> {
         let plugins = Plugins::load(&self, root)?;
-        self.validate(registry, Some(&plugins))?;
+        self.validate(registry, Some(&plugins), None)?;
         let mut file_sets = BTreeMap::new();
         for (id, settings) in &self.rules {
             let Some(FileSets(sets)) = &settings.sets else {
@@ -914,7 +960,7 @@ impl Config {
                 if let Some(selection) = &entry.structured {
                     config.structured = selection.clone();
                 }
-                config.validate(registry, Some(&plugins))?;
+                config.validate(registry, Some(&plugins), Some(index))?;
                 Ok(CompiledOverride {
                     structured: entry.structured,
                     include: patterns(&entry.files)?,
@@ -925,6 +971,7 @@ impl Config {
             };
             overrides.push(compile().map_err(|error| format!("overrides[{index}]: {error}"))?);
         }
+        self.source = None;
         Ok(ScopedConfig {
             root: normalized(root)?,
             exclusions: self.exclusions(root)?,

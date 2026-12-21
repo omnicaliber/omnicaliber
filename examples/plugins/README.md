@@ -200,6 +200,11 @@ Give each rule at least one case with an empty `expect` to check for false posit
 An unknown field in an expectation causes exit code 2.
 The error gives the field name, file, line and column.
 
+The [phrase suite](phrases.cases.json) sets `"reuse_workers": ["phrases"]`
+beside `config` so Python imports the SDK once. The rule reads the phrase
+from each request. Leave a plugin out if it remembers earlier documents
+or options. See [worker isolation](../../docs/requirements/rules.md#worker-isolation-between-cases).
+
 For a prose match, use the original spellings from the primary source spans.
 Write `"substring": "later phase"` for `// later` followed by `// phase`.
 The harness keeps the space between lines and omits the comment prefixes.

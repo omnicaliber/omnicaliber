@@ -113,6 +113,14 @@ CHANNELS = ("b", "a")
 REST_FRAMEWORK = {"DEFAULT_VERSION": "v1"}
 ```
 
+<!-- TODO(release:0.14.0): Verify that source order in unordered comparisons shipped. -->
+
+**Unreleased.** To try this output, [build the CLI from `main`](/how-to/build-cli/).
+
+In the Python example, change `("b", "a")` to `("b", "a", "a")`.
+Run the check again. The extra `"a"` causes a finding.
+The message shows each list in its original order, so you can compare it with the source.
+
 ## Check only the changed setting
 
 Use CLI 0.12.0 or later.

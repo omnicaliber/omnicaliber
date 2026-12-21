@@ -5,9 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from .document import Document, _Dependencies, _TargetCount
+
+if TYPE_CHECKING:
+    from . import DeclarationsView, Evidence, Field
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,28 @@ class Member(Document):
     def set(self) -> str:
         """The set's name in the manifest."""
         return self._request["set"]
+
+    @cached_property
+    def declarations(self) -> DeclarationsView:
+        """Typed declaration facts for this member."""
+        from . import Invocation
+
+        self._require("declarations")
+        return Invocation({"member": self._request["declarations"]}).declarations(
+            "member"
+        )
+
+    def declaration_fact(self, evidence: Evidence | Field, value: object) -> Fact:
+        """Locate a fact at a declaration, comment, value or literal part."""
+        self._require("declarations")
+        return Fact(
+            value,
+            {
+                "kind": "declaration",
+                "identity": evidence.identity,
+                "fact": evidence.alias,
+            },
+        )
 
     @property
     def references(self) -> dict:

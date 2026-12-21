@@ -91,6 +91,10 @@ impl FetchCache {
             {
                 return FetchResult::cached(stored.outcome.clone());
             }
+            let _guard = match &self.storage {
+                super::CacheStorage::Database(database) => database.pending.acquire(url).await,
+                _ => None,
+            };
             if let super::CacheStorage::Database(database) = &self.storage
                 && let Some(stored) = super::storage::read(&database.path, url).await
                 && stored.fresh(ttl)

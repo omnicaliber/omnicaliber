@@ -20,11 +20,14 @@ use super::{
 use crate::{
     artifacts::{evidence::Snapshot, markdown::Document},
     cancellation::Cancellation,
+    config::plugins::DocumentInputs,
     extractors::ConfiguredPrograms,
     finding_management::{suppressions::Suppressions, unused_suppression::OtherStage},
     formats::Format,
     plugins::{
-        CollectInput, Comparison, FactCache, FileSetRule, Host, Requested, own_path,
+        CollectInput, Comparison, FactCache, FileSetRule, Host, Requested,
+        facts::PreparedFacts,
+        own_path,
         protocol::{self, FactLocation, SetFindingPrimary, SetFindingRelatedItem},
         read_stable,
     },
@@ -154,6 +157,7 @@ struct MemberInputs<'a> {
     prose: Option<WorkerProse>,
     parsed: ParsedInputs,
     projects: Option<&'a Result<ReferenceInputs, String>>,
+    declarations: Option<Result<(PreparedFacts, protocol::Declarations), String>>,
     references: Option<Result<(protocol::FileReferences, Vec<String>), String>>,
 }
 
@@ -298,6 +302,43 @@ struct Fact {
     /// Where the fact is. Without it, the fact is about the whole file.
     spans: Option<Vec<Range<usize>>>,
     separators: Vec<usize>,
+}
+
+fn locate_fact(
+    fact: protocol::Fact,
+    view: Option<&crate::artifacts::prose::ProseView>,
+    source: &str,
+    inputs: DocumentInputs,
+    declarations: Option<&PreparedFacts>,
+) -> Result<Fact, String> {
+    let mut separators = Vec::new();
+    let spans = match &fact.location {
+        None => None,
+        Some(FactLocation::DeclarationLocation(location)) => {
+            let prepared = declarations.ok_or("set must require declarations")?;
+            if prepared.identity() != location.identity {
+                return Err("declaration identity mismatch".into());
+            }
+            let evidence = prepared
+                .evidence()
+                .get(&location.fact)
+                .ok_or("unknown declaration evidence")?;
+            Some(vec![evidence.span.clone()])
+        }
+        Some(FactLocation::ProseLocation(location)) => {
+            Some(prose_spans(location, view, &mut separators)?.1)
+        }
+        Some(FactLocation::SourceLocation(location)) => {
+            Some(vec![source_span(location, source, inputs).map_err(
+                |error| format!("{error}; leave out the location of a fact about the whole file"),
+            )?])
+        }
+    };
+    Ok(Fact {
+        value: fact.value,
+        spans,
+        separators,
+    })
 }
 
 /// What collecting from one file returned.
@@ -615,6 +656,7 @@ impl Host {
             prose: None,
             parsed: ParsedInputs::default(),
             projects: options.references,
+            declarations: None,
             references: None,
         };
         let mut results = Vec::with_capacity(jobs.len());
@@ -660,8 +702,18 @@ impl Host {
             prose,
             parsed,
             projects,
+            declarations,
             references,
         } = cache;
+        if inputs.declarations && declarations.is_none() {
+            *declarations = Some(self.member_declarations(path, source, facts, cancel).await);
+        }
+        let projection = declarations
+            .as_ref()
+            .filter(|_| inputs.declarations)
+            .map(Result::as_ref)
+            .transpose()
+            .map_err(Clone::clone)?;
         let (references, failures) = if inputs.references {
             let (matches, failures) = references
                 .get_or_insert_with(|| file_references(self, *projects, path, source))
@@ -681,6 +733,7 @@ impl Host {
         };
         let (fields, data) = parsed.get(self, inputs, path, source)?;
         let input = CollectInput {
+            declarations: projection.map(|(_, view)| view),
             references,
             set: job.set,
             path: job.path,
@@ -692,26 +745,13 @@ impl Host {
         };
         let (returned, own, dependencies) = self
             .collect(id, input, cancel, |fact| {
-                let mut separators = Vec::new();
-                let spans =
-                    match &fact.location {
-                        None => None,
-                        Some(FactLocation::ProseLocation(location)) => {
-                            Some(prose_spans(location, view, &mut separators)?.1)
-                        }
-                        Some(FactLocation::SourceLocation(location)) => Some(vec![
-                            source_span(location, source, inputs).map_err(|error| {
-                                format!(
-                                    "{error}; leave out the location of a fact about the whole file"
-                                )
-                            })?,
-                        ]),
-                    };
-                Ok(Fact {
-                    value: fact.value,
-                    spans,
-                    separators,
-                })
+                locate_fact(
+                    fact,
+                    view,
+                    source,
+                    inputs,
+                    projection.map(|(prepared, _)| prepared),
+                )
             })
             .await?;
         let policy = self.file_settings(Some(path))?;
@@ -719,15 +759,18 @@ impl Host {
             .rules
             .get(id.as_str())
             .ok_or("missing member policy")?;
-        let adapter = inputs.prose && self.configuration().uses_format_adapter(None, Some(path));
+        // Declaration adapters cannot attest to external dependencies. A prose
+        // adapter's declaration alone cannot establish a verified repair.
+        let adapter = (inputs.prose || inputs.declarations)
+            && self.configuration().uses_format_adapter(None, Some(path));
         let mut collected = Collected {
             evidence: serde_json::json!({
                 "dependencies": dependencies,
                 "views": {"source":inputs.source, "prose":inputs.prose, "data":inputs.data,
-                    "front_matter":inputs.front_matter,"references":inputs.references},
+                    "front_matter":inputs.front_matter,"references":inputs.references,"declarations":inputs.declarations},
                 "references": references.map(|r| crate::execution::identity::digest("reference-lookups", &serde_json::json!(r))),
                 "adapter": adapter,
-                "adapter_dependencies": if adapter { facts.adapter_dependencies.as_ref() } else { None },
+                "adapter_dependencies": if adapter && !inputs.declarations { facts.adapter_dependencies.as_ref() } else { None },
                 "policy": {"enabled":settings.enabled,"severity":settings.severity,
                     "allow_inline_suppression":settings.allow_inline_suppression,
                     "confidence_threshold":settings.confidence_threshold},
@@ -736,6 +779,9 @@ impl Host {
             facts: Vec::new(),
             errors: unread.to_vec(),
         };
+        if let Some((_, view)) = projection {
+            collected.errors.extend_from_slice(&view.errors);
+        }
         collected.errors.extend_from_slice(failures);
         collected.errors.extend(own);
         for fact in returned {

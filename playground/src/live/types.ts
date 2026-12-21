@@ -56,6 +56,4 @@ export interface Result {
   elapsed?: number;
 }
 export type Response =
-  | { progress: string }
-  | { error: string }
-  | { result: Result };
+  { progress: string } | { error: string } | { result: Result };

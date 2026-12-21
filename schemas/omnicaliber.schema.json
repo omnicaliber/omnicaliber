@@ -8492,6 +8492,21 @@
       },
       "type": "object"
     },
+    "cache": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "default": "worktree",
+          "description": "Share native check results across trusted linked Git worktrees with repository scope. Worker storage requires a host grant.",
+          "enum": [
+            "worktree",
+            "repository"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "decisions": {
       "$ref": "#/$defs/decisions"
     },

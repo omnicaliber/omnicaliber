@@ -435,7 +435,7 @@ fn supporting_locations(claim: &Claim) -> Vec<RelatedLocation> {
 fn withheld(claim: &Claim) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        finding_code: Some("withheld-internal"),
+        finding_code: Some("withheld-internal".into()),
         reference_type: None,
         structured: None,
         message: format!(
@@ -453,7 +453,7 @@ fn withheld(claim: &Claim) -> Finding {
 fn skipped(claim: &Claim, floor: f64) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        finding_code: Some("skipped-low-salience"),
+        finding_code: Some("skipped-low-salience".into()),
         reference_type: None,
         structured: None,
         message: format!(
@@ -471,7 +471,7 @@ fn skipped(claim: &Claim, floor: f64) -> Finding {
 fn prior_contradicted(claim: &Claim, prior: &Feature<f64>) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        finding_code: Some("prior-contradicted"),
+        finding_code: Some("prior-contradicted".into()),
         reference_type: None,
         structured: None,
         message: format!(
@@ -489,7 +489,7 @@ fn prior_contradicted(claim: &Claim, prior: &Feature<f64>) -> Finding {
 fn retrieval_failure(claim: &Claim) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        finding_code: Some("retrieval-failure"),
+        finding_code: Some("retrieval-failure".into()),
         reference_type: None,
         structured: None,
         message: format!(
@@ -533,7 +533,7 @@ fn verdict(claim: &Claim, grounded: &Grounded, threshold: f64, grounded_dialect:
     );
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        finding_code: Some(verdict.finding_code()),
+        finding_code: Some(verdict.finding_code().into()),
         reference_type: None,
         structured: None,
         message: format!(

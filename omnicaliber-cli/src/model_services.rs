@@ -255,10 +255,7 @@ impl ModelAccess {
         let provider = providers.decisions.clone().build(key)?;
         if !self.cache.network.no_cache && !self.planning && cache.is_none() {
             let opened = DecisionCache::open(
-                omnicaliber_core::cache_directory::Database::for_workspace(
-                    &self.root,
-                    &self.cache.network.cache_dir,
-                ),
+                self.cache.network.database(&self.root),
                 std::time::Duration::from_secs(self.cache.cache_ttl_seconds),
                 &self.cache.cache_namespace,
             )

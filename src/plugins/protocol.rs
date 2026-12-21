@@ -1199,6 +1199,10 @@ impl ::std::convert::From<&CodeDiagnostics> for CodeDiagnostics {
 #[doc = "    \"data\": {"]
 #[doc = "      \"$ref\": \"#/$defs/ParsedData\""]
 #[doc = "    },"]
+#[doc = "    \"declarations\": {"]
+#[doc = "      \"description\": \"Present only for sets requiring declarations.\","]
+#[doc = "      \"$ref\": \"#/$defs/Declarations\""]
+#[doc = "    },"]
 #[doc = "    \"front_matter\": {"]
 #[doc = "      \"description\": \"Present when the set requires `front_matter`.\","]
 #[doc = "      \"$ref\": \"#/$defs/FrontMatter\""]
@@ -1242,6 +1246,9 @@ impl ::std::convert::From<&CodeDiagnostics> for CodeDiagnostics {
 pub struct CollectRequest {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub data: ::std::option::Option<ParsedData>,
+    #[doc = "Present only for sets requiring declarations."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub declarations: ::std::option::Option<Declarations>,
     #[doc = "Exported adapter, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     #[doc = "Present when the set requires `front_matter`."]
@@ -2260,6 +2267,121 @@ impl ::std::convert::TryFrom<&::std::string::String> for DeclarationKind {
     }
 }
 impl ::std::convert::TryFrom<::std::string::String> for DeclarationKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "Evidence from this member's declaration projection."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Evidence from this member's declaration projection.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"fact\","]
+#[doc = "    \"identity\","]
+#[doc = "    \"kind\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"fact\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"identity\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"kind\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"enum\": ["]
+#[doc = "        \"declaration\""]
+#[doc = "      ]"]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DeclarationLocation {
+    pub fact: ::std::string::String,
+    pub identity: ::std::string::String,
+    pub kind: DeclarationLocationKind,
+}
+impl ::std::convert::From<&DeclarationLocation> for DeclarationLocation {
+    fn from(value: &DeclarationLocation) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`DeclarationLocationKind`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"declaration\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum DeclarationLocationKind {
+    #[serde(rename = "declaration")]
+    Declaration,
+}
+impl ::std::convert::From<&Self> for DeclarationLocationKind {
+    fn from(value: &DeclarationLocationKind) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for DeclarationLocationKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Declaration => f.write_str("declaration"),
+        }
+    }
+}
+impl ::std::str::FromStr for DeclarationLocationKind {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "declaration" => Ok(Self::Declaration),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for DeclarationLocationKind {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for DeclarationLocationKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for DeclarationLocationKind {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -4430,6 +4552,9 @@ impl ::std::convert::TryFrom<::std::string::String> for ExtractionOutcomeStatus 
 #[doc = "        },"]
 #[doc = "        {"]
 #[doc = "          \"$ref\": \"#/$defs/SourceLocation\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"$ref\": \"#/$defs/DeclarationLocation\""]
 #[doc = "        }"]
 #[doc = "      ]"]
 #[doc = "    },"]
@@ -4503,6 +4628,9 @@ impl ::std::convert::From<&FactCapability> for FactCapability {
 #[doc = "    },"]
 #[doc = "    {"]
 #[doc = "      \"$ref\": \"#/$defs/SourceLocation\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/DeclarationLocation\""]
 #[doc = "    }"]
 #[doc = "  ]"]
 #[doc = "}"]
@@ -4513,6 +4641,7 @@ impl ::std::convert::From<&FactCapability> for FactCapability {
 pub enum FactLocation {
     ProseLocation(ProseLocation),
     SourceLocation(SourceLocation),
+    DeclarationLocation(DeclarationLocation),
 }
 impl ::std::convert::From<&Self> for FactLocation {
     fn from(value: &FactLocation) -> Self {
@@ -4527,6 +4656,11 @@ impl ::std::convert::From<ProseLocation> for FactLocation {
 impl ::std::convert::From<SourceLocation> for FactLocation {
     fn from(value: SourceLocation) -> Self {
         Self::SourceLocation(value)
+    }
+}
+impl ::std::convert::From<DeclarationLocation> for FactLocation {
+    fn from(value: DeclarationLocation) -> Self {
+        Self::DeclarationLocation(value)
     }
 }
 #[doc = "One fact of the compare request."]

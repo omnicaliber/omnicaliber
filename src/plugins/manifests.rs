@@ -310,11 +310,21 @@ impl Plugins {
     }
 
     /// Validate one worker rule entry, whether or not it's enabled.
-    pub(crate) fn validate_rule(&self, id: &str, settings: &RuleConfig) -> Result<(), String> {
+    pub(crate) fn validate_rule(
+        &self,
+        id: &str,
+        settings: &RuleConfig,
+        locate: impl FnOnce(&str, String) -> String,
+    ) -> Result<(), String> {
         if !self.rules.contains_key(id) {
             return Err(format!("unknown rule: {id}"));
         }
-        config::schema(&self.rule(id)?.options_schema, &settings.options, id)?;
+        config::schema_with_location(
+            &self.rule(id)?.options_schema,
+            &settings.options,
+            id,
+            locate,
+        )?;
         if settings.confidence_threshold.is_some() {
             return Err(format!(
                 "{id}: confidence_threshold is not supported; worker findings carry no confidence"

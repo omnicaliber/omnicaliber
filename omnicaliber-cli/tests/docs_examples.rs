@@ -312,3 +312,62 @@ fn spec_driven_text_status_reports_the_documented_finding_until_corrected() {
     fs::copy(&record, record.with_file_name("0001-other.md")).unwrap();
     assert_eq!(run().0, Some(2), "duplicate number");
 }
+
+#[tokio::test]
+async fn required_sections_exempt_only_the_moved_records() {
+    let project = Project::without_packages("adr-sections");
+    let records = project.0.path().join("docs/adr");
+    fs::create_dir_all(&records).unwrap();
+    for file in ["0003-cache.md", "0004-index.md", "template.md"] {
+        fs::write(records.join(file), "# Moved\n").unwrap();
+    }
+    let check_records = || async {
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(project.0.path())
+                .args(["check", "docs/adr"])
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("ADR check exceeded 15 seconds")
+        .unwrap();
+        (
+            output.status.code(),
+            stdout(&output),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let record = records.join("0005-storage.md");
+    fs::write(&record, "# Storage\n## Context\n## Consequences\n").unwrap();
+    let (code, findings, errors) = check_records().await;
+    assert_eq!(code, Some(1), "{errors}");
+    assert!(
+        findings.contains("0005-storage.md") && findings.contains("Decision"),
+        "{findings}"
+    );
+    fs::write(
+        &record,
+        "# Storage\n## Context\n## Decision\n## Consequences\n",
+    )
+    .unwrap();
+    let (code, findings, errors) = check_records().await;
+    assert_eq!(code, Some(0), "{findings}{errors}");
+
+    let config = project.0.path().join("omnicaliber.json");
+    let mut policy: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    let rule = "omnicaliber/required-sections";
+    let mut settings = policy["rules"]
+        .as_object_mut()
+        .unwrap()
+        .remove(rule)
+        .unwrap();
+    settings["enabled"] = true.into();
+    policy["overrides"][0]["rules"][rule] = settings;
+    fs::write(config, policy.to_string()).unwrap();
+    let (code, _, errors) = check_records().await;
+    assert_eq!(code, Some(2), "{errors}");
+    assert!(errors.contains("names"), "{errors}");
+}

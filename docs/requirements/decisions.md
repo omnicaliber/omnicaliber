@@ -357,7 +357,9 @@ answers as provenance and replayed on a hit; the probability validation shall
 apply only to the answers. The dialect field in a grounded request body shall
 participate in key identity, so Jev and Parallel answers never collide. Failures
 and planned outcomes shall never be cached. Planning shall ignore cached answers. Concurrent identical requests through a shared cache shall
-coalesce using Moka. Separate instances or processes may make duplicate requests.
+coalesce using Moka. [Trusted worktrees](cli.md#trusted-git-worktrees) also coordinate
+disk lookups before budget admission. Separate processes may still
+make duplicate requests after a lock timeout or a failed publication.
 
 Store the [successful attempt cost](accounting.md#cache-accounting) in
 `cost_usd` when available. Price changes shall leave cache keys unchanged.

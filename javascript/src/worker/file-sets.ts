@@ -11,6 +11,8 @@ import type {
   SetFinding as WireSetFinding,
 } from '../../../schemas/worker-protocol/typescript/worker-protocol.ts';
 import { Document } from './document.ts';
+import type { Evidence } from './fields.ts';
+import { Invocation } from './invocation.ts';
 
 /**
 Something that a rule couldn't read or decide. Yield one from `collect` for a file
@@ -41,6 +43,8 @@ export class Fact {
 One file of a set, while the rule collects its facts.
 */
 export class Member extends Document {
+  readonly #projection: CollectRequest['declarations'];
+  #view?: ReturnType<Invocation['declarations']>;
   readonly #references: FileReferences | undefined;
 
   /**
@@ -51,7 +55,32 @@ export class Member extends Document {
   constructor(request: CollectRequest) {
     super(request);
     this.set = request.set;
+    this.#projection = request.declarations;
     this.#references = request.references;
+  }
+
+  get declarations() {
+    if (!this.#projection) {
+      throw new TypeError('The manifest must require declarations');
+    }
+    this.#view ??= new Invocation({ member: this.#projection }).declarations(
+      'member',
+    );
+    return this.#view;
+  }
+
+  declarationFact(evidence: Evidence, value: unknown): Fact {
+    if (!this.#projection) {
+      throw new TypeError('The manifest must require declarations');
+    }
+    return new Fact({
+      value,
+      location: {
+        kind: 'declaration',
+        identity: evidence.identity,
+        fact: evidence.alias,
+      },
+    });
   }
 
   /**

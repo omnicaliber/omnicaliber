@@ -153,7 +153,8 @@ test('a field finding covers the value or the nearest key', () => {
 });
 
 test('a fix can replace a front matter value', () => {
-  const source = "\u{FEFF}---\né: '😀 b'\nn:\n---\n";
+  const bom = '\u{FEFF}';
+  const source = `${bom}---\né: '😀 b'\nn:\n---\n`;
   // The host counts bytes, and the range counts UTF-16 units.
   const document = new Document(
     requestFor(['rule'], {

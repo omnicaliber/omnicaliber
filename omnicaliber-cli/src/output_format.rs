@@ -688,7 +688,7 @@ mod tests {
                 .map_err(std::io::Error::other)?;
         let raw = omnicaliber_core::execution::Finding {
             rule_id: visual.rule_id,
-            finding_code: Some(visual.finding_code),
+            finding_code: Some(visual.finding_code.into()),
             reference_type: None,
             structured: None,
             message: "review image".into(),

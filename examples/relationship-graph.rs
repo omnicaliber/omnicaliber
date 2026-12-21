@@ -137,7 +137,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "{} [{}] in {} at bytes {}..{}: {}",
             finding.rule_id,
-            finding.finding_code.unwrap_or("-"),
+            finding.finding_code.as_deref().unwrap_or("-"),
             result.referrer.artifact.path,
             finding.span.start,
             finding.span.end,

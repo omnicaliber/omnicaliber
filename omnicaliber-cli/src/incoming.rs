@@ -169,7 +169,7 @@ pub(super) fn discover(
         search.errors.push((root.display().to_string(), error));
     }
     let cache = &args.host.cache.network;
-    let mut index = Index::load(&cache.cache_dir, root, cache.no_cache);
+    let mut index = Index::load(cache.directory(), root, cache.no_cache);
 
     let mut enabled = config.builtin_enabled(RULE);
     for path in walk.found {

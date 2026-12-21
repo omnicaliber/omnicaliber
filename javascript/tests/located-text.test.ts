@@ -20,7 +20,8 @@ test('byteSpan recovers regex matches from the original UTF-8 bytes', () => {
 });
 
 test('regex ranges after accented, combining, and non-BMP text', () => {
-  const text = 'é e\u{301} 😀 café café';
+  const combiningAcute = '\u{301}';
+  const text = `é e${combiningAcute} 😀 café café`;
   const located = new LocatedText(text);
   assert.deepEqual(
     Array.from(text.matchAll(/café/gu), (match) =>
@@ -53,7 +54,9 @@ test('rejects invalid ranges, split pairs, and malformed text', () => {
   assert.throws(() => located.byteSpan(1, 1), RangeError);
   assert.throws(() => located.byteSpan(4, 4), RangeError);
   assert.throws(() => new LocatedText('').span(0, 0), RangeError);
-  for (const text of ['\u{D800}', '\u{DFFF}', 'a\u{D800}b']) {
+  const high = '\u{D800}';
+  const low = '\u{DFFF}';
+  for (const text of [high, low, `a${high}b`]) {
     assert.throws(() => new LocatedText(text), RangeError);
   }
 });

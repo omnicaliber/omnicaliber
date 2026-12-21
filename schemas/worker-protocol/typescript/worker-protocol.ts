@@ -67,7 +67,10 @@ export type CollectRequest = ExportRequest & {
   front_matter?: FrontMatter;
   data?: ParsedData;
   references?: FileReferences;
+  declarations?: Declarations;
 };
+export type DeclarationKind = 'constant' | 'static' | 'variable' | 'key';
+export type DeclarationValue = StringValue | NumberValue | BooleanValue | NullValue | NotEvaluableValue;
 export type CompareRequest = ExportRequest & {
   operation: 'compare';
   /**
@@ -118,8 +121,6 @@ export type InputCheckRequest = ExportRequest & {
       | MappedProse;
   };
 };
-export type DeclarationKind = 'constant' | 'static' | 'variable' | 'key';
-export type DeclarationValue = StringValue | NumberValue | BooleanValue | NullValue | NotEvaluableValue;
 export type InputCheckResponse = Response & {
   result: InputsChecked;
 };
@@ -309,6 +310,74 @@ export interface UnavailableReference {
   kind: 'unavailable';
   reason: string;
 }
+export interface Declarations {
+  source: SourceIdentity;
+  identity: string;
+  capability: 'omnicaliber/declarations@1';
+  snapshot: Snapshot;
+  complete: boolean;
+  errors: string[];
+  declarations: DeclarationFact[];
+}
+export interface SourceIdentity {
+  role: string;
+  path: string;
+}
+export interface DeclarationFact {
+  /**
+   * Preorder traversal of an array or object initializer, including its root.
+   */
+  parts?: LiteralPart[];
+  /**
+   * Evidence for the whole declaration.
+   */
+  id: string;
+  name: string;
+  kind: DeclarationKind;
+  value: DeclarationValue;
+  /**
+   * Evidence for the value expression, when one exists.
+   */
+  value_id?: string;
+  /**
+   * Leading comment text joined with newlines, with evidence, when present.
+   */
+  comment?: string;
+  comment_id?: string;
+}
+export interface LiteralPart {
+  id: string;
+  parent?: string;
+  key?: string;
+  kind: 'array' | 'object' | 'leaf' | 'spread';
+  /**
+   * Leaves include a reason when their value is unknown.
+   */
+  value?: StringValue | NumberValue | BooleanValue | NullValue | NotEvaluableValue;
+  /**
+   * A bare identifier, without name resolution.
+   */
+  reference?: string;
+}
+export interface StringValue {
+  kind: 'string';
+  value: string;
+}
+export interface NumberValue {
+  kind: 'number';
+  value: string;
+}
+export interface BooleanValue {
+  kind: 'boolean';
+  value: boolean;
+}
+export interface NullValue {
+  kind: 'null';
+}
+export interface NotEvaluableValue {
+  kind: 'not-evaluable';
+  reason: string;
+}
 export interface CollectedFile {
   /**
    * The file's path, relative to the request's `root`.
@@ -399,12 +468,17 @@ export interface Checked {
   targets_examined?: number;
   findings: Finding[];
 }
+export interface DeclarationLocation {
+  kind: 'declaration';
+  identity: string;
+  fact: string;
+}
 export interface Fact {
   value: unknown;
   /**
    * Where the fact is. A finding on a fact without one reports the whole file.
    */
-  location?: ProseLocation | SourceLocation;
+  location?: ProseLocation | SourceLocation | DeclarationLocation;
 }
 export interface Collected {
   dependencies?: DependencyDeclaration;
@@ -512,10 +586,6 @@ export interface HeadingFact {
   level: number;
   span: Span;
 }
-export interface SourceIdentity {
-  role: string;
-  path: string;
-}
 export interface AvailableSource {
   path: string;
   capabilities: string[];
@@ -556,20 +626,9 @@ export interface ExtractionOutcome {
   status: 'failed' | 'inconclusive';
   reason: string;
 }
-export interface StringValue {
-  kind: 'string';
-  value: string;
-}
 export interface DecimalValue {
   kind: 'decimal';
   value: string;
-}
-export interface BooleanValue {
-  kind: 'boolean';
-  value: boolean;
-}
-export interface NullValue {
-  kind: 'null';
 }
 export interface MissingValue {
   kind: 'missing';
@@ -635,59 +694,6 @@ export interface CommentFact {
   context: string;
   context_complete: boolean;
   documentation: boolean;
-}
-export interface Declarations {
-  source: SourceIdentity;
-  identity: string;
-  capability: 'omnicaliber/declarations@1';
-  snapshot: Snapshot;
-  complete: boolean;
-  errors: string[];
-  declarations: DeclarationFact[];
-}
-export interface DeclarationFact {
-  /**
-   * Preorder traversal of an array or object initializer, including its root.
-   */
-  parts?: LiteralPart[];
-  /**
-   * Evidence for the whole declaration.
-   */
-  id: string;
-  name: string;
-  kind: DeclarationKind;
-  value: DeclarationValue;
-  /**
-   * Evidence for the value expression, when one exists.
-   */
-  value_id?: string;
-  /**
-   * Leading comment text joined with newlines, with evidence, when present.
-   */
-  comment?: string;
-  comment_id?: string;
-}
-export interface LiteralPart {
-  id: string;
-  parent?: string;
-  key?: string;
-  kind: 'array' | 'object' | 'leaf' | 'spread';
-  /**
-   * Leaves include a reason when their value is unknown.
-   */
-  value?: StringValue | NumberValue | BooleanValue | NullValue | NotEvaluableValue;
-  /**
-   * A bare identifier, without name resolution.
-   */
-  reference?: string;
-}
-export interface NumberValue {
-  kind: 'number';
-  value: string;
-}
-export interface NotEvaluableValue {
-  kind: 'not-evaluable';
-  reason: string;
 }
 export interface RelationshipFacts {
   source: SourceIdentity;

@@ -1,11 +1,13 @@
 # Rules that compare files
 
-This plugin has two worker rules. Each one reads a set of files and compares them once,
+Each worker rule reads a set of files and compares them once,
 however many files you name:
 
 - `project/one-action-version` reports each GitHub Action whose version differs from the
   most common one in `workflows/`.
 - `project/flag-has-entry` reports each flag that `src/` checks and `flags.json` doesn't list.
+- `project/action-parity` checks that the strings in `ACTIONS` agree in order across
+  `actions.ts` and `actions.py`.
 
 OmniCaliber checks its own workflows with the first rule, from
 [`omnicaliber.json5`](../../omnicaliber.json5).
@@ -23,8 +25,8 @@ workflows/release.yml:7:15: error: project/one-action-version: actions/checkout 
 ```
 
 The command names one file, and the finding is in another. The command also reports on
-standard error that it skipped `project/flag-has-entry`, because the workflow isn't in its sets.
-To run both rules, name the directory:
+standard error that it skipped the other rules because the workflow isn't in their sets.
+To run all rules, name the directory:
 
 ```sh
 omnicaliber check .
@@ -34,6 +36,27 @@ omnicaliber check .
 the files. If a file can't be read, OmniCaliber withholds the findings that it could change,
 names the file, and exits 2. The [specification](../../docs/requirements/rules.md#rules-over-file-sets)
 has the details.
+
+## Compare an array and a tuple
+
+Use the CLI and Python SDK from this checkout. Both sets in
+`project/action-parity` request `"requires": ["declarations"]`. The host
+decodes the TypeScript escape in `"S\u0061ve"` and the Python string
+`"Save"` to the same value. Change the Python string to `"Open"` and run
+either command from this directory.
+
+```sh
+omnicaliber check actions.py
+omnicaliber check --force-exclude --pre-commit -- actions.ts
+```
+
+Each run reports one mismatch on the original TypeScript string and
+quotes the Python string too. Restore `"Save"` to make both checks pass.
+
+In [rules.py](rules.py), `collect_labels` reads `member.declarations` and
+calls `member.declaration_fact(part.evidence, value)`. TypeScript workers
+use `member.declarationFact(part.evidence, value)`. The host resolves the
+location, so neither worker needs the source or a second parser.
 
 ## Try the hook with an extensionless file
 
@@ -54,7 +77,7 @@ filter unset when you add a set.
 ## Verify a repair from one changed file
 
 Run these commands from this directory with the CLI built from this checkout.
-The first command exits 1 because both example rules find a problem.
+The first command exits 1 because the workflow and flag rules find a problem.
 
 ```sh
 omnicaliber check --save-run before.run .
@@ -74,11 +97,11 @@ To try the other rule, add `"fuzzy-search": "Search similar words."` to
 `flags.json` and rerun the last two commands with `flags.json` as the check target.
 This time the flag finding counts as resolved and the workflow finding stays uncertain.
 
-Both rules call `declare_dependencies({})` during collection and comparison.
+The rules call `declare_dependencies({})` during collection and comparison.
 They read only the inputs the host supplies. Omitting the declaration leaves
 the repair uncertain. If a rule reads an external input, declare its revision.
 
-## Test both rules in one suite
+## Test the rules in one suite
 
 Run `omnicaliber plugin test-suite rules.cases.json` here. In [the suite](rules.cases.json),
 each case names its own `rule`. Each rule needs a case that completes with

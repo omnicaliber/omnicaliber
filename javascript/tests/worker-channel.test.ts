@@ -4,11 +4,17 @@ import test from 'node:test';
 import { decode, encode } from '@msgpack/msgpack';
 import { Channel } from '../src/worker/channel.ts';
 
+const lineSeparator = '\u{2028}';
+const bom = '\u{FEFF}';
 const messages = [
   { data: { value: { ['__proto__']: { x: 1 }, ':__proto__': 2, '': 3 } } },
-  { text: 'é\u{2028}\u{1F600}', numbers: [0, -1, 0.5, 2 ** 40], nothing: null },
+  {
+    text: `é${lineSeparator}😀`,
+    numbers: [0, -1, 0.5, 2 ** 40],
+    nothing: null,
+  },
   { text: 'x'.repeat(0x0a_0a) },
-  { files: [{ source: `\u{FEFF}${'é'.repeat(300)}`, lines: 1, title: null }] },
+  { files: [{ source: `${bom}${'é'.repeat(300)}`, lines: 1, title: null }] },
   {},
 ];
 

@@ -213,8 +213,6 @@ pub struct Inapplicable {
     pub rule: crate::rule_id::RuleId,
     /// Why it can't check the format.
     pub reason: String,
-    /// Whether the rule was only [on by default](Rule::unrequested).
-    pub unrequested: bool,
 }
 
 impl From<Inapplicable> for SkippedRule {
@@ -259,7 +257,6 @@ pub fn inapplicable(
             Some(reason) if !names_route_from(format, rule) => skipped.push(Inapplicable {
                 rule: rule.rule_id().clone(),
                 reason,
-                unrequested: rule.unrequested(),
             }),
             _ => kept.push(rule.clone()),
         }

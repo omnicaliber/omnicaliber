@@ -1,5 +1,6 @@
 //! Render stored acceptance changes without running analysis or writing baselines.
-use std::{io::Write, path::PathBuf};
+use omnicaliber_core::artifacts::revisions::Evaluation;
+use std::{collections::BTreeMap, fmt::Write as _, io::Write, path::PathBuf};
 
 use omnicaliber_core::finding_management::baseline::diff::{Diff, Observation};
 
@@ -34,7 +35,6 @@ pub(crate) fn run(options: &Options) -> Result<u8, String> {
 }
 
 fn render(diff: &Diff) -> String {
-    use std::fmt::Write as _;
     let mut output = format!(
         "Accepted findings: {} added, {} removed from baseline, {} unchanged\n",
         diff.counts.added, diff.counts.removed, diff.counts.unchanged,
@@ -64,14 +64,6 @@ fn render(diff: &Diff) -> String {
         for (fact, count) in &rule.observations {
             let _ = writeln!(output, "    {}: {count}", label(*fact));
         }
-    }
-    for scope in &diff.scope_changes {
-        let _ = writeln!(
-            output,
-            "Evaluation scopes changed: {:?} -> {:?}",
-            scope.old_file, scope.new_file
-        );
-        let _ = writeln!(output, "  old: {:?}\n  new: {:?}", scope.old, scope.new);
     }
     for (index, group) in diff.groups.iter().enumerate() {
         if group.counts.added == 0 && group.counts.removed == 0 {
@@ -113,7 +105,100 @@ fn render(diff: &Diff) -> String {
             }
         }
     }
+    render_scopes(diff, &mut output);
     output
+}
+
+#[derive(Default, Eq, PartialEq, Ord, PartialOrd)]
+struct Scopes<'a> {
+    old: Vec<&'a Evaluation>,
+    new: Vec<&'a Evaluation>,
+}
+
+fn render_scopes(diff: &Diff, output: &mut String) {
+    let mut counts = BTreeMap::new();
+    for file in &diff.scope_changes {
+        let mut checks = BTreeMap::<_, Scopes>::new();
+        for scope in &file.old {
+            checks.entry(&scope.check).or_default().old.push(scope);
+        }
+        for scope in &file.new {
+            checks.entry(&scope.check).or_default().new.push(scope);
+        }
+        for (check, scopes) in checks {
+            if scopes.old != scopes.new {
+                *counts.entry((check, scopes)).or_insert(0_usize) += 1;
+            }
+        }
+    }
+    if !counts.is_empty() {
+        output.push_str(
+            "Stored evaluation differences (see scope_changes with --output-format json):\n",
+        );
+    }
+    for ((check, scopes), files) in counts {
+        let rule = omnicaliber_core::rule_id::check_rule(check);
+        let _ = write!(output, "  {rule:?}");
+        if rule != check
+            && let Some((_, subcheck)) = check.split_once('+')
+        {
+            let _ = write!(output, " / {subcheck:?}");
+        }
+        let _ = write!(output, " (files: {files}): ");
+        match (scopes.old.as_slice(), scopes.new.as_slice()) {
+            ([], _) => output.push_str("recorded only in new baseline"),
+            (_, []) => output.push_str("recorded only in old baseline"),
+            ([old], [new]) => {
+                let old = serde_json::json!(old);
+                let new = serde_json::json!(new);
+                let mut separator = "";
+                for field in [
+                    "semantics",
+                    "extraction",
+                    "scope",
+                    "complete",
+                    "absence_complete",
+                ] {
+                    if old[field] != new[field] {
+                        if old[field] == "" || new[field] == "" {
+                            let _ = write!(output, "{separator}{field} unknown on one side");
+                        } else {
+                            let _ = write!(
+                                output,
+                                "{separator}{field} {} -> {}",
+                                old[field], new[field]
+                            );
+                        }
+                        separator = ", ";
+                    }
+                }
+            }
+            // Multiple scopes for one check have no stable pairing.
+            (old, new) => {
+                let _ = write!(
+                    output,
+                    "only in old {}, only in new {}",
+                    unique_scopes(old, new),
+                    unique_scopes(new, old)
+                );
+            }
+        }
+        output.push('\n');
+    }
+}
+
+fn unique_scopes(scopes: &[&Evaluation], other: &[&Evaluation]) -> serde_json::Value {
+    let mut values = Vec::new();
+    for scope in scopes {
+        if other.binary_search(scope).is_err() {
+            let mut fields = serde_json::json!(scope);
+            if let Some(object) = fields.as_object_mut() {
+                object.remove("check");
+            }
+            values.push(fields);
+        }
+    }
+    serde_json::Value::Array(values)
 }
 
 fn label(fact: Observation) -> &'static str {
@@ -122,7 +207,7 @@ fn label(fact: Observation) -> &'static str {
         Observation::CauseUnknown => "cause unknown",
         Observation::SourceChanged => "source snapshot changed",
         Observation::RepresentationChanged => "analysis representation changed",
-        Observation::CheckMissing => "check missing on opposite side",
+        Observation::CheckMissing => "check not recorded on opposite side",
         Observation::IdentityChanged => "stored rule identity changed",
         Observation::ExtractionChanged => "extraction changed",
         Observation::ScopeChanged => "scope changed",

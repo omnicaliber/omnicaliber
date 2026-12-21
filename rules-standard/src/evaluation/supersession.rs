@@ -172,7 +172,7 @@ pub fn stale_references(graph: &RelationshipGraph) -> Vec<ReferrerFinding> {
         let finding = if let Some(error) = errors.first() {
             Finding {
                 rule_id: RuleId::from_static(ID),
-                finding_code: Some("malformed-chain"),
+                finding_code: Some("malformed-chain".into()),
                 reference_type: None,
                 structured: None,
                 message: format!("reference points into a malformed supersession chain: {error}"),
@@ -188,7 +188,7 @@ pub fn stale_references(graph: &RelationshipGraph) -> Vec<ReferrerFinding> {
         } else if let Some(current) = related.first().filter(|c| *c != referenced) {
             Finding {
                 rule_id: RuleId::from_static(ID),
-                finding_code: Some("stale"),
+                finding_code: Some("stale".into()),
                 reference_type: None,
                 structured: None,
                 message: format!(
@@ -217,7 +217,7 @@ pub fn stale_references(graph: &RelationshipGraph) -> Vec<ReferrerFinding> {
             referrer.clone(),
             finding.span.start,
             finding.span.end,
-            finding.finding_code,
+            finding.finding_code.clone(),
             finding.message.clone(),
         );
         if seen.insert(key) {
@@ -356,7 +356,7 @@ mod tests {
 
         let findings = stale(&graph);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].finding_code, Some("stale"));
+        assert_eq!(findings[0].finding_code.as_deref(), Some("stale"));
         // Anchored at the reference occurrence in the referrer's snapshot...
         assert_eq!(findings[0].span, 10..24);
         // ...and naming both the superseded ADR and its current head.
@@ -488,7 +488,7 @@ mod tests {
         assert_eq!(findings.len(), 2);
         let stale: Vec<_> = findings
             .iter()
-            .filter(|finding| finding.finding_code == Some("stale"))
+            .filter(|finding| finding.finding_code.as_deref() == Some("stale"))
             .collect();
         assert_eq!(stale.len(), 1);
         assert_eq!(
@@ -498,7 +498,7 @@ mod tests {
         assert!(
             findings
                 .iter()
-                .any(|finding| finding.finding_code == Some("malformed-chain"))
+                .any(|finding| finding.finding_code.as_deref() == Some("malformed-chain"))
         );
     }
 
@@ -507,7 +507,7 @@ mod tests {
         let findings = stale(&overlay());
 
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].finding_code, Some("stale"));
+        assert_eq!(findings[0].finding_code.as_deref(), Some("stale"));
         // Anchored at the stale reference occurrence in spec-b's snapshot.
         assert_eq!(findings[0].span, 12..42);
         // Naming the superseded ADR and its current head, both cross-artifact.
@@ -532,7 +532,7 @@ mod tests {
 
         let findings = stale(&graph);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].finding_code, Some("malformed-chain"));
+        assert_eq!(findings[0].finding_code.as_deref(), Some("malformed-chain"));
     }
 
     #[test]
@@ -547,7 +547,7 @@ mod tests {
         assert!(!graph.is_complete());
         let findings = stale(&graph);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].finding_code, Some("stale"));
+        assert_eq!(findings[0].finding_code.as_deref(), Some("stale"));
     }
 
     #[test]
@@ -576,7 +576,7 @@ mod tests {
         spans.sort_by_key(|span| span.start);
         assert_eq!(spans, vec![0..2, 4..6]);
         for finding in findings {
-            assert_eq!(finding.finding_code, Some("stale"));
+            assert_eq!(finding.finding_code.as_deref(), Some("stale"));
             assert_eq!(
                 related_paths(&finding),
                 vec!["decisions/old.md", "decisions/new.md"]

@@ -108,6 +108,9 @@ impl Baseline {
         // Validate clean files before dropping them, so that an incomplete or
         // conflicting revision is an error even when it has no findings.
         baseline.validate()?;
+        for entry in baseline.entries.values_mut() {
+            retain_finding_checks(&mut entry.revision);
+        }
         baseline
             .entries
             .retain(|_, entry| !entry.revision.occurrences.is_empty());
@@ -133,7 +136,8 @@ impl Baseline {
             return Err("duplicate logical document in baseline".into());
         }
         validate_rule_identities(&revision)?;
-        let entry = Acceptance::new(revision, accepted)?;
+        let mut entry = Acceptance::new(revision, accepted)?;
+        retain_finding_checks(&mut entry.revision);
         if entry.revision.occurrences.is_empty() {
             self.entries.remove(path);
         } else {
@@ -283,6 +287,19 @@ impl Baseline {
             .map(|m| m.accepted)
             .collect())
     }
+}
+
+// Run after validation and merging. A conflicting evaluation of the same
+// check can block transfer even when it produced no occurrence of its own.
+fn retain_finding_checks(revision: &mut Revision) {
+    let checks: std::collections::BTreeSet<_> = revision
+        .occurrences
+        .iter()
+        .map(|item| &item.evaluation.check)
+        .collect();
+    revision
+        .evaluations
+        .retain(|scope| checks.contains(&scope.check));
 }
 
 fn validate_rule_identities(revision: &Revision) -> Result<(), String> {
@@ -657,7 +674,7 @@ fn fingerprint(document: &(impl TextSource + ?Sized), finding: &Finding) -> Fing
     let (spans, cross_artifact) = source_operands(finding);
     Fingerprint {
         rule: finding.rule_id.to_string(),
-        check: finding.finding_code.map(str::to_owned),
+        check: finding.finding_code.as_deref().map(str::to_owned),
         evidence: spans
             .into_iter()
             .map(|span| evidence(document.source(), span))

@@ -338,6 +338,9 @@ pub struct Case {
 pub struct Suite {
     /// Configuration enabling the rules under test, relative to the suite file.
     pub config: PathBuf,
+    /// Process plugins whose exports handle independent requests across cases.
+    #[serde(default)]
+    pub reuse_workers: BTreeSet<String>,
     /// Each rule needs at least one silent case.
     pub cases: Vec<Case>,
     /// Directory the suite loaded from; resolves `config` and each `fixture`.
@@ -583,21 +586,26 @@ impl Suite {
         cancellation: &Cancellation,
     ) -> Result<SuiteOutcome, String> {
         let config = self.root.join(&self.config);
-        let root = Host::load(registry, &config)?
-            .configuration()
-            .root()
-            .to_path_buf();
+        let suite = Box::new(Host::load(registry, &config)?);
+        suite.validate_workers(&self.reuse_workers)?;
+        let root = suite.configuration().root();
         let mut cases = Vec::with_capacity(self.cases.len());
         for case in &self.cases {
             let prepare = |fixtures: &[Materialized]| {
-                let host = Host::load(registry, &config)?;
+                let host =
+                    suite.case_host(case.fixed.is_none() && !self.reuse_workers.is_empty())?;
                 Self::prepare(host, case, fixtures, network.clone(), cancellation)
             };
             let mut evaluation = None;
             let failure = self
-                .run_case(&root, case, prepare, &mut evaluation)
+                .run_case(root, case, prepare, &mut evaluation)
                 .await
                 .err();
+            if failure.is_some() || evaluation.is_some() || cancellation.cancelled() {
+                suite.finish_case(&BTreeSet::new());
+            } else {
+                suite.finish_case(&self.reuse_workers);
+            }
             cases.push(CaseOutcome {
                 rule: case.rule.clone(),
                 name: case.name.clone(),

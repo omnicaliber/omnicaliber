@@ -8,6 +8,18 @@
       "type": "string",
       "description": "URL or path of this schema, for completion and validation in an editor. The config loader ignores the value."
     },
+    "cache": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": ["worktree", "repository"],
+          "default": "worktree",
+          "description": "Share native check results across trusted linked Git worktrees with repository scope. Worker storage requires a host grant."
+        }
+      }
+    },
     "rules": {
       "$ref": "#/$defs/rules",
       "description": "Rules to add to the default rules. Set `enabled` to false to turn off a default rule."

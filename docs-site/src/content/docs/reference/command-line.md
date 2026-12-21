@@ -155,6 +155,21 @@ If a rule needs the PDF's text, the baseline check still fails.
 [Check results and their limits](/explanation/check-results/)
 explains the difference between a finding and a check that does not complete.
 
+### Locate an invalid rule option
+
+<!-- TODO(release:0.14.0): Verify that rule option locations shipped. -->
+
+**Unreleased.** To try this output, [build the CLI from `main`](/how-to/build-cli/).
+
+If an option fails schema validation in JSON or JSON5, the CLI exits with code 2.
+The error gives the rule ID and the option path.
+For an override, it includes the override index.
+
+The CLI underlines the invalid value in the source line.
+For a missing property, it marks the object that needs the property.
+If you omitted `options`, it marks the rule entry.
+If the CLI cannot identify a unique location, it gives the error without a source line.
+
 ## Check a baseline after an upgrade
 
 Run the same check with the existing baseline before you accept any new findings.
@@ -191,6 +206,21 @@ If a script reads this report, check its `version` field.
 In version 2, `rules` gives totals by rule and `affected_files` counts files with additions or removals.
 Use the indices in each rule's `groups` array to find the file details in the top-level `groups` array.
 The first index is 0.
+
+<!-- TODO(release:0.14.0): Verify that grouped evaluation differences shipped. -->
+
+**Unreleased.** To try this output, [build the CLI from `main`](/how-to/build-cli/).
+
+New baselines keep settings only for checks that produced findings.
+The first rewrite can remove old settings even if all accepted findings stay the same.
+A missing record cannot tell you whether a check ran.
+
+Text groups identical settings changes and counts the files in each group.
+For the paths and stored values, inspect `scope_changes` in the JSON report.
+
+```sh
+omnicaliber baseline-diff baseline.json candidate.json --output-format json
+```
 
 ## Rule selection
 
@@ -363,6 +393,25 @@ For a [file comparison](/how-to/python-rule/#test-an-incomplete-comparison), nam
 
 The command shows the error even when the case passes. A second error fails the case.
 
+## Reuse workers between test cases
+
+<!-- TODO(release:0.14.0): Verify that worker reuse in test suites shipped. -->
+
+**Unreleased.** To try this setting, [build the CLI from `main`](/how-to/build-cli/).
+
+By default, `omnicaliber plugin test-suite` starts separate workers for each case.
+To reuse a process, put `"reuse_workers": ["phrases"]` beside `config` as in the
+[example suite](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/phrases.cases.json).
+Use the process plugin ID from your configuration.
+An unknown ID or a component causes exit code 2.
+
+List a plugin only if all its exports handle each request independently.
+For example, two cases can supply different text for the same path.
+A worker that caches text by path can return the first case's text for the second case.
+
+The CLI discards the workers after a failed assertion, cancellation or incomplete check.
+Fix checks and separate suites always start new workers.
+
 ## Inspect a rule's dependencies
 
 Use `--dependency-report` to list the files the host associated with a check.
@@ -445,22 +494,75 @@ report stays the same. JSON and SARIF on standard output stay separate from
 these lines. Use `--quiet` or `--min-severity error` to hide progress and
 findings below error severity.
 
-With CLI 0.13.0, `--quiet` also stops messages about skipped rules.
-For example, put this rule in `omnicaliber.json` in the directory with your files.
+In CLI 0.13.0, use `--quiet` to hide messages about skipped rules.
+
+<!-- TODO(release:0.14.0): Verify that checks hide routine rule skips by default. -->
+
+**Unreleased.** To try this default, [build the CLI from `main`](/how-to/build-cli/).
+
+Checks hide routine rule skips by default. To try the example, put this
+configuration in `omnicaliber.json` in the directory with your files.
 
 ```json
 {"rules": {"omnicaliber/heading-increment": {}}}
 ```
 
-The heading rule skips the JSON file without a message in this command.
+The first command shows heading warnings in Markdown without a message about the JSON file.
+The second command shows why the rule skipped the file.
+The third command gives counts for each rule.
 
 ```sh
-omnicaliber check --quiet --rule omnicaliber/heading-increment readme.md data.json
+omnicaliber check --rule omnicaliber/heading-increment readme.md data.json
+omnicaliber check --verbose --rule omnicaliber/heading-increment readme.md data.json
+omnicaliber check --rule-coverage --rule omnicaliber/heading-increment readme.md data.json
 ```
 
-Use `--min-severity error` alone to keep the usual messages.
 Use `--quiet --verbose` to see all skipped rules and only error findings.
 The CLI still shows errors and identifies text it could not check.
+
+## Share a cache across Git worktrees
+
+<!-- TODO(release:0.14.0): Verify that worktree caching shipped. -->
+
+**Unreleased.** To try this setting, [build the CLI from `main`](/how-to/build-cli/).
+
+Set `cache.scope` in `omnicaliber.json5`. Keep your existing rules.
+
+```json
+{
+  "cache": { "scope": "repository" },
+  "rules": {}
+}
+```
+
+Run the same command in each trusted worktree.
+
+```sh
+omnicaliber check --verbose README.md
+```
+
+A later run can reuse extracted views, model decisions, URL checks and
+GitHub issue observations. The first process can exit before the next
+starts. Compare the view hits in the verbose output. Edited inputs still
+need a fresh extraction.
+
+Only share between agents allowed to read and write each other's data.
+Use the same provider settings and GitHub permissions. Anyone with
+access to the shared directory can read cached text and change results.
+
+The default scope is `worktree`. For one run, use `--worktree-cache team`
+to share under the label `team` or `--cache-dir .omnicaliber-cache`
+to keep storage local. Repository scope uses the label `default`.
+A directory set through `OMNICALIBER_CACHE_DIR` also overrides project policy.
+
+Add `--worker-cache-scope development` to let document workers share
+values for the same project. Omit it to keep worker storage disabled.
+If two workers request the same missing value, one can wait up to one second for the other.
+Both workers can fetch the value if the wait ends before the first worker saves it.
+
+With an explicit cache directory, supply both `--worker-cache DIR` and `--worker-cache-scope LABEL` to enable worker storage.
+Use a private directory for worker data.
+Omit both worker options to use `--no-cache` for an independent run.
 
 ## Diagnose a cache miss
 

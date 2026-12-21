@@ -48,6 +48,7 @@ const CLOSED = new Set([
   "DataLocation",
   "ProseLocation",
   "SourceLocation",
+  "DeclarationLocation",
   "FileLocation",
   "Finding",
   "Checked",
@@ -122,9 +123,11 @@ for (const name of CLOSED) {
 for (const { $ref } of [
   ...defs.ReferenceMatch.properties.resolution.anyOf,
   ...defs.Finding.properties.location.anyOf,
+  ...defs.Fact.properties.location.anyOf,
   ...defs.SetFinding.properties.primary.anyOf,
 ]) {
   const { kind } = defs[$ref.replace("#/$defs/", "")].properties;
+  if (kind.enum) continue;
   kind.enum = [kind.const];
   delete kind.const;
 }

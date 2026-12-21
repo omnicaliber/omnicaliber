@@ -280,20 +280,32 @@ impl IssueStates {
             let slot = self.slot(&key);
             // Concurrent lookups of one reference wait here and reuse its result.
             let mut state = slot.lock().await;
+            let cached = |entry: &Entry| {
+                fresh(entry.observed, (self.clock)(), self.ttl).then(|| IssueLookup {
+                    outcome: entry.outcome.clone(),
+                    observed: Some(entry.observed),
+                    source: LookupSource::Cache,
+                })
+            };
+            if let Some(hit) = state.entry.as_ref().and_then(cached) {
+                return hit;
+            }
             #[cfg(not(target_arch = "wasm32"))]
-            if state.entry.is_none() {
-                state.entry = self.read(&key).await;
+            let pending = match &self.storage {
+                IssueCacheStorage::Database(database) => database.pending.acquire(&key).await,
+                _ => None,
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            if (state.entry.is_none() || pending.is_some())
+                && let Some(entry) = self.read(&key).await
+            {
+                let hit = cached(&entry);
+                state.entry = Some(entry);
+                if let Some(hit) = hit {
+                    return hit;
+                }
             }
             let now = (self.clock)();
-            if let Some(stored) = state.entry.as_ref()
-                && fresh(stored.observed, now, self.ttl)
-            {
-                return IssueLookup {
-                    outcome: stored.outcome.clone(),
-                    observed: Some(stored.observed),
-                    source: LookupSource::Cache,
-                };
-            }
             if let Some((outcome, failed)) = state.failure.as_ref()
                 && fresh(*failed, now, FAILURE_REUSE)
             {

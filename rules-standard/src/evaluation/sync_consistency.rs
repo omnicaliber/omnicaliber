@@ -211,7 +211,7 @@ fn judge(
     }
     Ok(Some(Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-        finding_code: Some("inconsistent"),
+        finding_code: Some("inconsistent".into()),
         reference_type: None,
         structured: None,
         message: format!("this block and {region} disagree ({scores})"),

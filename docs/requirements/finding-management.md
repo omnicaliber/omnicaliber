@@ -514,11 +514,11 @@ shall fail. Paths shall be normalized relative to that directory with `/`
 separators. This path normalization is not a filesystem security boundary.
 
 The JSON format shall have version `4` and an `entries` object keyed by the
-recording path. Each entry stores a version-1 acceptance record: the full
-predecessor revision and the set of accepted snapshot-local occurrence IDs.
+recording path. Each entry stores a version-1 acceptance record: the
+predecessor evidence and the set of accepted snapshot-local occurrence IDs.
 The revision retains logical document identity, original and analysis digests,
-evaluation scopes, all occurrences, and failures. Unknown fields and unsupported
-versions shall fail. There is no migration from older formats.
+evaluation scopes for checks with occurrences, all occurrences, and failures.
+Unknown fields and unsupported versions shall fail. There is no migration from older formats.
 
 A baseline shall have an entry only for a file with at least one occurrence. A file
 whose occurrences are all unaccepted shall keep its entry, because they are
@@ -741,19 +741,24 @@ We read the source of each tool at the linked commit.
 All four leave out clean files. We follow them because a clean file has nothing to
 accept, and an entry for it adds only diff noise and merge conflicts.
 
-We considered two alternatives:
+We extend ESLint's file and rule selection to individual checks. After merging
+artifacts for a file and validating the entire run, the writer shall keep every
+evaluation of each check with an occurrence. This includes checks with only
+unaccepted findings. An incompatible second evaluation can block a match even
+if it produced nothing. Keeping only the evaluation attached to an accepted
+finding would lose that guard. Dropping other occurrences would hide duplicates.
+The [comparison tests](../../tests/baseline_diff.rs) exercise both cases, including
+the asymmetric transfer decision when one side has conflicting settings.
 
-- **Keep clean files.** `baseline-diff` could then report a changed rule configuration
-  for a file without findings. We rejected this because the report is about accepted
-  findings, and the configuration's own diff already shows the change.
-- **Store each evaluation scope once for the whole baseline**, as detect-secrets does
-  with its settings. This would keep that report with less repetition. We rejected it
-  because it needs a new format for information that doesn't affect acceptance.
-
-We depart from all four for a file that does have findings. Its entry keeps the
-evaluation scopes and the unaccepted occurrences. Matching needs the scopes to reject a
-finding from a changed rule, and the unaccepted occurrences to recognize ambiguous
-evidence.
+Keeping every selected check would let reviewers see more configuration changes.
+It also rewrites every file with findings when an unrelated check changes.
+A shared table like the settings in detect-secrets would still need a reference
+for each file and check to preserve overrides. A single global value could
+transfer acceptance across incompatible settings. We keep the relevant records
+local so reviewers can inspect each file independently. Changes to those settings
+still touch each affected file. The first regeneration of a larger version-4
+baseline can also delete redundant records. Reading it shall preserve the
+stored evidence.
 
 ## Reviewing stored baselines
 
@@ -809,20 +814,47 @@ addition or removal that carries it. Labels can overlap.
 - For the same logical document, compare the snapshot and representation
   digests independently (`source_changed`, `representation_changed`).
   One source edit can change both.
-- Report `check_missing` when the opposite document lacks that check.
+- Report `check_missing` when the opposite document has no stored evaluation
+  for that check. This cannot tell us whether the rule ran or was enabled.
   Otherwise report `identity_changed`, `extraction_changed` or `scope_changed`
   only when every evaluation of that check on the opposite side records
   a nonempty, different value for that field. A missing document supports none of
   these comparisons.
 
 Text shall show totals, changed groups, available evidence, uncertainty reasons,
-and scope changes. Both formats shall order groups by rule then file. The command
+and stored scope differences. After the findings, text shall group identical
+old and new evaluation sets by check and count documents once per group. A
+rename counts once. These counts are independent of `affected_files`. With
+one scope on each side, show only differing fields. With multiple scopes,
+show set differences without pairing evaluations. A one-sided record shall
+identify only which baseline contains it. Both formats shall order groups by rule
+then file. The command
 shall exit 0 for a completed report, including differences and reported
 uncertainty; it is a review command, not a lint gate. Invalid input, unsupported
 versions, incomplete stored acceptances, I/O errors, and matcher limits shall
 exit 2. JSON-mode read/validation/comparison errors shall produce
 `{"version":2,"error":"..."}` instead of empty counts. Argument errors shall use
 the CLI's normal stderr diagnostics and exit 2. Exit 1 is unused.
+
+The [three-file CLI fixture](../../omnicaliber-cli/tests/baseline_diff.rs)
+changes the preferred replacement for `utilize` from `use` to `employ`.
+Each file has one accepted dash and no use of that word. At commit
+`691ec717`, regeneration added three lines and deleted three in the JSON
+diff. Default review text took 7,804 bytes. With the same inputs and only
+relevant checks stored, the files were byte-identical and text took 250 bytes.
+
+### Reviewing repeated changes
+
+[Critics](https://web.cs.ucla.edu/~miryung/Publications/fse2014demo-critics.pdf)
+lets reviewers find similar edits with a change template. We adapt the idea
+of reviewing repeated changes together but require identical stored values.
+Similarity could hide a file override. The paper studies code edits and gives
+no threshold for grouping rule identities. We follow Qodana's separation of
+new and unchanged findings. Its [baseline guide](https://www.jetbrains.com/help/qodana/baseline.html)
+doesn't specify how to group metadata changes. JSON keeps both full stored
+sets for inspection. The [CLI tests](../../omnicaliber-cli/tests/baseline_diff.rs)
+check that a distinct override stays visible and a new finding still appears
+when the previous file lacks a record for its check.
 
 ### Why review by rule?
 

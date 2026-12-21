@@ -15,9 +15,9 @@ fn key(url: &str) -> String {
 fn connect(path: &Path) -> rusqlite::Result<Connection> {
     let connection = Connection::open(path)?;
     connection.busy_timeout(Duration::from_secs(5))?;
+    crate::cache_directory::enable_wal(&connection)?;
     connection.execute_batch(
-        "PRAGMA journal_mode=WAL;
-         CREATE TABLE IF NOT EXISTS url_fetches_v1 (
+        "CREATE TABLE IF NOT EXISTS url_fetches_v1 (
              key TEXT PRIMARY KEY, value TEXT NOT NULL, updated INTEGER NOT NULL
          );
          CREATE INDEX IF NOT EXISTS url_fetches_v1_updated ON url_fetches_v1(updated);",

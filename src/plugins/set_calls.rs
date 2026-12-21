@@ -23,6 +23,7 @@ pub(crate) struct CollectInput<'a> {
     pub(crate) snapshot: &'a Snapshot,
     pub(crate) source: Option<&'a str>,
     pub(crate) prose: Option<&'a ProseView>,
+    pub(crate) declarations: Option<&'a protocol::Declarations>,
     pub(crate) references: Option<&'a protocol::FileReferences>,
     pub(crate) data: Option<&'a protocol::ParsedData>,
     pub(crate) front_matter: Option<&'a protocol::FrontMatter>,
@@ -66,6 +67,25 @@ pub(crate) struct Compared {
 }
 
 impl Host {
+    pub(crate) async fn member_declarations(
+        &self,
+        path: &Path,
+        source: &str,
+        cache: &mut super::FactCache,
+        cancel: &Cancellation,
+    ) -> Result<(super::facts::PreparedFacts, protocol::Declarations), String> {
+        let captured = cache.sources.primary(path, Some(source))?;
+        let prepared = self
+            .prepare_declarations(path, &captured, cancel)
+            .await?
+            .bind_source("primary", &captured)?;
+        let protocol::InputCheckRequestInputsValue::Declarations(view) = prepared.to_protocol()?
+        else {
+            return Err("expected a declaration projection".into());
+        };
+        Ok((prepared, view))
+    }
+
     /// What a rule reads from the files of one set.
     pub(crate) fn set_inputs(&self, id: &RuleId, set: &str) -> Result<DocumentInputs, String> {
         self.rule_definition(id.as_str())?
@@ -125,6 +145,7 @@ impl Host {
             source: input.source.map(str::to_owned),
             front_matter: input.front_matter.cloned(),
             data: input.data.cloned(),
+            declarations: input.declarations.cloned(),
             references: input.references.cloned(),
         };
         let mut result = self.call(worker, request, cancellation, None).await?;
@@ -222,7 +243,7 @@ impl Host {
             .plugins
             .rule_worker(id.as_str())?
             .rule_files(Some(self.rule_definition(id.as_str())?))?;
-        if self.reads_prose(id)? {
+        if self.may_use_adapter(id)? {
             for selection in self.settings().formats.values() {
                 files.extend(
                     self.plugins
@@ -256,7 +277,7 @@ impl Host {
             "sets": settings.sets,
         });
         self.record_implementation(&mut facts, worker, Some(rule), cancellation);
-        if self.reads_prose(id)? {
+        if self.may_use_adapter(id)? {
             let producers: BTreeMap<_, _> = self
                 .settings()
                 .formats
@@ -273,12 +294,12 @@ impl Host {
         ))
     }
 
-    fn reads_prose(&self, id: &RuleId) -> Result<bool, String> {
-        Ok(self
-            .rule_definition(id.as_str())?
-            .sets
-            .values()
-            .any(|set| set.requires.iter().any(|input| input == "prose")))
+    fn may_use_adapter(&self, id: &RuleId) -> Result<bool, String> {
+        Ok(self.rule_definition(id.as_str())?.sets.values().any(|set| {
+            set.requires
+                .iter()
+                .any(|input| matches!(input.as_str(), "prose" | "declarations"))
+        }))
     }
 }
 

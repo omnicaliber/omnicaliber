@@ -442,31 +442,66 @@ fn sync_consistency_follows_linked_files() {
 }
 
 #[test]
-fn watch_reports_changed_skip_summaries_once() {
+fn watch_reports_verbose_skips_once() {
+    let rule = "omnicaliber/heading-increment";
     let project = Project::new(
-        &json!({"rules": {"omnicaliber/heading-increment": {}}}),
+        &json!({"rules": {rule: {"severity": "warning"}}}),
         "data",
-        &[("data/a.json", "{}")],
+        &[
+            ("data/a.json", "{}"),
+            ("data/b.md", "# Title\n\n### Jump\n"),
+        ],
     );
-    {
-        let quiet = Session::with(&project, &["--output-format", "text", "--quiet"]);
-        let next = || quiet.errors.recv_timeout(Duration::from_secs(15)).unwrap();
-        assert!(next().contains("watching 1 path"));
-        assert_eq!(next(), "omnicaliber: no findings");
+    for (flags, warning, verbose) in [
+        (&[][..], true, false),
+        (&["--min-severity", "warning"], true, false),
+        (&["--min-severity", "error"], false, false),
+        (&["--quiet"], false, false),
+        (&["--verbose"], true, true),
+        (&["--quiet", "--verbose"], false, true),
+    ] {
+        let session = Session::with(&project, flags);
+        let cycle = || {
+            let deadline = Instant::now() + Duration::from_secs(15);
+            let mut details = Vec::new();
+            loop {
+                let line = session
+                    .errors
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap();
+                if line == "omnicaliber: no findings" {
+                    break;
+                }
+                details.push(line);
+            }
+            let report = session
+                .reports
+                .recv_timeout(Duration::from_secs(15))
+                .unwrap();
+            let files = report["artifacts"].as_array().unwrap();
+            assert!(
+                files.iter().any(|f| f["skipped"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|skip| skip["rule"] == rule)),
+                "{report}"
+            );
+            assert_eq!(
+                files.iter().any(|f| f["findings"][0]["rule_id"] == rule),
+                warning,
+                "{report}"
+            );
+            assert!(
+                !details.iter().any(|line| line.contains("don't apply")),
+                "{details:?}"
+            );
+            details.iter().any(|line| line.contains(rule))
+        };
+        assert_eq!(cycle(), verbose, "{flags:?}");
+        if verbose {
+            project.write("data/a.json", if warning { "[]" } else { "{}" });
+            assert!(!cycle());
+        }
     }
-    let session = Session::with(&project, &["--output-format", "text"]);
-    let next = || {
-        session
-            .errors
-            .recv_timeout(Duration::from_secs(15))
-            .unwrap()
-    };
-    assert!(next().contains("watching 1 path"));
-    assert_eq!(
-        next(),
-        "Some rules don't apply to 1 file. Use --verbose to list them."
-    );
-    assert_eq!(next(), "omnicaliber: no findings");
-    project.write("data/a.json", "[]");
-    assert_eq!(next(), "omnicaliber: no findings");
 }

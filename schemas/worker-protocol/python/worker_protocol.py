@@ -134,6 +134,55 @@ class UnavailableReference:
     reason: str
 
 
+@dataclass
+class SourceIdentity:
+    role: str
+    path: str
+
+
+class Kind5(Enum):
+    array = "array"
+    object = "object"
+    leaf = "leaf"
+    spread = "spread"
+
+
+@dataclass
+class StringValue:
+    kind: Literal["string"]
+    value: str
+
+
+@dataclass
+class NumberValue:
+    kind: Literal["number"]
+    value: str
+
+
+@dataclass
+class BooleanValue:
+    kind: Literal["boolean"]
+    value: bool
+
+
+@dataclass
+class NullValue:
+    kind: Literal["null"]
+
+
+@dataclass
+class NotEvaluableValue:
+    kind: Literal["not-evaluable"]
+    reason: str
+
+
+class DeclarationKind(Enum):
+    constant = "constant"
+    static = "static"
+    variable = "variable"
+    key = "key"
+
+
 class Status(Enum):
     collected = "collected"
     failed = "failed"
@@ -170,39 +219,50 @@ class FixSafety(Enum):
     display = "display"
 
 
-class Kind5(Enum):
+class Kind6(Enum):
     prose = "prose"
 
 
 @dataclass
 class ProseLocation:
-    kind: Kind5
-    span: Span
-
-
-class Kind6(Enum):
-    source = "source"
-
-
-@dataclass
-class SourceLocation:
     kind: Kind6
     span: Span
 
 
 class Kind7(Enum):
+    source = "source"
+
+
+@dataclass
+class SourceLocation:
+    kind: Kind7
+    span: Span
+
+
+class Kind8(Enum):
     file = "file"
 
 
 @dataclass
 class FileLocation:
-    kind: Kind7
+    kind: Kind8
+
+
+class Kind9(Enum):
+    declaration = "declaration"
+
+
+@dataclass
+class DeclarationLocation:
+    kind: Kind9
+    identity: str
+    fact: str
 
 
 @dataclass
 class Fact:
     value: Any
-    location: ProseLocation | SourceLocation | None = None
+    location: ProseLocation | SourceLocation | DeclarationLocation | None = None
 
 
 @dataclass
@@ -212,25 +272,25 @@ class Collected:
     errors: list[str] | None = None
 
 
-class Kind8(Enum):
+class Kind10(Enum):
     fact = "fact"
 
 
 @dataclass
 class FactReference:
-    kind: Kind8
+    kind: Kind10
     set: str
     path: str
     index: int
 
 
-class Kind9(Enum):
+class Kind11(Enum):
     file = "file"
 
 
 @dataclass
 class FileReference:
-    kind: Kind9
+    kind: Kind11
     path: str
 
 
@@ -316,12 +376,6 @@ class HeadingFact:
 
 
 @dataclass
-class SourceIdentity:
-    role: str
-    path: str
-
-
-@dataclass
 class AvailableSource:
     path: str
     capabilities: list[str]
@@ -361,26 +415,9 @@ class ExtractionOutcome:
 
 
 @dataclass
-class StringValue:
-    kind: Literal["string"]
-    value: str
-
-
-@dataclass
 class DecimalValue:
     kind: Literal["decimal"]
     value: str
-
-
-@dataclass
-class BooleanValue:
-    kind: Literal["boolean"]
-    value: bool
-
-
-@dataclass
-class NullValue:
-    kind: Literal["null"]
 
 
 @dataclass
@@ -423,32 +460,6 @@ class CommentFact:
     context_id: str | None = None
 
 
-class Kind10(Enum):
-    array = "array"
-    object = "object"
-    leaf = "leaf"
-    spread = "spread"
-
-
-@dataclass
-class NumberValue:
-    kind: Literal["number"]
-    value: str
-
-
-@dataclass
-class NotEvaluableValue:
-    kind: Literal["not-evaluable"]
-    reason: str
-
-
-class DeclarationKind(Enum):
-    constant = "constant"
-    static = "static"
-    variable = "variable"
-    key = "key"
-
-
 @dataclass
 class GraphRequest:
     scope: str
@@ -463,7 +474,7 @@ class RelationshipEdge:
     evidence: str
 
 
-class Kind11(Enum):
+class Kind12(Enum):
     module = "module"
     stdlib = "stdlib"
     terminal = "terminal"
@@ -473,7 +484,7 @@ class Kind11(Enum):
 @dataclass
 class DependencyNode:
     id: str
-    kind: Kind11
+    kind: Kind12
     file: str | None = None
 
 
@@ -578,7 +589,7 @@ class DependencySource:
     snapshot: Snapshot
 
 
-class Kind12(Enum):
+class Kind13(Enum):
     runtime = "runtime"
     type_only = "type-only"
 
@@ -589,7 +600,7 @@ class DependencyImport:
     target: str
     file: str
     span: Span
-    kind: Kind12
+    kind: Kind13
 
 
 @dataclass
@@ -706,6 +717,11 @@ class ReferenceMatch:
     )
 
 
+DeclarationValue: TypeAlias = (
+    StringValue | NumberValue | BooleanValue | NullValue | NotEvaluableValue
+)
+
+
 @dataclass
 class CompareRequest(ExportRequest):
     operation: Literal["compare"]
@@ -797,11 +813,6 @@ class CodeComments:
     complete: bool
     errors: list[str]
     comments: list[CommentFact]
-
-
-DeclarationValue: TypeAlias = (
-    StringValue | NumberValue | BooleanValue | NullValue | NotEvaluableValue
-)
 
 
 @dataclass
@@ -999,7 +1010,7 @@ class FileReferences:
 @dataclass
 class LiteralPart:
     id: str
-    kind: Kind10
+    kind: Kind5
     parent: str | None = None
     key: str | None = None
     value: DeclarationValue | None = None
@@ -1019,20 +1030,6 @@ class RelationshipFacts:
     nodes: list[RelationshipNode]
     edges: list[RelationshipEdge]
     outcomes: list[ExtractionOutcome]
-
-
-@dataclass
-class CollectRequest(ExportRequest):
-    operation: Literal["collect"]
-    set: str
-    root: str
-    path: str
-    snapshot: Snapshot
-    prose: Prose | None = None
-    source: str | None = None
-    front_matter: FrontMatter | None = None
-    data: ParsedData | None = None
-    references: FileReferences | None = None
 
 
 @dataclass
@@ -1075,3 +1072,18 @@ class InputCheckRequest(ExportRequest):
         | MappedProse,
     ]
     plan: str | None = None
+
+
+@dataclass
+class CollectRequest(ExportRequest):
+    operation: Literal["collect"]
+    set: str
+    root: str
+    path: str
+    snapshot: Snapshot
+    prose: Prose | None = None
+    source: str | None = None
+    front_matter: FrontMatter | None = None
+    data: ParsedData | None = None
+    references: FileReferences | None = None
+    declarations: Declarations | None = None

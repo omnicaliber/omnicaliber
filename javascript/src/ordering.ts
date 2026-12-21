@@ -5,9 +5,7 @@ const native: { evaluateOrdering(input: string): string } = createRequire(
 )('../native.node');
 
 export type OrderingMetric =
-  | { milliseconds: number }
-  | { bytes: number }
-  | { frames: number };
+  { milliseconds: number } | { bytes: number } | { frames: number };
 
 export interface OrderingEvent {
   proposition: string;

@@ -1003,7 +1003,13 @@ fn suite_preserves_word_boundaries_and_check_quotes_each_source_span() {
         std::fs::write(root.join("cases.json"), cases.to_string()).unwrap();
         command_output(root, &["plugin", "test-suite", "cases.json"], status)
     };
+    suite["reuse_workers"] = json!(["unknown"]);
+    run_suite(&suite, 2);
+    suite["reuse_workers"] = json!(["phrases"]);
     run_suite(&suite, 0);
+    suite["cases"].as_array_mut().unwrap().reverse();
+    run_suite(&suite, 0);
+    suite["cases"].as_array_mut().unwrap().reverse();
     suite["cases"][1]["expect"][0]["substring"] = json!("a laterphase");
     let failure = String::from_utf8(run_suite(&suite, 1).stdout).unwrap();
     assert!(
@@ -1537,7 +1543,14 @@ fn image_format_rejects_invalid_bytes_and_unsupported_rules() {
             .contains("PNG or JPEG")
     );
     let output = run(
-        &["--format", "image", "--config", "examples/svg.json", "-"],
+        &[
+            "--verbose",
+            "--format",
+            "image",
+            "--config",
+            "examples/svg.json",
+            "-",
+        ],
         b"",
     );
     assert_eq!(output.status.code(), Some(2));
@@ -1553,6 +1566,8 @@ fn image_format_rejects_invalid_bytes_and_unsupported_rules() {
 fn image_cli_runs_ocr_and_reports_pixels() {
     let root = std::env::temp_dir().join(format!("lint-image-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
+    // This fixture deliberately excludes Git from PATH. Override repository sharing.
+    let cache = root.join("cache");
     let engine = root.join("tesseract");
     common::write_executable(
         &engine,
@@ -1566,7 +1581,8 @@ fn image_cli_runs_ocr_and_reports_pixels() {
         let path = root.join(format!("sample.{extension}"));
         std::fs::write(&path, signature).unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-            .arg("check")
+            .args(["check", "--cache-dir"])
+            .arg(&cache)
             .current_dir(workspace_root())
             .arg(&path)
             .env("PATH", &root)
@@ -1578,7 +1594,8 @@ fn image_cli_runs_ocr_and_reports_pixels() {
         assert!(output.contains("pixels x=10 y=20 width=80 height=15"));
         assert!(output.contains("OCR confidence=91.00"));
         let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-            .arg("check")
+            .args(["check", "--cache-dir"])
+            .arg(&cache)
             .arg(&path)
             .env("PATH", root.join("missing"))
             .output()
@@ -1595,7 +1612,8 @@ fn image_cli_runs_ocr_and_reports_pixels() {
         "#!/bin/sh\n/bin/cat >/dev/null\necho 'bad image' >&2\nexit 1\n",
     );
     let result = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-        .arg("check")
+        .args(["check", "--cache-dir"])
+        .arg(&cache)
         .arg(root.join("sample.PNG"))
         .env("PATH", &root)
         .output()
@@ -1638,6 +1656,7 @@ fn html_seo_configuration_findings_and_unsupported_formats() {
     for format in ["markdown", "svg"] {
         let output = run(
             &[
+                "--verbose",
                 "--config",
                 config.to_str().unwrap(),
                 "--format",
@@ -2409,6 +2428,7 @@ fn email_stdin_selection_and_unsupported_formats() {
     );
     let wrong = run(
         &[
+            "--verbose",
             "--config",
             "examples/email.json",
             "--format",
@@ -2425,6 +2445,7 @@ fn email_stdin_selection_and_unsupported_formats() {
     );
     let wrong = run(
         &[
+            "--verbose",
             "--config",
             "examples/html-seo.json",
             "--format",
@@ -4930,13 +4951,7 @@ fn malformed_input_fails_only_when_a_rule_reads_it_or_nothing_is_skipped() {
         for paths in [&["data"][..], &["data/a.yaml", "data/tsconfig.json"]] {
             let (status, stdout, stderr) = invoke(&config, paths);
             assert_eq!(status, Some(code), "{stdout}{stderr}");
-            let expected = if paths == ["data"] {
-                "Some rules don't apply to 2 files. Use --verbose to list them."
-            } else {
-                "skipped omnicaliber/no-em-dash"
-            };
-            assert!(stderr.contains(expected), "{stderr}");
-            assert!(!stderr.contains("input:"), "{stderr}");
+            assert!(stderr.is_empty(), "{stderr}");
         }
     }
     let config = format!("{{rules: {{{prose}}}}}");
@@ -4961,15 +4976,15 @@ fn malformed_input_fails_only_when_a_rule_reads_it_or_nothing_is_skipped() {
 }
 
 #[test]
-fn quiet_hides_routine_skips_but_keeps_errors_and_coverage() {
+fn skip_details_are_independent_of_finding_severity() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let rule = "omnicaliber/heading-increment";
-    std::fs::write(root.join("a.md"), "# Title\n").unwrap();
+    std::fs::write(root.join("a.md"), "# Title\n\n### Jump\n").unwrap();
     std::fs::write(root.join("data.json"), "{}").unwrap();
     std::fs::write(
         root.join("rules.json5"),
-        common::only_text("{rules: {'omnicaliber/heading-increment': {severity: 'error'}}}"),
+        common::only_text("{rules: {'omnicaliber/heading-increment': {severity: 'warning'}}}"),
     )
     .unwrap();
     let check = |flags: &[&str], paths: &[&str], code| {
@@ -4979,7 +4994,7 @@ fn quiet_hides_routine_skips_but_keeps_errors_and_coverage() {
                 .args(["check", "--no-env-file", "--config", "rules.json5"])
                 .args(flags)
                 .args(paths),
-            b"",
+            b"{}",
         );
         assert_eq!(output.status.code(), Some(code), "{output:?}");
         (
@@ -4988,30 +5003,37 @@ fn quiet_hides_routine_skips_but_keeps_errors_and_coverage() {
         )
     };
     let named = ["a.md", "data.json"];
-    for (paths, notice) in [
-        (&["."][..], "Some rules don't apply to 1 file"),
-        (
-            &named[..],
-            "data.json: skipped omnicaliber/heading-increment",
-        ),
+    for (flags, warning, skips) in [
+        (&[][..], true, false),
+        (&["--min-severity", "warning"], true, false),
+        (&["--min-severity", "error"], false, false),
+        (&["--quiet"], false, false),
+        (&["--verbose"], true, true),
+        (&["--quiet", "--verbose"], false, true),
     ] {
-        let normal = check(&[], paths, 0);
-        assert!(normal.1.contains(notice), "{normal:?}");
-        assert_eq!(check(&["--min-severity", "error"], paths, 0), normal);
-        assert_eq!(
-            check(&["--quiet"], paths, 0),
-            (String::new(), String::new())
-        );
-        assert!(
-            check(&["--quiet", "--verbose"], paths, 0)
-                .1
-                .contains("data.json: skipped")
-        );
+        let (_, err) = check(flags, &["--format", "json", "-"], 0);
+        assert_eq!(err.contains(rule), skips, "{err}");
+        for paths in [&named[..], &["."], &["*.md", "*.json"]] {
+            let (out, err) = check(flags, paths, 0);
+            assert_eq!(out.contains(rule), warning, "{flags:?}: {out}");
+            assert_eq!(
+                err.contains("data.json: skipped"),
+                skips,
+                "{flags:?}: {err}"
+            );
+            assert!(!err.contains("don't apply"), "{err}");
+        }
     }
+    check(&["--quiet", "--write-baseline", "base.json"], &named, 0);
+    assert!(
+        !check(&["--verbose", "--baseline", "base.json"], &named, 0)
+            .0
+            .contains(rule)
+    );
     let budget = workspace_root().join("examples/budget.json5");
     let (_, plan) = check(
         &["--quiet", "--plan", "--budget", budget.to_str().unwrap()],
-        &["."],
+        &named,
         0,
     );
     assert!(
@@ -5036,9 +5058,8 @@ fn quiet_hides_routine_skips_but_keeps_errors_and_coverage() {
             .contains(rule)
     );
 
-    std::fs::write(root.join("a.md"), "# Title\n\n### Jump\n").unwrap();
     std::fs::write(root.join("bad.md"), [0xff]).unwrap();
-    let (out, err) = check(&["--quiet"], &["."], 2);
+    let (out, err) = check(&[], &["."], 2);
     assert!(out.contains(rule), "{out}");
     assert!(err.contains("bad.md"), "{err}");
     assert!(!err.contains("don't apply"), "{err}");
@@ -5049,7 +5070,7 @@ fn quiet_hides_routine_skips_but_keeps_errors_and_coverage() {
 }
 
 #[test]
-fn skip_summary_counts_discovered_files_and_keeps_named_details() {
+fn verbose_groups_skips_for_discovered_files() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     std::fs::write(root.join("a.md"), "Text.\n").unwrap();
@@ -5081,13 +5102,12 @@ fn skip_summary_counts_discovered_files_and_keeps_named_details() {
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stderr).unwrap()
     };
-    let summary = "Some rules don't apply to 3 files. Use --verbose to list them.\n";
     let changed = notes(&["--rule-coverage", "package.json"]);
     assert!(changed.contains("Rule coverage for this run"));
     assert!(changed.contains("omnicaliber/heading-increment: skipped (1 skipped)"));
     assert!(!changed.contains("package.json: skipped"));
-    assert_eq!(notes(&["*.json", "*.csv"]), summary);
-    assert_eq!(notes(&["."]), summary);
+    assert_eq!(notes(&["*.json", "*.csv"]), "");
+    assert_eq!(notes(&["."]), "");
     let detailed = notes(&["--verbose", "*.json", "*.csv"]);
     assert_eq!(detailed.lines().count(), 4, "{detailed}");
     for subject in ["x.csv", "2 json files"] {
@@ -5101,17 +5121,7 @@ fn skip_summary_counts_discovered_files_and_keeps_named_details() {
             );
         }
     }
-    let mixed = notes(&["*.json", "package.json"]);
-    assert_eq!(mixed.lines().count(), 2, "{mixed}");
-    assert!(mixed.starts_with(
-        "package.json: skipped omnicaliber/front-matter-schema, omnicaliber/heading-increment:"
-    ));
-    assert!(mixed.ends_with("Some rules don't apply to 1 file. Use --verbose to list them.\n"));
-    for paths in [["*.json", "./package.json"], ["./package.json", "*.json"]] {
-        let result = notes(&["--write-baseline", "base.json", paths[0], paths[1]]);
-        assert!(result.contains("package.json: skipped"), "{result}");
-        assert!(result.contains("don't apply to 1 file."), "{result}");
-    }
+    assert_eq!(notes(&["*.json", "package.json"]), "");
 }
 
 #[test]
@@ -6937,4 +6947,188 @@ fn cache_diagnostics_capture_one_private_input() {
     assert_eq!(rejected.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("--compare-cache"));
     assert!(!dir.path().join("invalid").exists());
+}
+
+fn option_failure(name: &str, source: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    std::fs::write(&path, source).unwrap();
+    let output = run(&["--config", path.to_str().unwrap(), "-"], b"text");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{error}");
+    error
+}
+
+#[test]
+fn option_schema_points_to_second_entry_in_json_and_json5() {
+    let source = r#"{"rules":{"omnicaliber/documentation":{"options":{"documentation":{
+"edition":"ASD-STE100 Issue 9","document_type":"reference","mode":"descriptive",
+"exceptions":[{"text":"same","category":"diagnostic","reason":"ok"},
+{"text":"猫","category":"same","reason":"ok"}]}}}}}"#;
+    let prefix = r#"{"text":"猫","category":"#;
+    for (name, text, line) in [
+        ("policy.json", source.to_owned(), 4),
+        (
+            "policy.json5",
+            source.replace("\"exceptions\"", "// preceding comment\nexceptions"),
+            5,
+        ),
+    ] {
+        let error = option_failure(name, &text);
+        assert!(error.contains(&format!("{name}:{line}:{}: omnicaliber/documentation: options/documentation/exceptions/1/category: ", prefix.len()+1)), "{error}");
+        assert!(
+            error.contains(&format!(
+                "\n{}\n{}^^^^^^\n",
+                source.lines().nth(3).unwrap(),
+                " ".repeat(prefix.chars().count() + 1)
+            )),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn option_schema_uses_override_and_original_spelling() {
+    let source = r"{rules: {'omnicaliber/max-lines': {options: {max: 3}}},
+overrides: [{files:['*.md'], rules:{}}, {files:['*.txt'], rules:{
+'omnicaliber/max-lines': {options: {
+  m\u0061x: 'b\u0061d',
+}}}}]}";
+    let error = option_failure("policy.json5", source);
+    assert!(error.contains("overrides[1]"), "{error}");
+    assert!(
+        error.contains("policy.json5:4:13: omnicaliber/max-lines: options/max:"),
+        "{error}"
+    );
+    assert!(error.contains("is not of type"), "{error}");
+    assert!(
+        error.contains("\n  m\\u0061x: 'b\\u0061d',\n            ^^^^^^^^^^\n"),
+        "{error}"
+    );
+}
+
+#[test]
+fn option_schema_marks_object_for_missing_key_and_omits_ambiguous_location() {
+    let error = option_failure(
+        "policy.json",
+        r#"{"rules":{"omnicaliber/json-schema":{"options":
+  {}}}}"#,
+    );
+    assert!(
+        error.contains(
+            "policy.json:2:3: omnicaliber/json-schema: options: \"schema\" is a required property"
+        ),
+        "{error}"
+    );
+    assert!(error.contains("\n  {}}}}\n  ^^\n"), "{error}");
+
+    let error = option_failure(
+        "policy.json",
+        r#"{"rules":{"omnicaliber/max-lines":{"options":{"max":1,"m\u0061x":"bad"}}}}"#,
+    );
+    assert!(
+        error.contains("omnicaliber/max-lines: options/max:"),
+        "{error}"
+    );
+    assert!(
+        !error.contains("policy.json:1:") && !error.contains('^'),
+        "{error}"
+    );
+}
+
+#[test]
+fn option_schema_marks_worker_values() {
+    let config = serde_json::json!({
+        "plugins": [{"manifest": workspace_root().join("examples/plugins/phrases.json"), "version": "1.0.0"}],
+        "rules": {"phrases/avoid":{"options":{"phrase":false}}}
+    });
+    let error = option_failure(
+        "worker.json",
+        &serde_json::to_string_pretty(&config).unwrap(),
+    );
+    assert!(
+        error.contains("worker.json:")
+            && error.contains("phrases/avoid: invalid options at /phrase:"),
+        "{error}"
+    );
+    assert!(error.contains("false\n                  ^^^^^"), "{error}");
+}
+
+#[test]
+fn option_schema_marks_rule_when_options_are_absent() {
+    let error = option_failure(
+        "missing.json5",
+        "{rules: {'omnicaliber/max-lines':\r  {enabled:false}}}",
+    );
+    assert!(
+        error.contains(
+            "missing.json5:2:3: omnicaliber/max-lines: options: \"max\" is a required property"
+        ),
+        "{error}"
+    );
+    assert!(
+        error.contains("\n  {enabled:false}}}\n  ^^^^^^^^^^^^^^^\n"),
+        "{error}"
+    );
+}
+
+#[test]
+fn option_schema_marks_new_rule_inheriting_no_options() {
+    let source = format!(
+        "{}{{rules: {{}}, overrides: [{{files: ['*.txt'], rules: {{'omnicaliber/max-lines':\n  {{options:null}}}}}}]}}",
+        "/* comment */ ".repeat(10_000)
+    );
+    let error = option_failure("inherited.json5", &source);
+    assert!(error.contains("overrides[0]: ") && error.contains("inherited.json5:2:3: omnicaliber/max-lines: options: \"max\" is a required property"), "{error}");
+    assert!(
+        error.contains("\n  {options:null}}}]}\n  ^^^^^^^^^^^^^^\n"),
+        "{error}"
+    );
+}
+
+#[test]
+fn option_schema_keeps_error_when_source_is_unavailable_or_changed() {
+    use omnicaliber_core::config::Config;
+    let source = r#"{"rules":{"omnicaliber/max-lines":{"options":{"max":1}}}}"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    std::fs::write(&path, source).unwrap();
+    for mut config in [
+        Config::read(&path).unwrap(),
+        serde_json::from_str(source).unwrap(),
+    ] {
+        config
+            .rules
+            .get_mut("omnicaliber/max-lines")
+            .unwrap()
+            .options["max"] = serde_json::json!("bad");
+        let error = config
+            .compile(common::opt_in_registry(), dir.path())
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("omnicaliber/max-lines: options/max:"),
+            "{error}"
+        );
+        assert!(
+            !error.contains("settings.json") && !error.contains('^'),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn option_schema_preserves_json_string_separators() {
+    let error = option_failure(
+        "literal.json",
+        "{\"rules\":{\"omnicaliber/max-lines\":{\"options\":{\"max\":\n  \"a\u{2028}b\u{2029}c\"}}}}",
+    );
+    assert!(
+        error.contains("literal.json:2:3: omnicaliber/max-lines: options/max:"),
+        "{error}"
+    );
+    assert!(
+        error.contains("\n  \"a\\u{2028}b\\u{2029}c\"}}}}\n  ^^^^^^^^^^^^^^^^^^^^^\n"),
+        "{error}"
+    );
 }

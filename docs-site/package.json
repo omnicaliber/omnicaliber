@@ -13,8 +13,8 @@
     "check": "node check-cache-schema.mjs && astro check"
   },
   "dependencies": {
-    "@astrojs/starlight": "0.43.2",
-    "astro": "7.5.0"
+    "@astrojs/starlight": "0.43.3",
+    "astro": "7.5.1"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",

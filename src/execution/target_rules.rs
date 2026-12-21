@@ -83,7 +83,6 @@ impl Host {
                 skipped.push(Inapplicable {
                     rule: rule.id().clone(),
                     reason,
-                    unrequested: false,
                 });
             }
         }
@@ -96,7 +95,6 @@ impl Host {
                 .map(|id| Inapplicable {
                     rule: id.clone(),
                     reason: NO_MEMBERS.into(),
-                    unrequested: false,
                 }),
         );
         let kept = |id: &RuleId| !skipped.iter().any(|skip| skip.rule == *id);

@@ -1609,6 +1609,25 @@ fn referrers_keep_their_format_and_cannot_be_baseline_outputs() {
 }
 
 #[test]
+fn unordered_mismatches_show_each_sequence_in_source_order() {
+    let f = Fixture::new("unordered-message", SYNC);
+    f.write(
+        "x.ts",
+        "// omnicaliber-sync: unordered settings.py#PARAMS\nconst PARAMS = [30, 5, 15] as const;\n",
+    );
+    f.write("settings.py", "PARAMS = (5, 20, 30)\n");
+    for path in ["x.ts", "settings.py"] {
+        let output = f.check(&[], &[path]);
+        let diagnostics = text(&output);
+        assert!(
+            diagnostics
+                .contains("`PARAMS` is [30, 5, 15] here but [5, 20, 30] in `settings.py#PARAMS`"),
+            "{path}: {diagnostics}"
+        );
+    }
+}
+
+#[test]
 fn synced_sequences_keep_types_and_multiplicity() {
     let f = Fixture::new("sequences", SYNC);
     for (option, typescript, python, outcome) in [

@@ -7,8 +7,7 @@ pub(crate) struct OutputArguments {
     /// only. The error level also silences URL progress.
     #[arg(long, value_enum, value_name = "LEVEL")]
     min_severity: Option<MinSeverity>,
-    /// Show only error findings. Hide URL progress and routine rule skips.
-    /// Use --verbose to see skips. Plans still list them.
+    /// Show only error findings. Hide URL progress.
     #[arg(long, conflicts_with = "min_severity")]
     pub(super) quiet: bool,
 }

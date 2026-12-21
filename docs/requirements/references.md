@@ -1132,10 +1132,12 @@ produce a missing finding on the next run with a rebuilt inventory.
 
 ## Someday
 
-Fragment indexes, explicit IDs in frontmatter, remote inventory import/export,
-SDK bindings, and selective incremental rechecks are outside the
-current contract. Conservative relationship reruns follow the [execution contract](rules.md#relationship-execution-and-reruns). The service supports custom resolvers without prescribing
-these implementations.
+The [reference index](#inventory-and-resolution) already caches facts about
+[link fragments](#link-fragments) for its lifetime. Possible extensions include
+explicit IDs in frontmatter, remote inventory import and export, SDK bindings
+and selective incremental rechecks. The service supports custom resolvers
+without requiring these extensions. Relationship checks follow the
+[rerun policy](rules.md#relationship-execution-and-reruns).
 
 ## Composition boundaries
 

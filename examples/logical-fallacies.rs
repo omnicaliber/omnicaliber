@@ -75,7 +75,7 @@ fn finding(
     let span = occurrence.spans.first().ok_or("no prose evidence")?.clone();
     Ok(Some(Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static("example/logical-fallacies"),
-        finding_code: Some(id),
+        finding_code: Some(id.into()),
         reference_type: None,
         structured: None,
         message: format!(

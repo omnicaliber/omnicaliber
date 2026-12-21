@@ -128,7 +128,9 @@ retrieval, so changing `failed_status_codes` immediately reinterprets cached
 responses. Changing `strict` immediately reinterprets cached transport failures.
 Concurrent requests through the same service share a fetch; a cancelled waiter
 leaves the active request running. If the active caller cancels, a waiter retries.
-Capacity eviction can cause a fetch before the TTL expires.
+[Worktree sharing](cli.md#trusted-git-worktrees) also coordinates disk
+lookups across processes. Capacity eviction can cause a fetch before
+the TTL expires.
 
 ## Progress counts
 

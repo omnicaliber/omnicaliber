@@ -1,3 +1,4 @@
+import adrPolicy from '../../examples/docs/adr-sections/omnicaliber.json';
 import titlePolicy from '../../examples/docs/frontmatter/omnicaliber.json';
 import titleSuite from '../../examples/docs/frontmatter/suite.json';
 import docxSample from '../../examples/docx/sample.docx?url&no-inline';
@@ -19,6 +20,7 @@ export const samples = {
   ),
   'suppression-typo': 'Markdown · Misspelled suppression comment',
   frontmatter: 'Markdown · Check the title, skip the note',
+  'required-sections': 'Markdown · Misplaced and missing ADR sections',
   'document-policy': 'Markdown · Front matter, headings, addresses, and length',
   mdx: 'MDX · Prose inside components',
   records: 'JSONL · Invalid dates and numeric bounds',
@@ -35,6 +37,8 @@ export const samples = {
   'sync-code': 'Rust and TypeScript · Out-of-sync limit',
   'sync-config': 'YAML and JSON · Out-of-sync limit',
   'sync-python': 'Python and TOML · Out-of-sync timeout',
+  'sync-lists': 'TypeScript and Python · List order and duplicates',
+  'sync-nested': 'TypeScript and Python · Nested retry settings',
   'sync-blocks': 'Two Markdown files · Event list out of date',
   'todo-markdown': 'Markdown · TODOs waiting on upstream issues',
   'todo-code': 'TypeScript · TODOs waiting on upstream issues',
@@ -82,7 +86,6 @@ export const message = 'TODO(golang/go#43651) in a string is not a TODO';
 `,
   },
 };
-// Each file links the other, so both report the mismatch.
 const syncExamples: Record<string, Omit<SourceFile, 'id'>[]> = {
   'sync-code': [
     {
@@ -145,6 +148,48 @@ timeout_seconds = 60
 `,
     },
   ],
+  'sync-lists': [
+    {
+      name: 'checkout.ts',
+      kind: 'text',
+      source: `// Steps must run in the same order on the client and server.
+// omnicaliber-sync: /checkout.py#STEPS
+export const steps = ["cart", "payment", "shipping"] as const;
+
+// Coupons can appear in any order. Each copy counts.
+// omnicaliber-sync: unordered /checkout.py#COUPONS
+export const coupons = ["SAVE5", "SHIP", "SAVE5"] as const;
+`,
+    },
+    {
+      name: 'checkout.py',
+      kind: 'text',
+      source: `STEPS = ("cart", "shipping", "payment")
+COUPONS = ["SHIP", "SAVE5"]
+`,
+    },
+  ],
+  'sync-nested': [
+    {
+      name: 'client.ts',
+      kind: 'text',
+      source: `// omnicaliber-sync: .retry.delayMs -> /settings.py#HTTP.retry.delay_ms
+export const client = {
+  retry: { delayMs: 250 },
+  timeoutMs: 5000,
+} as const;
+`,
+    },
+    {
+      name: 'settings.py',
+      kind: 'text',
+      source: `HTTP = {
+    "retry": {"delay_ms": 500},
+    "timeout_ms": 10000,
+}
+`,
+    },
+  ],
   // The block lists `archived`; the labeled list it links doesn't.
   'sync-blocks': [
     {
@@ -186,6 +231,17 @@ This wording — is intentional.
 
 This wording — was meant to be checked.
 `;
+const adrSample = `# Cache product prices
+
+## Context
+
+The checkout page fetches the same prices on every refresh.
+
+### Decision
+
+Cache prices for one minute.
+`;
+
 const documentPolicySample = `---
 title: On-call guide
 status: in review
@@ -331,6 +387,21 @@ export async function loadExample(
       settings,
     };
   }
+  if (id === 'required-sections') {
+    const rule = 'omnicaliber/required-sections';
+    settings.enabled = [rule];
+    settings.options[rule] = JSON.stringify(
+      adrPolicy.rules[rule].options,
+      null,
+      2,
+    );
+    return {
+      files: [
+        { name: 'docs/adr/0005-prices.md', kind: 'text', source: adrSample },
+      ],
+      settings,
+    };
+  }
   if (id === 'document-policy') {
     settings.enabled = Object.keys(documentPolicyOptions);
     settings.options = { ...documentPolicyOptions };
@@ -449,9 +520,9 @@ export async function loadExample(
     };
     settings.enabled = Object.keys(rules);
     settings.options = Object.fromEntries(
-      Object.entries(rules).map(([rule, { options }]) => [
+      Object.entries(rules).map(([rule, config]) => [
         rule,
-        JSON.stringify(options ?? {}, null, 2),
+        JSON.stringify(config.options ?? {}, null, 2),
       ]),
     );
   } else if (id === 'chart') {

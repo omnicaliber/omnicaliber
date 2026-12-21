@@ -33,7 +33,7 @@ async fn python_suite_passes_every_case() {
 }
 
 #[tokio::test]
-async fn both_file_set_examples_pass_in_one_suite() {
+async fn file_set_examples_pass_in_one_suite() {
     let outcome = run_suite("../file-sets/rules.cases.json").await;
     assert!(outcome.passed(), "{:?}", outcome.cases);
 }
@@ -254,11 +254,15 @@ struct Skills(tempfile::TempDir);
 
 impl Skills {
     fn new() -> Self {
+        Self::with_worker(SKILL_NAME)
+    }
+
+    fn with_worker(script: &str) -> Self {
         let project = Self(tempfile::tempdir().unwrap());
         let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("python");
         project.write(
             "worker.py",
-            &SKILL_NAME.replace("SDK", &format!("{:?}", sdk.to_str().unwrap())),
+            &script.replace("SDK", &format!("{:?}", sdk.to_str().unwrap())),
         );
         let manifest = json!({
             "protocol": 2, "id": "skills", "version": "1.0.0",
@@ -654,4 +658,235 @@ async fn whole_file_rejects_a_key_span() {
             && error.contains("~ \"owner\""),
         "{error}"
     );
+}
+
+async fn bounded_suite(
+    path: &Path,
+    cancel: &Cancellation,
+) -> omnicaliber_core::execution::harness::SuiteOutcome {
+    let suite = Suite::load(path).unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        Box::pin(suite.run(common::registry(), None, cancel)),
+    )
+    .await
+    .expect("suite timed out")
+    .unwrap()
+}
+
+fn stateful_worker() -> Skills {
+    Skills::with_worker(
+        r#"
+import pathlib, sys, time
+sys.path.insert(0, SDK)
+from omnicaliber_worker import DocumentRule, Worker
+
+events = pathlib.Path(__file__).with_name("events")
+def record(message):
+    with events.open("a") as log:
+        print(message, file=log)
+record("start")
+seen = set()
+def name(document, _options):
+    if "sleep" in document.source:
+        time.sleep(60)
+    if "expected" in document.source:
+        document.report_targets(1)
+    if "poison" in document.source:
+        seen.add(document.path)
+        raise ValueError("poisoned case")
+    if document.path in seen:
+        raise ValueError("leaked path")
+    if "remember" in document.source:
+        seen.add(document.path)
+    return []
+
+Worker("skills", "1.0.0", {"name": DocumentRule(name)}).serve()
+record("closed")
+"#,
+    )
+}
+
+#[tokio::test]
+async fn assertions_and_expected_stops_retire_stateful_workers() {
+    let project = stateful_worker();
+    let suite = json!({
+        "config":"omnicaliber.json", "reuse_workers":["skills"],
+        "cases":[
+            {"name":"mismatch","rule":"skills/name","path":"skills/a/SKILL.md","text":"remember",
+             "expect":[{"finding":"skills/name","whole_file":true}]},
+            {"name":"after mismatch","rule":"skills/name","path":"skills/a/SKILL.md","text":"clean"},
+            {"name":"expected","rule":"skills/name","path":"skills/a/SKILL.md","text":"expected poison",
+             "stop":{"rule":"skills/name","status":"failed","reason_contains":"poisoned case"}},
+            {"name":"after stop","rule":"skills/name","path":"skills/a/SKILL.md","text":"clean"}
+        ]
+    });
+    project.write("suite.json", &suite.to_string());
+    let root = project.0.path();
+    let outcome = bounded_suite(&root.join("suite.json"), &Cancellation::default()).await;
+    let cases = &outcome.cases;
+    assert!(cases[0].failure.is_some() && cases[0].evaluation.is_none());
+    assert!(
+        cases[1..].iter().all(|case| case.failure.is_none()),
+        "{cases:?}"
+    );
+    assert!(
+        cases[2]
+            .evaluation
+            .as_ref()
+            .unwrap()
+            .contains("poisoned case")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("events")).unwrap(),
+        "start\nclosed\n".repeat(3)
+    );
+}
+
+#[tokio::test]
+async fn suite_process_boundaries_and_recovery() {
+    let project = stateful_worker();
+    let root = project.0.path();
+    let policy = root.join("omnicaliber.json");
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&fs::read(&policy).unwrap()).unwrap();
+    config["plugins"][0]["timeout_seconds"] = json!(1);
+    config["plugins"].as_array_mut().unwrap().push(json!({
+        "manifest":examples().join("phrases.json"), "version":"1.0.0"
+    }));
+    project.write("omnicaliber.json", &config.to_string());
+    let case = |name: &str| json!({"name":name,"rule":"skills/name","path":"skills/a/SKILL.md","text":format!("name: a\n{name}")});
+    let path = root.join("suite.json");
+    let events = root.join("events");
+    let setup = |reuse: &[&str], names: &[&str]| {
+        project.write("events", "");
+        project.write(
+            "suite.json",
+            &json!({
+                "config":"omnicaliber.json","reuse_workers":reuse,
+                "cases":names.iter().map(|name| case(name)).collect::<Vec<_>>()
+            })
+            .to_string(),
+        );
+    };
+    let cancel = Cancellation::default();
+    setup(&["phrases"], &["remember", "clean"]);
+    let isolated = bounded_suite(&path, &cancel).await;
+    assert!(isolated.passed(), "{:?}", isolated.cases);
+    assert_eq!(
+        fs::read_to_string(&events).unwrap(),
+        "start\nclosed\nstart\nclosed\n"
+    );
+
+    setup(
+        &["skills"],
+        &["first", "second", "poison", "clean", "sleep", "last"],
+    );
+    let outcome = bounded_suite(&path, &cancel).await;
+    for (i, result) in outcome.cases.iter().enumerate() {
+        match i {
+            2 | 4 => {
+                let reason = if i == 2 { "poisoned case" } else { "timed out" };
+                let failure = result.failure.as_ref().unwrap();
+                assert!(
+                    failure.contains(reason) && failure.contains("skills/name"),
+                    "{failure}"
+                );
+                assert_eq!(result.failure, result.evaluation);
+            }
+            _ => assert!(result.failure.is_none(), "{result:?}"),
+        }
+    }
+    assert_eq!(
+        fs::read_to_string(&events).unwrap(),
+        "start\nclosed\nstart\nstart\nclosed\n"
+    );
+
+    setup(&["skills"], &["sleep", "cancelled"]);
+    let interrupt = async {
+        while fs::read_to_string(&events).unwrap().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        cancel.cancel();
+    };
+    let (outcome, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(bounded_suite(&path, &cancel), interrupt)
+    })
+    .await
+    .unwrap();
+    assert!(
+        outcome.cases.iter().all(|case| case.failure.is_some()),
+        "{:?}",
+        outcome.cases
+    );
+    assert_eq!(fs::read_to_string(events).unwrap(), "start\n");
+}
+
+#[tokio::test]
+async fn changing_contents_options_and_sets_are_order_independent() {
+    let phrases = json!({
+        "config":examples().join("policy.json"), "reuse_workers":["phrases"],
+        "cases":[
+            {"name":"original","rule":"phrases/avoid","path":"same.md","text":"Café & tea",
+             "expect":[{"finding":"phrases/avoid","substring":"Café"}]},
+            {"name":"override","rule":"phrases/avoid","path":"clean.md","text":"Café & tea forbidden",
+             "expect":[{"finding":"phrases/avoid","substring":"forbidden"}]},
+            {"name":"changed","rule":"phrases/avoid","path":"same.md","text":"forbidden"}
+        ]
+    });
+    let sets = examples().join("../file-sets");
+    let mut files: serde_json::Value =
+        serde_json::from_slice(&fs::read(sets.join("rules.cases.json")).unwrap()).unwrap();
+    files["config"] = json!(sets.join("omnicaliber.json"));
+    for mut data in [phrases, files] {
+        for _ in 0..2 {
+            let scratch = Scratch::new(&data);
+            let outcome = bounded_suite(&scratch.path, &Cancellation::default()).await;
+            assert!(outcome.passed(), "{:?}", outcome.cases);
+            for case in outcome.cases {
+                assert_eq!(
+                    case.evaluation.is_some(),
+                    case.name == "missing action version"
+                );
+            }
+            data["cases"].as_array_mut().unwrap().reverse();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_stale_reply_cannot_silence_a_later_finding() {
+    let project = Skills::with_worker(
+        r#"
+import json, sys
+sys.path.insert(0, SDK)
+from omnicaliber_worker import DocumentRule, Worker
+
+def check(document, _options):
+    if document.source == "bad":
+        yield document.file_finding("bad")
+
+worker = Worker("skills", "1.0.0", {"name": DocumentRule(check)})
+previous = None
+for line in sys.stdin:
+    answer = next(worker.respond(json.loads(line)))
+    print(json.dumps(previous or answer), flush=True)
+    previous = answer
+"#,
+    );
+    let suite = json!({
+        "config":"omnicaliber.json","reuse_workers":["skills"],
+        "cases":[
+            {"name":"quiet","rule":"skills/name","path":"skills/a/SKILL.md","text":"ok"},
+            {"name":"report","rule":"skills/name","path":"skills/a/SKILL.md","text":"bad",
+             "expect":[{"finding":"skills/name","whole_file":true}]}
+        ]
+    });
+    project.write("suite.json", &suite.to_string());
+    let outcome = bounded_suite(
+        &project.0.path().join("suite.json"),
+        &Cancellation::default(),
+    )
+    .await;
+    assert!(outcome.passed(), "{:?}", outcome.cases);
 }

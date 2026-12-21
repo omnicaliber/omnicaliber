@@ -12,9 +12,9 @@ const MAX_ENTRIES: i64 = 100_000;
 fn connect(path: &Path) -> rusqlite::Result<Connection> {
     let connection = Connection::open(path)?;
     connection.busy_timeout(Duration::from_secs(5))?;
+    crate::cache_directory::enable_wal(&connection)?;
     connection.execute_batch(
-        "PRAGMA journal_mode=WAL;
-         CREATE TABLE IF NOT EXISTS issue_states_v1 (
+        "CREATE TABLE IF NOT EXISTS issue_states_v1 (
              key TEXT PRIMARY KEY, value TEXT NOT NULL, updated INTEGER NOT NULL
          );
          CREATE INDEX IF NOT EXISTS issue_states_v1_updated ON issue_states_v1(updated);",

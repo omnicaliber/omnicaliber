@@ -58,24 +58,12 @@ test('number ranges and non-ranges', () => {
 });
 
 test('range whitespace must be horizontal', () => {
-  for (const space of [
-    '\t',
-    ' ',
-    '\u{A0}',
-    '\u{2003}',
-    '\u{202F}',
-    '\u{3000}',
-  ]) {
+  const unicodeSpaces = '\u{A0}\u{2003}\u{202F}\u{3000}';
+  for (const space of ['\t', ' ', ...unicodeSpaces]) {
     assert.deepEqual(findings(`1${space}—${space}2`), []);
   }
-  for (const space of [
-    '\v',
-    '\f',
-    '\u{85}',
-    '\u{2028}',
-    '\u{2029}',
-    '\u{1C}',
-  ]) {
+  const separators = '\v\f\u{85}\u{2028}\u{2029}\u{1C}';
+  for (const space of separators) {
     assert.equal(findings(`1${space}—2`).length, 1);
     assert.equal(findings(`1—${space}2`).length, 1);
   }
@@ -134,7 +122,8 @@ test('invalid spans and EOF', () => {
   }
   const loc = document.location(4, 4);
   assert.deepEqual([loc.line, loc.column, loc.context], [2, 1, '']);
-  assert.throws(() => new Document('\u{D800}'), /surrogates/);
+  const loneSurrogate = '\u{D800}';
+  assert.throws(() => new Document(loneSurrogate), /surrogates/);
 });
 
 test('custom TypeScript rule', () => {

@@ -402,7 +402,7 @@ fn cli_skips_rules_without_fields_before_credentials() {
     std::fs::write(&config, r#"{"rules":{"omnicaliber/unslop-jev":{}}}"#).unwrap();
     std::fs::write(dir.join("data.json"), "{}").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-        .arg("check")
+        .args(["check", "--verbose"])
         .args([
             "--config",
             config.to_str().unwrap(),

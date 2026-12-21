@@ -62,6 +62,20 @@ can then be different.
 gives the directories that the CLI examines. If there is no configuration file,
 the CLI uses its default rules and writes a message.
 
+## Check local reuse
+
+Run the check twice from the same directory. Keep the file unchanged.
+
+```sh
+omnicaliber check --verbose document.md
+omnicaliber check --verbose document.md
+```
+
+Look for a hit in the second `View cache` message.
+The CLI can reuse the extracted text and still report the same warning.
+A view hit does not tell you if the CLI reused a model decision.
+See [cache settings](/reference/configuration/#cache-settings) for storage locations and time limits.
+
 ## Read the exit code
 
 The exit code gives the result of the command to scripts and other programs. The

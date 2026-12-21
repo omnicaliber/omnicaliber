@@ -423,3 +423,64 @@ async fn a_worker_that_changes_during_the_run_fails_only_its_own_rules() {
         .collect();
     assert_eq!(failed, ["second/check"]);
 }
+
+#[test]
+fn missing_sections_at_the_same_position_have_independent_acceptances() {
+    let document = Document::parse("# Hello\n");
+    let run = |names: &[&str], level| {
+        let rule = rules_standard::required_sections(
+            names.iter().map(|name| (*name).to_owned()).collect(),
+            level,
+        )
+        .unwrap();
+        lint_document_sync(&document, &[rule])
+    };
+    let names = ["Behavior", "Out of scope"];
+    let report = run(&names, 2);
+    let baseline = Baseline::from_report(&report).unwrap();
+    let mut json = serde_json::to_value(&baseline).unwrap();
+    let path = report.artifacts()[0].path().as_str();
+    let entry = &mut json["entries"][path];
+    let occurrences = &mut entry["revision"]["occurrences"];
+    assert_eq!(occurrences.as_array().unwrap().len(), 2);
+    let first = occurrences[0]["id"].as_str().unwrap().to_owned();
+    occurrences[0]["message"] = json!("Old wording");
+    let states = |baseline: &Baseline, mut report: RunReport| {
+        baseline.apply(&mut report).unwrap();
+        report.artifacts()[0]
+            .findings()
+            .iter()
+            .map(omnicaliber_core::execution::run_results::Diagnostic::accepted)
+            .collect::<Vec<_>>()
+    };
+    let read = |value: &serde_json::Value| Baseline::from_json(&value.to_string()).unwrap();
+    assert_eq!(states(&read(&json), run(&names, 2)), [true, true]);
+    json["entries"][path]["accepted"] = json!([first]);
+    let partial = read(&json);
+    assert_eq!(states(&partial, run(&names, 2)), [true, false]);
+    assert_eq!(
+        states(&partial, run(&["Examples", "Out of scope"], 2)),
+        [false, false]
+    );
+    assert_eq!(states(&partial, run(&names, 3)), [false, false]);
+}
+
+#[test]
+fn section_acceptance_follows_unchanged_heading_evidence_only() {
+    let rule = rules_standard::required_sections(vec!["Decision".into()], 2).unwrap();
+    let run =
+        |source: &str| lint_document_sync(&Document::parse(source), std::slice::from_ref(&rule));
+    let baseline = Baseline::from_report(&run("# Title\n### Decision\n")).unwrap();
+    for (source, accepted) in [
+        ("# Title\n\nMore text.\n\n### Decision\n", true),
+        ("# Title\n## decision\n", false),
+        ("# Title\n", false),
+        ("# Title\n### Decision\n### Decision\n", false),
+    ] {
+        let mut report = run(source);
+        baseline.apply(&mut report).unwrap();
+        let findings = report.artifacts()[0].findings();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].accepted(), accepted, "{source}");
+    }
+}

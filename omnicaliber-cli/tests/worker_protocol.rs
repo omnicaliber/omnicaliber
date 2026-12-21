@@ -918,7 +918,7 @@ result = {'findings': [{'location': {'kind': 'source', 'span': at['value']}, 'me
     );
     for name in ["a.html", "a.yaml", "a.py"] {
         project.write(name, "x: 1\n");
-        let run = project.run(&["a.md", name]);
+        let run = project.run(&["--verbose", "a.md", name]);
         assert_eq!(run.code, Some(1), "{name}: {}", run.stderr);
         assert!(
             run.stderr.contains("needs a Markdown or MDX file"),
@@ -1044,7 +1044,7 @@ fn only_data_rules_fail_or_skip_when_data_is_unavailable() {
     for path in ["a.json", "a.yaml", "a.md", "a.csv", "a.jsonl"] {
         let malformed = matches!(path, "a.json" | "a.yaml");
         project.write(path, if malformed { "[" } else { "1" });
-        let run = project.json(&[path]);
+        let run = project.json(&["--verbose", path]);
         assert_eq!(
             run.findings(),
             [format!("{path}: team/text: ran")],
@@ -1162,9 +1162,8 @@ result = {'findings': [{'location': {'kind': 'file'}, 'message': r['prose']['tex
     );
 }
 
-#[tokio::test]
-async fn document_worker_reuses_an_observation_only_within_its_grant() {
-    let project = Project::new(
+fn catalog_project() -> Project {
+    Project::new(
         &[("catalog", &["source"])],
         r"
 def ask(action, **kwargs):
@@ -1177,10 +1176,17 @@ if answer['status'] == 'hit':
     assert answer['value'] == 'computed'
     status = 'reused'
 else:
+    import time
+    time.sleep(0.15)
     status = ask('put', value='computed')['status']
 result = {'findings': [{'location': {'kind': 'file'}, 'message': status}]}
 ",
-    );
+    )
+}
+
+#[tokio::test]
+async fn document_worker_reuses_an_observation_only_within_its_grant() {
+    let project = catalog_project();
     project.write("first.md", "A");
     project.write("second.md", "B");
     let check = |project: &Project, scope: Option<&str>| {
@@ -1218,5 +1224,131 @@ result = {'findings': [{'location': {'kind': 'file'}, 'message': status}]}
             .count(),
         2
     );
-    assert!(check(&project, Some("ci")).await.contains("stored"));
+    let (left, right) = tokio::join!(check(&project, Some("ci")), check(&project, Some("ci")));
+    let combined = format!("{left}{right}");
+    assert_eq!(combined.matches("stored").count(), 1, "{combined}");
+    assert_eq!(combined.matches("reused").count(), 3, "{combined}");
+}
+
+async fn in_checkout(root: &Path, program: &str, args: &[&str]) -> std::process::Output {
+    let mut command = tokio::process::Command::new(program);
+    command.current_dir(root).args(args).kill_on_drop(true);
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "OMNICALIBER_CACHE_DIR",
+    ] {
+        command.env_remove(name);
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(30), command.output())
+        .await
+        .expect("worktree command timed out")
+        .unwrap()
+}
+
+async fn worktree_check(root: &Path, args: &[&str]) -> String {
+    let flags = [
+        &["check", "--no-env-file", "--verbose", "note.md"][..],
+        args,
+    ]
+    .concat();
+    let output = in_checkout(root, env!("CARGO_BIN_EXE_omnicaliber"), &flags).await;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+#[tokio::test]
+async fn worktree_cache_shares_exact_views_and_only_granted_worker_data() {
+    let project = catalog_project();
+    project.configure(&json!({"cache":{"scope":"repository"},"rules":{"team/catalog":{}, "omnicaliber/no-em-dash":{}}}));
+    project.write("note.md", "a—b");
+    let main = project.0.path();
+    let shared = ["--worker-cache-scope", "development"];
+    let outside = in_checkout(
+        main,
+        env!("CARGO_BIN_EXE_omnicaliber"),
+        &["check", "note.md"],
+    )
+    .await;
+    assert_eq!(outside.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&outside.stderr).contains("requires a Git worktree"));
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "fixture",
+        ],
+        &["worktree", "add", "--detach", "two"],
+        &["worktree", "add", "--detach", "three"],
+    ] {
+        let output = in_checkout(main, "git", args).await;
+        assert!(output.status.success(), "{output:?}");
+    }
+    let two = main.join("two");
+    let three = main.join("three");
+    let bypass = worktree_check(main, &["--no-cache"]).await;
+    assert!(bypass.contains("disabled") && !main.join(".git/omnicaliber-cache").exists());
+    let first = worktree_check(main, &shared).await;
+    assert!(
+        first.contains("stored") && first.contains("0 hits, 1 misses"),
+        "{first}"
+    );
+    let second = worktree_check(&two, &shared).await;
+    assert!(
+        second.contains("reused") && second.contains("1 hits, 0 misses"),
+        "{second}"
+    );
+    let third = worktree_check(&three, &[]).await;
+    assert!(
+        third.contains("disabled") && third.contains("1 hits, 0 misses"),
+        "{third}"
+    );
+    let other = worktree_check(
+        &three,
+        &[
+            "--worktree-cache",
+            "other",
+            "--worker-cache-scope",
+            "development",
+        ],
+    )
+    .await;
+    assert!(
+        other.contains("stored") && other.contains("0 hits, 1 misses"),
+        "{other}"
+    );
+    fs::write(three.join("note.md"), "changed—text").unwrap();
+    let changed = worktree_check(&three, &shared).await;
+    assert!(
+        changed.contains("reused") && changed.contains("0 hits, 1 misses"),
+        "{changed}"
+    );
+    assert!(!three.join(".omnicaliber-cache").exists());
+    let explicit = worktree_check(&two, &["--cache-dir", "custom"]).await;
+    assert!(
+        explicit.contains("0 hits, 1 misses") && two.join("custom/views").exists(),
+        "{explicit}"
+    );
+    let path = two.join("omnicaliber.json");
+    let mut local: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    local["cache"]["scope"] = json!("worktree");
+    fs::write(path, local.to_string()).unwrap();
+    let isolated = worktree_check(&two, &[]).await;
+    assert!(
+        isolated.contains("disabled") && isolated.contains("0 hits, 1 misses"),
+        "{isolated}"
+    );
 }

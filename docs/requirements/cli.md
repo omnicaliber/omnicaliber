@@ -15,7 +15,9 @@ results. Model generation shall occur only through this explicit command.
 
 `baseline-diff OLD NEW --output-format text|json` shall expose the read-only
 [stored baseline review contract](finding-management.md#reviewing-stored-baselines).
-Text shall be the default. This subcommand shall compare named JSON files
+Default text shall count files with identical stored evaluation differences
+separately from files with changed acceptances. JSON shall preserve the
+per-file records in `scope_changes`. This subcommand shall compare named JSON files
 independently of input discovery and lint configuration.
 
 For both `--baseline` and `--write-baseline`, the CLI shall allow images, PDFs,
@@ -237,16 +239,48 @@ reportable when another check fails. A display filter (`--min-severity`,
 contents. The error threshold also suppresses URL progress. Baseline generation has
 the success semantics in [finding management](finding-management.md).
 
+### Rule option schema errors
+
+When a [rule option fails schema validation](rules.md#configuration-schema)
+in a JSON or JSON5 file, the CLI shall print the file path, one-based line
+and UTF-8 byte column, rule ID, option path and validator message. Preserve
+the override index when present. The command shall exit with status 2.
+
+Show the source line and underline the value as written, including quotes
+and escapes. Align the carets by display width. For a value that spans lines,
+underline its part on the first line. Name a missing required property and
+mark the object that needs it. If the whole options object is absent, mark
+the rule entry. Keep the error without a position or excerpt when the source
+is unavailable or ambiguous. Custom semantic checks keep their own messages.
+
+#### How other tools locate errors
+
+- **Commercial.** [Altova XMLSpy](https://www.altova.com/manual/xmlspy/spyprofessional/xsjson_validate.html)
+  pairs a validation message with a mark on the source line. Keep both so
+  the author can see what failed and where. Skip its suggested repairs.
+  A schema can require a key without telling us what value the author meant.
+- **Open source.** Follow [Microsoft's JSONC parser](https://github.com/microsoft/node-jsonc-parser#utilities)
+  in looking up a node by property names and array indexes and reading its
+  source range. That distinguishes identical strings in separate entries.
+  Reject its fault-tolerant parsing for configuration. Recovering a partial
+  tree could point to the wrong entry, and JSON5 allows unquoted keys.
+- **Academic.** [Rahli, Wells and Kamareddine](https://vrahli.github.io/articles/type-error-slicing-2010-08-19-TR-0079-BW.pdf)
+  isolate the source fragments that contribute to a type error. Follow their
+  emphasis on showing what the author wrote, including the original spelling
+  of escaped characters. Skip the search for multiple conflicting expressions.
+  The validator already identifies one instance path, and a missing key has
+  no source span of its own.
+
 ### Quiet checks
 
-For example, `omnicaliber check --quiet readme.md data.json` with a heading
-rule shall print nothing on a clean run. The same applies to directory and
-glob discovery. Repeated notices about JSON in every commit make a new
-failure harder to spot.
+A hook can pass `readme.md` and `data.json` on every commit. With a heading
+rule, `omnicaliber check readme.md data.json` shall show a warning for a
+heading jump in Markdown without a notice about JSON. Repeating that notice
+can bury the warning. The same applies to stdin, discovery and watch mode.
 
-- `--quiet` shall omit routine [rule skip messages](rules.md#rules-that-cant-check-a-file)
-  on standard error, including in watch mode. `--min-severity error` alone
-  shall keep them. Both suppress URL progress.
+- Checks shall omit routine [rule skip messages](rules.md#rules-that-cant-check-a-file)
+  and counts by default at every severity. Both `--quiet` and
+  `--min-severity error` shall show only error findings and suppress URL progress.
 - `--verbose` shall request all skip details even with `--quiet`. Plans keep
   their usual details. Neither changes the finding threshold. Explicit
   `--rule-coverage` reports and JSON and SARIF skip records shall remain intact.
@@ -260,8 +294,11 @@ failure harder to spot.
 #### Evidence for quiet output
 
 The verbosity survey
-recommends a single severity threshold. A routine skip has no finding severity,
-so the threshold alone can't express the request for silence.
+compares execution details with findings. Like Semgrep and Biome, we use
+`--verbose` for execution details. Like Ruff, we separate logging from
+diagnostics. A skip has no severity. Requiring `--quiet` to hide it would
+also hide useful warnings. An incorrect configuration can now pass unnoticed,
+so check `--rule-coverage` after changing which files a rule should read.
 
 - [Semgrep](https://docs.semgrep.dev/cli-reference) describes quiet output as
   findings only. We follow its omission of routine status messages. We keep
@@ -286,9 +323,8 @@ so the threshold alone can't express the request for silence.
   that would lose valid findings. This comparison concerns failures, not verbosity.
 - Sadowski et al. describe how developers can find even correct reports
   unhelpful in [Tricorder](https://research.google.com/pubs/archive/43322.pdf).
-  We let users hide recurring notices but keep them by default because a
-  skip can reveal a configuration mistake. The study concerns review tools
-  and gives no evidence for making quiet output the CLI default.
+  A repeated skip in a hook is a similar distraction. The study concerns
+  review tools and does not measure CLI usage.
 
 The issue probes
 found that ESLint 10.16.0 and Ruff 0.17.7 exited 0 with both streams empty
@@ -641,8 +677,7 @@ distinct `reasons` for skips and empty selections, `advice` (empty when none is 
 `completed`, `empty`, `incomplete` and `skipped`. Count each artifact once
 per rule. Count successful checks on zero eligible targets separately
 under `empty`. For other output formats print the summary on standard error,
-omitting zero counts. Replace the usual skip messages unless `--verbose`
-requests details. Keep all machine-readable skips, failures and findings.
+omitting zero counts. With `--verbose`, print skip details too. Keep all machine-readable skips, failures and findings.
 
 Use the first applicable status for a rule on individual files.
 
@@ -1549,7 +1584,7 @@ control can be removed without a breaking change (pre-flat-config ESLint, which 
 maintainers found hard to unwind). When another tool or an existing mechanism is the
 obvious owner of a concern, prefer ceding it to adding a second overlapping control.
 The parser rejects `--quiet` with `--min-severity` because both set the
-finding threshold. Only `--quiet` also hides routine skip messages.
+finding threshold.
 
 The configuration-surface discipline survey
 records the comparisons behind this principle and a review checklist to apply when a
@@ -1810,7 +1845,7 @@ content-splitting boundaries, and filesystem tradeoffs.
 - The default [`.env` file](#credentials) and [cache directory](#caching-options)
   shall stay relative to the current directory. A run from a subdirectory that
   uses model-backed rules needs the key in the environment or `--env-file`, and
-  has its own cache unless `--cache-dir` names a shared one.
+  has its own cache unless the caller selects shared storage.
 
 Evidence: [search and its tests](../../omnicaliber-cli/src/config_file.rs).
 
@@ -2006,6 +2041,116 @@ tables. The `views/` directory holds extracted content, `decisions.sqlite3`
 holds decisions and network observations, and `links-<digest>.index` holds
 the incoming link index for a project.
 
+### Trusted Git worktrees
+
+Native `check` reads the [project cache policy](rules.md#project-cache-policy)
+from the same configuration that selects the rules. A project that sets
+`cache.scope` to `repository` shares results across linked checkouts
+without changing hook or agent commands. The default `worktree` scope
+keeps the existing working-directory cache.
+
+Apply these choices in order.
+
+1. Planning and `--no-cache` bypass the shared store.
+2. An explicit `--cache-dir` or `OMNICALIBER_CACHE_DIR` selects that
+   directory, even when it spells the default path. The flag wins over
+   the environment. This preserves a host's choice of storage in CI.
+3. `--worktree-cache LABEL` selects repository sharing with a nonblank
+   label for this run. Reject combinations with an explicit directory,
+   `--worker-cache` or `--plugin-override`.
+4. Otherwise apply the configured scope. Repository scope uses the label
+   `default`. A plugin override suppresses project-requested sharing so
+   an unsigned build cannot publish there.
+
+During watch mode, reapply the policy on each cycle. Replace the in-memory
+network and decision caches when the selected store changes. Leave the
+old files intact. Other commands and hosts retain their own storage policy.
+
+[Resolve both Git paths](../../omnicaliber-cli/src/worktree_cache.rs) with
+`git rev-parse --path-format=absolute --git-common-dir --show-toplevel`.
+Place entries under `omnicaliber-cache` in the common directory, in a
+subdirectory named by the SHA-256 digest of the label. Reject unavailable
+Git metadata, symlinked cache directories and, on Unix, group or other
+access to either directory. Report a setup error with exit code 2.
+Outside a Git worktree, callers can choose `--cache-dir DIR` explicitly.
+
+Share [complete views](prose.md#persistent-view-reuse), including supported
+image and OCR derivations, [decisions](decisions.md#persistent-decision-cache),
+[URL observations](url-reachability.md#retrieval-cache) and
+[issue state](todo-conditions.md#cache). Preserve each cache's keys,
+expiry, bypass and error behavior. The incoming link index keeps the
+project's absolute root in its identity. Recompute findings against the
+current checkout. Separate clones and different labels select different
+directories. The shared store survives removal of a linked checkout.
+
+Choose one label per trusted group with equivalent provider routing,
+network access and GitHub visibility. Everyone with filesystem access
+can read or replace cached evidence, including source text. A label
+selects data and offers no protection against other processes running
+as the same user. Keep untrusted jobs and repositories on separate
+storage under separate permissions.
+
+For decisions, URLs and issues, use a bounded set of file locks under
+`pending` to coordinate disk reads through publication. Select one of
+4,096 slots by key. After waiting, check the full key and the reader's
+freshness policy. Collisions can delay unrelated requests. After five
+seconds of contention or a lock error, allow independent work. A failed
+or cancelled producer may leave no reusable row. Never infer a result
+from lock ownership. View storage already locks each slot.
+
+#### Which cache conventions we follow
+
+[Turborepo](https://turborepo.dev/docs/crafting-your-repository/caching)
+detects linked worktrees and shares the main checkout's cache automatically.
+We follow its Git-based discovery and allow an explicit directory to take
+priority. We require a project choice before sharing because cached views
+can contain private text. Keeping the incoming link index specific to a
+root avoids restoring absolute paths from a sibling checkout.
+
+[Nx](https://nx.dev/docs/reference/nx-json) offers `cacheDirectory` in
+project configuration and [shares across clones](https://nx.dev/blog/nx-23-2-release).
+We follow its project-level setting so every agent sees the policy.
+We stop at one Git repository. Independent clones can use different
+credentials or deployments even when their remotes match.
+
+[Gradle](https://docs.gradle.org/current/userguide/build_cache.html) offers
+a persistent opt-in and a command-line switch. We follow that division
+so developers can bypass reuse for one investigation.
+[sccache](https://github.com/mozilla/sccache/blob/main/docs/Local.md)
+lets the environment select a directory. We keep that control for
+runners and avoid a user-wide default that mixes unrelated repositories.
+
+[Git](https://git-scm.com/docs/git-worktree) shares local repository
+configuration across worktrees by default. We use its common directory
+for storage. We leave the scope in the versioned lint configuration so
+reviewers can see the policy and new clones receive it. Giving that
+file authority to grant worker access would let a branch enable data
+exchange between plugins and other checkouts. The invoking host retains
+that choice.
+
+#### Why lock slots instead of the whole store?
+
+[Go's module downloader](https://go.dev/src/cmd/go/internal/modfetch/fetch.go)
+locks a module version and checks the archive again after waiting.
+We follow that second check. A late reader can use a completed result
+even if the producer has exited. We hash requests into a fixed number
+of slots because creating one lock file per URL would grow the lock
+directory even after older observations expired.
+
+[Gradle's dependency cache](https://docs.gradle.org/current/userguide/dependency_caching.html)
+releases its metadata lock during downloads. We also keep the database
+free during network calls. A metadata lock alone would let several
+agents pay for the same model request. Hold the separate slot lock
+through the fetch and write, with a bounded wait like
+[NGINX's proxy cache](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_cache_lock).
+The timeout lets another agent proceed if the producer stalls.
+
+Worker storage uses one short transaction lock for admission and
+replacement because all plugins draw from the same byte budget.
+Do not hold that lock between callbacks. A worker could wait on
+another rule or never send a write. Two workers can still compute
+the same missing value.
+
 ### Git visibility
 
 When a native cache writer uses the default `.omnicaliber-cache` directory,
@@ -2100,8 +2245,12 @@ Supply both to grant [local worker storage](rules.md#local-worker-cache).
 Choose a dedicated private directory and a nonempty label for the trust
 context. The directory is relative to the working directory. A plan never
 opens it. The grant conflicts with `--no-cache` and `--plugin-override`.
-The decision cache
-directory, namespace, TTL and GitHub action have no effect on this store.
+When repository sharing is active, `--worker-cache-scope SCOPE` alone
+grants access to the shared directory's `workers` store. An explicit
+`--worker-cache DIR` keeps workers local even when project policy shares
+built-in results. Without the worker scope, shared
+built-in caches grant no worker access. The decision namespace, lifetime
+and GitHub action have no effect on worker storage.
 
 ### Individual cache diagnostics
 

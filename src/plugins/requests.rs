@@ -315,6 +315,7 @@ mod tests {
                     }],
                     value: json!("hello"),
                 }),
+                declarations: None,
                 references: Some(FileReferences {
                     origin: ReferenceTarget {
                         project: "docs".into(),

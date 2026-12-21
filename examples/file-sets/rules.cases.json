@@ -1,5 +1,6 @@
 {
   "config": "omnicaliber.json",
+  "reuse_workers": ["project"],
   "cases": [
     {
       "rule": "project/one-action-version",
@@ -63,6 +64,51 @@
         "member": "workflows/b.yml",
         "reason_contains": "has no version"
       }
+    },
+    {
+      "rule": "project/action-parity",
+      "name": "decoded labels",
+      "files": [
+        {
+          "path": "actions.ts",
+          "text": "export const ACTIONS = [\n  \"Café\", /* label */ \"S\\u0061ve\",\n] as const;\n"
+        },
+        { "path": "actions.py", "text": "ACTIONS = (\"Café\", \"Save\")\n" }
+      ],
+      "expect": []
+    },
+    {
+      "rule": "project/action-parity",
+      "name": "changed label",
+      "files": [
+        {
+          "path": "actions.ts",
+          "text": "export const ACTIONS = [\n  \"Café\", /* label */ \"S\\u0061ve\",\n] as const;\n"
+        },
+        { "path": "actions.py", "text": "ACTIONS = (\"Café\", \"Open\")\n" }
+      ],
+      "expect": [
+        {
+          "finding": "project/action-parity",
+          "path": "actions.ts",
+          "substring": "\"S\\u0061ve\""
+        }
+      ]
+    },
+    {
+      "rule": "project/action-parity",
+      "name": "empty list",
+      "files": [
+        { "path": "actions.ts", "text": "const ACTIONS = [] as const" },
+        { "path": "actions.py", "text": "ACTIONS = (\"Café\", \"Save\")\n" }
+      ],
+      "expect": [
+        {
+          "finding": "project/action-parity",
+          "path": "actions.ts",
+          "substring": "[]"
+        }
+      ]
     }
   ]
 }

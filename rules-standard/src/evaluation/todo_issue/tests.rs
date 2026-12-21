@@ -133,13 +133,13 @@ fn transport() -> Canned {
 fn findings<'a>(
     source: &'a str,
     report: &'a omnicaliber_core::rules::CheckResult,
-) -> Vec<(&'static str, &'a str, &'a str)> {
+) -> Vec<(&'a str, &'a str, &'a str)> {
     report
         .findings
         .iter()
         .map(|finding| {
             (
-                finding.finding_code.unwrap(),
+                finding.finding_code.as_deref().unwrap(),
                 &source[finding.span.clone()],
                 finding.message.as_str(),
             )

@@ -4,7 +4,7 @@
 //! caller that stops early drops the process, which kills it.
 use crate::adapter_process::Session;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -56,6 +56,36 @@ pub(super) struct Lease<'a> {
     /// Whether the pool counts this process as running on the lease's behalf.
     counted: bool,
     process: Option<Process>,
+}
+
+impl super::Host {
+    pub(crate) fn validate_workers(&self, ids: &BTreeSet<String>) -> Result<(), String> {
+        for id in ids {
+            if self
+                .plugins
+                .workers
+                .get(id)
+                .is_none_or(|worker| worker.manifest.command.is_empty())
+            {
+                return Err(format!(
+                    "reuse_workers: {id:?} must name a configured process plugin"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn case_host(&self, share: bool) -> Result<Self, String> {
+        let mut host = Self::new(self.config.clone(), self.programs)?;
+        if share {
+            host.pool = std::sync::Arc::clone(&self.pool);
+        }
+        Ok(host)
+    }
+
+    pub(crate) fn finish_case(&self, ids: &BTreeSet<String>) {
+        self.pool.retain(ids);
+    }
 }
 
 impl Pool {
@@ -152,11 +182,26 @@ impl Pool {
     /// Stop reusing every process, because the files that it may have read can
     /// have changed.
     pub(super) fn retire(&self) {
+        self.retain(&BTreeSet::new());
+    }
+
+    fn retain(&self, ids: &BTreeSet<String>) {
         let mut state = self.state();
         state.generation += 1;
-        let plugins = std::mem::take(&mut state.plugins);
+        // Outstanding leases belong to the old generation. Only idle processes
+        // can carry over, so count those alone in the new generation.
+        let mut retired = Vec::new();
+        state.plugins.retain(|id, processes| {
+            if ids.contains(id) {
+                processes.running = processes.idle.len();
+                true
+            } else {
+                retired.append(&mut processes.idle);
+                false
+            }
+        });
         drop(state);
-        close(plugins.into_values().flat_map(|plugin| plugin.idle));
+        close(retired);
         self.returned.notify_waiters();
     }
 }

@@ -170,6 +170,7 @@ Use an exact version in continuous integration, or CI. The GitHub address
 
 ## Check a file
 
-The CLI is ready to use.
+The CLI saves extracted text by default.
+Before you check private files, [review the cache settings](/reference/configuration/#cache-settings).
 [Check a local file](/how-to/check-local-files/) shows how to
 do the first check.

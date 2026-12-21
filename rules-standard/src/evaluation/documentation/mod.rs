@@ -197,7 +197,7 @@ fn finding(check: &'static str, span: std::ops::Range<usize>, mut message: Strin
     message.insert_str(0, "ASD-STE100 Issue 9 / documentation policy: ");
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/documentation"),
-        finding_code: Some(check),
+        finding_code: Some(check.into()),
         reference_type: None,
         message,
         span,

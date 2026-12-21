@@ -9,6 +9,12 @@
         "usages": { "files": ["src/**/*.ts"], "exclude": ["src/**/*.test.ts"] },
         "registry": { "files": ["flags.json"] }
       }
+    },
+    "project/action-parity": {
+      "sets": {
+        "typescript": { "files": ["actions.ts"] },
+        "python": { "files": ["actions.py"] }
+      }
     }
   }
 }

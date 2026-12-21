@@ -579,19 +579,71 @@ The configuration does not check these conditions:
 
 Use CLI 0.13.0 or later for `omnicaliber/required-sections`.
 
-In `omnicaliber.json`, find the override for `docs/adr/[0-9][0-9][0-9][0-9]-*.md`.
-Add `omnicaliber/required-sections` to its `rules` object beside `omnicaliber/front-matter-schema`.
-Set `severity` to `error` and `options.level` to `2`.
-Set `options.names` to `["Context", "Decision", "Consequences"]`.
+In this example, you moved two ADRs. Each old file contains a link to the new location.
+The other numbered ADRs must have `## Context`, `## Decision` and `## Consequences`.
+
+In a test project, put this policy in `omnicaliber.json`.
+
+<!-- example: examples/docs/adr-sections/omnicaliber.json -->
+
+```json
+{
+  "rules": {
+    "omnicaliber/required-sections": {
+      "enabled": false,
+      "severity": "error",
+      "options": {
+        "names": ["Context", "Decision", "Consequences"],
+        "level": 2
+      }
+    }
+  },
+  "overrides": [
+    {
+      "files": ["docs/adr/[0-9][0-9][0-9][0-9]-*.md"],
+      "rules": {
+        "omnicaliber/required-sections": { "enabled": true }
+      }
+    },
+    {
+      "files": ["docs/adr/0003-cache.md", "docs/adr/0004-index.md"],
+      "rules": {
+        "omnicaliber/required-sections": { "enabled": false }
+      }
+    }
+  ]
+}
+```
+
+The base rule sets the names and level but disables the check.
+The first override enables it for numbered ADRs.
+The last override disables it for the two files that contain links to the new locations.
+When you add these settings to your policy, keep the overrides in this sequence.
+
+The CLI checks each override with the base rules only, even when the override disables a rule.
+If you put the options only in the first override, the last override has no names or level.
+The CLI rejects the configuration.
 
 Run `omnicaliber check docs/adr`.
-The CLI reports each missing heading at the start of the file.
+The CLI reports each missing section.
 For example, `### Decision` has the wrong level and `## decision` has the wrong case.
 A heading in a list or quotation does not count.
 The sections can be empty or in any order.
 
 For different headings in specifications, add the rule to the override for `docs/specs/**/*.md`.
 The [example configuration](https://github.com/omnicaliber/omnicaliber/blob/main/examples/required-sections.json) uses `Behavior` and `Out of scope`.
+
+<!-- TODO(release:0.14.0): Verify that heading locations and separate baseline matches shipped. -->
+
+**Unreleased.** To try this output, [build the CLI from `main`](/how-to/build-cli/).
+
+Try **Markdown · Misplaced and missing ADR sections** in the playground.
+Only one heading matches the name when you ignore case. The finding points to `### Decision`.
+If both `### Decision` and `## decision` occur, the finding points to the start of the file.
+The same applies if neither heading occurs and the required section is missing.
+
+The baseline distinguishes missing sections by heading level and name.
+If two findings point to the start of the file, accepting one leaves the other open.
 
 ## Check ADR numbers and locations
 

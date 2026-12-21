@@ -194,3 +194,18 @@ fn mapping_keeps_repeated_unicode_nodes_and_synthetic_separators_distinct() {
     assert!(mapped.fragments("primary", 10..12).is_err());
     assert!(mapped.fragments("primary", 4..5).is_err());
 }
+
+#[test]
+fn different_messages_do_not_distinguish_competing_findings_at_one_address() {
+    let mut old = revision("same", &["X", "X"]);
+    old.occurrences[1].positions = old.occurrences[0].positions.clone();
+    old.occurrences[1].message = "Different wording".into();
+    let result = baseline(old.clone()).apply_revision(&old).unwrap();
+    assert_eq!(result.matches.len(), 2);
+    assert!(
+        result
+            .matches
+            .iter()
+            .all(|m| m.state == State::Ambiguous && !m.accepted)
+    );
+}

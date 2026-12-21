@@ -53,7 +53,8 @@ test('UTF-16 mapping and invalid inputs', () => {
     assert.throws(() => view.occurrence(start, end), RangeError);
   }
   assert.throws(() => view.find(''), RangeError);
-  assert.throws(() => view.find('\u{D800}'), RangeError);
+  const loneSurrogate = '\u{D800}';
+  assert.throws(() => view.find(loneSurrogate), RangeError);
   assert.throws(
     () =>
       view.frequency(

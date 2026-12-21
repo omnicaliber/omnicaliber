@@ -1,10 +1,7 @@
 import type { DecisionTransport } from './types';
 
 export type Availability =
-  | 'available'
-  | 'downloadable'
-  | 'downloading'
-  | 'unavailable';
+  'available' | 'downloadable' | 'downloading' | 'unavailable';
 interface Question {
   id: string;
   prompt: string;

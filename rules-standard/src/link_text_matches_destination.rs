@@ -204,7 +204,7 @@ fn check(
                 }
                 report.findings.push(Finding {
                     rule_id: RuleId::from_static(ID),
-                    finding_code: Some(code),
+                    finding_code: Some(code.into()),
                     reference_type: Some(pattern.name.clone()),
                     structured: None,
                     message: format!(

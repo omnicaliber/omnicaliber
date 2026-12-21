@@ -96,11 +96,79 @@ def compare_flags(sets: CollectedSets, _options: dict) -> Iterator[SetFinding]:
             )
 
 
+def collect_labels(member: Member, _options: dict) -> Iterator[Fact | Incomplete]:
+    """Keep the root so even an empty array has a location."""
+    member.declare_dependencies({})
+    matches = [d for d in member.declarations.declarations if d.name == "ACTIONS"]
+    if len(matches) != 1 or not matches[0].parts or matches[0].parts[0].kind != "array":
+        yield Incomplete("expected one ACTIONS array or tuple")
+        return
+    root, *parts = matches[0].parts
+    yield member.declaration_fact(root.evidence, "root")
+    positioned = True
+    for part in parts:
+        if part.parent != root.id:
+            continue
+        if part.kind == "spread":
+            yield Incomplete("a spread makes later ACTIONS positions unknown")
+            positioned = False
+            continue
+        if part.value is None or part.value.kind != "string":
+            yield Incomplete("expected a string in ACTIONS")
+            label = None
+        else:
+            label = part.value.value
+        yield member.declaration_fact(part.evidence, [positioned, label])
+
+
+def compare_labels(
+    sets: CollectedSets, _options: dict
+) -> Iterator[SetFinding | Incomplete]:
+    sets.declare_dependencies({})
+    ts, py = sets["typescript"], sets["python"]
+    if len(ts.files) != 1 or len(py.files) != 1:
+        yield Incomplete("expected one file per language")
+        return
+    if not ts.facts or not py.facts:
+        return
+    ts_root, *actual = ts.facts
+    py_root, *expected = py.facts
+    for left, right in zip(actual, expected, strict=False):
+        fixed, label = left.value
+        known, other = right.value
+        if not fixed or not known:
+            break
+        if label is not None and other is not None and label != other:
+            # Unknown siblings cannot change a position before the first spread.
+            yield left.finding(
+                "ACTIONS differs from Python", related=[right], requires_complete=[]
+            )
+    if not ts.complete and py.complete:
+        labels = {fact.value[1] for fact in expected}
+        for fact in actual:
+            fixed, label = fact.value
+            if not fixed and label is not None and label not in labels:
+                yield fact.finding(
+                    "Unexpected action", related=[py_root], requires_complete=["python"]
+                )
+    if len(actual) > len(expected) and actual[len(expected)].value[0]:
+        yield actual[len(expected)].finding(
+            "Extra action", related=[py_root], requires_complete=["python"]
+        )
+    elif len(actual) < len(expected) and expected[len(actual)].value[0]:
+        yield ts_root.finding(
+            "Missing action",
+            related=[expected[len(actual)]],
+            requires_complete=["typescript"],
+        )
+
+
 if __name__ == "__main__":
     Worker(
         "project",
         "1.0.0",
         {
+            "action-parity": FileSetRule(collect_labels, compare_labels),
             "one-action-version": FileSetRule(collect_actions, compare_actions),
             "flag-has-entry": FileSetRule(collect_flags, compare_flags),
         },

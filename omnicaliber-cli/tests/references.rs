@@ -507,17 +507,21 @@ fn cli_reports_the_rule_incomplete_without_an_inventory_entry() {
     );
     std::fs::write(fixture.0.join("page.html"), "<a href=\"absent.html\">x</a>").unwrap();
     let html = std::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
-        .arg("check")
+        .args(["check", "--verbose"])
         .current_dir(&fixture.0)
         .args(["--project", "references.json", "--config", "rules.json"])
         .arg("page.html")
         .output()
         .unwrap();
     assert_eq!(html.status.code(), Some(0));
+    let stderr = String::from_utf8(html.stderr).unwrap();
     assert!(
-        String::from_utf8(html.stderr)
-            .unwrap()
-            .contains("skipped omnicaliber/references-exist: does not support HTML")
+        stderr.lines().any(|line| {
+            line.starts_with("page.html: skipped ")
+                && line.contains("omnicaliber/references-exist")
+                && line.ends_with("does not support HTML")
+        }),
+        "{stderr}"
     );
 }
 
@@ -820,7 +824,7 @@ fn rule_accepts_custom_resolvers_and_rejects_invalid_source_spans() {
         &omnicaliber_core::finding_management::suppressions::Suppressions::new(&document),
     );
     assert_eq!(report.findings.len(), 1);
-    assert_eq!(report.findings[0].finding_code, Some("missing"));
+    assert_eq!(report.findings[0].finding_code.as_deref(), Some("missing"));
     assert_eq!(report.errors.len(), 1);
 }
 

@@ -1,6 +1,7 @@
 {
   "$schema": "./schemas/omnicaliber.schema.json",
   "project": "omnicaliber-project.json",
+  "cache": { "scope": "repository" },
   "plugins": [
     {
       "manifest": "examples/file-sets/project.json",

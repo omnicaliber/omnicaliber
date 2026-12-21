@@ -25,10 +25,39 @@ On macOS and Linux, the CLI uses a file from a parent directory only if one user
 owns the file and all the directories. If the owners are different, the CLI gives
 an error. Use `--config` to select the file.
 
-The `.env` file and the cache directory are relative to the current directory.
+The default `.env` file is in the current directory.
 
 Files with the `.json5` extension accept comments, trailing commas, and unquoted
 keys. Other configuration files must use JSON syntax.
+
+## Cache settings
+
+By default, `omnicaliber check` saves extracted views in `.omnicaliber-cache/views` under the current directory.
+These files can contain readable source text.
+For model checks, the CLI also saves decisions in `.omnicaliber-cache/decisions.sqlite3`.
+The CLI applies the current rules when it reports findings.
+
+- `--cache-dir DIR` selects the directory. It takes precedence over `OMNICALIBER_CACHE_DIR`.
+- `--cache-ttl-seconds SECONDS` sets the maximum age of views and decisions. The default is 14 days.
+- `--cache-namespace NAME` selects a separate set of views and decisions. The default is `default`. This option overrides `OMNICALIBER_CACHE_NAMESPACE`.
+- `--no-cache` skips cache reads and writes. A provider can charge again for a repeated request.
+
+URL checks and GitHub issue checks have separate time limits.
+See [how to check local reuse](/how-to/check-local-files/#check-local-reuse) and
+[how to reuse model decisions in GitHub Actions](/how-to/github-cache/).
+
+### Git worktrees
+
+<!-- TODO(release:0.14.0): Verify that the cache scope setting shipped. -->
+
+**Unreleased.** To try this setting, [build the CLI from `main`](/how-to/build-cli/).
+
+The optional `cache.scope` setting applies to the native `check` command.
+The default value, `worktree`, keeps the cache in the current directory.
+The value `repository` selects storage in the common Git directory.
+An explicit cache directory overrides either value.
+Only share data between trusted worktrees with the same access permissions.
+See [how to share a cache across Git worktrees](/reference/command-line/#share-a-cache-across-git-worktrees).
 
 ## Editor support
 
@@ -119,7 +148,7 @@ to `false`:
 
 Other rules are disabled if they are not in the `rules` object.
 
-If a default rule cannot check a file, the CLI skips the rule and writes a message.
+If a default rule cannot check a file, the CLI skips the rule.
 In a PDF, DOCX, image, or audio file, `omnicaliber/no-em-dash` reads text that an
 extractor supplies. If the extractor is not available, or if it cannot read a scanned page, the run fails. To
 check these files without their text, disable the rule.

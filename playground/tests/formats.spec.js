@@ -132,3 +132,21 @@ test('the exported command lets the extension select the reader', async ({page})
   await page.locator('#exports > summary').click();
   await expect(page.locator('#cli')).toHaveText("omnicaliber check --config omnicaliber.json -- 'limits.rs'");
 });
+
+test('required sections distinguish a misplaced heading from a missing one', async ({page}) => {
+  await page.goto('./');
+  await page.locator('#examples').selectOption('required-sections');
+  await run(page);
+  const findings = page.locator('.finding');
+  await expect(findings).toHaveCount(2);
+  await expect(findings.filter({hasText: 'Found H3 “Decision”'})).toContainText('Line 7');
+  await expect(findings.filter({hasText: 'Missing required H2 section “Consequences”'})).toContainText('Line 1');
+
+  await page.getByRole('tab', {name: 'Edit source', exact: true}).click();
+  const editor = page.locator('#editor');
+  const source = await editor.inputValue();
+  await editor.fill(source.replace('### Decision', '## Decision') + '\n## Consequences\n\nPrices may be a minute old.\n');
+  await run(page);
+  await expect(page.locator('#errors')).toBeEmpty();
+  await expect(findings).toHaveCount(0);
+});

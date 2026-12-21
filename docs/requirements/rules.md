@@ -117,7 +117,7 @@ The file's other rules, and other files, shall still run.
 
 When a host skips a rule for a file, and no remaining rule reads the file's
 [parsed view](cli.md#format-views), the file shall not be parsed. Malformed input
-then doesn't fail the run, because the skip already says what wasn't checked. This
+then doesn't fail the run. The report records the skip. This
 also applies to a rule that is skipped for the file's
 [conceptual type](#conceptual-types). A remaining rule that can't read the file
 shall still fail, such as a source-text rule on a file that isn't UTF-8. So shall a
@@ -140,30 +140,29 @@ Every input shall keep its artifact in the report. A skip shall neither fail
 the run nor make it incomplete. File selection and parsing shall be the same
 at every verbosity.
 
-The CLI shall report skips on standard error unless
-[rule coverage](cli.md#rule-coverage-for-one-run) replaces the messages. For [quiet checks](cli.md#quiet-checks), omit routine skip messages unless
-`--verbose` requests them. The first matching row applies to each skip in
-ordinary text output.
+The first matching row determines which routine skips the CLI prints on
+standard error. [Finding severity](cli.md#quiet-checks) has no effect here.
 
-| Condition                                                                                                            | What the CLI prints                                                                            |
-| -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `--verbose`                                                                                                          | Every skip. Group format skips by format, rules and reason. List type skips per file and rule. |
-| A [default rule](#default-rules-that-cant-check-a-file) that no matching configuration or command argument requested | Nothing.                                                                                       |
-| A file-set rule whose sets contain none of the run's inputs                                                          | Nothing, even if the run checked no files.                                                     |
-| A named file or standard input                                                                                       | The usual details, including the rules and reason.                                             |
-| A file found through a directory or glob                                                                             | One line for the run, such as `Some rules don't apply to 3 files. Use --verbose to list them.` |
+| Condition                           | Skip output                                                                                         |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `--verbose` or `--plan`             | List every skip. Group format skips by format, rules and reason. List type skips per file and rule. |
+| Ordinary check, including `--quiet` | Omit details and counts for named files, hook inputs, stdin, directories and globs.                 |
 
-Count each discovered file once across formats, reasons and rules, including
-skips decided after reading the file's type. A named file takes precedence
-if discovery also finds it. Omit the line when the count is zero. `--watch`
-shall print the same skip messages again only when they change.
+`--watch` shall repeat verbose details only when they change.
+An explicit [coverage report](cli.md#rule-coverage-for-one-run) shall count
+skips independently of this table.
 
-Count a skip even if the rule checked another file. Otherwise adding one
-Markdown file could hide the fact that a prose rule read no JSON fields.
-A hook that passes filenames gets the same details as a person who types
-them. [Pre-commit](https://github.com/pre-commit/pre-commit/blob/60fc0f46df50e81255d3db66477bcea4222f5155/pre_commit/commands/run.py#L217)
-normally hides output from a passing hook. On failure the details help
-explain which checks ran.
+For example, `omnicaliber check readme.md data.json` can report a heading
+jump without mentioning JSON. A hook names both files even when the user
+expects the rule to read only Markdown. Printing a notice for each such
+pair makes it harder to find the warning.
+
+Silence can hide a mistake. If a prose rule lacks field selectors and no
+other rule needs the parsed view, even malformed JSON can pass without
+parsing. Use `omnicaliber check --verbose data.json` to see why the rule
+skipped it or `omnicaliber check --rule-coverage readme.md data.json` to
+compare completed and skipped checks. A clean exit alone proves neither
+that a file was parsed nor that the intended rule ran.
 
 - JSON and SARIF output shall carry each skip, as
   [machine-readable output](cli.md#machine-readable-output) specifies.
@@ -193,18 +192,12 @@ requested rule that can't check the file. They skip only
 [unrequested default rules](#default-rules-that-cant-check-a-file).
 
 [ADR 0057](../decisions/0057-hosts-skip-inapplicable-rules.md) records the
-decision to skip. [ADR 0067](../decisions/0067-cli-skip-output.md) changes
-which skips the CLI prints by default. ESLint and Biome can skip whole files.
-Here a rule can skip a file that another rule checks. That distinction
-matters for the output choices below (reviewed 2026-12-15).
-
-| Tool                                                                                                                                            | What we follow                                                                                        | What we reject and why                                                                                                                                                 |
-| ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [ESLint](https://github.com/eslint/eslint/blob/953b339487e9f2c5672a7b7b7320ed5659a301a7/docs/src/use/configure/ignore.md#ignored-file-warnings) | Give details for a file the caller named. Directory traversal implies less intent about any one file. | A separate `--no-warn-ignored` switch. Our notes never affect the exit code.                                                                                           |
-| [Semgrep](https://github.com/semgrep/semgrep/blob/b4c8eefe0266a513f5e159ea8bd9ab8a9e7f8fef/cli/src/semgrep/output.py#L756-L773)                 | Point to `--verbose` for skips even on a run that checked other inputs.                               | Totals on every clean run. They would repeat even when nothing was skipped.                                                                                            |
-| [pre-commit](https://github.com/pre-commit/pre-commit/blob/60fc0f46df50e81255d3db66477bcea4222f5155/pre_commit/commands/run.py#L135-L217)       | A hook with no matching files prints `Skipped` and succeeds. We keep the successful exit.             | A separate line for each idle check. A directory can have many rules and formats, so those lines bury findings.                                                        |
-| [Biome](https://biomejs.dev/reference/cli/#verbose)                                                                                             | Put file details behind `--verbose`.                                                                  | Silence about skipped files on a mixed run. A configured rule may have missed files the user expected it to check.                                                     |
-| [Regal](https://github.com/open-policy-agent/regal/blob/6189089eff8c384af8a0e821f2ef9bad594970e9/pkg/linter/linter.go#L453)                     | Regal omits aggregate checks on one file. We omit the routine message when no input belongs to a set. | Using file count to decide whether to run, or losing the skip entirely. One member can trigger the full check, and verbose and machine reports must explain omissions. |
+decision to skip. [ADR 0079](../decisions/0079-verbose-rule-skips.md)
+records the output decision. As the comparison of CLI controls
+explains, excluding an entire file warrants a different message because
+no other rule can check it. Like [Regal](https://github.com/open-policy-agent/regal/blob/6189089eff8c384af8a0e821f2ef9bad594970e9/pkg/linter/linter.go#L453),
+we can omit routine notices for aggregate checks. One matching member
+still suffices to trigger our file-set check.
 
 These earlier comparisons concern rule selection (reviewed 2026-12-11).
 
@@ -530,6 +523,25 @@ Tests: [registry contracts](../../tests/registry.rs).
 
 ## Rust JSON and JSON5 configuration
 
+### Project cache policy
+
+The optional top-level `cache` object accepts only `scope`. Omission of the
+object or field means `worktree`. A project can select `repository` for
+[native checks in linked Git worktrees](cli.md#trusted-git-worktrees).
+
+```json
+{
+  "cache": { "scope": "repository" },
+  "rules": {}
+}
+```
+
+The [configuration schema](../../schemas/omnicaliber.schema.json) and
+parser reject unknown scopes, paths and worker permissions in this object.
+Keep the choice at project level. A file override cannot decide where
+other files in the same run store their results. Only a host grant enables
+[worker storage](#local-worker-cache), including for sandboxed components.
+
 ### Rule selection and defaults
 
 - Each rule definition shall declare whether it's on by default. The defaults are
@@ -647,6 +659,13 @@ Configuration validation has two complementary stages:
   Passing the authoring schema alone does not establish that compilation will
   succeed. See [path-scoped overrides](#path-scoped-overrides) for per-input
   resolution and validation of effective combinations.
+
+For built-in and worker rules, preserve the schema error's instance path
+for [CLI diagnostics](cli.md#rule-option-schema-errors). Resolve each step
+against the original rule's `options` in the base or indexed override that
+supplied it. Match decoded object keys and zero-based array indexes. If two
+keys on that path decode to the same name or the settings have changed
+since loading, omit the location. Never search for the value by text.
 
 Override entries are patches to base rule settings. The authoring schema shall
 accept partial patches because omitted or null fields inherit their base
@@ -1283,16 +1302,15 @@ tradeoffs behind these choices.
 ### Document structure and record indexes
 
 The [spec-driven development guide](../../docs-site/src/content/docs/how-to/spec-driven-development.md)
-combines the existing rules for decision records and lists the conditions that
-they do not check. Consider general rules for these conditions:
+uses [required sections](#required-sections) to check heading names and levels.
+An empty section passes. A separate content check would need to decide
+whether a subsection or a template comment counts as content.
 
-- A document contains the sections that its project requires.
+The guide leaves these checks to projects. Consider general rules for them.
+
 - The number in a record's filename matches the number in its title.
 - An index lists each record once, under the right number.
 - A sequence of record numbers has no gaps. This check should be optional.
-
-Required sections and index coverage are also useful outside decision records.
-Decide first whether these are general rules, a preset, or a worker rule.
 
 Index coverage, unique numbers, and gaps need the complete inventory, so that
 deleting a record without updating the index is reported.
@@ -1646,6 +1664,50 @@ Evidence: [`src/execution/harness.rs`](../../src/execution/harness.rs),
 [`src/plugin_cli.rs`](../../omnicaliber-cli/src/plugin_cli.rs),
 [`tests/harness.rs`](../../tests/harness.rs), and the polyglot suites in
 [`examples/plugins`](../../examples/plugins/README.md).
+
+### Worker isolation between cases
+
+`plugin test-suite` shall load the configuration and pinned manifests once
+per suite. Every case and separate fix check gets a fresh plan, inputs,
+source buffers, file sets, options selected for its paths and result.
+Changing a file on disk that a rule opens directly can still affect the rule.
+
+By default each case starts its own workers. A suite author may set
+`"reuse_workers": ["phrases"]` beside `config`, as in the
+[phrase suite](../../examples/plugins/phrases.cases.json). Each entry must
+name a process plugin in that configuration. An unknown ID or a component
+is a setup error (exit 2). Listing a plugin promises that **all** its
+exports answer each request independently. A cache keyed only by path
+breaks that promise when two cases supply different text for the same path.
+The host cannot clear a worker's globals. Leave stateful plugins off the list.
+
+Only idle processes for listed plugins may serve the next case. The
+[worker protocol](#worker-plugins) still checks implementation revisions
+and response identity, numbers requests across cases and limits each
+answer. A process without a verified revision cannot return to the pool.
+The host shall discard the pool after a failed assertion, cancellation or
+incomplete evaluation, even when a `stop` assertion passes. The case keeps
+its own findings and evaluation errors. Fix checks start fresh. The suite
+closes remaining processes before returning, including between suite
+files in one command. [ADR 0078](../decisions/0078-suite-workers.md)
+records the lifetime decision.
+
+#### Comparison and rationale
+
+- [Bazel persistent workers](https://bazel.build/remote/persistent) separate
+  workers by startup parameters. We use a pinned plugin and its implementation
+  revision for that purpose. We reject sandboxing as proof of isolation.
+  Bazel documents that internal caches can leak across requests even when
+  the sandbox hides earlier files.
+- [Wallaby](https://wallabyjs.com/docs/integration/node-test/) lets authors
+  restart Node processes when tests leave callbacks or connections behind.
+  We keep that escape hatch but reverse its default. A suite can exercise
+  adapters from other authors whose cleanup the rule author hasn't audited.
+- [Lam et al., iDFlakies](https://mir.cs.illinois.edu/winglam/publications/2019/LamETAL19iDFlakies.pdf)
+  varied test order to detect dependencies in Java projects. We run fixtures
+  forward and backward in [harness tests](../../tests/harness.rs). Random
+  order in the CLI would make failures harder to reproduce. Passing both
+  orders cannot prove a third-party worker is stateless.
 
 ### Finding codes and message assertions
 
@@ -2193,20 +2255,25 @@ time limits. A process uses the existing limit of 1,024 callbacks per answer.
   cannot obtain it, report an execution failure alongside local findings.
 
 The host partitions by plugin ID, version, component digest when present,
-canonical project root and host trust label. It charges all scopes and
+canonical project root and host trust label. With a separate
+[worktree grant](cli.md#worker-storage), the host uses the project's
+canonical path relative to the checkout. Reject project roots outside it.
+The repository and worktree label select the store. Command workers and
+sandboxed components use the same callbacks. Change the worker version
+or selection revision when command behavior changes across branches.
+The host charges all scopes and
 versions of a plugin ID in the store together. The plugin cannot choose the
 partition. The [store](../../src/plugins/cache.rs) serializes access under
-one file lock, including admission and atomic replacement. Concurrent
-misses can duplicate computation. Share a pending request in the worker
-when the source is expensive. Never hold the storage lock over a lookup.
+one file lock, including admission and atomic replacement. Release that
+lock before waiting for another worker or fetching evidence.
 
 `CacheLimits` defaults to 64 KiB per encoded row, enough for thousands of
 short tags, and 512 KiB per plugin, enough for eight maximum rows. The
 8 MiB store reserves half for replacement, leaving room for eight such
 plugins at their limits. Hosts can set all three byte limits. Count actual
 encoded bytes including keys, escaping, metadata and line endings. The
-only other file is an empty lock. Filesystem allocation rounding and
-directory metadata are outside the byte limit. A crash leaves at most one
+store lock and up to 4,096 claim files are empty. Filesystem allocation
+rounding and directory metadata are outside the byte limit. A crash leaves at most one
 staging file. There are no growing indexes or journals.
 
 Writes reclaim expired rows and replace the matching key. Reject further
@@ -2214,7 +2281,48 @@ growth at either limit. Never evict another plugin's live data. If the
 committed file exceeds a newly lowered limit, return `full` until the
 operator clears the store with all writers stopped.
 
+#### Concurrent worker lookups
+
+Two papers can cite the same DOI. Have each worker call `get` for the
+publication metadata, fetch on a miss and use its next callback to
+`put` the complete metadata. Each worker still checks its own citation.
+
+The storage grant also enables coordination for commands and components.
+On a miss or expiry with a positive reader lifetime, hash the plugin,
+host partition, source and revision into a [lock slot](../../src/cache_directory.rs)
+under `claims`. After acquiring it, read again with the full identity and
+both lifetimes. Return a hit immediately. Otherwise hold the slot through
+the next write or invalidation attempt. Release it before another read
+or when the exchange ends. A worker can hold only one slot. Interleaving
+other lookups can therefore cost a duplicate fetch.
+
+Limit contention to one wait per command exchange or component check.
+Allow up to a quarter of the worker timeout, capped at one second, so a
+stalled producer cannot charge that delay on every callback. The worker
+deadline still applies. A slot collision can delay an unrelated reader
+but cannot authorize a hit. Keep the directory private to trusted peers.
+The locks provide no protection against a process that can edit the store.
+
+On a claim error or timeout, return the original miss or expiry. Duplicate
+fetches and ordinary writes remain possible. A failed store read still
+returns a storage error. If a producer exits without publishing, the next
+reader must obtain its own evidence. Never treat a released lock as proof
+that a lookup succeeded.
+
 #### Comparisons and sharing
+
+Follow [Go's module cache](https://go.dev/src/cmd/go/internal/modfetch/fetch.go)
+by checking again under the lock. Use the bounded slots from
+[ADR 0077](../decisions/0077-worktree-cache.md) because a worker can
+supply arbitrarily many distinct keys. A file per key would let empty
+files accumulate even after the rows expire.
+
+Adopt the bounded wait from [NGINX](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_cache_lock_timeout).
+NGINX skips caching the response after a timeout. We still accept a validated
+write under normal quotas because the first worker may have failed.
+Reject direct result sharing as in [Go singleflight](https://pkg.go.dev/golang.org/x/sync/singleflight).
+Workers run in separate processes and a waiting reader may require fresher
+evidence. Rechecking the store preserves that choice without a daemon.
 
 [Bazel](https://bazel.build/remote/caching) separates action results from
 content. We follow its use of explicit input identity, but skip a blob
@@ -2234,7 +2342,8 @@ from publication because even read access could disclose private inputs.
 There is no worker import or export. Keep the
 [decision snapshot](decisions.md#portable-decision-snapshots) separate.
 A worker can store arbitrary text and the host cannot infer its audience.
-Do not copy stores between worktrees, machines or runners.
+Trusted linked worktrees can use one host-managed store. Do not copy
+stores between machines or runners.
 
 [URL retrieval](url-reachability.md#retrieval-cache) can reuse transport
 failures. [Issue state](todo-conditions.md#cache) can revalidate a stale
@@ -2554,7 +2663,9 @@ reject from each.
 - A request shall wait up to 50 ms for a busy process before the host starts
   another. Quick rules therefore share a process, and slow ones run in parallel,
   up to the [file limit](cli.md#file-concurrency).
-- Processes shall end with the run. A watch cycle, an MCP call, and an editor check
+- Processes shall end with the run, except for
+  [workers shared by cases](#worker-isolation-between-cases).
+  A watch cycle, an MCP call, and an editor check
   are each a run. The host shall close standard input, wait up to 500 ms, and then
   kill the process.
 - The host shall replace a process when the plugin's files have changed since it
@@ -2843,7 +2954,8 @@ The configuration shall say which files are in each set:
 
 - `requires` shall accept the inputs of a [document rule](#document-rules): `prose`,
   `source`, `front_matter`, and `data`. Sets may also require
-  [`references`](references.md#matches-for-file-set-workers).
+  [`references`](references.md#matches-for-file-set-workers) or
+  [`declarations`](#declaration-facts). Each name may appear once.
 - A rule entry shall give `files` for every set in the manifest and no others. A missing
   or unknown set shall fail loading, including for a disabled rule.
 - An export with `sets` shall not also have a top-level `requires` or `inputs`.
@@ -2964,13 +3076,28 @@ Only a set that requires `references` shall receive the `references` object with
 The host shall send the full text only if requested. Compare receives only the
 facts the worker returns and the usual member and set status.
 
+A set that requires `declarations` shall receive the
+`omnicaliber/declarations@1` projection in `collect.declarations`. Like
+`references`, this is a set input. The short name selects a fixed capability
+for the member. The rule needs no named source or second trigger. Only sets
+that request it receive the projection. If none request it, collection shall
+skip declaration extraction.
+
+A worker can return a fact location with `kind: "declaration"`, the projection's
+`identity` and the evidence ID in `fact`. The host shall resolve the ID in
+that member's projection to the original UTF-8 byte range. It shall reject
+an unrequested projection, a stale identity or an unknown ID. A worker
+needs no `source` for this location. Extraction errors shall fail the member
+even if the worker ignores them. The host shall send recovered declarations
+to the worker and retain valid facts. A missing provider shall fail collection.
+
 The host shall share the extraction and its errors across sets collecting the same
 member in one run. It shall collect again on each run, including watch cycles and
 after fixes. A member digest alone can't establish freshness. A change to the
 origin, type definitions, project inventory or symlinks can change the result
 without changing a command.
 
-- A fact shall have a JSON `value`. It may have a `location`, which shall be the `prose` or
+- A fact shall have a JSON `value`. Besides a declaration location, it may use the `prose` or
   `source` location of a [document rule's finding](#document-rules), with the same checks. A
   set that requires both inputs has two texts, so a bare span wouldn't say which one it means.
 - A fact with an invalid location shall be dropped and shall fail the member.
@@ -3675,9 +3802,61 @@ The opt-in rule `omnicaliber/required-sections` requires a nonempty list of
 literal `names` and one `level` from 1 through 6. Trim and collapse runs of
 Unicode whitespace to one space in both names and heading text. Reject blank
 or duplicate normalized names. Match case exactly so a project can enforce
-the spelling in its template. For each missing name,
-report the name and expected level at the start of the file. An empty outline
-lacks every name. Extraction failures must fail evaluation.
+the spelling in its template. An exact match at the requested level wins
+even if other headings look similar. An empty outline lacks every name.
+Extraction failures must fail evaluation.
+
+Report each missing name and expected level separately. To locate a possible
+correction, compare the Unicode lowercase forms of the name and each top-level
+heading at any level. If exactly one heading matches, use its original source
+span and show both levels and both spellings. For example, when a template
+requires H2 `Decision`, point to `### Decision` or `## decision` if only one
+appears. If both appear, or if neither does, report at the start of the file.
+Apply suppressions at the reported location.
+
+[markdownlint MD001](https://github.com/DavidAnson/markdownlint/blob/main/lib/md001.mjs)
+reports expected and actual levels on the heading line. Use that comparison,
+but take the expected level from the template. An H3 after an H2 can still
+violate the template. [Microsoft's Accessibility Checker](https://support.microsoft.com/en-us/accessibility/office-accessibility/improve-accessibility-with-the-accessibility-checker)
+takes authors to the affected item. Follow that practice only when the
+outline identifies one candidate. Neither tool tells us which of two
+similar headings the author meant.
+Barik and colleagues
+found that developers preferred well-structured explanations when compiler
+messages offered no fix. Give the author the requirement and the observed
+heading together. The study did not test Markdown or whether authors would
+want a heading rewritten automatically.
+
+[The ADR policy](../../examples/docs/adr-sections/omnicaliber.json) puts
+names and level on a disabled base rule. Each override must validate against
+that base alone. The numbered records enable the rule and the later exception
+disables it for moved stubs. Putting the options only on the numbered records
+would leave the exception without required options.
+
+For baseline matching, give each missing heading a `finding_code` of
+`h<level>-<hex>`. Encode the normalized name's UTF-8 bytes in lowercase
+hexadecimal so the code preserves case and fits the finding code alphabet.
+For example, H2 `A` has code `h2-41`. Keep the level in the code because an H3
+cannot satisfy an H2 requirement. The usual rule configuration and evidence
+checks still apply. Moving an unchanged, unique heading can preserve acceptance.
+Changing the heading or switching to file-level evidence requires fresh review.
+Rule semantics version 3 prevents reuse of earlier file-start results.
+Accepting `Behavior` leaves `Out of scope` open even when
+both findings point to 1:1. Under [ADR 0040](../decisions/0040-revision-correspondence-and-acceptance.md),
+competing findings with the same check and evidence remain ambiguous even
+when their messages differ.
+
+[ESLint bulk suppressions](https://eslint.org/docs/latest/use/suppressions)
+group violations by file and rule. Keep that scope, but a count alone can
+hide a replacement requirement.
+[SonarQube Server 10.8](https://docs.sonarsource.com/sonarqube-server/10.8/user-guide/issues/solution-overview)
+uses a hash of the first reported line. Several missing sections can share that
+line, so use the configured requirement as the distinguishing evidence.
+[Spacco, Hovemeyer and Pugh](https://static.aminer.org/pdf/PDF/000/508/970/tracking_defect_warnings_across_versions.pdf)
+describe warning signatures and occurrence numbers in FindBugs. Use a stable
+signature, but skip occurrence numbers because adding a heading can move
+another finding into its slot. None of these sources evaluates missing
+Markdown headings at a shared location.
 
 Both the rule and workers use the same snapshot facts. Each heading has
 `text` and a boolean `top_level`. Only top-level headings at the requested
@@ -4177,8 +4356,28 @@ drift, but its index no longer proves a mismatch. Other unknown elements
 occupy one position. A dynamic object property can override earlier fields.
 Explicit fields after it remain known. The [worker tests](../../tests/worker_facts.rs)
 exercise both results together. The example needs no TypeScript parser or
-file access. Checking the second array and reading the original Python
-tuples would still require reading the Python facts and a second comparison.
+file access. The [file-set example](../../examples/file-sets/README.md#compare-an-array-and-a-tuple)
+reads both declarations. Checking either member or both shall compare the
+pair once, including in pre-commit. A mismatch points to the TypeScript
+element and quotes the Python element even if only Python changed. The
+worker keeps the root for length differences. Missing declarations and
+unknown elements make the comparison incomplete. A spread ends positional
+comparison. A mismatch before it still holds. After a TypeScript spread,
+a label absent from the complete Python tuple still proves a difference.
+
+We follow [Go analysis](https://pkg.go.dev/golang.org/x/tools/go/analysis)
+in letting the driver share declared facts. Go follows imports. Here the
+manifest names sets because neither language needs to import the other.
+[IntelliJ IDEA](https://www.jetbrains.com/help/idea/project-analysis.html)
+uses project analysis for inspections. Its platform's
+[stub trees](https://plugins.jetbrains.com/docs/intellij/stub-indexes.html)
+store selected declaration data and can fall back to a full syntax tree.
+We omit parser nodes to avoid tying workers to a grammar. A fallback
+could read a different revision. As in
+[M³](https://ir.cwi.nl/pub/23160/23160B.pdf), facts link back to physical
+locations. Workers return IDs for locations. Every requesting set still
+receives all declarations for the member. These sources give no comparable
+measurements of request sizes or recovery rates for malformed input.
 
 #### Why project declarations?
 
@@ -4239,6 +4438,19 @@ be sequences. Compare each typed value's count. Reordering passes, but
 losing a repeated entry fails. This follows [DeepDiff's repetition reporting](https://zepworks.com/deepdiff/current/ignore_order.html).
 Its default when ignoring order can hide a duplicate. Keeping this choice
 on the link lets an ordered list in the same file keep its checks.
+
+On a mismatch, show each sequence in its own source order, whether the
+check starts at the directive or follows an incoming link from the target.
+For example, report `[30, 5, 15]` here and `[5, 20, 30]` in the target.
+Sort only for comparison. [Beyond Compare's sorted text conversion](https://www.scootersoftware.com/kb/externalconversion)
+opens the sorted copy in the comparison pane. Showing that order here
+would make the message disagree with the source excerpt.
+
+[Van Deursen, Klint and Tip](https://www.sciencedirect.com/science/article/pii/S0747717106800040)
+trace rewritten terms back to the input for error reports. We keep that
+connection by retaining the original sequences. A map from sorted positions
+back to source positions would add work because we cite whole sequences.
+We found no user study comparing display orders for this diagnostic.
 
 Use `#MOCK_CONTROL_ROOM.url` or `#REST_FRAMEWORK.DEFAULT_VERSION` to
 select a static entry. To select a local entry too, write

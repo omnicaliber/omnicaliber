@@ -139,7 +139,7 @@ async fn check(
             let (label, score) = score(passage.probabilities, options.include_ai_assisted);
             report.findings.push(Finding {
                 rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
-                finding_code: Some("ai-generated-prose"),
+                finding_code: Some("ai-generated-prose".into()),
                 reference_type: None,
                 structured: None,
                 message: format!("Pangram {version} estimates {label} at {score:.3}. Review this passage with the author."),

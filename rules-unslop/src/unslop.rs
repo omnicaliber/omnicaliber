@@ -234,7 +234,7 @@ impl Detector {
     fn finding(&self, result: omnicaliber_core::artifacts::markdown::FrequencyResult) -> Finding {
         Finding {
             rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/unslop-jev"),
-            finding_code: Some(self.id),
+            finding_code: Some(self.id.into()),
             reference_type: None,
             structured: None,
             message: format!(

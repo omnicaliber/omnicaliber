@@ -2298,7 +2298,7 @@
       "type": "object"
     },
     "rationale": "A title and valid metadata can hide missing sections in a specification.",
-    "semantics": "1",
+    "semantics": "3",
     "services": [],
     "severity": "warning",
     "summary": "A required section heading is missing at the configured level.",

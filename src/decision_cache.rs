@@ -86,6 +86,7 @@ pub(crate) struct Hit {
 #[derive(Clone)]
 pub struct DecisionCache {
     path: Arc<PathBuf>,
+    pending: crate::cache_directory::Pending,
     pub(crate) namespace: String,
     pub(crate) diagnostics: Option<crate::cache_diagnostics::Diagnostics>,
     ttl: i64,
@@ -127,16 +128,18 @@ impl DecisionCache {
         database.path = std::path::absolute(&database.path)
             .map_err(|_| "cannot resolve decision cache path")?;
         let path = Arc::new(database.path.clone());
+        let pending = database.pending.clone();
         let database_clock = clock.clone();
         blocking(move || {
             database
                 .prepare()
                 .map_err(|_| "cannot create decision cache directory")?;
             let connection = connect(&database.path)?;
+            crate::cache_directory::enable_wal(&connection)
+                .map_err(|_| "cannot enable decision cache write-ahead logging")?;
             connection
                 .execute_batch(
-                    "PRAGMA journal_mode=WAL;
-                 CREATE TABLE IF NOT EXISTS decisions_v1 (
+                    "CREATE TABLE IF NOT EXISTS decisions_v1 (
                    key TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER NOT NULL
                  );
                  CREATE INDEX IF NOT EXISTS decisions_v1_expiry ON decisions_v1(expires);",
@@ -153,6 +156,7 @@ impl DecisionCache {
         .await?;
         Ok(Self {
             path,
+            pending,
             namespace: namespace.into(),
             diagnostics: None,
             clock,
@@ -318,6 +322,7 @@ impl DecisionCache {
                 .memory
                 .try_get_with(key.clone(), async {
                     initialized.store(true, Ordering::Relaxed);
+                    let _guard = self.pending.acquire(&key).await;
                     match self.read(key.clone()).await {
                         Ok(Some(stored)) => match self.rejection(&stored)? {
                             None => {
@@ -526,6 +531,43 @@ async fn blocking<T: Send + 'static>(
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicI64, AtomicU32};
+
+    #[tokio::test]
+    async fn worktree_decisions_wait_for_publication_and_survive_restart() -> Result<(), String> {
+        let directory = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let db = crate::cache_directory::Database::from(directory.path().join("decisions.sqlite3"))
+            .coordinate_processes();
+        let open = || DecisionCache::open(db.clone(), Duration::from_secs(60), "team");
+        let (a, b, c) = tokio::try_join!(open(), open(), open())?;
+        let calls = AtomicU32::new(0);
+        let context = RequestContext::new("test", "test");
+        let fetch = || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            Ok((
+                Grounded {
+                    answers: BTreeMap::from([("answer".into(), 0.7)]),
+                    ..Grounded::default()
+                },
+                None,
+            ))
+        };
+        let run = |cache: DecisionCache| {
+            let context = &context;
+            async move {
+                cache
+                    .decide("same".into(), context, true, None, fetch)
+                    .await
+                    .map(|(value, hit)| (value.answers["answer"], hit.is_some()))
+                    .map_err(|e| e.to_string())
+            }
+        };
+        let (one, two, three) = tokio::try_join!(run(a), run(b), run(c))?;
+        assert_eq!([one, two, three].iter().filter(|(_, hit)| *hit).count(), 2);
+        assert_eq!(run(open().await?).await?, (0.7, true));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn expiration_applies_in_memory_and_on_disk() -> Result<(), String> {

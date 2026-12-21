@@ -41,7 +41,7 @@ impl RuleDefinition for Definition {
             available_in_browser: true,
             supports_comment_bodies: false,
             on_by_default: false,
-            semantics: "1".into(),
+            semantics: "3".into(),
         }
     }
 
@@ -74,39 +74,71 @@ impl RuleDefinition for Definition {
                     }
                 };
                 let level = options.level;
-                let present: std::collections::HashSet<_> = facts
-                    .headings()
-                    .iter()
-                    .filter(|heading| heading.top_level && heading.level.get() == u32::from(level))
-                    .map(|heading| heading.text.as_str())
-                    .collect();
-                let findings = options
-                    .names
-                    .iter()
-                    .filter(|name| {
-                        !present.contains(name.as_str())
-                            && !suppressions.suppressed(source, RULE, 0)
-                    })
-                    .map(|name| Finding {
+                let mut present = std::collections::HashSet::new();
+                let mut candidates = std::collections::HashMap::new();
+                for heading in facts.headings().iter().filter(|heading| heading.top_level) {
+                    if heading.level.get() == u32::from(level) {
+                        present.insert(heading.text.as_str());
+                    }
+                    candidates
+                        .entry(heading.text.to_lowercase())
+                        .and_modify(|candidate| *candidate = None)
+                        .or_insert(Some(heading));
+                }
+                let mut result = CheckResult::default();
+                for name in &options.names {
+                    if present.contains(name.as_str()) {
+                        continue;
+                    }
+                    let (span, message) =
+                        if let Some(Some(heading)) = candidates.get(&name.to_lowercase()) {
+                            let omnicaliber_core::artifacts::headings::HeadingLocation::Text(span) =
+                                &heading.location
+                            else {
+                                result.errors.push(
+                                    "text heading runner requires original text evidence".into(),
+                                );
+                                continue;
+                            };
+                            (
+                                span.clone(),
+                                format!(
+                                    "Expected H{level} section “{name}”. Found H{} “{}”.",
+                                    heading.level, heading.text
+                                ),
+                            )
+                        } else {
+                            (0..0, format!("Missing required H{level} section “{name}”."))
+                        };
+                    if suppressions.suppressed(source, RULE, span.start) {
+                        continue;
+                    }
+                    result.findings.push(Finding {
                         rule_id: RuleId::from_static(RULE),
-                        finding_code: None,
+                        finding_code: Some(section_code(level, name).into()),
                         reference_type: None,
                         structured: None,
-                        message: format!("Missing required H{level} section “{name}”."),
-                        span: 0..0,
+                        message,
+                        span,
                         related: Vec::new(),
                         frequency: None,
                         confidence: None,
                         fix: None,
-                    })
-                    .collect();
-                CheckResult {
-                    findings,
-                    ..CheckResult::default()
+                    });
                 }
+                result
             },
         )))
     }
+}
+
+fn section_code(level: u8, name: &str) -> String {
+    use std::fmt::Write as _;
+    let mut code = format!("h{level}-");
+    for byte in name.bytes() {
+        let _ = write!(code, "{byte:02x}");
+    }
+    code
 }
 
 /// Require each named section at the given level.

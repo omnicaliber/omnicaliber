@@ -1,4 +1,4 @@
-//! Git exclusions for the native host's default cache.
+//! Local cache paths, process coordination and Git exclusions.
 use std::{
     fmt::Write as _,
     fs,
@@ -14,6 +14,7 @@ pub const DEFAULT: &str = ".omnicaliber-cache";
 pub struct Database {
     pub(crate) path: PathBuf,
     managed: bool,
+    pub(crate) pending: Pending,
 }
 
 impl Database {
@@ -22,8 +23,16 @@ impl Database {
     pub fn for_workspace(root: &Path, directory: &Path) -> Self {
         Self {
             path: root.join(directory).join("decisions.sqlite3"),
+            pending: Pending::default(),
             managed: is_default(root, directory),
         }
+    }
+
+    /// Coordinate lookups with other processes using this private local directory.
+    #[must_use]
+    pub fn coordinate_processes(mut self) -> Self {
+        self.pending = Pending(self.path.parent().map(|p| p.join("pending")));
+        self
     }
 
     pub(crate) fn prepare(&self) -> std::io::Result<()> {
@@ -42,6 +51,62 @@ impl<P: AsRef<Path>> From<P> for Database {
         Self {
             path: path.as_ref().to_owned(),
             managed: false,
+            pending: Pending::default(),
+        }
+    }
+}
+
+// On first use, two connections upgrading the journal at once can get
+// SQLITE_BUSY immediately, even with a busy timeout. Retry only that transition.
+pub(crate) fn enable_wal(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let start = std::time::Instant::now();
+    loop {
+        match connection.execute_batch("PRAGMA journal_mode=WAL;") {
+            Err(error)
+                if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                    && start.elapsed().as_secs() < 5 =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
+}
+
+pub(crate) fn pending_slot(directory: &Path, key: &str) -> PathBuf {
+    let identity = crate::artifacts::evidence::Snapshot::new(key.as_bytes());
+    directory.join(&identity.digest()[..3])
+}
+
+/// Bound the lock inventory. A collision can delay a lookup but cannot supply a value.
+#[derive(Clone, Default)]
+pub(crate) struct Pending(Option<PathBuf>);
+
+impl Pending {
+    pub(crate) async fn acquire(&self, key: &str) -> Option<fs::File> {
+        let directory = self.0.clone()?;
+        let path = pending_slot(&directory, key);
+        let file = tokio::task::spawn_blocking(move || {
+            fs::create_dir_all(directory)?;
+            fs::File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(path)
+        })
+        .await
+        .ok()?
+        .ok()?;
+        let start = std::time::Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Some(file),
+                Err(fs::TryLockError::WouldBlock) if start.elapsed().as_secs() < 5 => {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                Err(_) => return None,
+            }
         }
     }
 }

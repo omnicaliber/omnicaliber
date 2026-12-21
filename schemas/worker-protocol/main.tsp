@@ -210,6 +210,8 @@ model CollectRequest extends ExportRequest {
 
   /** Configured matches in this snapshot, present only for sets requiring references. */
   references?: FileReferences;
+  /** Present only for sets requiring declarations. */
+  declarations?: Declarations;
 }
 
 model FileReferences {
@@ -370,6 +372,13 @@ model Checked {
   findings: Finding[];
 }
 
+/** Evidence from this member's declaration projection. */
+model DeclarationLocation {
+  kind: "declaration";
+  identity: string;
+  fact: string;
+}
+
 /**
  * One fact that a rule collects from a file. Its value is any JSON value, which the
  * host sends to the compare step unchanged.
@@ -378,7 +387,7 @@ model Fact {
   value: unknown;
 
   /** Where the fact is. A finding on a fact without one reports the whole file. */
-  location?: ProseLocation | SourceLocation;
+  location?: ProseLocation | SourceLocation | DeclarationLocation;
 }
 
 /** `collect` result. */

@@ -1,0 +1,26 @@
+{
+  "rules": {
+    "omnicaliber/required-sections": {
+      "enabled": false,
+      "severity": "error",
+      "options": {
+        "names": ["Context", "Decision", "Consequences"],
+        "level": 2
+      }
+    }
+  },
+  "overrides": [
+    {
+      "files": ["docs/adr/[0-9][0-9][0-9][0-9]-*.md"],
+      "rules": {
+        "omnicaliber/required-sections": { "enabled": true }
+      }
+    },
+    {
+      "files": ["docs/adr/0003-cache.md", "docs/adr/0004-index.md"],
+      "rules": {
+        "omnicaliber/required-sections": { "enabled": false }
+      }
+    }
+  ]
+}

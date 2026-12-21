@@ -319,6 +319,11 @@ produces a finding. Selecting a finding highlights the original link in `README.
 Adding a Start heading to `docs/install.md` clears the fragment finding on the
 next run and leaves the missing upgrade page.
 
+"Markdown · Misplaced and missing ADR sections" uses the
+[ADR policy](../../examples/docs/adr-sections/omnicaliber.json) to check for
+level-two headings. The check points to `### Decision` on its own line and
+reports the missing `Consequences` section at the start of the file.
+
 [`omnicaliber/sync`](rules.md#synced-values) shall run its existence and value
 checks on loaded code, JSON, YAML, TOML, Markdown, and MDX files. The host passes the other
 loaded text and record files to the engine by name, and the queue acts as the
@@ -330,7 +335,14 @@ so both files report `value-mismatch`. "YAML and JSON · Out-of-sync limit"
 reports `value-mismatch` for one key and `missing-name` for a key that the JSON
 file doesn't declare. "Python and TOML · Out-of-sync timeout" links two Python
 constants to TOML keys; `10_000_000` matches `1e7`, so only the timeout reports
-`value-mismatch`, once in each file. Co-change needs repository history, so the browser
+`value-mismatch`, once in each file.
+
+"TypeScript and Python · List order and duplicates" checks checkout steps in
+order. Its `unordered` link allows coupons in any order but counts each copy.
+"TypeScript and Python · Nested retry settings" compares `client.retry.delayMs`
+with `HTTP.retry.delay_ms` and ignores the different timeouts.
+
+Co-change needs repository history, so the browser
 doesn't run it. The native workflow reference for text files shows the
 `--base` command with recorded output.
 "Two Markdown files · Event list out of date" links a table of webhook events

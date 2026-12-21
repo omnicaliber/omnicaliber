@@ -304,7 +304,7 @@ fn validate_sets(rule: &crate::config::plugins::Rule, name: &str) -> Result<(), 
             .map_err(|error| format!("{name}: sets.{set}: {error}"))?;
         if crate::config::plugins::DocumentInputs::parse_set(&input.requires).is_none() {
             return Err(format!(
-                "{name}: sets.{set}: requires must list any of prose, source, front_matter, data, and references"
+                "{name}: sets.{set}: requires must list any of prose, source, front_matter, data, references, and declarations"
             ));
         }
     }

@@ -181,7 +181,7 @@ pub(super) fn diagnostic_from(
         fragments,
     )?
     .with_severity(severity);
-    diagnostic.finding_code = finding.finding_code.map(str::to_owned);
+    diagnostic.finding_code = finding.finding_code.as_deref().map(str::to_owned);
     diagnostic
         .reference_type
         .clone_from(&finding.reference_type);

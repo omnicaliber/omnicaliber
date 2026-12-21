@@ -530,7 +530,7 @@ fn worker_rules_skip_files_they_cannot_check() {
     let project = Project::new(&config, FIND_NOTHING);
     project.write("a.md", "Text.\n");
     project.write("b.json", r#"{"name": "x"}"#);
-    let run = project.json(&["a.md", "b.json"]);
+    let run = project.json(&["--verbose", "a.md", "b.json"]);
     assert_eq!(run.code, Some(0), "{}", run.stderr);
     assert!(
         run.stderr.contains("a.md: skipped team/fields")
@@ -562,7 +562,7 @@ fn a_conceptual_type_gates_a_worker_before_it_starts() {
         project.write(&format!("{directory}/a.md"), "A bad word.\n");
     }
     project.write("typed.md", "---\ntype: decision\n---\n\nA bad word.\n");
-    let run = project.json(&["guides/a.md"]);
+    let run = project.json(&["--verbose", "guides/a.md"]);
     assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
     assert_eq!(project.read("started"), "");
     assert!(
@@ -993,11 +993,8 @@ fn a_conceptual_type_gates_built_in_and_worker_rules_alike() {
     assert_eq!(run.rules().len(), 4, "{}", run.stdout);
 
     let discovered = project.run(&["guide*.md"]);
-    assert_eq!(
-        discovered.stderr,
-        "Some rules don't apply to 1 file. Use --verbose to list them.\n"
-    );
-    let run = project.json(&["guide.md"]);
+    assert!(discovered.stderr.is_empty(), "{}", discovered.stderr);
+    let run = project.json(&["--verbose", "guide.md"]);
     assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
     for rule in ["team/check", "omnicaliber/no-em-dash"] {
         let line = format!("guide.md: skipped {rule}: applies only to files of type genre/email@1");
@@ -1125,7 +1122,7 @@ fn a_rule_skipped_for_its_type_is_not_complete() {
         let report: Value = serde_json::from_str(&run.stdout).unwrap();
         let artifact = &report["artifacts"][0];
         assert_eq!(artifact["completed"], json!([]), "{file}: {artifact}");
-        assert!(run.stderr.contains("skipped"), "{file}: {}", run.stderr);
+        assert_eq!(artifact["skipped"][0]["rule"], "omnicaliber/no-em-dash");
     }
 }
 

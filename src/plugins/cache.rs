@@ -9,6 +9,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::PathBuf,
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -37,6 +38,7 @@ impl Default for CacheLimits {
 pub(super) struct Store {
     directory: PathBuf,
     trust: String,
+    shared_project: Option<PathBuf>,
     limits: CacheLimits,
 }
 
@@ -53,15 +55,44 @@ impl Host {
         self.cache = (!trust.is_empty()).then_some(Store {
             directory,
             trust,
+            shared_project: None,
             limits,
         });
         self
     }
 
+    /// Grant storage across trusted checkouts for the same project within a repository.
+    /// The caller must isolate the directory by repository and access policy.
+    ///
+    /// # Errors
+    /// Rejects a configuration root outside the checkout or an empty trust label.
+    pub fn with_worktree_worker_cache(
+        self,
+        directory: PathBuf,
+        trust: String,
+        limits: CacheLimits,
+        checkout: &std::path::Path,
+    ) -> Result<Self, String> {
+        let project = self.root.canonicalize().map_err(|e| e.to_string())?;
+        let checkout = checkout.canonicalize().map_err(|e| e.to_string())?;
+        let relative = project
+            .strip_prefix(&checkout)
+            .map_err(|_| "worker cache project must be inside the Git checkout")?;
+        let mut host = self.with_worker_cache(directory, trust, limits);
+        host.cache
+            .as_mut()
+            .ok_or("worker cache needs a trust label")?
+            .shared_project = Some(relative.to_owned());
+        Ok(host)
+    }
+
     pub(super) fn partition(&self, worker: &Worker) -> Option<Partition> {
         let store = self.cache.clone()?;
         let manifest = &worker.manifest;
-        let root = self.root.canonicalize().ok()?;
+        let root = match &store.shared_project {
+            Some(project) => project.clone(),
+            None => self.root.canonicalize().ok()?,
+        };
         let scope = super::planning::digest(&json!([
             root.to_str()?,
             store.trust,
@@ -72,6 +103,8 @@ impl Host {
         Some(Partition {
             store,
             plugin: manifest.id.clone(),
+            pending: Arc::default(),
+            wait: (worker.timeout / 4).min(Duration::from_secs(1)),
             scope,
         })
     }
@@ -82,6 +115,14 @@ pub(super) struct Partition {
     store: Store,
     plugin: String,
     scope: String,
+    pending: Arc<Mutex<Pending>>,
+    wait: Duration,
+}
+
+#[derive(Default)]
+struct Pending {
+    file: Option<fs::File>,
+    waited: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -99,6 +140,11 @@ pub(super) fn answer(partition: Option<&Partition>, message: Value) -> Value {
     let Some(partition) = partition else {
         return json!({"status":"disabled"});
     };
+    // A callback ends the preceding claim. Keep its file open through publication.
+    let Ok(mut pending) = partition.pending.lock() else {
+        return json!({"status":"unavailable"});
+    };
+    let previous = pending.file.take();
     let Ok(call) = serde_json::from_value::<CacheCall>(message) else {
         return json!({"status":"invalid"});
     };
@@ -114,9 +160,16 @@ pub(super) fn answer(partition: Option<&Partition>, message: Value) -> Value {
     {
         return json!({"status":"oversized"});
     }
+    if call.action == CacheCallAction::Get {
+        drop(previous);
+    }
     partition
-        .transact(call)
+        .coordinate(call, &mut pending, std::thread::sleep)
         .unwrap_or_else(|_| json!({"status":"unavailable"}))
+}
+
+fn needs_fetch(reply: &Value) -> bool {
+    matches!(reply["status"].as_str(), Some("miss" | "expired"))
 }
 
 fn private_file() -> OpenOptions {
@@ -131,6 +184,47 @@ fn private_file() -> OpenOptions {
 }
 
 impl Partition {
+    fn coordinate(
+        &self,
+        call: CacheCall,
+        pending: &mut Pending,
+        mut pause: impl FnMut(Duration),
+    ) -> io::Result<Value> {
+        if call.action != CacheCallAction::Get || call.ttl_seconds == 0 {
+            return self.transact(call);
+        }
+        let first = self.transact(call.clone())?;
+        if !needs_fetch(&first) {
+            return Ok(first);
+        }
+        let directory = self.store.directory.join("claims");
+        let key = json!([self.plugin, self.scope, call.source, call.revision]).to_string();
+        let path = crate::cache_directory::pending_slot(&directory, &key);
+        let Ok(file) = fs::create_dir_all(directory)
+            .and_then(|()| private_file().create(true).truncate(false).open(path))
+        else {
+            return Ok(first);
+        };
+        let start = Instant::now();
+        let can_wait = !pending.waited;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if can_wait && start.elapsed() < self.wait => {
+                    pending.waited = true;
+                    pause(Duration::from_millis(10).min(self.wait.saturating_sub(start.elapsed())));
+                }
+                Err(_) => return Ok(first),
+            }
+        }
+        // Another producer may have published between our read and the claim.
+        let current = self.transact(call)?;
+        if needs_fetch(&current) {
+            pending.file = Some(file);
+        }
+        Ok(current)
+    }
+
     fn transact(&self, call: CacheCall) -> io::Result<Value> {
         let directory = &self.store.directory;
         let mut builder = fs::DirBuilder::new();
@@ -260,6 +354,7 @@ mod tests {
             store: Store {
                 directory: dir.path().to_owned(),
                 trust: "local".into(),
+                shared_project: None,
                 limits: CacheLimits {
                     total: 2048,
                     plugin: 512,
@@ -267,6 +362,8 @@ mod tests {
                 },
             },
             scope: scope.into(),
+            pending: Arc::default(),
+            wait: Duration::from_secs(1),
             plugin: plugin.into(),
         }
     }
@@ -305,6 +402,75 @@ mod tests {
         assert_eq!(at(request, 110)["status"], "invalidated");
         assert_eq!(at(call("tags", None), 110)["status"], "miss");
         assert_eq!(at(call("other", None), 110)["value"], "two");
+    }
+
+    #[test]
+    fn waiting_reader_rechecks_after_the_producer_publishes() {
+        let dir = tempfile::tempdir().unwrap();
+        let producer = partition(&dir, "a", "project");
+        let reader = partition(&dir, "a", "project");
+        let get = call("tags", None);
+        assert_eq!(answer(Some(&producer), get.clone())["status"], "miss");
+
+        let mut pending = Pending::default();
+        let reply = reader
+            .coordinate(serde_json::from_value(get).unwrap(), &mut pending, |_| {
+                let result = answer(Some(&producer), call("tags", Some("fresh")));
+                assert_eq!(result["status"], "stored");
+            })
+            .unwrap();
+
+        assert!(pending.waited);
+        assert_eq!(reply["status"], "hit");
+        assert_eq!(reply["value"], "fresh");
+        assert!(pending.file.is_none());
+    }
+
+    #[test]
+    fn stalled_producer_allows_fallback_and_releases_on_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let producer = partition(&dir, "a", "project");
+        let mut reader = partition(&dir, "a", "project");
+        reader.wait = Duration::from_millis(20);
+        let get = || call("tags", None);
+        assert_eq!(answer(Some(&producer), get())["status"], "miss");
+        assert!(producer.pending.lock().unwrap().file.is_some());
+        assert_eq!(answer(Some(&reader), get())["status"], "miss");
+        assert!(reader.pending.lock().unwrap().waited);
+        assert!(reader.pending.lock().unwrap().file.is_none());
+        let other = partition(&dir, "a", "other");
+        assert_eq!(
+            answer(Some(&other), call("tags", Some("private")))["status"],
+            "stored"
+        );
+        drop(producer);
+        assert_eq!(answer(Some(&reader), get())["status"], "miss");
+        assert!(reader.pending.lock().unwrap().file.is_some());
+        assert_eq!(
+            answer(Some(&reader), call("tags", Some("fresh")))["status"],
+            "stored"
+        );
+        assert!(reader.pending.lock().unwrap().file.is_none());
+        let mut bypass = get();
+        bypass["ttl_seconds"] = json!(0);
+        assert_eq!(answer(Some(&reader), bypass)["status"], "expired");
+        assert!(reader.pending.lock().unwrap().file.is_none());
+    }
+
+    #[test]
+    fn claim_failure_preserves_miss_and_storage_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("claims"), "blocked").unwrap();
+        let cache = partition(&dir, "a", "project");
+        let get = || answer(Some(&cache), call("key", None));
+        assert_eq!(get()["status"], "miss");
+        assert_eq!(
+            answer(Some(&cache), call("key", Some("ok")))["status"],
+            "stored"
+        );
+        assert_eq!(get()["value"], "ok");
+        fs::write(dir.path().join("entries"), "broken").unwrap();
+        assert_eq!(get()["status"], "unavailable");
     }
 
     #[test]
@@ -356,7 +522,7 @@ mod tests {
                 .sum::<usize>()
                 <= 512
         );
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
         let mut limited = partition(&dir, "c", "project");
         limited.store.limits.total = rows.len() * 2;
         assert_eq!(

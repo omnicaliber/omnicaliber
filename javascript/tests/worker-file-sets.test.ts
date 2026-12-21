@@ -212,3 +212,51 @@ test('reference facts keep UTF-8 byte offsets without source', async () => {
     errors: [],
   });
 });
+
+test('a declaration fact refers to the projected literal without source', async () => {
+  const request: CollectRequest = {
+    ...collect,
+    declarations: {
+      capability: 'omnicaliber/declarations@1',
+      source: { role: 'primary', path: collect.path },
+      identity: 'projection',
+      snapshot: collect.snapshot,
+      complete: true,
+      errors: [],
+      declarations: [
+        {
+          id: 'd',
+          name: 'A',
+          kind: 'constant',
+          value: { kind: 'not-evaluable', reason: 'array' },
+          parts: [
+            { id: 'root', kind: 'array' },
+            {
+              id: 'element',
+              parent: 'root',
+              kind: 'leaf',
+              value: { kind: 'string', value: 'é' },
+            },
+          ],
+        },
+      ],
+    },
+  };
+  delete request.source;
+  const output = await result(request, {
+    *collect(member) {
+      const part = member.declarations.declarations[0].parts[1];
+      yield member.declarationFact(part.evidence, part.value);
+    },
+  });
+  assert.deepEqual((output as { facts: unknown[] }).facts, [
+    {
+      value: { kind: 'string', value: 'é' },
+      location: {
+        kind: 'declaration',
+        identity: 'projection',
+        fact: 'element',
+      },
+    },
+  ]);
+});

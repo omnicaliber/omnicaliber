@@ -374,7 +374,7 @@ fn check_values(
                     report
                         .findings
                         .get(before)
-                        .and_then(|finding| finding.finding_code)
+                        .and_then(|finding| finding.finding_code.as_deref())
                         .unwrap_or("equal")
                 };
                 files.checked(omnicaliber_core::execution::linked_source::ValueCheck {
@@ -406,6 +406,18 @@ enum Comparable<'a> {
 }
 
 impl Comparable<'_> {
+    fn matches(&self, other: &Self, unordered: bool) -> bool {
+        if let (true, Self::Sequence(a), Self::Sequence(b)) = (unordered, self, other) {
+            let mut left = a.clone();
+            let mut right = b.clone();
+            left.sort_unstable();
+            right.sort_unstable();
+            left == right
+        } else {
+            self == other
+        }
+    }
+
     fn display(&self, typed: bool) -> String {
         match self {
             Self::Scalar(value) => describe(value, typed),
@@ -541,14 +553,11 @@ fn select<'a>(
     }
     let kind = &parts[index].kind;
     let value = if matches!(kind, LiteralKind::Array) {
-        let mut items = parts
+        let items = parts
             .iter()
             .filter(|p| p.parent == Some(index))
             .map(|p| scalar(&p.kind).map_err(|reason| unknown(p.span.clone(), reason)))
             .collect::<Result<Vec<_>, _>>()?;
-        if unordered {
-            items.sort_unstable();
-        }
         Comparable::Sequence(items)
     } else {
         let value = scalar(kind).map_err(|reason| unknown(span.clone(), reason))?;
@@ -659,7 +668,7 @@ fn check_value(
         report,
     )?;
     let remote = select_target(&linked, &path, name, directive.unordered, &span, report)?;
-    if local.value == remote.value {
+    if local.value.matches(&remote.value, directive.unordered) {
         return None;
     }
     let related = vec![
@@ -1365,7 +1374,7 @@ fn finding(
 ) -> Finding {
     Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(RULE),
-        finding_code: Some(check),
+        finding_code: Some(check.into()),
         reference_type: None,
         structured: None,
         message,
@@ -1447,7 +1456,7 @@ mod tests {
         result
             .findings
             .iter()
-            .map(|finding| finding.finding_code.unwrap())
+            .map(|finding| finding.finding_code.as_deref().unwrap())
             .collect()
     }
 

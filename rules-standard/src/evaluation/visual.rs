@@ -77,7 +77,7 @@ pub(crate) async fn check_svg(
                     rule_id: omnicaliber_core::rule_id::RuleId::from_static(
                         "omnicaliber/svg-visual-jev",
                     ),
-                    finding_code: Some(*id),
+                    finding_code: Some((*id).into()),
                     reference_type: None,
                     structured: None,
                     message: format!(

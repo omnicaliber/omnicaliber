@@ -499,6 +499,21 @@ the full spelling, its UTF-8 byte range, the configured type and the result
 of resolving the target. The [installation path example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#check-installation-paths)
 shows how two commands can name the same file through different paths.
 
+### Compare values in declarations
+
+<!-- TODO(release:0.14.0): Verify that declarations for file sets shipped. -->
+
+**Unreleased.** To try this feature, [build the CLI from `main`](/how-to/build-cli/).
+
+Use the worker package from the same checkout.
+Set `"requires": ["declarations"]` on each file set that needs declarations.
+Read `member.declarations` during `collect`.
+Use `member.declaration_fact(part.evidence, value)` to attach the location of a literal to a fact.
+
+The [array and tuple example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#compare-an-array-and-a-tuple)
+compares TypeScript and Python labels.
+Change only the Python label. The finding points to the TypeScript label and quotes the Python label.
+
 ### If a worker method is missing
 
 If Python reports an `AttributeError` for `declare_dependencies` or `report_subjects`, check the worker version that the script uses.
@@ -596,6 +611,8 @@ See the [example with two rules](https://github.com/omnicaliber/omnicaliber/blob
 
 The [test reference](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/README.md#test-a-rule)
 shows how to use files as examples and how to test fixes.
+
+For independent requests, you can [reuse workers between test cases](/reference/command-line/#reuse-workers-between-test-cases).
 
 ### Assert the location and reason
 

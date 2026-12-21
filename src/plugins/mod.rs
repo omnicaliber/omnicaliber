@@ -98,7 +98,7 @@ pub struct Host {
     #[cfg(not(target_arch = "wasm32"))]
     inputs: admission::Inputs,
     #[cfg(not(target_arch = "wasm32"))]
-    pool: pool::Pool,
+    pool: Arc<pool::Pool>,
     #[cfg(not(target_arch = "wasm32"))]
     cache: Option<cache::Store>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -192,7 +192,7 @@ impl Host {
             #[cfg(not(target_arch = "wasm32"))]
             inputs: admission::Inputs::default(),
             #[cfg(not(target_arch = "wasm32"))]
-            pool: pool::Pool::default(),
+            pool: Arc::default(),
             #[cfg(not(target_arch = "wasm32"))]
             cache: None,
             #[cfg(not(target_arch = "wasm32"))]
