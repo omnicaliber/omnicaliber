@@ -304,6 +304,8 @@ fn shipped_suites_have_unique_complete_metadata_and_direct_terminology_options()
         omnicaliber_core::rules::suite()
             .into_iter()
             .chain(rules_standard::suite())
+            .chain(rules_engineering::suite())
+            .chain(rules_contrib::suite())
             .chain(rules_unslop::suite()),
     )
     .unwrap();
@@ -311,8 +313,23 @@ fn shipped_suites_have_unique_complete_metadata_and_direct_terminology_options()
         registry.definitions().count(),
         omnicaliber_core::rules::suite().len()
             + rules_standard::suite().len()
+            + rules_engineering::suite().len()
+            + rules_contrib::suite().len()
             + rules_unslop::suite().len()
     );
+    for (id, suite) in [
+        ("suppression-reason", "core"),
+        ("preferred-terms", "standard"),
+        ("no-em-dash", "unslop"),
+        ("todo-date", "engineering"),
+        ("documentation", "contrib"),
+    ] {
+        let canonical = format!("omnicaliber/{id}");
+        let rule = registry.get(&canonical).unwrap();
+        assert_eq!(rule.provenance().suite, suite);
+        assert_eq!(rule.provenance().maturity(), "stable");
+        assert_eq!(rule.metadata().on_by_default, suite == "core");
+    }
     assert!(registry.get("omnicaliber/required-sections").is_some());
     for descriptor in registry.definitions() {
         assert!(descriptor.metadata().id().starts_with("omnicaliber/"));
@@ -491,7 +508,7 @@ fn package_owned_occurrences_work_and_incompatible_registrations_fail_atomically
 
 #[test]
 fn typed_terminology_and_json_use_identical_normalized_settings() {
-    let policy = rules_unslop::PreferredTermsOptions {
+    let policy = rules_standard::PreferredTermsOptions {
         terms: std::collections::BTreeMap::from([("utilize".into(), "use".into())]),
         scope: omnicaliber_core::artifacts::scopes::ProseScope::default(),
         case_sensitive: false,
@@ -499,7 +516,7 @@ fn typed_terminology_and_json_use_identical_normalized_settings() {
         allow: Vec::new(),
     };
     let typed = policy.into_rule().unwrap();
-    let registry = Registry::new(rules_unslop::suite()).unwrap();
+    let registry = Registry::new(rules_standard::suite()).unwrap();
     let serialized = registry
         .configure(
             "omnicaliber/preferred-terms",
@@ -651,6 +668,7 @@ fn configuring_checks_the_prepared_executor_against_the_declared_locality() {
 /// [`Probe`] as a default rule, with `CASE` choosing what makes it unfit to be one.
 struct DefaultProbe<const CASE: u8>;
 impl<const CASE: u8> RuleDefinition for DefaultProbe<CASE> {
+    const STABLE: bool = CASE != 3;
     type Options = Options;
     type Prepared = PreparedProse;
     fn metadata() -> Metadata {
@@ -674,6 +692,11 @@ impl<const CASE: u8> RuleDefinition for DefaultProbe<CASE> {
 fn a_default_rule_must_run_in_every_host_without_settings() {
     assert!(Registry::new([Descriptor::of::<DefaultProbe<0>>()]).is_ok());
     for (descriptor, expected) in [
+        (Descriptor::of::<DefaultProbe<3>>(), "preview"),
+        (
+            Descriptor::of::<DefaultProbe<0>>().in_suite("contrib"),
+            "contrib",
+        ),
         (Descriptor::of::<DefaultProbe<1>>(), "run in every host"),
         (Descriptor::of::<DefaultProbe<2>>(), "minimum is required"),
     ] {

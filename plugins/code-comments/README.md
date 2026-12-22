@@ -27,7 +27,7 @@ rules against an accepted baseline, then checks references. The mirror omits
 that check and its baseline.
 
 The source scope is tracked and unignored Rust files under `src/`,
-`rules-unslop/src/`, `rules-standard/src/`, `syntax/src/`,
+`rules-unslop/src/`, `rules-standard/src/`, `rules-engineering/src/`, `rules-contrib/src/`, `syntax/src/`,
 `tools/rule-codegen/src/`, and `omnicaliber-cli/src/`. Tests, examples, bindings,
 browser-crate sources, generated protocol bindings outside `src/`, and vendored
 code are outside this adoption scope. Unit-test modules inside selected files

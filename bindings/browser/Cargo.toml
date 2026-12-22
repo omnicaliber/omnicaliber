@@ -10,6 +10,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 rules-standard = { path = "../../rules-standard" }
+rules-engineering = { path = "../../rules-engineering" }
+rules-contrib = { path = "../../rules-contrib" }
 omnicaliber-core = { path = "../.." }
 rules-unslop = { path = "../../rules-unslop" }
 serde_json = "1"

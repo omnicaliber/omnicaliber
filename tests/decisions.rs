@@ -2256,7 +2256,7 @@ fn recording_cassette_requires_a_namespace() {
 
 #[tokio::test]
 async fn documentation_retains_findings_uncertainty_and_provider_failures() {
-    let policy: rules_standard::evaluation::documentation::DocumentationPolicy =
+    let policy: rules_contrib::evaluation::documentation::DocumentationPolicy =
         serde_json::from_value(
             json!({"edition":"ASD-STE100 Issue 9", "document_type":"reference", "mode":"descriptive"
             }),
@@ -2318,7 +2318,7 @@ async fn documentation_retains_findings_uncertainty_and_provider_failures() {
 
 #[tokio::test]
 async fn documentation_semantics_require_a_provider_without_losing_local_findings() {
-    let policy: rules_standard::evaluation::documentation::DocumentationPolicy =
+    let policy: rules_contrib::evaluation::documentation::DocumentationPolicy =
         serde_json::from_value(json!({
             "edition":"ASD-STE100 Issue 9", "document_type":"technical", "mode":"descriptive"
         }))
@@ -2348,7 +2348,7 @@ async fn documentation_semantics_require_a_provider_without_losing_local_finding
 
 #[tokio::test]
 async fn documentation_planning_and_budget_refusal_do_not_claim_completed_checks() {
-    let policy: rules_standard::evaluation::documentation::DocumentationPolicy = serde_json::from_value(json!({"edition":"ASD-STE100 Issue 9", "document_type":"technical", "mode":"descriptive",
+    let policy: rules_contrib::evaluation::documentation::DocumentationPolicy = serde_json::from_value(json!({"edition":"ASD-STE100 Issue 9", "document_type":"technical", "mode":"descriptive",
         "dictionary":{"edition":"ASD-STE100 Issue 9","source":"original test fixture","permission":"test data","entries":[{"spelling":"run","meaning":"execute","part_of_speech":"verb","context":"software"}]}
     })).unwrap();
     let client = OpenRouter::with_endpoint(
@@ -2398,7 +2398,7 @@ async fn documentation_planning_and_budget_refusal_do_not_claim_completed_checks
 
 #[tokio::test]
 async fn documentation_usage_receives_meanings_and_suppressed_content_is_not_sent() {
-    let policy: rules_standard::evaluation::documentation::DocumentationPolicy = serde_json::from_value(json!({"edition":"ASD-STE100 Issue 9", "document_type":"technical", "mode":"descriptive",
+    let policy: rules_contrib::evaluation::documentation::DocumentationPolicy = serde_json::from_value(json!({"edition":"ASD-STE100 Issue 9", "document_type":"technical", "mode":"descriptive",
         "dictionary":{"edition":"ASD-STE100 Issue 9","source":"original fixture","permission":"original test data","entries":[{"spelling":"build","meaning":"compiled software output","part_of_speech":"noun","context":"software artifacts"}]}
     })).unwrap();
     let (url, requests, worker) = server(vec![(200, "", json!("echo")); 4]);
@@ -2474,7 +2474,7 @@ async fn documentation_omissions_prevent_absence_claims_even_with_confident_mode
         ),
         ("Learn the example.\n\n```sh\necho example\n```\n", 0, 1),
     ] {
-        let policy: rules_standard::evaluation::documentation::DocumentationPolicy = serde_json::from_value(json!({"edition":"ASD-STE100 Issue 9", "document_type":"tutorial", "mode":"procedural"})).unwrap();
+        let policy: rules_contrib::evaluation::documentation::DocumentationPolicy = serde_json::from_value(json!({"edition":"ASD-STE100 Issue 9", "document_type":"tutorial", "mode":"procedural"})).unwrap();
         let clean = json!({"answers":{"violation":{"type":"noul","noul":0.01},"sufficient_context":{"type":"noul","noul":0.99}}});
         let (url, requests, worker) = server(vec![(200, "", clean); 3]);
         let provider =
@@ -2516,7 +2516,7 @@ async fn documentation_comments_do_not_hide_required_content_checks() {
         ("<!-- Author note. -->", 4, 0),
         ("<div>Rendered content.</div>", 3, 1),
     ] {
-        let policy: rules_standard::evaluation::documentation::DocumentationPolicy = serde_json::from_value(json!({"edition":"ASD-STE100 Issue 9", "document_type":"reference", "mode":"descriptive"})).unwrap();
+        let policy: rules_contrib::evaluation::documentation::DocumentationPolicy = serde_json::from_value(json!({"edition":"ASD-STE100 Issue 9", "document_type":"reference", "mode":"descriptive"})).unwrap();
         let (url, requests, worker) = server(vec![(200, "", json!("echo")); requests_expected]);
         let provider =
             OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();

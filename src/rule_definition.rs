@@ -190,6 +190,12 @@ pub enum SourceRequirements {
 /// }
 /// ```
 pub trait RuleDefinition: Send + Sync + 'static {
+    /// Set after reviewing representative findings and documenting limitations.
+    const STABLE: bool = false;
+    /// Team or individual responsible for ongoing review.
+    const MAINTAINER: &'static str = "OmniCaliber";
+    /// Original contributor or upstream source, independent of the current suite.
+    const ATTRIBUTION: &'static str = "OmniCaliber";
     /// One writing instruction. Only numeric and boolean option slots are supported.
     const GUIDANCE: Option<&'static str> = None;
     /// The host skips declarations only when every linked-source rule opts out.
@@ -260,6 +266,7 @@ impl ValidatedRule {
 /// Target-neutral definition plus a typed factory adapter.
 #[derive(Clone)]
 pub struct Descriptor {
+    provenance: Provenance,
     pub(crate) source_requirements: SourceRequirements,
     pub(crate) guidance: Option<&'static str>,
     metadata: Metadata,
@@ -273,6 +280,26 @@ pub struct Descriptor {
     consumes_occurrences: bool,
     reads_other_files: bool,
 }
+/// Catalog information that can change without changing a rule's identity.
+#[derive(Clone, Copy, Debug)]
+pub struct Provenance {
+    /// Owning suite from the generated registration.
+    pub suite: &'static str,
+    /// Whether the rule has completed preview.
+    pub stable: bool,
+    /// Current review owner.
+    pub maintainer: &'static str,
+    /// Original contributor or source.
+    pub attribution: &'static str,
+}
+impl Provenance {
+    /// Maturity label shared by the catalogs and reference.
+    #[must_use]
+    pub const fn maturity(self) -> &'static str {
+        if self.stable { "stable" } else { "preview" }
+    }
+}
+
 impl std::fmt::Debug for Descriptor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Descriptor")
@@ -295,6 +322,12 @@ impl Descriptor {
         };
         Self {
             metadata,
+            provenance: Provenance {
+                suite: "custom",
+                stable: D::STABLE,
+                maintainer: D::MAINTAINER,
+                attribution: D::ATTRIBUTION,
+            },
             guidance: D::GUIDANCE,
             source_requirements: D::SOURCE_REQUIREMENTS,
             schema: schemars::schema_for!(D::Options).to_value(),
@@ -307,6 +340,17 @@ impl Descriptor {
             consumes_occurrences: D::Prepared::consumes_occurrences(),
             reads_other_files: D::Prepared::reads_other_files(),
         }
+    }
+    /// Assign suite membership at registration.
+    #[must_use]
+    pub const fn in_suite(mut self, suite: &'static str) -> Self {
+        self.provenance.suite = suite;
+        self
+    }
+    /// Origin, ownership and maturity for a catalog entry.
+    #[must_use]
+    pub const fn provenance(&self) -> Provenance {
+        self.provenance
     }
     /// Describe a definition without constructing its evaluator.
     #[must_use]
@@ -405,6 +449,12 @@ fn check_default(descriptor: &Descriptor) -> Result<(), String> {
     let metadata = &descriptor.metadata;
     if !metadata.on_by_default {
         return Ok(());
+    }
+    if !descriptor.provenance.stable || descriptor.provenance.suite == "contrib" {
+        return Err(format!(
+            "{}: preview and contrib rules cannot be defaults",
+            metadata.id
+        ));
     }
     if !metadata.services.is_empty() || !metadata.available_in_browser {
         return Err(format!(
@@ -583,6 +633,13 @@ impl Registry {
         let mut policies = BTreeMap::<&str, &OccurrencePolicy>::new();
         for descriptor in definitions {
             let metadata = &descriptor.metadata;
+            let origin = descriptor.provenance;
+            if [origin.suite, origin.maintainer, origin.attribution]
+                .iter()
+                .any(|field| field.trim().is_empty())
+            {
+                return Err(format!("{}: missing rule provenance", metadata.id));
+            }
             if let Some(policy) = descriptor.occurrence_policy {
                 if !descriptor.consumes_occurrences {
                     return Err(format!(
@@ -693,6 +750,10 @@ impl Registry {
                     };
                     serde_json::json!({
                         "id": metadata.id(),
+                        "suite": descriptor.provenance.suite,
+                        "maturity": descriptor.provenance.maturity(),
+                        "maintainer": descriptor.provenance.maintainer,
+                        "attribution": descriptor.provenance.attribution,
                         "analysis": metadata.analysis.id(),
                         "severity": metadata.severity.id(),
                         "locality": metadata.locality.id(),

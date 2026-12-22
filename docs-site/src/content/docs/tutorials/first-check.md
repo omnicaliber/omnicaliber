@@ -29,7 +29,13 @@ Use version 0.12.0 or later. You need no API key or coding agent.
    Version 2 is ready &mdash; download it today.
    ```
 
-3. Run the check.
+3. Save this configuration in `omnicaliber.json` beside `README.md`.
+
+   ```json
+   { "rules": { "omnicaliber/no-em-dash": {} } }
+   ```
+
+4. Run the check.
 
    ```sh
    omnicaliber check README.md
@@ -41,7 +47,7 @@ The warning shows the source text that you can change.
 
 ## Make the warning an error
 
-1. Save this configuration in `omnicaliber.json` beside `README.md`.
+1. Change `omnicaliber.json` to set the severity.
 
    ```json
    {

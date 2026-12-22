@@ -19,14 +19,22 @@ There are two methods:
 
 ## Run the CLI
 
-1. Run the CLI with `--output-format json`. Read the JSON document on standard
+1. Save this configuration in `omnicaliber.json` beside `notes.md`.
+
+   <!-- example: examples/docs/run/omnicaliber.json -->
+
+   ```json
+   { "rules": { "omnicaliber/no-em-dash": {} } }
+   ```
+
+2. Run the CLI with `--output-format json`. Read the JSON document on standard
    output.
 
-2. Examine the [exit code](/reference/command-line/#exit-codes)
+3. Examine the [exit code](/reference/command-line/#exit-codes)
    before you read the findings. If it is 2, do not use the result as a complete
    check.
 
-3. Make sure that `completion` is `complete`. Each artifact gives its path and
+4. Make sure that `completion` is `complete`. Each artifact gives its path and
    its findings. Each finding gives its rule, its message, and its locations.
 
 In Python:

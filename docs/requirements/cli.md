@@ -213,7 +213,8 @@ finalization on media or establishes that adapter output stays stable.
   built-in IDs and exit successfully without requiring input files.
   `rule explain <RULE>` shall print that rule's documentation (its identifier, the
   facts line of default severity, required analysis, and needed
-  [services](rules.md#services-that-rules-need), then the trigger, rationale, fix, and any limitations from the
+  [services](rules.md#services-that-rules-need), the suite, maturity, default selection,
+  maintainer and attribution, then the trigger, rationale, fix, and any limitations from the
   [rule-documentation contract](rules.md#rule-documentation)) and exit
   successfully without requiring input files. An unknown rule ID shall fail with
   exit status 2. Both catalog commands reject lint inputs and options.
@@ -2494,6 +2495,162 @@ support shall be [skipped](rules.md#rules-that-cant-check-a-file).
 See [Email snapshots](email.md) for decoding and evidence limits.
 
 ## Sharing documentation presets
+
+### Try a bundled policy pack
+
+A pack is a versioned preset. For example, `rule list` shows individual rules
+but cannot preview their combined effect before a project adopts them.
+Run these commands from the repository root.
+Use the same mapping options on each command.
+
+```sh
+omnicaliber pack list
+omnicaliber pack inspect adr@1
+omnicaliber pack try adr@1
+omnicaliber pack init adr@1
+omnicaliber check '**/*.md' 'docs/decisions/[0-9][0-9][0-9][0-9]-*.md'
+```
+
+The second glob requires evidence even if the first finds a guide. Keep both
+in CI. A plain check of the guide alone cannot establish that the policy
+still covers any decisions.
+
+- `list` prints the offline catalog as JSON. Use the exact ID.
+- `inspect` prints JSON with attributed layers, effective configuration,
+  project inputs, file globs and any input discovery error. It checks discovery,
+  not the contents of the records.
+- `try` emits the regular JSON check report. Neither inspection nor preview
+  writes project files or loads the checkout's policy. Preview uses temporary
+  project inputs, bypasses caches and skips dotenv loading.
+- `init` checks discovery and writes editable `omnicaliber-project.json`
+  followed by `omnicaliber.json`. It prints their names as JSON. It refuses
+  an existing discoverable configuration (including JSON5 or an ancestor)
+  or inventory, even on a repeat. An existing `omnicaliber.plugins.lock`
+  also blocks initialization because a saved check would load it.
+  Each file uses exclusive creation.
+  If the second write fails, review the first file before retrying.
+  To combine policies, compare the inspected JSON with both local files
+  and merge by hand.
+
+Exit 1 means preview found errors. Missing records, incomplete evaluation,
+invalid options and initialization conflicts exit 2. Success exits 0.
+Initialization does not require a clean preview.
+
+`adr@1` checks local Markdown links labeled `ADR 0001` or `ADR-0001`
+against resolved decision filenames. In numbered records it checks
+`superseded_by` frontmatter for invalid identifiers and cycles, and requires
+level-two headings named Context, Decision and Consequences. It cannot
+infer a missing replacement from prose. Other default rules are off.
+Use `--records doc/adr` for another directory (ASCII letters, digits,
+underscores and hyphens per segment, no symlinks). Use
+`--section 'Context and Problem Statement' --section 'Decision Outcome'`
+to replace the entire heading list. Use the globs from inspection after
+remapping. For other numbering schemes edit the facet paths, override,
+reference definition, link pattern and CI glob together.
+
+### Why bundle a snapshot?
+
+[Mintlify CI](https://www.mintlify.com/docs/deploy/ci) documents separate
+pull request checks and warning versus blocking behavior. We followed the
+separation of link checks from general prose advice. We adapted the
+review step to a local preview before installation. A maintainer can
+judge noise before making errors block CI, and an agent can read findings
+without a deployment account. These are vendor descriptions. We did not
+measure Mintlify's accuracy.
+
+[Vale's Std package](https://vale.sh/explorer/std) lists rules and shows
+both name-based sync to the latest version and a versioned archive URL.
+We followed the visible rule list and exact selection. We rejected automatic
+sync because a fresh checkout could enforce a different policy. Commit both
+generated files and pin the CLI version shown by inspection separately.
+To update, inspect the new version, diff both objects and apply selected
+changes. This costs a manual merge but preserves local overrides. The CLI
+never resolves a pack when reading saved configuration.
+
+[Johnson and colleagues](https://people.cs.gmu.edu/~johnsonb/docs/icse2013.pdf)
+interviewed 20 developers who identified false positives and warning
+presentation as barriers to static analysis. The study concerned code.
+It cannot tell us which headings a documentation team requires or predict
+adoption by agents. In our own trial the default headings produced 57
+irrelevant findings in MADR. Mapping two names removed them all. Show
+the complete settings before adoption and keep unrelated defaults off.
+
+The array in `layers` follows [0076](../decisions/0076-preset-snapshots.md).
+The bundled layer has no dependencies. Its rules and overrides use the
+same settings as the reference tool below. The CLI also materializes
+facet and project inputs for native relationship checks. The reference
+tool's restricted importer cannot run this pack. The CLI accepts one reviewed
+layer per GitHub release. A pack selects installed rules by ID. Suite membership
+stays with the host under [0047](../decisions/0047-self-contained-rule-definitions.md).
+
+### Try a shared pack offline
+
+From a checkout with the debug CLI built and jq installed, run
+[the local example](../../examples/presets/try-pack.sh).
+
+```sh
+PATH="$PWD/target/debug:$PATH" bash examples/presets/try-pack.sh
+```
+
+The example exports a pack, finds a missing Consequences heading, saves
+the reviewed policy and verifies a repair in a temporary directory.
+To try a pack on your own files, pass a regular file ending in `.json`
+instead of a repository URL. Omit `--tag`. The reader rejects symbolic
+links and, on Unix, files with multiple hard links. The file and release paths
+use the same validator, size limit and approval procedure. Inspection
+reports the file path and `source.sha256`. Neither path accepts duplicate
+JSON keys, including inside options.
+
+### Share a pack through a GitHub release
+
+Use the same repository URL and optional `--tag` as
+[plugin add](#sandboxed-cli-plugins). Without a tag, the CLI requests
+[GitHub's latest release](https://docs.github.com/en/rest/releases/releases).
+An explicit tag can name a prerelease. Drafts never qualify. The CLI
+requires exactly one uploaded `omnicaliber.pack.json` release asset
+and reads at most 1 MiB. It uses the plugin downloader, including its
+redirect restrictions and optional `GH_TOKEN`.
+
+Publish a bundled decision policy with the following command. Attach the
+result to the release. Change the mapping before export if necessary.
+The CLI reconstructs the project inputs locally and requires the rules
+and overrides to match the corresponding bundled policy.
+
+```sh
+omnicaliber pack inspect adr@1 > inspection.json &&
+  jq '.layers' inspection.json > omnicaliber.pack.json
+```
+
+For a Markdown policy without project inputs, publish a single attributed
+layer with the installed CLI version as `engine`. Use the reference tool's
+`id`, `author`, `description`, `source`, `rules` and optional `overrides`.
+The CLI permits heading-increment, required-sections, no-em-dash and
+em-dash-frequency. Use qualified IDs and only `enabled`, `severity` and
+`options` in each setting. Overrides can select files and exclusions.
+A policy can put all its rules in overrides and leave `rules` empty at
+the top level. Set `enabled` explicitly in each override for a rule absent
+from the base. This avoids inheriting an implicit disabled default.
+The CLI disables unspecified default rules, checks `**/*.md` and writes
+only `omnicaliber.json`. Neither form accepts dependencies, component
+requests, arbitrary configuration or local mapping flags.
+
+Inspection shows the resolved release, asset ID and SHA-256 of the exact
+bytes. Compare the layer and effective settings with your intentions.
+Pass the digest with `--approve` to require those bytes on trial and
+initialization. Initialization requires the digest. A moved tag or
+replaced asset with different bytes fails before writing. The digest
+identifies data. It establishes neither authorship nor permission to
+execute code. Review a new digest for updates and merge the inspected
+changes manually. Ordinary checks read local configuration offline.
+
+A publisher can distribute a worker alongside policy data. Selecting
+the policy grants no permission to run it. The component example below
+separates the request from the operator's lock and host approval under
+[0068](../decisions/0068-cli-components.md). The bundled pack contains
+no executable requests. Requiring separate approval costs an installation
+step but keeps a shared policy from choosing a program to read private files.
+
+### Reference tool
 
 The [reference tool](../../examples/presets/preset.py) demonstrates
 [0076](../decisions/0076-preset-snapshots.md). Use Python 3.11 or later

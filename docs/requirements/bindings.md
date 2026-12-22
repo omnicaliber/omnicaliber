@@ -280,7 +280,9 @@ that need the parsed file as failed. This shall hold with and without an AI prov
 its record rules run beside rules that use the provider. [Parity tests](../../bindings/browser/tests/cli_parity.rs)
 compare the engine with `lint_file`.
 
-The page lists every rule with a switch. Its configuration shall therefore set
+The page lists every rule with a switch. Users can search for a suite or
+maturity label. Each rule's settings show its suite, maturity, maintainer
+and original attribution. Its configuration shall therefore set
 `enabled: false` for each [default rule](rules.md#rule-selection-and-defaults) that is
 switched off or that can't check the file. It shall find the default rules from
 `on_by_default` in the catalog.

@@ -279,7 +279,7 @@ impl Index {
             Some(entry) if entry.0 == key => entry.clone(),
             _ => {
                 let targets = formats.facts(name, source)?.map_or_else(Vec::new, |facts| {
-                    rules_standard::evaluation::sync::value_targets(name, &facts)
+                    rules_engineering::evaluation::sync::value_targets(name, &facts)
                 });
                 (key, targets)
             }

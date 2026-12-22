@@ -443,6 +443,8 @@ fn rule_registry() -> Result<core::rule_definition::Registry, String> {
                 core::rules::suite()
                     .into_iter()
                     .chain(rules_standard::suite())
+                    .chain(rules_engineering::suite())
+                    .chain(rules_contrib::suite())
                     .chain(rules_unslop::suite()),
             )
             .map(|registry| registry.for_browser())

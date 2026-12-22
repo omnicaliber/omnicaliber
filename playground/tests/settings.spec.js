@@ -26,9 +26,16 @@ test('shared catalog shows applicability and validates options before running',a
   await expect(row(page,'no-em-dash').locator('.rule-scope')).toHaveText('Applies to: Markdown, MDX, text, extracted text, and code comments · prose');
   await expect(row(page,'unslop-jev').locator('.rule-scope').first()).toHaveText('Applies to: Markdown, MDX, text, extracted text, and code comments · prose');
   await expect(row(page,'numeric-bound').locator('input[type=checkbox]')).toBeChecked();
+  const search=page.getByRole('searchbox',{name:'Find a check'});
+  await search.fill('engineering');
+  await expect(row(page,'todo-date')).toBeVisible();
+  await expect(row(page,'preferred-terms')).toHaveCount(0);
+  await search.clear();
   const terms=row(page,'preferred-terms');
   await terms.locator('input[type=checkbox]').check();
   await terms.locator('.configure-check').click();
+  await expect(page.locator('.rule-origin')).toContainText('Suite: standard · stable');
+  await expect(page.locator('.rule-origin')).toContainText('Maintainer: OmniCaliber');
   const options=page.getByLabel('Options for omnicaliber/preferred-terms');
   await options.fill('{"terms":{"legacy":"current"}}');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();

@@ -4,11 +4,7 @@ title: Check remote content
 description: Check GitHub issues, Notion pages and tickets. Repeat checks on saved files after you change a policy.
 ---
 
-<!-- TODO(release:0.15.0): Verify that the capture and replay commands shipped. -->
-
-**Unreleased.** [Build the CLI from `main`](/how-to/build-cli/) to use these commands.
-
-Use Node.js 24.12 or later. Run the commands from the repository root.
+Use CLI 0.15.0 and Node.js 24.12 or later. Run the commands from the repository root.
 Install the JavaScript dependencies with `npm --prefix javascript ci`.
 
 Use a new directory for each capture. Keep it private because it can contain confidential text.

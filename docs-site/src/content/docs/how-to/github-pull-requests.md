@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
       - uses: omnicaliber/omnicaliber/github/setup@COMMIT
         with:
-          version: "0.14.0"
+          version: "0.15.0"
       - run: omnicaliber check .
 ```
 
@@ -77,7 +77,7 @@ The reporting action reads the CLI report and adds comments to new lines.
              persist-credentials: false
          - uses: omnicaliber/omnicaliber/github/setup@COMMIT
            with:
-             version: "0.14.0"
+             version: "0.15.0"
          - name: Check the files
            id: check
            run: |

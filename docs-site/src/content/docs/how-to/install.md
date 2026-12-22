@@ -174,3 +174,79 @@ The CLI saves extracted text by default.
 Before you check private files, [review the cache settings](/reference/configuration/#cache-settings).
 [Check a local file](/how-to/check-local-files/) shows how to
 do the first check.
+
+## Try a policy pack
+
+<!-- TODO(release:0.16.0): Verify that the command shipped. -->
+
+**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+
+Use this pack for architecture decision records (ADRs) such as
+`docs/decisions/0001-storage.md`. From the repository root, examine the
+settings and run a check without changing project files.
+
+```sh
+omnicaliber pack list
+omnicaliber pack inspect adr@1
+omnicaliber pack try adr@1
+```
+
+The pack checks link labels, replacement identifiers and section headings.
+For records in `doc/adr`, add `--records doc/adr` to each command after
+`list`. To change the required headings, add one `--section` option for
+each heading. Exit code 1 indicates findings. Exit code 2 indicates
+a problem such as missing records.
+
+To save the default settings, run these commands.
+
+```sh
+omnicaliber pack init adr@1
+omnicaliber check '**/*.md' 'docs/decisions/[0-9][0-9][0-9][0-9]-*.md'
+```
+
+If you changed the settings, use the same options with `init`.
+Use both file patterns from `inspect` with `check`.
+The CLI keeps existing files and reports a conflict.
+Review and commit `omnicaliber.json` and `omnicaliber-project.json`.
+Use the same CLI version in continuous integration.
+
+## Try a local pack
+
+<!-- TODO(release:0.16.0): Verify that local pack selection shipped. -->
+
+**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+
+Install jq. From the OmniCaliber source directory, run this example with the debug build.
+
+```sh
+PATH="$PWD/target/debug:$PATH" bash examples/presets/try-pack.sh
+```
+
+The example finds a missing heading in a temporary directory.
+It adds the heading and checks the file again.
+To inspect your own pack offline, run `omnicaliber pack inspect ./team.json`.
+Use the file path with `try` and `init` in place of the GitHub address below.
+Omit `--tag`.
+
+## Use a pack from GitHub
+
+<!-- TODO(release:0.16.0): Verify that GitHub pack selection shipped. -->
+
+**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+
+Ask the publisher for a repository with an `omnicaliber.pack.json` release asset.
+Set `REPO` to its GitHub address and `TAG` to the release tag.
+Omit `--tag "$TAG"` to use the latest stable release.
+
+```sh
+omnicaliber pack inspect "$REPO" --tag "$TAG"
+```
+
+Review the rules and file patterns. Set `DIGEST` to the value of `source.sha256` in the report.
+
+```sh
+omnicaliber pack try "$REPO" --tag "$TAG" --approve "$DIGEST"
+omnicaliber pack init "$REPO" --tag "$TAG" --approve "$DIGEST"
+```
+
+Approval applies only to the policy file. Install and approve any executable plugin separately.

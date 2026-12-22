@@ -14,7 +14,7 @@ use omnicaliber_core::{
     rules::CheckResult,
 };
 
-use super::sync::{Located, cited, locate, regions};
+use super::sync::{Located, locate, regions};
 
 const ID: &str = "omnicaliber/sync-consistency";
 /// Both the violation score and the evidence sufficiency must reach this.
@@ -196,7 +196,7 @@ fn judge(
             whole(block),
             scores,
         )
-        .citing(cited(&target.file, target.region.clone())));
+        .citing(target.file.cited(target.region.clone())));
     }
     if violation <= UNCERTAIN {
         return Ok(None);
@@ -207,7 +207,7 @@ fn judge(
             whole(block),
             scores,
         )
-        .citing(cited(&target.file, target.region.clone())));
+        .citing(target.file.cited(target.region.clone())));
     }
     Ok(Some(Finding {
         rule_id: omnicaliber_core::rule_id::RuleId::from_static(ID),
@@ -218,7 +218,7 @@ fn judge(
         span: block.opening.clone(),
         related: vec![
             RelatedLocation::SameArtifact(block.content.clone()),
-            cited(&target.file, target.region.clone()),
+            target.file.cited(target.region.clone()),
         ],
         frequency: None,
         confidence: Some(violation),

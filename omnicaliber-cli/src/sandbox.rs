@@ -1,5 +1,6 @@
 //! Release pins and host-selected local components for native CLI runs.
 mod release;
+pub(crate) use release::{download, policy_asset};
 mod runtime;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -19,7 +20,7 @@ use std::{
 
 const MAX_WASM: usize = 32 << 20;
 const MAX_JSON: usize = 128 << 10;
-const LOCK: &str = "omnicaliber.plugins.lock";
+pub(crate) const LOCK: &str = "omnicaliber.plugins.lock";
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
@@ -104,13 +105,13 @@ struct Manifest {
     exports: Vec<Export>,
 }
 
-fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     omnicaliber_core::artifacts::evidence::Snapshot::new(bytes)
         .digest()
         .to_owned()
 }
 
-fn read(path: &Path, max: usize) -> Result<Vec<u8>> {
+pub(crate) fn read(path: &Path, max: usize) -> Result<Vec<u8>> {
     let metadata = path
         .symlink_metadata()
         .with_context(|| format!("reading {}", path.display()))?;

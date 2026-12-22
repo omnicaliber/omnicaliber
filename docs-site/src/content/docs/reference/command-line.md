@@ -373,10 +373,6 @@ Repeat each line and level pair as often as it occurs. Order has no effect.
 
 ### Check which files a rule covers
 
-<!-- TODO(release:0.15.0): Verify that the assertion shipped. -->
-
-**Unreleased.** To try `out_of_scope`, [build the CLI from `main`](/how-to/build-cli/).
-
 Suppose only numbered decision records need a Decision section.
 Put the rule and its options in the override for `adrs/[0-9][0-9][0-9][0-9]-*.md`.
 Use this expectation for `adrs/README.md`.
@@ -411,10 +407,6 @@ The command shows the error even when the case passes. A second error fails the 
 
 ## Read one resource with a worker
 
-<!-- TODO(release:0.15.0): Verify that the command shipped. -->
-
-**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
-
 Select a trusted worker by its plugin ID and export name.
 The command runs the configured program with your permissions.
 Use an HTTP or HTTPS URL without credentials, a query or a fragment.
@@ -446,10 +438,6 @@ A worker that caches text by path can return the first case's text for the secon
 
 The CLI discards the workers after a failed assertion, cancellation or incomplete check.
 Fix checks and separate suites always start new workers.
-
-<!-- TODO(release:0.15.0): Verify that policy suites accept reuse_workers. -->
-
-**Unreleased.** To try this option, [build the CLI from `main`](/how-to/build-cli/).
 
 For `omnicaliber test`, put the same `reuse_workers` list beside `config` in the project suite.
 Each case still checks the full policy.
@@ -608,6 +596,7 @@ local rule and makes no model requests. Run it in a shell with OpenSSL.
 study=$(mktemp -d)
 cd "$study" || exit 1
 openssl rand -out salt 32
+printf '%s\n' '{"rules":{"omnicaliber/no-em-dash":{}}}' > omnicaliber.json
 printf '%s\n' 'Read this sentence.' > note.md
 omnicaliber check --rule omnicaliber/no-em-dash --trace-salt salt \
   --cache-diagnostics before.json note.md
@@ -665,10 +654,6 @@ An error in a file does not stop watch mode. After you correct the file, the CLI
 checks it again. Ctrl+C stops watch mode with exit code 0.
 
 ## Check a proposal against a contract
-
-<!-- TODO(release:0.15.0): Verify that the approved-source rule shipped. -->
-
-**Unreleased.** [Build the CLI from `main`](/how-to/build-cli/) to try this rule.
 
 The sample proposal promises phone support at all hours.
 The contract limits phone support to business hours. Only email support is available at all hours.

@@ -27,6 +27,7 @@ pub struct Options {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const STABLE: bool = true;
     type Options = Options;
     type Prepared = PreparedEmailAddresses;
     fn metadata() -> Metadata {

@@ -1,12 +1,10 @@
 //! First-party prose definitions, options, documentation, and prepared evaluators.
 mod em_dash;
 mod generated_registry;
-mod preferred_terms;
 mod repeated_sentence;
 mod unslop;
 
 pub use em_dash::{em_dash_frequency, no_em_dash};
-pub use preferred_terms::PreferredTermsOptions;
 pub use repeated_sentence::repeated_sentence;
 pub use unslop::build as unslop_jev;
 

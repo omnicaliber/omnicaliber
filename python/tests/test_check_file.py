@@ -229,7 +229,8 @@ class CheckFileTests(unittest.TestCase):
         ]
         [artifact] = report["artifacts"]
         self.assertIn(
-            "omnicaliber/no-em-dash", [skip["rule"] for skip in artifact["skipped"]]
+            "omnicaliber/front-matter-truncated-value",
+            [skip["rule"] for skip in artifact["skipped"]],
         )
         self.assertEqual(len(artifact["findings"]), 1)
         self.assertEqual(report["completion"], "complete")

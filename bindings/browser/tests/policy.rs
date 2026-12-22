@@ -16,6 +16,8 @@ fn browser_matches_native_baseline_and_gate() -> Result<(), String> {
         omnicaliber_core::rules::suite()
             .into_iter()
             .chain(rules_standard::suite())
+            .chain(rules_engineering::suite())
+            .chain(rules_contrib::suite())
             .chain(rules_unslop::suite()),
     )?;
     let rules = parsed.select(&registry, &[])?;
@@ -123,6 +125,8 @@ async fn remote_browser_and_native_share_low_confidence_error_gate() -> Result<(
         omnicaliber_core::rules::suite()
             .into_iter()
             .chain(rules_standard::suite())
+            .chain(rules_engineering::suite())
+            .chain(rules_contrib::suite())
             .chain(rules_unslop::suite()),
     )?;
     let rules = parsed.select(&registry, &[])?;
@@ -194,6 +198,8 @@ fn binding_availability_has_no_rule_id_allowlist() -> Result<(), String> {
             omnicaliber_core::rules::suite()
                 .into_iter()
                 .chain(rules_standard::suite())
+                .chain(rules_engineering::suite())
+                .chain(rules_contrib::suite())
                 .chain(rules_unslop::suite()),
         )?;
         for descriptor in registry.definitions() {
@@ -317,13 +323,13 @@ async fn default_rules_that_cannot_check_the_input_are_skipped_in_the_report() -
     let records = lint_records_json("{}", "json", schema, &options).await?;
     assert_eq!(records["errors"], json!([]), "{records}");
     assert_eq!(records["findings"].as_array().map(Vec::len), Some(1));
-    assert!(skipped(&records).contains(&"omnicaliber/no-em-dash".to_owned()));
+    assert!(skipped(&records).contains(&"omnicaliber/front-matter-truncated-value".to_owned()));
 
     let defaults = r#"{"rules":{}}"#;
     let extracted =
         omnicaliber_browser::lint_extracted_json("One \u{2014} two.", defaults, &options)?;
     assert_eq!(extracted["errors"], json!([]), "{extracted}");
-    assert_eq!(extracted["findings"].as_array().map(Vec::len), Some(1));
+    assert_eq!(extracted["findings"].as_array().map(Vec::len), Some(0));
     assert_eq!(
         skipped(&extracted),
         [

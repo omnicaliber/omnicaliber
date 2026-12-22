@@ -23,7 +23,7 @@
     },
     {
       "name": "source-file",
-      "references": "^`(?P<id>(?:src/[\\w./-]+\\.rs|(?:omnicaliber-cli|rules-standard|rules-unslop|tests|scripts|python|bindings)/[\\w./-]+\\.(?:rs|py|sh|ts|js)))(?::[0-9]+)?`$",
+      "references": "^`(?P<id>(?:src/[\\w./-]+\\.rs|(?:omnicaliber-cli|rules-standard|rules-engineering|rules-contrib|rules-unslop|tests|scripts|python|bindings)/[\\w./-]+\\.(?:rs|py|sh|ts|js)))(?::[0-9]+)?`$",
       "paths_from": "project",
       "documents": [
         "docs/requirements/*.md",

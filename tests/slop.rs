@@ -250,7 +250,6 @@ fn new_rules_validate_even_when_disabled_and_are_not_defaults() {
             .collect::<Vec<_>>(),
         [
             "omnicaliber/front-matter-truncated-value",
-            "omnicaliber/no-em-dash",
             "omnicaliber/suppression-reason",
             "omnicaliber/unused-suppression"
         ]

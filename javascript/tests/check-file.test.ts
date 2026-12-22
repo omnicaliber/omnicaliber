@@ -45,7 +45,7 @@ test('checkFile skips default rules that cannot check the file', () => {
   });
   const [artifact] = report.artifacts;
   const skipped = artifact.skipped?.map((skip) => skip.rule);
-  assert.ok(skipped?.includes('omnicaliber/no-em-dash'));
+  assert.ok(skipped?.includes('omnicaliber/front-matter-truncated-value'));
   assert.equal(artifact.findings.length, 1);
   assert.equal(report.completion, 'complete');
 });

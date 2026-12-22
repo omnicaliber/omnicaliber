@@ -37,20 +37,20 @@ inside the repository, ignore that path too. See the
 
 ## Write a Python rule
 
-Install the CLI and Python 3.14 or later. For CLI 0.14.0, run this command
+Install the CLI and Python 3.14 or later. For CLI 0.15.0, run this command
 in the virtual environment of your project.
 
 ```sh
-python -m pip install "omnicaliber-worker==0.14.0"
+python -m pip install "omnicaliber-worker==0.15.0"
 ```
 
 The [Python worker](https://pypi.org/project/omnicaliber-worker/) runs rules
 for the CLI without a Rust build. [Write a rule in Python](docs-site/src/content/docs/how-to/python-rule.md)
 shows how to configure and test the rule.
 
-## Try checks from the main branch
+## Check remote content and proposals
 
-[Build the CLI from source](docs-site/src/content/docs/how-to/build-cli.md) for these unreleased examples.
+Use CLI 0.15.0 and the examples in this repository.
 
 - [Check remote content](docs-site/src/content/docs/how-to/remote-content.md) from GitHub, Notion or a website sitemap. Save the files to compare policies on the same content.
 - [Check a proposal against a contract](docs-site/src/content/docs/reference/command-line.md#check-a-proposal-against-a-contract). Estimate the cost of selecting sentences before you send text to OpenRouter.

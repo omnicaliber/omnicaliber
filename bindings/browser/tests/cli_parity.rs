@@ -88,6 +88,8 @@ async fn cli(
         omnicaliber_core::rules::suite()
             .into_iter()
             .chain(rules_standard::suite())
+            .chain(rules_engineering::suite())
+            .chain(rules_contrib::suite())
             .chain(rules_unslop::suite()),
     )?;
     let config: Config =

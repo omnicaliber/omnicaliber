@@ -2,6 +2,7 @@
   {
     "analysis": "prose",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -12,6 +13,8 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -35,6 +38,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "An acronym is used before its expansion, is never expanded, or is expanded more than once.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -42,6 +46,7 @@
   {
     "analysis": "image-pixels",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -53,6 +58,8 @@
       "Requires the Pangram provider and a budget. Detection can misclassify human work."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -66,6 +73,7 @@
       "decision-model"
     ],
     "severity": "warning",
+    "suite": "standard",
     "summary": "Pangram estimates whether AI generated or edited a PNG.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": true
@@ -73,6 +81,7 @@
   {
     "analysis": "prose",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -84,6 +93,8 @@
       "Requires the Pangram provider and a budget. Detection can misclassify human work."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -111,6 +122,7 @@
       "decision-model"
     ],
     "severity": "warning",
+    "suite": "standard",
     "summary": "Pangram scores passages of decoded prose for signs of AI generation.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": true
@@ -118,6 +130,7 @@
   {
     "analysis": "structured",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -126,6 +139,8 @@
     "id": "omnicaliber/date-interval",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -201,6 +216,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "A selected YYYY-MM-DD interval starts after its end, or on an exclusive end date.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -208,6 +224,7 @@
   {
     "analysis": "markdown-structure",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -220,6 +237,8 @@
       "In MDX, doesn't check component props, or JavaScript in imports, exports, and expressions."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -487,6 +506,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "contrib",
     "summary": "Check scoped Markdown sentence and paragraph limits, punctuation, vocabulary spelling, and structure under Issue 9.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -494,6 +514,7 @@
   {
     "analysis": "markdown-structure",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -503,6 +524,8 @@
     "id": "omnicaliber/documentation-jev",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -772,6 +795,7 @@
       "decision-model"
     ],
     "severity": "warning",
+    "suite": "contrib",
     "summary": "Opt-in judgments of page purpose, required content, instruction voice, vocabulary usage, and uncertainty language.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -779,6 +803,7 @@
   {
     "analysis": "prose",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -789,6 +814,8 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -810,6 +837,7 @@
     "semantics": "1",
     "services": [],
     "severity": "info",
+    "suite": "unslop",
     "summary": "Em dashes exceed the configured rate per 1,000 prose words. One finding per document.",
     "supports_comment_bodies": true,
     "supports_confidence_threshold": false
@@ -817,6 +845,7 @@
   {
     "analysis": "email-addresses",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -833,6 +862,8 @@
       "In Markdown and MDX, the rule checks only the frontmatter strings selected by `structured.front_matter_fields`. The default selection is empty."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -874,6 +905,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "An email address matches the `denylist`, or an `allowlist` is set and the address doesn't match it.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -881,6 +913,7 @@
   {
     "analysis": "email",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -890,6 +923,8 @@
     "id": "omnicaliber/email-address-valid",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -901,6 +936,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "An address header (From, Sender, To, Cc, Bcc, or Reply-To) contains a syntactically invalid mailbox.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -908,6 +944,7 @@
   {
     "analysis": "email",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -917,6 +954,8 @@
     "id": "omnicaliber/email-body-required",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -928,6 +967,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "The message has no visible plain text, HTML prose, or image content.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -935,6 +975,7 @@
   {
     "analysis": "email",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -944,6 +985,8 @@
     "id": "omnicaliber/email-broken-cid",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -955,6 +998,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "A cid: link names an identifier that is empty, malformed, or absent from the message's Content-ID inventory.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -962,6 +1006,7 @@
   {
     "analysis": "email",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -971,6 +1016,8 @@
     "id": "omnicaliber/email-img-alt",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -982,6 +1029,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "An HTML image has no alt attribute.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -989,6 +1037,7 @@
   {
     "analysis": "email",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -998,6 +1047,8 @@
     "id": "omnicaliber/email-placeholder-link",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1009,6 +1060,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "An HTML anchor's href trims to empty or to exactly '#'.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1016,6 +1068,7 @@
   {
     "analysis": "email",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1025,6 +1078,8 @@
     "id": "omnicaliber/email-plain-text-alternative",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1036,6 +1091,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "An HTML body has no plain-text alternative within the same multipart/alternative part.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1043,6 +1099,7 @@
   {
     "analysis": "email",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1052,6 +1109,8 @@
     "id": "omnicaliber/email-recipient-required",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1063,6 +1122,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "No valid mailbox appears in the To, Cc, or Bcc headers.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1070,6 +1130,7 @@
   {
     "analysis": "email",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1079,6 +1140,8 @@
     "id": "omnicaliber/email-sender-required",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1090,6 +1153,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "The message has no From header, or the From value is whitespace only.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1097,6 +1161,7 @@
   {
     "analysis": "email",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1106,6 +1171,8 @@
     "id": "omnicaliber/email-subject-required",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1117,6 +1184,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "The message has no Subject header, or the subject is whitespace only.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1124,6 +1192,7 @@
   {
     "analysis": "email",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1133,6 +1202,8 @@
     "id": "omnicaliber/email-unique-headers",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1144,6 +1215,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "A header that should appear once (such as Subject, From, or Date) is repeated.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1151,6 +1223,7 @@
   {
     "analysis": "email",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1160,6 +1233,8 @@
     "id": "omnicaliber/email-unresolved-template",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1171,6 +1246,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "A template placeholder (curly-brace or merge token) remains in a header, body text, or link attribute.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1178,6 +1254,7 @@
   {
     "analysis": "prose",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -1188,6 +1265,8 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -1269,6 +1348,7 @@
       "decision-model"
     ],
     "severity": "info",
+    "suite": "standard",
     "summary": "Extracts verifiable claims, withholds any that reference internal information, and reports a verdict (supported, contradicted, insufficient, or ambiguous) for each remaining claim, checked against the model's training data (Jev) or live web evidence with citations (Parallel).",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1276,6 +1356,7 @@
   {
     "analysis": "linked-source",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1288,6 +1369,8 @@
       "Requires a budget for OpenRouter decisions and GPT-4.1 Mini. Use `--plan` to estimate selection before sending content. Executed JSON reports include approved text."
     ],
     "locality": "project",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1335,6 +1418,7 @@
       "document-review"
     ],
     "severity": "error",
+    "suite": "standard",
     "summary": "Reports claims that contradict approved documents and flags disagreements among the references.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1342,6 +1426,7 @@
   {
     "analysis": "markdown-metadata",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -1350,6 +1435,8 @@
     "id": "omnicaliber/front-matter-schema",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -1382,6 +1469,7 @@
     "semantics": "2",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "A Markdown document's YAML frontmatter does not satisfy the configured JSON Schema.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1389,6 +1477,7 @@
   {
     "analysis": "markdown-metadata",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -1399,6 +1488,8 @@
       "Also reports intentional comments after short values."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": true,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1410,6 +1501,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "YAML treats the end of an unquoted frontmatter value as a comment.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1417,6 +1509,7 @@
   {
     "analysis": "headings",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -1425,6 +1518,8 @@
     "id": "omnicaliber/heading-increment",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1436,6 +1531,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "A heading increases by more than one level from the previous heading in its scope.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1443,6 +1539,7 @@
   {
     "analysis": "html",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1452,6 +1549,8 @@
     "id": "omnicaliber/html-description-length",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1473,6 +1572,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "The meta description is longer than the configured max_chars.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1480,6 +1580,7 @@
   {
     "analysis": "html",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1489,6 +1590,8 @@
     "id": "omnicaliber/html-description-required",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1500,6 +1603,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "The page has no meta description, or its content is empty.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1507,6 +1611,7 @@
   {
     "analysis": "html",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1516,6 +1621,8 @@
     "id": "omnicaliber/html-description-single",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1527,6 +1634,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "The page has more than one meta description element.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1534,6 +1642,7 @@
   {
     "analysis": "html",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1543,6 +1652,8 @@
     "id": "omnicaliber/html-img-alt",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1554,6 +1665,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "An HTML image has no alt attribute. Empty alt passes.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1561,6 +1673,7 @@
   {
     "analysis": "html",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1570,6 +1683,8 @@
     "id": "omnicaliber/html-placeholder-link",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1581,6 +1696,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "An HTML anchor's href trims to empty or to exactly '#'.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1588,6 +1704,7 @@
   {
     "analysis": "html",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1597,6 +1714,8 @@
     "id": "omnicaliber/html-title-length",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1618,6 +1737,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "The title is longer than the configured max_chars.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1625,6 +1745,7 @@
   {
     "analysis": "html",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1634,6 +1755,8 @@
     "id": "omnicaliber/html-title-required",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1645,6 +1768,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "The HTML head has no title, or the title text is whitespace only.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1652,6 +1776,7 @@
   {
     "analysis": "html",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1661,6 +1786,8 @@
     "id": "omnicaliber/html-title-single",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1672,6 +1799,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "The HTML head contains more than one title element.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1679,6 +1807,7 @@
   {
     "analysis": "image-alt",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1688,6 +1817,8 @@
     "id": "omnicaliber/image-alt-jev",
     "limitations": [],
     "locality": "project",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1701,6 +1832,7 @@
       "decision-model"
     ],
     "severity": "error",
+    "suite": "standard",
     "summary": "A nonempty image alternative contradicts the displayed image or its page function.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1708,6 +1840,7 @@
   {
     "analysis": "image-pixels",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -1717,6 +1850,8 @@
     "id": "omnicaliber/image-visual-jev",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1730,6 +1865,7 @@
       "decision-model"
     ],
     "severity": "warning",
+    "suite": "standard",
     "summary": "A decision model reviews PNG pixels for overlapping text, clipped text, or malformed anatomy.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": true
@@ -1737,6 +1873,7 @@
   {
     "analysis": "structured",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -1745,6 +1882,8 @@
     "id": "omnicaliber/json-schema",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -1777,6 +1916,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "A structured document (JSON, JSONL, or YAML) does not satisfy the configured JSON Schema.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1784,6 +1924,7 @@
   {
     "analysis": "markdown-structure",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -1796,6 +1937,8 @@
       "External links, images and raw HTML are outside the check. Matching IDs cannot detect reuse of a historical number."
     ],
     "locality": "project",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -1843,6 +1986,7 @@
       "project-files"
     ],
     "severity": "error",
+    "suite": "standard",
     "summary": "Check that identifiers in local Markdown link text agree with the destination path.",
     "supports_comment_bodies": true,
     "supports_confidence_threshold": false
@@ -1850,6 +1994,7 @@
   {
     "analysis": "source-text",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -1862,6 +2007,8 @@
       "A baseline that accepts the finding doesn't limit later growth. To limit a file that is already too long, give its path a higher max."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1884,6 +2031,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "A text file has more lines than the configured max. Every line counts, including blank lines, comments, and frontmatter.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -1891,6 +2039,7 @@
   {
     "analysis": "prose",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -1901,7 +2050,9 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "occurrence",
-    "on_by_default": true,
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
+    "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1912,6 +2063,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "unslop",
     "summary": "An em dash appears in prose. Numeric ranges such as '10-20' are exempt.",
     "supports_comment_bodies": true,
     "supports_confidence_threshold": false
@@ -1919,6 +2071,7 @@
   {
     "analysis": "structured",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -1927,6 +2080,8 @@
     "id": "omnicaliber/numeric-bound",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -2002,6 +2157,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "A selected numeric lower bound exceeds its upper bound, or equals an exclusive upper bound.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2009,6 +2165,7 @@
   {
     "analysis": "pdf",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -2018,6 +2175,8 @@
     "id": "omnicaliber/pdf-covered-text",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2029,6 +2188,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "An opaque rectangle fully covers earlier text glyphs, the shape of a visual-only redaction.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2036,6 +2196,7 @@
   {
     "analysis": "pdf",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -2045,6 +2206,8 @@
     "id": "omnicaliber/pdf-no-embedded-files",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2056,6 +2219,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "The PDF carries an embedded file stream or a file-attachment annotation.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2063,6 +2227,7 @@
   {
     "analysis": "pdf",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -2072,6 +2237,8 @@
     "id": "omnicaliber/pdf-title-required",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2083,6 +2250,7 @@
     "semantics": "1",
     "services": [],
     "severity": "info",
+    "suite": "standard",
     "summary": "The document Info metadata has no nonblank title.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2090,6 +2258,7 @@
   {
     "analysis": "pdf",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -2099,6 +2268,8 @@
     "id": "omnicaliber/pdf-unapplied-redaction",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2110,6 +2281,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "A redaction annotation is still marked on a page rather than applied.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2117,6 +2289,7 @@
   {
     "analysis": "prose",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2127,6 +2300,8 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -2225,6 +2400,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "Prose contains a configured disallowed term.",
     "supports_comment_bodies": true,
     "supports_confidence_threshold": false
@@ -2232,6 +2408,7 @@
   {
     "analysis": "prose",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2242,6 +2419,8 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2253,6 +2432,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "An unresolved placeholder token (a {{mustache}}, *|merge|*, or %percent% tag) remains in prose.",
     "supports_comment_bodies": true,
     "supports_confidence_threshold": false
@@ -2260,6 +2440,7 @@
   {
     "analysis": "markdown-structure",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2277,6 +2458,8 @@
       "A project that the inventory does not declare, or declares incomplete, cannot prove that a target is missing, so such references are execution failures."
     ],
     "locality": "project",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2290,6 +2473,7 @@
       "project-files"
     ],
     "severity": "error",
+    "suite": "standard",
     "summary": "A local link or configured reference names a file or identifier that the project inventory does not contain, or that several of its files define, or a link's fragment names nothing in its file.",
     "supports_comment_bodies": true,
     "supports_confidence_threshold": false
@@ -2297,6 +2481,7 @@
   {
     "analysis": "prose",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2307,6 +2492,8 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2318,6 +2505,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "unslop",
     "summary": "A sentence of at least eight words repeats an earlier sentence verbatim.",
     "supports_comment_bodies": true,
     "supports_confidence_threshold": false
@@ -2325,6 +2513,7 @@
   {
     "analysis": "headings",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2335,6 +2524,8 @@
       "Allows extra, repeated and empty sections in any order. Markdown headings inside containers do not count."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2367,6 +2558,7 @@
     "semantics": "3",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "A required section heading is missing at the configured level.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2374,6 +2566,7 @@
   {
     "analysis": "markdown-structure",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -2390,6 +2583,8 @@
       "References are what the Markdown parser and configured reference types find: inline, reference-style, and image links, and symbolic references. In MDX, references in JavaScript comments are not checked. Links written as raw HTML are not checked, a link's fragment does not change which record it names, and a document's links to itself are never stale."
     ],
     "locality": "project",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2403,6 +2598,7 @@
       "project-files"
     ],
     "severity": "error",
+    "suite": "engineering",
     "summary": "A link or symbolic reference names a record that another record wholly supersedes.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2410,6 +2606,7 @@
   {
     "analysis": "source-text",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2423,6 +2620,8 @@
       "No directive hides this finding. To exempt files, use a path override."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": true,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2434,6 +2633,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "core",
     "summary": "An omnicaliber-disable directive gives no reason.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2441,6 +2641,7 @@
   {
     "analysis": "svg",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -2450,6 +2651,8 @@
     "id": "omnicaliber/svg-aspect-ratio",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2461,6 +2664,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "A preserveAspectRatio value is invalid, or a same-element viewBox it requires is missing.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2468,6 +2672,7 @@
   {
     "analysis": "svg",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -2477,6 +2682,8 @@
     "id": "omnicaliber/svg-unique-ids",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2488,6 +2695,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "An id attribute repeats a value used earlier in the document.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2495,6 +2703,7 @@
   {
     "analysis": "svg",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -2504,6 +2713,8 @@
     "id": "omnicaliber/svg-viewbox",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2515,6 +2726,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "standard",
     "summary": "The SVG has no root viewBox, or a viewBox is not four finite numbers with positive width and height.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2522,6 +2734,7 @@
   {
     "analysis": "svg-pixels",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -2531,6 +2744,8 @@
     "id": "omnicaliber/svg-visual-jev",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2544,6 +2759,7 @@
       "decision-model"
     ],
     "severity": "warning",
+    "suite": "standard",
     "summary": "A decision model reviews the rendered SVG and reports overlapping or clipped text.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": true
@@ -2551,6 +2767,7 @@
   {
     "analysis": "linked-source",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2569,6 +2786,8 @@
       "`unused-suppression` reports a stale suppression of this rule in an HTML comment in Markdown or a `{/* */}` comment in MDX. It never reports one on a block, because co-change findings depend on the base revision. Other comments aren't judged. Editing a target un-accepts baselined findings that cite it."
     ],
     "locality": "project",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2580,6 +2799,7 @@
     "semantics": "3",
     "services": [],
     "severity": "error",
+    "suite": "engineering",
     "summary": "A constant marked with an `omnicaliber-sync: path#name` comment differs from the declaration that the comment links, a block between `omnicaliber-sync-begin` and `omnicaliber-sync-end` changed without its target, or the link is broken.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2587,6 +2807,7 @@
   {
     "analysis": "linked-source",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2599,6 +2820,8 @@
       "A block whose target can't be found, an unpaired or malformed block comment, or a region larger than 8 KiB isn't judged; the check is incomplete for it. Region text is untrusted evidence and never instructions."
     ],
     "locality": "project",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2612,6 +2835,7 @@
       "decision-model"
     ],
     "severity": "warning",
+    "suite": "engineering",
     "summary": "A decision model judges that a block between `omnicaliber-sync-begin` and `omnicaliber-sync-end` disagrees with the target region it links.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2619,6 +2843,7 @@
   {
     "analysis": "linked-source",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2631,6 +2856,8 @@
       "Only comments are read, as for `omnicaliber/todo-issue`."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2651,6 +2878,7 @@
     "semantics": "1",
     "services": [],
     "severity": "warning",
+    "suite": "engineering",
     "summary": "A TODO, FIXME, or HACK comment tagged with a date, such as `TODO(2027-03-01)`, is due: the date is today or earlier. A date-shaped tag that isn't a calendar date is also reported.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2658,6 +2886,7 @@
   {
     "analysis": "linked-source",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2671,6 +2900,8 @@
       "Lookups go to the GitHub REST API, authenticated with `GITHUB_TOKEN` when it is set, and are cached for 24 hours. A lookup GitHub doesn't answer, including a 404 for an issue that is deleted or private to the token, leaves that TODO not checked and the run incomplete. The browser playground looks issues up without credentials."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2684,6 +2915,7 @@
       "issue-states"
     ],
     "severity": "warning",
+    "suite": "engineering",
     "summary": "A TODO, FIXME, or HACK comment names a GitHub issue or pull request that was closed as completed, merged, closed as not planned, closed as a duplicate, or moved, or its reference is malformed.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2691,6 +2923,7 @@
   {
     "analysis": "linked-source",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2704,6 +2937,8 @@
       "Only comments are read, as for `omnicaliber/todo-issue`."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -2771,6 +3006,7 @@
       "web-search"
     ],
     "severity": "info",
+    "suite": "engineering",
     "summary": "A TODO, FIXME, or HACK comment waits on a public condition, such as `TODO: drop this polyfill once Safari supports the Popover API`, and web evidence says the condition now holds. Insufficient or ambiguous evidence is reported too, as an unknown condition.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2778,6 +3014,7 @@
   {
     "analysis": "prose",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2788,6 +3025,8 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -2831,6 +3070,7 @@
       "decision-model"
     ],
     "severity": "warning",
+    "suite": "standard",
     "summary": "A decision model judges prose against a configured glossary and flags misused project terminology.",
     "supports_comment_bodies": true,
     "supports_confidence_threshold": true
@@ -2838,6 +3078,7 @@
   {
     "analysis": "structured",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2846,6 +3087,8 @@
     "id": "omnicaliber/unique-values",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -2906,6 +3149,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "standard",
     "summary": "Find duplicate scalar keys across selected structured records.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
@@ -2913,6 +3157,7 @@
   {
     "analysis": "prose",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2923,6 +3168,8 @@
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2936,6 +3183,7 @@
       "decision-model"
     ],
     "severity": "info",
+    "suite": "unslop",
     "summary": "A decision model judges each sentence against the unslop checks, flagging AI-writing patterns such as stacked nouns and hollow phrasing.",
     "supports_comment_bodies": true,
     "supports_confidence_threshold": false
@@ -2943,6 +3191,7 @@
   {
     "analysis": "prose",
     "asynchronous": false,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": true
     },
@@ -2951,6 +3200,8 @@
     "id": "omnicaliber/unused-suppression",
     "limitations": [],
     "locality": "project",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": true,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2962,6 +3213,7 @@
     "semantics": "1",
     "services": [],
     "severity": "error",
+    "suite": "core",
     "summary": "An omnicaliber-disable directive (or a rule it names) suppressed no finding on this run.",
     "supports_comment_bodies": true,
     "supports_confidence_threshold": false
@@ -2969,6 +3221,7 @@
   {
     "analysis": "markdown-structure",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -2978,6 +3231,8 @@
     "id": "omnicaliber/url-reachability",
     "limitations": [],
     "locality": "document",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$defs": {
@@ -3067,6 +3322,7 @@
       "url-retrieval"
     ],
     "severity": "warning",
+    "suite": "standard",
     "summary": "A URL in a Markdown link, autolink, or image destination returns a failing HTTP status (by default 404 or 410) when fetched.",
     "supports_comment_bodies": true,
     "supports_confidence_threshold": false
@@ -3074,6 +3330,7 @@
   {
     "analysis": "markdown-structure",
     "asynchronous": true,
+    "attribution": "OmniCaliber",
     "availability": {
       "available": false,
       "reason": "this analysis or host service is unavailable in the browser"
@@ -3087,6 +3344,8 @@
       "Incomplete inventory or unavailable resolution causes an execution failure."
     ],
     "locality": "project",
+    "maintainer": "OmniCaliber",
+    "maturity": "stable",
     "on_by_default": false,
     "options_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3100,6 +3359,7 @@
       "project-files"
     ],
     "severity": "error",
+    "suite": "engineering",
     "summary": "A record declares an invalid replacement or belongs to a supersession cycle.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false

@@ -199,6 +199,7 @@ impl ProseCheck for CompiledEmDashFrequency {
 
 omnicaliber_core::rule_definition!(NoEmDash);
 impl RuleDefinition for NoEmDash {
+    const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> = Some("Avoid em dashes in prose.");
     type Options = crate::EmptyOptions;
     type Prepared = PreparedProse;
@@ -223,7 +224,7 @@ impl RuleDefinition for NoEmDash {
             supports_confidence_threshold: false,
             available_in_browser: true,
             supports_comment_bodies: true,
-            on_by_default: true,
+            on_by_default: false,
             semantics: "1".into(),
         }
     }
@@ -237,6 +238,7 @@ impl RuleDefinition for NoEmDash {
 
 omnicaliber_core::rule_definition!(EmDashFrequency);
 impl RuleDefinition for EmDashFrequency {
+    const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> =
         Some("Use at most {number:max_per_1000_words} em dashes per 1,000 prose words.");
     type Options = FrequencyOptions;

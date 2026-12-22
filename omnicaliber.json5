@@ -78,7 +78,7 @@
     },
     {
       "files": [
-        "{src,omnicaliber-cli/src,rules-standard/src,rules-unslop/src,syntax/src,tools/rule-codegen/src}/**/*.rs"
+        "{src,omnicaliber-cli/src,rules-standard/src,rules-engineering/src,rules-contrib/src,rules-unslop/src,syntax/src,tools/rule-codegen/src}/**/*.rs"
       ],
       "rules": {
         "omnicaliber/todo-date": {

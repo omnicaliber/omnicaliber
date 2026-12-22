@@ -3,7 +3,7 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-rust_packages := "--package omnicaliber-core --package omnicaliber-syntax --package omnicaliber-cli --package rules-unslop --package rules-standard --package rule-codegen --package omnicaliber-python --package omnicaliber-javascript --package omnicaliber-browser"
+rust_packages := "--package omnicaliber-core --package omnicaliber-syntax --package omnicaliber-cli --package rules-unslop --package rules-standard --package rules-engineering --package rules-contrib --package rule-codegen --package omnicaliber-python --package omnicaliber-javascript --package omnicaliber-browser"
 
 # List available recipes.
 default:
@@ -18,7 +18,7 @@ schema:
 
 # Rustdoc with warnings denied.
 doc:
-    RUSTDOCFLAGS="-D warnings" cargo doc --locked --package omnicaliber-core --package omnicaliber-cli --package rules-standard --package rules-unslop --package rule-codegen --no-deps
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked --package omnicaliber-core --package omnicaliber-cli --package rules-standard --package rules-engineering --package rules-contrib --package rules-unslop --package rule-codegen --no-deps
 
 # Rust formatting check.
 fmt:

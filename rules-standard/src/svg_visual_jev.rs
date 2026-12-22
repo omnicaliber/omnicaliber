@@ -9,6 +9,7 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> = Some(
         "Render the SVG at its intended size and leave enough space for every label inside the viewport.",
     );

@@ -340,11 +340,10 @@ fn a_configuration_adds_to_the_default_rules() {
         [
             rule("front-matter-truncated-value", true),
             rule("heading-increment", false),
-            rule("no-em-dash", true),
             rule("unused-suppression", true)
         ]
     );
-    // An override that names a default rule asks for it.
+    // The override activates an opt-in rule for matching paths only.
     assert_eq!(
         selected(common::registry(), source, "/project/docs/a.md")[2],
         rule("no-em-dash", false)

@@ -236,12 +236,22 @@ impl ProseCheck for CompiledPreferredTerms {
         occurrences: &[Occurrence],
         suppressions: &Suppressions,
     ) -> CheckResult {
-        crate::result(self.check(document, prose, occurrences, suppressions))
+        match self.check(document, prose, occurrences, suppressions) {
+            Ok(findings) => omnicaliber_core::rules::CheckResult {
+                findings,
+                ..Default::default()
+            },
+            Err(error) => omnicaliber_core::rules::CheckResult {
+                errors: vec![error.to_string().into()],
+                ..Default::default()
+            },
+        }
     }
 }
 
 omnicaliber_core::rule_definition!(PreferredTerms);
 impl RuleDefinition for PreferredTerms {
+    const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> =
         Some("Use the preferred terms in the configured glossary.");
     type Options = Options;

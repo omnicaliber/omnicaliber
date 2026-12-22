@@ -26,16 +26,6 @@
   },
   {
     "definition": "Definition",
-    "module": "documentation",
-    "source": "rules-standard/src/documentation.rs"
-  },
-  {
-    "definition": "Definition",
-    "module": "documentation_jev",
-    "source": "rules-standard/src/documentation_jev.rs"
-  },
-  {
-    "definition": "Definition",
     "module": "email_address_policy",
     "source": "rules-standard/src/email_address_policy.rs"
   },
@@ -205,6 +195,11 @@
     "source": "rules-standard/src/pdf_unapplied_redaction.rs"
   },
   {
+    "definition": "PreferredTerms",
+    "module": "preferred_terms",
+    "source": "rules-standard/src/preferred_terms.rs"
+  },
+  {
     "definition": "Definition",
     "module": "prose_placeholder",
     "source": "rules-standard/src/prose_placeholder.rs"
@@ -218,11 +213,6 @@
     "definition": "Definition",
     "module": "required_sections",
     "source": "rules-standard/src/required_sections.rs"
-  },
-  {
-    "definition": "Definition",
-    "module": "stale_adr_reference",
-    "source": "rules-standard/src/stale_adr_reference.rs"
   },
   {
     "definition": "Definition",
@@ -246,31 +236,6 @@
   },
   {
     "definition": "Definition",
-    "module": "sync",
-    "source": "rules-standard/src/sync.rs"
-  },
-  {
-    "definition": "Definition",
-    "module": "sync_consistency",
-    "source": "rules-standard/src/sync_consistency.rs"
-  },
-  {
-    "definition": "Definition",
-    "module": "todo_date",
-    "source": "rules-standard/src/todo_date.rs"
-  },
-  {
-    "definition": "Definition",
-    "module": "todo_issue",
-    "source": "rules-standard/src/todo_issue.rs"
-  },
-  {
-    "definition": "Definition",
-    "module": "todo_world_claim",
-    "source": "rules-standard/src/todo_world_claim.rs"
-  },
-  {
-    "definition": "Definition",
     "module": "ubiquitous_language_jev",
     "source": "rules-standard/src/ubiquitous_language_jev.rs"
   },
@@ -283,10 +248,5 @@
     "definition": "Definition",
     "module": "url_reachability",
     "source": "rules-standard/src/url_reachability.rs"
-  },
-  {
-    "definition": "Definition",
-    "module": "valid_adr_replacement",
-    "source": "rules-standard/src/valid_adr_replacement.rs"
   }
 ]

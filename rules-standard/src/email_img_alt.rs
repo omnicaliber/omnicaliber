@@ -9,6 +9,7 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> = Some(
         "Describe the purpose of each image in its alt attribute. Use an empty alt attribute for decorative images.",
     );

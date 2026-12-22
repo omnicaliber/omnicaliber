@@ -30,7 +30,7 @@ async fn check(dir: &Path, args: &[&str]) -> Output {
 fn policy(dir: &Path, references: &[&str]) {
     fs::write(
         dir.join("policy.json"),
-        json!({"rules":{ID:{"options":{
+        json!({"rules":{"omnicaliber/no-em-dash":{}, ID:{"options":{
             "scope":"Enterprise", "references":references, "claim_contains":["PHONE"]
         }}}})
         .to_string(),

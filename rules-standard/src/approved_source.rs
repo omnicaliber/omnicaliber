@@ -37,6 +37,7 @@ fn default_limit() -> usize {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> =
         Some("Check factual promises against the approved documents for the same scope.");
     const SOURCE_REQUIREMENTS: SourceRequirements = SourceRequirements::Document;
@@ -247,10 +248,7 @@ mod native {
         let mut related = Vec::new();
         for evidence in &evaluation.evidence {
             for passage in &evidence.passages {
-                related.push(crate::evaluation::sync::cited(
-                    &linked[evidence.id],
-                    passage.span.clone(),
-                ));
+                related.push(linked[evidence.id].cited(passage.span.clone()));
             }
         }
         let paths = evaluation

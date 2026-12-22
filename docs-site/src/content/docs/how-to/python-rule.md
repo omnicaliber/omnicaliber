@@ -9,7 +9,7 @@ The OmniCaliber command-line interface, or CLI, must be on your `PATH`.
 install it.
 Use Python 3.14 or later. The worker does not need Rust.
 
-The examples use CLI 0.14.0 and `omnicaliber-worker` 0.14.0.
+The examples use CLI 0.15.0 and `omnicaliber-worker` 0.15.0.
 Use `omnicaliber --version` to check the CLI version.
 
 A rule can also use only the standard library of Python 3.10 or later.
@@ -25,12 +25,12 @@ package reads the requests and writes the findings. This example rule finds each
 
 1. Install the worker package in the virtual environment of your project.
    Select the [package version on PyPI](https://pypi.org/project/omnicaliber-worker/) that matches your CLI.
-   For CLI 0.14.0, use one of these commands.
+   For CLI 0.15.0, use one of these commands.
 
    ```sh
-   python -m pip install "omnicaliber-worker==0.14.0"
+   python -m pip install "omnicaliber-worker==0.15.0"
    # Or, in a uv project
-   uv add "omnicaliber-worker==0.14.0"
+   uv add "omnicaliber-worker==0.15.0"
    ```
 
    For an unpublished version, run these commands with uv from the same
@@ -244,7 +244,7 @@ matches your CLI.
 ```python
 # /// script
 # requires-python = ">=3.14"
-# dependencies = ["omnicaliber-worker==0.14.0"]
+# dependencies = ["omnicaliber-worker==0.15.0"]
 # ///
 ```
 
@@ -501,10 +501,6 @@ shows how two commands can name the same file through different paths.
 
 ### Declare inputs for each subject
 
-<!-- TODO(release:0.15.0): Verify that report_subjects accepts dependencies. -->
-
-**Unreleased.** [Build the CLI from `main`](/how-to/build-cli/) and use the Python worker package from the same checkout.
-
 Suppose a rule checks menu links and the existence of a featured file.
 Only the second check reads the file system.
 Declare shared inputs with `sets.declare_dependencies`.
@@ -521,7 +517,7 @@ See [how to verify each repair](/how-to/pre-commit/#verify-each-subject).
 
 ### Compare values in declarations
 
-Use CLI 0.14.0 and the matching worker package.
+Use CLI 0.15.0 and the matching worker package.
 Set `"requires": ["declarations"]` on each file set that needs declarations.
 Read `member.declarations` during `collect`.
 Use `member.declaration_fact(part.evidence, value)` to attach the location of a literal to a fact.
@@ -531,10 +527,6 @@ compares TypeScript and Python labels.
 Change only the Python label. The finding points to the TypeScript label and quotes the Python label.
 
 ### Check Python updates to a name
-
-<!-- TODO(release:0.15.0): Verify that Python declarations include augmented assignments. -->
-
-**Unreleased.** [Build the CLI from `main`](/how-to/build-cli/) to check augmented assignments.
 
 Read all declarations for a name in source order.
 For example, `MENU = ("Home",)` followed by `MENU += ("News",)` gives two declarations.
@@ -705,14 +697,14 @@ large document in less time. The rule does not change.
 1. Install the worker package with its `msgpack` extra:
 
    ```sh
-   python -m pip install "omnicaliber-worker[msgpack]==0.14.0"
+   python -m pip install "omnicaliber-worker[msgpack]==0.15.0"
    ```
 
    If you run a single file with uv, change the dependency in the script
    instead. Use the same version as before.
 
    ```python
-   # dependencies = ["omnicaliber-worker[msgpack]==0.14.0"]
+   # dependencies = ["omnicaliber-worker[msgpack]==0.15.0"]
    ```
 
 2. Add `encoding` to the manifest in `project.json`. Keep your existing

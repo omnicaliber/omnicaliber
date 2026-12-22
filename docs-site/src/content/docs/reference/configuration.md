@@ -124,10 +124,14 @@ JSON and SARIF reports also contain each pattern and the reason. In JSON, read
 
 ## Rule selection
 
+<!-- TODO(release:0.16.0): Verify that the new defaults shipped. -->
+
+**Unreleased.** To try these defaults, [build the CLI from `main`](/how-to/build-cli/).
+Earlier versions also enable `omnicaliber/no-em-dash`.
+
 These rules are on by default:
 
 - `omnicaliber/front-matter-truncated-value`
-- `omnicaliber/no-em-dash`
 - `omnicaliber/suppression-reason`
 - `omnicaliber/unused-suppression`
 
@@ -137,7 +141,7 @@ to `false`:
 ```json
 {
   "rules": {
-    "omnicaliber/no-em-dash": { "enabled": false }
+    "omnicaliber/suppression-reason": { "enabled": false }
   }
 }
 ```
@@ -145,8 +149,8 @@ to `false`:
 Other rules are disabled if they are not in the `rules` object.
 
 If a default rule cannot check a file, the CLI skips the rule.
-In a PDF, DOCX, image, or audio file, `omnicaliber/no-em-dash` reads text that an
-extractor supplies. If the extractor is not available, or if it cannot read a scanned page, the run fails. To
+If you enable `omnicaliber/no-em-dash` for a PDF, DOCX, image, or audio file, an
+extractor supplies the text. If the extractor is not available, or if it cannot read a scanned page, the run fails. To
 check these files without their text, disable the rule.
 
 Some rules cannot check some types of file. Use `--verbose` to see which

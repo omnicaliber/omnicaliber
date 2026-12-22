@@ -36,6 +36,7 @@ mod mcp;
 mod model_services;
 mod output_args;
 mod output_format;
+mod packs;
 mod plugin_cli;
 mod project_tests;
 mod rule_coverage;
@@ -113,6 +114,8 @@ struct Arguments {
     installation: Option<sandbox::Installation>,
     #[arg(skip)]
     local_test: bool,
+    #[arg(skip)]
+    preview: Option<Config>,
     /// Read rule configuration from a JSON or JSON5 file.
     #[arg(long, value_name = "FILE.json")]
     config: Option<PathBuf>,
@@ -325,15 +328,16 @@ fn analysis_label(analysis: Analysis) -> &'static str {
 /// Print a rule's documentation. Unknown IDs fail so the CLI exits with status 2.
 fn print_rule_explanation(id: &str) -> Result<(), String> {
     let registry = composition::registry()?;
-    let rule = registry
+    let descriptor = registry
         .get(id)
         .ok_or_else(|| {
             format!(
                 "unknown rule: {id}; run `omnicaliber rule list` to see the built-in IDs, or `omnicaliber \
                  describe` to see the plugin rules that a configuration enables"
             )
-        })?
-        .metadata();
+        })?;
+    let rule = descriptor.metadata();
+    let origin = descriptor.provenance();
     let docs = rule.docs();
     let mut facts = format!(
         "{} severity, {}",
@@ -348,6 +352,16 @@ fn print_rule_explanation(id: &str) -> Result<(), String> {
     }
     println!("{}", rule.id());
     println!("{facts}");
+    let selection = if rule.on_by_default {
+        "on by default"
+    } else {
+        "opt-in"
+    };
+    println!("{} suite, {}, {selection}", origin.suite, origin.maturity());
+    println!(
+        "Maintainer: {}. Attribution: {}.",
+        origin.maintainer, origin.attribution
+    );
     println!();
     println!("What it does:\n  {}", docs.summary);
     println!();
@@ -380,6 +394,7 @@ async fn run(command: plugin_cli::Command) -> Result<u8, String> {
         Command::Test { suite, budget } => project_tests::run(&suite, budget)
             .await
             .map_err(|error| escape_lines(&error)),
+        Command::Pack(command) => packs::run(command).await,
         Command::Check(args) => check(*args, None).await,
         Command::Plugin(PluginCommand::Component(sandbox::Command::TestComponent {
             manifest,
@@ -1715,6 +1730,7 @@ fn prepare_inputs(
 ) -> Result<PreparedInputs, String> {
     let mut loaded = None;
     if !args.local_test
+        && args.preview.is_none()
         && let Some(notice) = config_file::find(args.config.as_deref(), cwd)?.notice
     {
         eprintln!("{notice}");
@@ -2001,7 +2017,9 @@ fn env_api_key_at(
 
 fn read_config(args: &Arguments) -> Result<(Config, PathBuf), String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let (mut config, root) = if args.local_test {
+    let (mut config, root) = if let Some(config) = &args.preview {
+        (config.clone(), cwd)
+    } else if args.local_test {
         (Config::default(), cwd)
     } else {
         let Loaded { config, root, .. } = read_config_from(args.config.as_deref(), &cwd)?;
@@ -2065,7 +2083,7 @@ mod tests {
                 && path != "omnicaliber"
             {
                 assert!(
-                    matches!(command.get_name(), "plugin" | "rule"),
+                    matches!(command.get_name(), "pack" | "plugin" | "rule"),
                     "review new command group {path} for overlap"
                 );
             }
@@ -2129,6 +2147,11 @@ omnicaliber check <files> accounting-report base baseline budget cache-diagnosti
 omnicaliber component-host
 omnicaliber describe <files> check-guidance config format no-ignore output-format=json|text|markdown|guidance rule
 omnicaliber mcp allow-config-commands budget cache-dir cache-namespace cache-ttl-seconds env-file no-cache no-env-file root
+omnicaliber pack
+omnicaliber pack init <id> approve records section tag
+omnicaliber pack inspect <id> approve records section tag
+omnicaliber pack list
+omnicaliber pack try <id> approve records section tag
 omnicaliber plugin
 omnicaliber plugin add <repository> approve export tag
 omnicaliber plugin browser-plan <capture> config rule

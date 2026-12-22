@@ -996,7 +996,7 @@ mod tests {
     }
 
     // Drive the real event loop over an in-memory connection: initialize, open a
-    // buffer with an em-dash (which the default ruleset flags), pull
+    // buffer with an em dash that the project flags, pull
     // diagnostics, and shut down. Proves the whole path from transport through
     // the buffer lint and encoding, not just the helpers above.
     #[test]
@@ -1012,6 +1012,11 @@ mod tests {
         // would change which rules run.
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
+        std::fs::write(
+            root.join("omnicaliber.json"),
+            r#"{"rules":{"omnicaliber/no-em-dash":{}}}"#,
+        )
+        .unwrap();
         let uri = format!("file://{}", root.join("lsp_probe.md").display());
 
         let server_root = root.to_path_buf();

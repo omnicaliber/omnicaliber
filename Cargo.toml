@@ -13,7 +13,7 @@ description = "OmniCaliber core: document and artifact analysis, rule execution,
 version = "0.15.0"
 
 [workspace]
-members = ["omnicaliber-cli", "syntax", "rules-unslop", "rules-standard", "bindings/python", "bindings/javascript", "bindings/browser", "tools/rule-codegen"]
+members = ["omnicaliber-cli", "syntax", "rules-unslop", "rules-standard", "rules-contrib", "rules-engineering", "bindings/python", "bindings/javascript", "bindings/browser", "tools/rule-codegen"]
 default-members = ["."]
 # The sandboxed Wasm plugin tier is a self-contained crate with its own
 # lockfile (ADR 0010). Only the native CLI links Wasmtime, matching ADR 0008's intent
@@ -109,6 +109,8 @@ dotenvy = "0.15"
 # omnicaliber-cli crate instead (ADR 0023).
 rules-unslop = { path = "rules-unslop" }
 rules-standard = { path = "rules-standard" }
+rules-engineering = { path = "rules-engineering" }
+rules-contrib = { path = "rules-contrib" }
 
 [lints]
 workspace = true

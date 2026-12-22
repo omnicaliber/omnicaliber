@@ -23,6 +23,8 @@ anyhow = "1"
 jiff = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rules-standard = { path = "../rules-standard" }
+rules-engineering = { path = "../rules-engineering" }
+rules-contrib = { path = "../rules-contrib" }
 omnicaliber-core = { path = ".." }
 # First-party compiled-in suite, composed explicitly by the CLI (ADR 0047).
 rules-unslop = { path = "../rules-unslop" }

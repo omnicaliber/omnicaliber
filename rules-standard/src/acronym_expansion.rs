@@ -254,6 +254,7 @@ impl ProseCheck for AcronymExpansion {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> = Some(
         "On first use, write the full term followed by the acronym in parentheses unless it is listed in known. Expand each acronym at most once.",
     );

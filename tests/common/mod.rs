@@ -169,6 +169,8 @@ pub(crate) fn registry() -> &'static Registry {
             omnicaliber_core::rules::suite()
                 .into_iter()
                 .chain(rules_standard::suite())
+                .chain(rules_engineering::suite())
+                .chain(rules_contrib::suite())
                 .chain(rules_unslop::suite()),
         )
         .unwrap_or_else(|error| panic!("invalid test suite: {error}"))
@@ -183,6 +185,8 @@ pub(crate) fn opt_in_registry() -> &'static Registry {
         let definitions = omnicaliber_core::rules::suite()
             .into_iter()
             .chain(rules_standard::suite())
+            .chain(rules_engineering::suite())
+            .chain(rules_contrib::suite())
             .chain(rules_unslop::suite())
             .filter(|definition| !definition.metadata().on_by_default);
         Registry::new(definitions).unwrap_or_else(|error| panic!("invalid test suite: {error}"))

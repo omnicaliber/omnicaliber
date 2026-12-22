@@ -9,6 +9,7 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> =
         Some("Match each cid: URL to a Content-ID on a MIME part in the same message.");
     type Options = Options;

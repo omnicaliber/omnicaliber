@@ -10,6 +10,15 @@ pub(crate) use file_sets::SetPattern;
 pub use file_sets::VERSION_CONTROL;
 pub use unmatched::{UnmatchedOverride, UnmatchedPattern};
 
+/// Decode native policy data without losing repeated fields.
+///
+/// # Errors
+/// Rejects invalid JSON and duplicate keys at any nesting depth.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn parse_unique_json(bytes: &[u8]) -> serde_json::Result<serde_json::Value> {
+    serde_json::from_slice(bytes).map(|crate::adapter_process::UniqueValue(value)| value)
+}
+
 use std::{
     collections::BTreeMap,
     path::{Component, Path, PathBuf},

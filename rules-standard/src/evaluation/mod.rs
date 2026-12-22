@@ -1,7 +1,6 @@
 //! Rule-owned policies and evaluators.
 pub mod adapters;
 pub mod collection;
-pub mod documentation;
 pub mod email;
 pub(crate) mod email_address_policy;
 pub mod fact_check;
@@ -13,15 +12,8 @@ pub mod language;
 pub mod pdf;
 pub mod placeholder;
 pub mod record;
-pub mod supersession;
 pub mod svg;
-pub mod sync;
-pub(crate) mod sync_consistency;
 pub mod text;
-pub(crate) mod todo;
-pub(crate) mod todo_date;
-pub(crate) mod todo_issue;
-pub mod todo_world_claim;
 pub mod url_reachability;
 pub mod visual;
 pub mod website;

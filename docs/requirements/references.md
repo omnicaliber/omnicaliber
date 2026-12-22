@@ -776,7 +776,7 @@ Results shall be ordered by referrer, then by finding order.
 [behavior tests](../../tests/relationships.rs) cover repeated edges with identical
 and distinct anchors, neighbor multiplicity, multi-hop chains, forks, cycles,
 self-loops, and preserved reference occurrences.
-Unit tests in `rules-standard/src/evaluation/supersession.rs` cover the rule's
+Unit tests in `rules-engineering/src/evaluation/supersession.rs` cover the rule's
 findings. The
 [relationship-graph example](../../examples/relationship-graph.rs) runs the
 stale-reference evaluator and an absence check over synthetic documents. The

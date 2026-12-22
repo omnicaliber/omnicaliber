@@ -1,4 +1,4 @@
-//! GitHub resolution is confined to explicit add, update and fetch commands.
+//! GitHub release selection for components and policy data.
 use super::{LOCK, MAX_JSON, MAX_WASM, Manifest, digest, identifier, read, runtime::Runtime};
 use anyhow::{Context, Result, bail, ensure};
 use jiff::Timestamp;
@@ -238,7 +238,21 @@ fn eligible(
     })
 }
 
-async fn download(path: &str, limit: usize, binary: bool) -> Result<Vec<u8>> {
+pub(crate) fn policy_asset(bytes: &[u8], tag: Option<&str>, name: &str) -> Result<(String, u64)> {
+    let release: Release = serde_json::from_slice(bytes)?;
+    ensure!(
+        !release.draft
+            && release.published_at.is_some()
+            && tag.map_or(!release.prerelease, |t| t == release.tag_name),
+        "expected a matching published release"
+    );
+    let id = asset(&release, name)
+        .context("missing or duplicate policy asset")?
+        .id;
+    Ok((release.tag_name, id))
+}
+
+pub(crate) async fn download(path: &str, limit: usize, binary: bool) -> Result<Vec<u8>> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .https_only(true)

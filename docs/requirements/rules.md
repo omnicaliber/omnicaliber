@@ -24,8 +24,7 @@ The Rust synchronous runner shall run duplicate rule IDs once and sort findings
 by source offset, then rule ID. Requesting `omnicaliber/unslop-jev` through that runner shall
 fail; it requires the [async runner](decisions.md).
 
-The `rules-unslop` suite owns its prose definitions, including preferred terminology.
-The `rules-standard` suite owns the other content definitions. Each definition
+Each [native suite](#where-a-rule-belongs) groups checks by purpose. Each definition
 supplies its identity, documentation, options, validator and typed factory. Core
 owns shared analysis and the two rules about suppression directives,
 `omnicaliber/suppression-reason` and `omnicaliber/unused-suppression`. Composition roots assemble
@@ -502,7 +501,7 @@ newlines.
 ## Compiled-in registry composition
 
 Composition roots shall construct an immutable `Registry` from the core,
-standard, and unslop suite descriptors and handle construction errors. The core
+standard, engineering, contrib and unslop suite descriptors and handle construction errors. The core
 owns the definition and execution contracts; suite crates depend on the core
 and supply definitions through those contracts.
 
@@ -517,9 +516,107 @@ The registry shall retain metadata for rules unavailable on the selected host,
 validate their options even when disabled, and reject attempts to execute them.
 
 Implementation: [registry](../../src/registry.rs),
-[standard suite](../../rules-standard/src/lib.rs), and
+[standard suite](../../rules-standard/src/lib.rs),
+[engineering suite](../../rules-engineering/src/lib.rs),
+[contrib suite](../../rules-contrib/src/lib.rs) and
 [unslop suite](../../rules-unslop/src/lib.rs).
 Tests: [registry contracts](../../tests/registry.rs).
+
+### Contributed rules
+
+[ADR 0081](../decisions/0081-native-rule-suites.md) separates suite membership from default selection.
+
+`omnicaliber/no-em-dash` belongs in `rules-unslop` and runs only when
+enabled. An em dash is ordinary punctuation in many projects. Checking
+`One — two.` without configuration or with an empty `rules` object shall
+produce no finding from this rule. Enabling it explicitly shall report
+the dash. This repository [enables it](../../omnicaliber.json5).
+
+#### Where a rule belongs
+
+Start with a [policy pack](cli.md#sharing-documentation-presets) if existing
+rules can express the preference. For example, a team can share a vocabulary
+and a punctuation policy without writing a new evaluator. The
+`preferred-terms` rule belongs in standard because it checks a project's
+configured mappings. The rule supplies no vocabulary of its own.
+
+For independently maintained checks, use a [worker plugin](#worker-plugins)
+under the author's plugin ID. Use a command worker for trusted code that
+needs the source file. For a prose check that needs isolation and can work
+without the source, the CLI can run a sandboxed component.
+
+See the [worker examples](../../examples/plugins/README.md) for runnable plugins and test cases.
+
+Choose a native suite by the purpose of the check.
+
+| Group               | Scope                                                      | Examples                                                    |
+| ------------------- | ---------------------------------------------------------- | ----------------------------------------------------------- |
+| Core                | Engine behavior                                            | `suppression-reason`, `unused-suppression`                  |
+| `rules-standard`    | Broadly reusable checks, including configurable mechanisms | `json-schema`, `references-exist`, `preferred-terms`        |
+| `rules-unslop`      | Opinionated writing conventions                            | `no-em-dash`, `em-dash-frequency`                           |
+| `rules-engineering` | Software project conventions                               | `todo-date`, `stale-adr-reference`, `valid-adr-replacement` |
+| `rules-contrib`     | Specialized checks outside the other suites                | `documentation`, `documentation-jev` (Issue 9)              |
+
+Contrib accepts checks for a narrower audience, such as teams that follow a particular writing standard.
+A community contribution can go straight into standard. A maintainer's own
+rule can belong in contrib. Every suite requires a named maintainer,
+documentation and cases that show both a finding and a similar input that
+should pass. Contrib rules stay opt-in even when stable.
+
+Give each new native rule an `omnicaliber/<name>` ID. A definition can set
+`MAINTAINER` and `ATTRIBUTION` independently. Both default to OmniCaliber.
+Generate the suite, maintainer, maturity and original contributor or upstream source in the native
+catalog and rule reference. Derive the suite from registration and keep the
+attribution with the definition. A suite move or change of maintainer must
+preserve the attribution, ID, suppressions and baseline matches. Porting a
+worker creates a new native ID. Document the original worker ID so users can
+tell which implementation their configuration selects.
+
+Compile accepted suites into all distributions initially. Defer a Cargo
+feature until a host has a reason to omit a suite, such as a measured
+browser download budget. Each optional suite adds build combinations to test.
+If a host omits an evaluator, keep its description and reason in the catalog.
+Enabling it must fail before evaluation and name the rule and host. A missing
+evaluator differs from a [rule that can't check a file](#rules-that-cant-check-a-file).
+
+New native contributions start in preview (`STABLE` is false). They run only when a configuration or pack
+enables them. Before setting `STABLE` to true, the maintainer must review findings on
+representative inputs, document known limitations and add regression cases
+for false positives found during review. A stable rule stays opt-in. Changing
+the defaults requires a separate review of how often users would act on the
+findings and the [requirements for default rules](#rule-selection-and-defaults).
+
+#### Which precedents to follow and why
+
+**Academic studies.** [Tricorder](https://research.google.com/pubs/archive/43322.pdf)
+tried analyzers with volunteers and reviewed samples before wider use. Follow
+that practice for preview rules. Leave its 90% target for perceived accuracy
+out of the acceptance criteria. A team can agree on every violation of its
+house style while other teams would ignore every finding. The
+[FindBugs study](https://findbugs.cs.umd.edu/papers/FindBugsExperiences07.pdf)
+found that even real defects can have little impact. Ask reviewers which
+findings they would fix as well as which are correct.
+
+**Commercial tools.** [GitHub CodeQL](https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-query-suites)
+ships queries beyond its default selection. Follow that separation so a team
+can enable a specialized check without changing anyone else's results.
+[SonarQube](https://docs.sonarsource.com/sonarqube-server/analyzing-source-code/importing-external-issues/about-external-issues)
+shows external findings alongside its own but leaves activation to the
+external tool. Keep the shared view and reject separate activation. A reviewer
+should be able to see which native and worker rules a project enables in
+one configuration.
+
+**Open source.** OpenTelemetry records [component owners](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/docs/new-components.md)
+and lists [distribution and stability](https://opentelemetry.io/docs/collector/components/extension/)
+separately. Follow both practices. Its three-owner minimum would rule out
+checks that one OmniCaliber maintainer can support.
+[Ruff](https://docs.astral.sh/ruff/faq/) ports popular plugins into Rust.
+Keep that option for rules that need shared analysis. Requiring a port for
+every custom check would tie project policies to OmniCaliber releases.
+[ESLint](https://eslint.org/docs/latest/use/configure/plugins) uses plugin
+namespaces in rule references. Keep namespaces for independent plugins.
+A `contrib/` prefix for native rules would force users to rewrite suppressions
+when a rule moves suites.
 
 ## Rust JSON and JSON5 configuration
 
@@ -546,9 +643,9 @@ other files in the same run store their results. Only a host grant enables
 
 - Each rule definition shall declare whether it's on by default. The defaults are
   `omnicaliber/front-matter-truncated-value`,
-  `omnicaliber/no-em-dash`, `omnicaliber/suppression-reason`, and
+  `omnicaliber/suppression-reason`, and
   `omnicaliber/unused-suppression`. The default rules of a host are those that it
-  registers, so a host without `rules-unslop` has no `omnicaliber/no-em-dash`.
+  registers. Registration shall reject preview and contrib rules marked on by default.
 - A default rule shall accept empty options, need no host service, and be available
   in the browser. Otherwise registration shall fail.
 - Without a configuration, only the default rules shall run.
@@ -582,13 +679,13 @@ Every host shall skip an unrequested rule that can't check the file. The
 and the editor server. Other outputs include it, even for
 hosts that fail a requested rule, which are the
 [bindings](bindings.md#checking-file-bytes) and the browser. For example,
-`omnicaliber/no-em-dash` can't check JSON records without `fields`, and `omnicaliber/suppression-reason` can't check text that was extracted
+`omnicaliber/suppression-reason` can't check text that was extracted
 from a PDF. Those hosts shall list each skip in the report's `skipped` array.
 
 A missing extractor is different, because the rule could check the file. If an
 unrequested rule needs an extractor that isn't configured or can't start, the rule
 shall [fail by name](cli.md#extractor-configuration), as it does without a
-configuration. For example, `omnicaliber/no-em-dash` needs `docx-text` for a DOCX
+configuration. An explicitly enabled rule has the same requirement. For example, `omnicaliber/no-em-dash` needs `docx-text` for a DOCX
 file. The rule shall also fail when the extractor runs but can't read the text, as
 `pdf-text` can't on a scanned PDF page. A project that doesn't check the prose of such
 files can turn the rule off, and one that has OCR can set the rule's `derivations`.
@@ -641,8 +738,8 @@ We fail for these reasons:
   it. An unwanted skip leaves exit code 0, so a broken extractor installation in CI could
   go unnoticed.
 
-The cost is that a project that checks only the structure of its PDF files can fail on a
-rule that it didn't name. It has to install the extractor or turn the rule off.
+A default rule that required PDF text would impose an extractor on projects that
+only check PDF structure. The current defaults do not require PDF text.
 
 ### Configuration schema
 
@@ -3890,7 +3987,7 @@ prior art.
 
 The opt-in `omnicaliber/preferred-terms` rule evaluates explicit disallowed-to-preferred
 literal mappings over the eligible prose selected by its policy. The compiled-in
-`rules-unslop` crate owns its definition, options, identity, and evaluation.
+`rules-standard` crate owns its definition, options, identity, and evaluation.
 Markdown and HTML share the evaluator and retain their existing exclusions.
 Other prose adapters can report findings but must opt in to replacement encoding
 before this rule offers edits.
@@ -3944,8 +4041,8 @@ requires explicit opt-in because terminology changes can alter meaning.
 Suppressed findings carry no edit. The existing fix loop reparses and rechecks
 the resulting document and guards against contextual non-convergence.
 
-Evidence: [policy validation](../../rules-unslop/src/preferred_terms.rs),
-[evaluation](../../rules-unslop/src/preferred_terms.rs),
+Evidence: [policy validation](../../rules-standard/src/preferred_terms.rs),
+[evaluation](../../rules-standard/src/preferred_terms.rs),
 [adapter opt-in](../../src/artifacts/text.rs),
 [behavior tests](../../tests/preferred_terms.rs), and
 [example policy](../../examples/preferred-terms.json).
@@ -4874,7 +4971,7 @@ everywhere, including the language server, which runs only deterministic rules.
 [Labeled cases](../../examples/sync-consistency/README.md) calibrate the
 thresholds. The browser playground runs the rule with the page's AI provider.
 
-Evidence: [rule](../../rules-standard/src/evaluation/sync_consistency.rs) and
+Evidence: [rule](../../rules-engineering/src/evaluation/sync_consistency.rs) and
 [mock-server tests](../../omnicaliber-cli/tests/sync.rs).
 
 ### Stage
@@ -4892,7 +4989,7 @@ and relies on the service's request timeout. The language server runs only deter
 selects them. The [TODO condition rules](todo-conditions.md) run in this stage
 too.
 
-Evidence: [rule](../../rules-standard/src/evaluation/sync.rs),
+Evidence: [rule](../../rules-engineering/src/evaluation/sync.rs),
 [source stage](../../src/execution/linked_source.rs),
 [target reader](../../src/execution/run/linked_files.rs),
 [browser reader](../../bindings/browser/src/linked.rs),
@@ -5133,9 +5230,10 @@ authoritative documents and their shared scope. Run it with
   report can expose sensitive text even when the rule finds no problems.
   The next run shall capture the current files and directory membership.
 
-The source repository's `document-review` recipe runs the live README/spec
-review. Its planning mode shall make no model calls; its execute mode shall use
-the explicit shared budget.
+The source repository's `document-review` recipe shall plan the native rule
+against the current README and the rules, CLI and Markdown specifications.
+It shall make no provider calls. The live review instructions
+shall require a separate invocation with an explicit shared budget.
 The [native review contract](decisions.md#approved-document-retrieval) defines
 claim selection, bounded discovery, Jev judgments, coverage, and failure behavior.
 This opt-in command shall remain separate from the structured regression command

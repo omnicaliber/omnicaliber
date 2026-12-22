@@ -1986,7 +1986,16 @@ async fn project_policy_rejects_disabled_skipped_and_unknown_scope_claims() {
         );
     }
     project.write("omnicaliber.json", r#"{"rules":{}}"#);
-    project.policy(json!([case("default.md", dash)]), 1).await;
+    project
+        .policy(
+            json!([case(
+                "default.md",
+                "omnicaliber/front-matter-truncated-value"
+            )]),
+            1,
+        )
+        .await;
+    project.policy(json!([case("opt-in.md", dash)]), 0).await;
     for invalid in [json!(false), json!(null)] {
         let mut wrong = case("a.md", dash);
         wrong["expect"][0]["out_of_scope"] = invalid;

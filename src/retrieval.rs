@@ -206,16 +206,7 @@ impl Corpus {
             .documents
             .iter()
             .filter_map(|doc| {
-                let text = doc
-                    .passages
-                    .iter()
-                    .map(|p| p.text.to_lowercase())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let score = terms
-                    .iter()
-                    .filter(|term| text.contains(term.as_str()))
-                    .count();
+                let score = match_score(&doc.passages, &terms);
                 (score > 0).then_some((doc.id, score))
             })
             .collect();
@@ -226,6 +217,47 @@ impl Corpus {
             documents: hits.into_iter().take(limit).map(|(id, _)| id).collect(),
         })
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Search {
+    pub(crate) fn matching_sections<'a>(
+        &self,
+        corpus: &'a Corpus,
+    ) -> impl ExactSizeIterator<Item = (usize, &'a Passage)> {
+        let terms = self
+            .query
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+        let mut hits = Vec::new();
+        for &doc in &self.documents {
+            for passage in corpus.documents[doc]
+                .passages
+                .iter()
+                .filter(|p| p.selectable)
+            {
+                let score = match_score(std::slice::from_ref(passage), &terms);
+                if score > 0 {
+                    hits.push((std::cmp::Reverse(score), doc, passage));
+                }
+            }
+        }
+        hits.sort_by_key(|(score, _, _)| *score);
+        hits.into_iter().map(|(_, doc, passage)| (doc, passage))
+    }
+}
+
+fn match_score(passages: &[Passage], terms: &std::collections::BTreeSet<String>) -> usize {
+    let text = passages
+        .iter()
+        .map(|p| p.text.to_lowercase())
+        .collect::<Vec<_>>()
+        .join("\n");
+    terms
+        .iter()
+        .filter(|term| text.contains(term.as_str()))
+        .count()
 }
 
 /// JSON boundary for native Python and JavaScript rule authors.

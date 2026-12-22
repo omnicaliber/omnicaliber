@@ -77,6 +77,6 @@ rule's inputs. A different base changes the artifact's inputs, with the
 baseline effect already described for linked files.
 
 The [rules specification](../requirements/rules.md#co-change) describes pairing
-and outcomes. Evidence: [rule](../../rules-standard/src/evaluation/sync.rs),
+and outcomes. Evidence: [rule](../../rules-engineering/src/evaluation/sync.rs),
 [host reader](../../src/execution/run/linked_files.rs), and
 [CLI tests](../../omnicaliber-cli/tests/sync.rs).

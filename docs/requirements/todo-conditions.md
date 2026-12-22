@@ -253,11 +253,11 @@ transport refuses URLs outside `https://api.github.com` and bodies over 1 MiB,
 as the native transport does. A browser hides a redirect's status and
 `Location`, so the page reports every redirect as a 301 without a destination.
 
-Evidence: [TODO comments](../../rules-standard/src/evaluation/todo.rs),
-[issue rule](../../rules-standard/src/evaluation/todo_issue.rs) and its
-[tests](../../rules-standard/src/evaluation/todo_issue/tests.rs),
-[date rule](../../rules-standard/src/evaluation/todo_date.rs),
-[world-claim rule](../../rules-standard/src/evaluation/todo_world_claim.rs) and
+Evidence: [TODO comments](../../rules-engineering/src/evaluation/todo.rs),
+[issue rule](../../rules-engineering/src/evaluation/todo_issue.rs) and its
+[tests](../../rules-engineering/src/evaluation/todo_issue/tests.rs),
+[date rule](../../rules-engineering/src/evaluation/todo_date.rs),
+[world-claim rule](../../rules-engineering/src/evaluation/todo_world_claim.rs) and
 its [tests](../../tests/todo_world_claim.rs),
 [CLI composition](../../omnicaliber-cli/src/main.rs), and
 [browser tests](../../bindings/browser/tests/todo.rs).

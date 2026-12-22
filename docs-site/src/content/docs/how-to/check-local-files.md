@@ -42,13 +42,19 @@ For example, use `/build/lint-cache/` for `--cache-dir build/lint-cache` when yo
    The new version is ready — download it.
    ```
 
-2. Run this command. If your file has a different name, replace `document.md`:
+2. Save this example in `punctuation.json`.
 
-   ```sh
-   omnicaliber check document.md
+   ```json
+   { "rules": { "omnicaliber/no-em-dash": {} } }
    ```
 
-3. Read the findings and errors. With the default rules, the example file gives
+3. Run this command. If your file has a different name, replace `document.md`:
+
+   ```sh
+   omnicaliber check --config punctuation.json document.md
+   ```
+
+4. Read the findings and errors. With this configuration, the example file gives
    this warning:
 
    ```text
@@ -56,7 +62,7 @@ For example, use `/build/lint-cache/` for `--cache-dir build/lint-cache` when yo
      "—"
    ```
 
-The CLI uses the configuration file of your project if there is one. The result
+Without `--config`, the CLI uses the configuration file of your project if there is one. The result
 can then be different.
 [Configuration](/reference/configuration/#file-selection)
 gives the directories that the CLI examines. If there is no configuration file,

@@ -4,8 +4,6 @@ mod ai_generated_image;
 mod ai_generated_prose;
 mod approved_source;
 mod date_interval;
-mod documentation;
-mod documentation_jev;
 mod email_address_policy;
 mod email_address_valid;
 mod email_body_required;
@@ -42,29 +40,21 @@ mod pdf_covered_text;
 mod pdf_no_embedded_files;
 mod pdf_title_required;
 mod pdf_unapplied_redaction;
+mod preferred_terms;
 mod prose_placeholder;
 mod references_exist;
 mod required_sections;
 mod schema_document;
-mod stale_adr_reference;
 mod svg_aspect_ratio;
 mod svg_unique_ids;
 mod svg_viewbox;
 mod svg_visual_jev;
-mod sync;
-mod sync_consistency;
-mod todo_date;
-mod todo_issue;
-mod todo_world_claim;
 mod ubiquitous_language_jev;
 mod unique_values;
 mod url_reachability;
-mod valid_adr_replacement;
 
 pub use acronym_expansion::build as acronym_expansion;
 pub use date_interval::build as date_interval;
-pub use documentation::build as documentation;
-pub use documentation_jev::build as documentation_jev;
 pub use email_address_policy::{
     Options as EmailAddressPolicyOptions, build as email_address_policy,
 };
@@ -100,23 +90,17 @@ pub use pdf_covered_text::build as pdf_covered_text;
 pub use pdf_no_embedded_files::build as pdf_no_embedded_files;
 pub use pdf_title_required::build as pdf_title_required;
 pub use pdf_unapplied_redaction::build as pdf_unapplied_redaction;
+pub use preferred_terms::PreferredTermsOptions;
 pub use prose_placeholder::build as prose_placeholder;
 pub use references_exist::build as references_exist;
 pub use required_sections::build as required_sections;
-pub use stale_adr_reference::build as stale_adr_reference;
 pub use svg_aspect_ratio::build as svg_aspect_ratio;
 pub use svg_unique_ids::build as svg_unique_ids;
 pub use svg_viewbox::build as svg_viewbox;
 pub use svg_visual_jev::build as svg_visual_jev;
-pub use sync::build as sync;
-pub use sync_consistency::build as sync_consistency;
-pub use todo_date::build as todo_date;
-pub use todo_issue::build as todo_issue;
-pub use todo_world_claim::build as todo_world_claim;
 pub use ubiquitous_language_jev::build as ubiquitous_language_jev;
 pub use unique_values::build as unique_values;
 pub use url_reachability::build as url_reachability;
-pub use valid_adr_replacement::build as valid_adr_replacement;
 
 /// Compose this package's target-neutral definitions.
 #[must_use]

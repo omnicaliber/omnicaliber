@@ -33,7 +33,7 @@ export function ChecksPanel({ model }: { model: Playground }) {
   const visibleRules = model.catalog.filter(
     (rule) =>
       (showNonApplicable || applicableFiles(rule, model.files).length > 0) &&
-      `${shortName(rule.id)} ${rule.summary} ${ruleScope(rule)}`
+      `${shortName(rule.id)} ${rule.summary} ${ruleScope(rule)} ${rule.suite} ${rule.maturity}`
         .toLowerCase()
         .includes(query),
   );
@@ -67,8 +67,8 @@ export function ChecksPanel({ model }: { model: Playground }) {
       <details class="check-picker">
         <summary>Choose and configure checks</summary>
         <p class="hint">
-          Local checks start with example settings. Use the settings icons to
-          adjust them.
+          Local checks start with example settings. Search by name, suite or
+          maturity. Use the settings icons to adjust a check.
         </p>
         <div class="check-filters">
           <label class="check-search">
@@ -281,6 +281,11 @@ function CheckConfig({
     <div class="check-configuration">
       <p class="rule-scope">Applies to: {ruleScope(rule)}</p>
       <p>{rule.summary}</p>
+      <p class="rule-origin">
+        Suite: {rule.suite} · {rule.maturity}
+        <br />
+        Maintainer: {rule.maintainer} · Attribution: {rule.attribution}
+      </p>
       <p class="hint">
         Changes apply immediately. Close this drawer to run checks.
       </p>

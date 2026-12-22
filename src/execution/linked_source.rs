@@ -66,6 +66,21 @@ pub struct LinkedFile {
     pub facts: SourceFacts,
 }
 
+impl LinkedFile {
+    /// Cite a span in the exact checkout snapshot read by the host.
+    #[must_use]
+    pub fn cited(&self, anchor: std::ops::Range<usize>) -> super::RelatedLocation {
+        super::RelatedLocation::CrossArtifact {
+            artifact: crate::artifacts::evidence::ArtifactRef {
+                project: "checkout".into(),
+                path: self.path.clone(),
+                revision: self.snapshot.digest().to_owned(),
+            },
+            anchor: Some(anchor),
+        }
+    }
+}
+
 /// The host's answer for one requested linked path.
 #[derive(Clone, Debug)]
 pub enum Linked {

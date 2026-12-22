@@ -19,6 +19,14 @@ fn workspace_root() -> std::path::PathBuf {
         .to_path_buf()
 }
 
+fn enable_dash_rule(root: &std::path::Path) {
+    std::fs::write(
+        root.join("omnicaliber.json"),
+        r#"{"rules":{"omnicaliber/no-em-dash":{}}}"#,
+    )
+    .unwrap();
+}
+
 fn run_with_input(command: &mut tokio::process::Command, input: &[u8]) -> Output {
     use tokio::io::AsyncWriteExt;
 
@@ -672,7 +680,7 @@ fn media_finalization_preserves_coverage_and_text_baselines() {
     );
 
     for (rules, path) in [
-        ("{}", "image.png"),
+        ("{'omnicaliber/no-em-dash': {}}", "image.png"),
         (
             "{'omnicaliber/no-em-dash': {enabled: false}, 'omnicaliber/image-visual-jev': {}}",
             "image.png",
@@ -752,6 +760,7 @@ fn baseline_matches_evidence_and_preserves_previous_file_on_errors() {
     let directory =
         std::env::temp_dir().join(format!("omnicaliber-baseline-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
+    enable_dash_rule(&directory);
     let invoke = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
             .arg("check")
@@ -1077,6 +1086,7 @@ fn suite_command_takes_precedence_over_matching_paths() {
 fn only_check_treats_command_names_as_lint_paths() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
+    enable_dash_rule(root);
     for name in ["plugin", "test-suite"] {
         std::fs::create_dir(root.join(name)).unwrap();
         std::fs::write(root.join(name).join("input.md"), "a—b").unwrap();
@@ -1401,6 +1411,7 @@ fn html_stdin_and_explicit_format() {
 fn html_extension_mixed_inputs_and_baselines() {
     let directory = std::env::temp_dir().join(format!("omnicaliber-html-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
+    enable_dash_rule(&directory);
     std::fs::write(directory.join("page.HTML"), "<p>html&mdash;aside</p>").unwrap();
     std::fs::write(directory.join("note.md"), "markdown—aside").unwrap();
     let invoke = |args: &[&str]| {
@@ -2685,6 +2696,7 @@ fn watch_reruns_the_pipeline_on_edits() {
 
     let dir = std::env::temp_dir().join(format!("lint-watch-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    enable_dash_rule(&dir);
     let doc = dir.join("doc.md");
     std::fs::write(&doc, "clean prose here\n").unwrap();
 
@@ -2996,6 +3008,7 @@ fn explain_prints_rule_documentation() {
     assert!(text.contains("How to fix:"));
     // The facts line and a fragment of the rationale.
     assert!(text.contains("warning severity, prose"));
+    assert!(text.contains("unslop suite, stable, opt-in"));
     assert!(text.contains("AI-writing tell"));
     assert!(!text.contains("can depend on other files"));
 
@@ -3021,6 +3034,7 @@ fn aggregate_output_is_deterministically_ordered_across_files() {
     // stable across runs. Two files, passed reverse-sorted, each with a finding.
     let directory = std::env::temp_dir().join(format!("omnicaliber-order-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
+    enable_dash_rule(&directory);
     std::fs::write(directory.join("b.md"), "beta — two").unwrap();
     std::fs::write(directory.join("a.md"), "alpha — one").unwrap();
     let invoke = || {
@@ -3093,6 +3107,7 @@ fn discovers_directories_globs_and_ignores() {
         std::env::temp_dir().join(format!("omnicaliber-discovery-{}", std::process::id()));
     let docs = directory.join("docs");
     std::fs::create_dir_all(docs.join("sub")).unwrap();
+    enable_dash_rule(&directory);
     let version_control = [".git", ".hg", ".jj", ".sl", ".svn"];
     for name in version_control {
         std::fs::create_dir_all(directory.join(name)).unwrap();
@@ -3592,6 +3607,11 @@ fn discovery_does_not_enter_excluded_directories() {
     use std::os::unix::fs::PermissionsExt;
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
+    std::fs::write(
+        root.join("omnicaliber.json5"),
+        "{rules: {'omnicaliber/no-em-dash': {}}}",
+    )
+    .unwrap();
     let locked = root.join("vendor/locked");
     std::fs::create_dir_all(&locked).unwrap();
     std::fs::write(root.join("a.md"), "a—b").unwrap();
@@ -3607,7 +3627,7 @@ fn discovery_does_not_enter_excluded_directories() {
     for exclude in ["vendor", "vendor/", "vendor/**", "vendor/locked/**"] {
         std::fs::write(
             root.join("omnicaliber.json5"),
-            format!("{{exclude: ['{exclude}'], rules: {{}}}}"),
+            format!("{{exclude: ['{exclude}'], rules: {{'omnicaliber/no-em-dash': {{}}}}}}"),
         )
         .unwrap();
         let output = discovery_output(root, &["--no-env-file", "."], 0);
@@ -3791,6 +3811,7 @@ async fn discovery_watch_counts_links_to_failed_inputs() {
 fn discovery_reports_failed_glob_roots_alongside_findings() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
+    enable_dash_rule(root);
     std::fs::write(root.join("a.md"), "a—b").unwrap();
     let report = |format| {
         let output = discovery_output(
@@ -3832,6 +3853,7 @@ fn discovery_reports_failed_glob_roots_alongside_findings() {
 fn discovery_keeps_traversal_errors_and_empty_matches_in_either_order() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
+    enable_dash_rule(root);
     std::fs::write(root.join("a.md"), "a—b").unwrap();
     for (first, last) in [("missing/*.md", "*.rst"), ("*.rst", "missing/*.md")] {
         let output = discovery_output(root, &["--output-format", "json", first, "a.md", last], 2);
@@ -4664,6 +4686,7 @@ fn shared_json_retains_completed_files_beside_input_failures() {
     let directory =
         std::env::temp_dir().join(format!("omnicaliber-shared-report-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
+    enable_dash_rule(&directory);
     std::fs::write(directory.join("a.md"), "a — b").unwrap();
     for fix in [false, true] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_omnicaliber"));
@@ -5079,7 +5102,7 @@ fn verbose_groups_skips_for_discovered_files() {
     std::fs::write(root.join("x.csv"), "name\nAda\n").unwrap();
     std::fs::write(
         root.join("rules.json5"),
-        "{rules: {'omnicaliber/front-matter-schema': {options: {schema: {}}}, 'omnicaliber/heading-increment': {}}}",
+        "{rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/front-matter-schema': {options: {schema: {}}}, 'omnicaliber/heading-increment': {}}}",
     ).unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -5141,7 +5164,12 @@ fn rules_that_cannot_check_a_file_are_skipped_and_reported() {
     std::fs::write(root.join("package.json"), "{}").unwrap();
     std::fs::write(root.join("tsconfig.json"), "{}").unwrap();
 
-    // The default rules check prose, and no field of these JSON files is selected.
+    // The configured prose check has no selected field in these JSON files.
+    std::fs::write(
+        root.join("omnicaliber.json5"),
+        "{rules: {'omnicaliber/no-em-dash': {}}}",
+    )
+    .unwrap();
     let output = invoke(&["."]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("a.md:1:4"));
@@ -5255,8 +5283,16 @@ fn describe_distinguishes_activation_from_configuration() {
     let report: serde_json::Value = serde_json::from_str(&describe(config, &[])).unwrap();
     let rules = report["files"][0]["rules"].as_array().unwrap();
     let rule = |id: &str| rules.iter().find(|rule| rule["id"] == id).unwrap();
-    assert_eq!(rule("omnicaliber/no-em-dash")["origin"], "default");
-    assert_eq!(rule("omnicaliber/no-em-dash")["configured_by"], json!([]));
+    assert!(
+        rules
+            .iter()
+            .all(|rule| rule["id"] != "omnicaliber/no-em-dash")
+    );
+    assert_eq!(rule("omnicaliber/suppression-reason")["origin"], "default");
+    assert_eq!(
+        rule("omnicaliber/suppression-reason")["configured_by"],
+        json!([])
+    );
     assert_eq!(rule("omnicaliber/max-lines")["origin"], "rules");
 
     let config = json!({
@@ -5287,7 +5323,7 @@ fn describe_distinguishes_activation_from_configuration() {
             .all(|rule| rule["id"] != "omnicaliber/unused-suppression")
     );
     let dash = rule("omnicaliber/no-em-dash");
-    assert_eq!(dash["origin"], "default");
+    assert_eq!(dash["origin"], "rules");
     assert_eq!(dash["configured_by"], json!(["rules"]));
     assert_eq!(dash["severity"], "info");
     let lines = rule("omnicaliber/max-lines");
@@ -5309,6 +5345,45 @@ fn describe_distinguishes_activation_from_configuration() {
             "{rendered}"
         );
         assert!(!rendered.contains("no-em-dash"));
+    }
+}
+
+#[test]
+fn em_dash_requires_an_explicit_policy() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("a.md"), "One \u{2014} two.").unwrap();
+    for (policy, expected) in [
+        (None, false),
+        (Some(serde_json::json!({})), false),
+        (
+            Some(serde_json::json!({"omnicaliber/no-em-dash": {}})),
+            true,
+        ),
+        (
+            Some(serde_json::json!({"omnicaliber/no-em-dash": {"enabled": false}})),
+            false,
+        ),
+    ] {
+        if let Some(rules) = policy {
+            std::fs::write(
+                root.join("omnicaliber.json"),
+                serde_json::json!({"rules": rules}).to_string(),
+            )
+            .unwrap();
+        }
+        let output = run_with_input(
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
+                .current_dir(root)
+                .args(["check", "--no-env-file", "a.md"]),
+            b"",
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).contains("omnicaliber/no-em-dash"),
+            expected,
+            "{output:?}"
+        );
     }
 }
 
@@ -5337,7 +5412,6 @@ fn describe_lists_the_default_rules_that_apply_to_each_file() {
         rules(1),
         [
             "omnicaliber/front-matter-truncated-value",
-            "omnicaliber/no-em-dash",
             "omnicaliber/suppression-reason",
             "omnicaliber/unused-suppression"
         ]
@@ -5619,6 +5693,7 @@ fn readable_text_names_related_files_and_never_repeats_a_whole_file() {
 #[test]
 fn unread_text_is_reported_without_changing_the_gate() {
     let root = tempfile::tempdir().unwrap();
+    enable_dash_rule(root.path());
     let source = "# T\u{e9}\n\n!!! note\n\n    Body text\n";
     std::fs::write(root.path().join("a.md"), source).unwrap();
     let invoke = |args: &[&str]| {
@@ -6557,6 +6632,7 @@ result = {'findings':[finding] if r['export'].endswith('internal-links') else []
     fn format_failure_keeps_the_intended_rule_and_path() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
+        super::enable_dash_rule(root);
         fs::write(root.join("a.unknown"), "secret").unwrap();
         let output = check(
             root,
@@ -6788,6 +6864,7 @@ fn default_cache_keeps_generated_files_out_of_git() {
 #[test]
 fn view_cache_restarts_and_bypass() {
     let dir = tempfile::tempdir().unwrap();
+    enable_dash_rule(dir.path());
     for extension in ["md", "html", "mdx"] {
         let path = dir.path().join(format!("sample.{extension}"));
         std::fs::write(&path, "a—b").unwrap();
@@ -6894,6 +6971,7 @@ fn view_cache_reports_extraction_separately_from_spend() {
 #[test]
 fn cache_diagnostics_capture_one_private_input() {
     let dir = tempfile::tempdir().unwrap();
+    enable_dash_rule(dir.path());
     let write = |name: &str, data: &[u8]| std::fs::write(dir.path().join(name), data).unwrap();
     write("salt", &[42; 32]);
     write("private.md", b"Private sentence.");

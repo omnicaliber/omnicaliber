@@ -334,12 +334,49 @@ async fn conflict_insufficient_missing_and_failure_do_not_erase_independent_find
 }
 
 #[tokio::test]
+async fn section_reads_keep_exceptions_and_omit_large_unrelated_sections() {
+    let corpus = Corpus::new(vec![source(&format!(
+        "# Exports\nEnabled.\n## Exceptions\nExcept private tenants.\n# Other\n{}",
+        "Unrelated. ".repeat(8000)
+    ))])
+    .unwrap();
+    let (url, thread) = server(vec![
+        action("search", "exports", &[]),
+        json!({"action":"read","reason":"check export terms","documents":[0],"passages":[0],"query":""}),
+        action("finish", "", &[0]),
+    ]);
+    let account = account(1.0, false);
+    let (model, _) = decisions(vec![coherent(0.99), judgment("insufficient")], &account);
+    let report = review(
+        &source("All tenants can export."),
+        &corpus,
+        &Policy::default(),
+        &generator(&url, &account),
+        &model,
+        &Cancellation::default(),
+    )
+    .await
+    .unwrap();
+    let result = &report.evaluations[0];
+    assert_eq!(result.status, "insufficient", "{:?}", result.reason);
+    assert_eq!(result.trace[0]["result"]["sections"][0]["passage"], 0);
+    assert!(!result.complete_corpus);
+    assert_eq!(result.evidence[0].omitted.len(), 1);
+    assert!(
+        result.evidence[0].passages[1]
+            .text
+            .contains("Except private tenants")
+    );
+    thread.join().unwrap();
+}
+
+#[tokio::test]
 async fn unread_selection_and_oversized_reads_fail_without_judgments() {
     for (actions, text, reason) in [
         (
             vec![action("search", "context", &[]), action("finish", "", &[0])],
             "Relevant context.".into(),
-            "schema",
+            "unread passages",
         ),
         (
             vec![action("search", "context", &[]), action("read", "", &[0])],
@@ -1297,6 +1334,9 @@ async fn approved_source_reopens_decisions_and_rechecks_changed_evidence() {
     let target = dir.path().join("offer.md");
     let text = "We offer phone support every day.";
     std::fs::write(&target, text).unwrap();
+    let contracts = dir.path().join("contracts");
+    std::fs::create_dir(&contracts).unwrap();
+    let exception = contracts.join("exception.txt");
     let account = account(1.0, false);
     let (model, calls) = decisions(
         vec![
@@ -1304,19 +1344,28 @@ async fn approved_source_reopens_decisions_and_rechecks_changed_evidence() {
             judgment("supported"),
             coherent(0.99),
             judgment("contradiction"),
+            coherent(0.99),
+            judgment("contradiction"),
         ],
         &account,
     );
     let rule = common::rule(
         "omnicaliber/fact-check-with-approved-sources",
-        json!({"scope":"Enterprise","references":["hours.txt"]}),
+        json!({"scope":"Enterprise","references":["contracts/*.txt"]}),
     );
-    for (hours, status, requests) in [
-        ("Every day.", "supported", 2),
-        ("Every day.", "supported", 2),
-        ("Weekdays only.", "contradiction", 4),
+    for (hours, restricted, status, requests) in [
+        ("Every day.", false, "supported", 2),
+        ("Every day.", false, "supported", 2),
+        ("Every day.", true, "contradiction", 4),
+        ("Every day.", false, "supported", 4),
+        ("Weekdays only.", false, "contradiction", 6),
     ] {
-        std::fs::write(dir.path().join("hours.txt"), hours).unwrap();
+        std::fs::write(contracts.join("hours.txt"), hours).unwrap();
+        if restricted {
+            std::fs::write(&exception, "Exception: no phone support on Sundays.").unwrap();
+        } else if exception.exists() {
+            std::fs::remove_file(&exception).unwrap();
+        }
         let cache = DecisionCache::open(
             dir.path().join("decisions.db"),
             Duration::from_secs(60),

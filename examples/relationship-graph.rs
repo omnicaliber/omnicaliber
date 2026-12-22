@@ -21,7 +21,7 @@ use omnicaliber_core::relationships::{
     RelationshipSelector,
 };
 use regex::Regex;
-use rules_standard::evaluation::supersession::stale_references;
+use rules_engineering::evaluation::supersession::stale_references;
 
 /// Synthetic project files: (path, contents).
 const FILES: &[(&str, &str)] = &[

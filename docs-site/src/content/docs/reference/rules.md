@@ -18,6 +18,8 @@ Limitations:
 
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/ai-generated-image`
@@ -31,6 +33,8 @@ Ask the contributor for source material. A detector score cannot establish autho
 Limitations:
 
 - Requires the Pangram provider and a budget. Detection can misclassify human work.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `image-pixels`. Locality: `document`.
 
@@ -46,6 +50,8 @@ Limitations:
 
 - Requires the Pangram provider and a budget. Detection can misclassify human work.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/date-interval`
@@ -55,6 +61,8 @@ A selected YYYY-MM-DD interval starts after its end, or on an exclusive end date
 Calendar-valid dates can still describe a reversed or disallowed empty interval.
 
 Correct the start and end dates or the inclusive boundary policy.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `structured`. Locality: `document`.
 
@@ -71,6 +79,8 @@ Limitations:
 - Doesn't check text inside HTML blocks, such as \`\<details>\`, or an indented admonition body after a blank line, which is code in CommonMark.
 - In MDX, doesn't check component props, or JavaScript in imports, exports, and expressions.
 
+Suite: `contrib`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `markdown-structure`. Locality: `document`.
 
 ## `omnicaliber/documentation-jev`
@@ -80,6 +90,8 @@ Opt-in judgments of page purpose, required content, instruction voice, vocabular
 Missing dictionaries, uncertain judgments, and provider failures remain incomplete checks.
 
 Review retained source evidence and uncalibrated scores. Supply missing context or correct the prose.
+
+Suite: `contrib`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `markdown-structure`. Locality: `document`.
 
@@ -94,6 +106,8 @@ Reduce em-dash usage below the configured rate, or raise the limit if the densit
 Limitations:
 
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
+
+Suite: `unslop`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `info`. Required analysis: `prose`. Locality: `document`.
 
@@ -115,6 +129,8 @@ Limitations:
 - Addresses in hidden HTML, comments, link titles, and HTML attributes or component props other than \`href\` aren't checked. Neither are those in HTML elements such as \`title\`, \`textarea\`, \`iframe\`, and \`noscript\`.
 - In Markdown and MDX, the rule checks only the frontmatter strings selected by \`structured.front_matter_fields\`. The default selection is empty.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `error`. Required analysis: `email-addresses`. Locality: `document`.
 
 ## `omnicaliber/email-address-valid`
@@ -124,6 +140,8 @@ An address header (From, Sender, To, Cc, Bcc, or Reply-To) contains a syntactica
 Malformed addresses bounce or are silently dropped; catching the syntax before send avoids a failed delivery.
 
 Correct the address syntax. This rule performs no DNS or mailbox-existence check.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
@@ -135,6 +153,8 @@ An empty body reads as a mistake or a broken template to the recipient.
 
 Add inline text, HTML prose, or an image to the body. This is a static content check, not a rendered-visibility guarantee.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-broken-cid`
@@ -144,6 +164,8 @@ A cid: link names an identifier that is empty, malformed, or absent from the mes
 A broken content-ID reference shows the recipient a missing inline image.
 
 Reference an existing Content-ID, or embed the part the link names.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
@@ -155,6 +177,8 @@ Alt text is what screen-reader users and clients that block images see in place 
 
 Add an alt attribute; use empty alt for a purely decorative image.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-placeholder-link`
@@ -164,6 +188,8 @@ An HTML anchor's href trims to empty or to exactly '#'.
 A placeholder link does nothing when clicked, a sign an unfinished draft was sent.
 
 Point the anchor at a real destination, or remove it.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
@@ -175,6 +201,8 @@ Clients that will not render HTML fall back to plain text; without it they show 
 
 Add a nonempty text/plain alternative alongside the HTML body in a shared multipart/alternative part.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-recipient-required`
@@ -184,6 +212,8 @@ No valid mailbox appears in the To, Cc, or Bcc headers.
 A message whose header carries no recipient has nowhere to go unless the SMTP envelope supplies one.
 
 Add at least one valid recipient, or disable this rule when recipients come only from the envelope.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
@@ -195,6 +225,8 @@ A message with no sender is ambiguous to recipients and likely to be filtered or
 
 Add a From header. Address syntax is checked separately by omnicaliber/email-address-valid.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-subject-required`
@@ -204,6 +236,8 @@ The message has no Subject header, or the subject is whitespace only.
 A blank subject hurts deliverability and gives recipients nothing to scan, so the message is easy to ignore.
 
 Add a nonblank Subject header.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
@@ -215,6 +249,8 @@ Duplicate singleton headers are ambiguous and are resolved inconsistently across
 
 Keep a single instance of each singleton header.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
 ## `omnicaliber/email-unresolved-template`
@@ -224,6 +260,8 @@ A template placeholder (curly-brace or merge token) remains in a header, body te
 An unrendered placeholder means a personalization step was skipped, so recipients see raw tokens.
 
 Render or remove the placeholders before sending; use a profile without this rule for template previews.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `email`. Locality: `document`.
 
@@ -238,6 +276,8 @@ Correct or remove a contradicted claim, or cite a source. Raise salience_floor t
 Limitations:
 
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `info`. Required analysis: `prose`. Locality: `document`.
 
@@ -254,6 +294,8 @@ Limitations:
 - Select Markdown or plain text files and name each reference relative to the checkout root. Only selected sentences are checked. An unresolved comparison is not a contradiction.
 - Requires a budget for OpenRouter decisions and GPT-4.1 Mini. Use \`--plan\` to estimate selection before sending content. Executed JSON reports include approved text.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `error`. Required analysis: `linked-source`. Locality: `project`.
 
 ## `omnicaliber/front-matter-schema`
@@ -263,6 +305,8 @@ A Markdown document's YAML frontmatter does not satisfy the configured JSON Sche
 Frontmatter drives downstream tooling; schema drift produces silent breakage far from the file.
 
 Correct the frontmatter to satisfy the schema, or update the schema.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `markdown-metadata`. Locality: `document`.
 
@@ -278,6 +322,8 @@ Limitations:
 
 - Also reports intentional comments after short values.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 On by default. Default severity: `warning`. Required analysis: `markdown-metadata`. Locality: `document`.
 
 ## `omnicaliber/heading-increment`
@@ -287,6 +333,8 @@ A heading increases by more than one level from the previous heading in its scop
 Skipped levels obscure the hierarchy of a document.
 
 Review the outline and adjust heading levels manually. The first level is unrestricted.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `headings`. Locality: `document`.
 
@@ -298,6 +346,8 @@ An overlong description is truncated in search snippets and share cards.
 
 Shorten the description below the configured limit.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
 ## `omnicaliber/html-description-required`
@@ -307,6 +357,8 @@ The page has no meta description, or its content is empty.
 The meta description is the summary many search engines and share cards display.
 
 Add a meta description with nonblank content.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
@@ -318,6 +370,8 @@ Multiple descriptions are ambiguous about which one applies.
 
 Keep a single description meta element.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
 ## `omnicaliber/html-img-alt`
@@ -327,6 +381,8 @@ An HTML image has no alt attribute. Empty alt passes.
 Alt text is the accessible and fallback representation of an image.
 
 Add an alt attribute; use empty alt for a decorative image.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
@@ -338,6 +394,8 @@ A placeholder link does nothing when clicked, a sign of unfinished markup.
 
 Point the anchor at a real destination, or remove it.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
 ## `omnicaliber/html-title-length`
@@ -347,6 +405,8 @@ The title is longer than the configured max_chars.
 An overlong title is truncated in tabs and search snippets, hiding its end.
 
 Shorten the title below the configured limit.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
@@ -358,6 +418,8 @@ The title is the page's primary label in browser tabs, bookmarks, and search res
 
 Add a nonblank title element as a direct child of the head.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
 ## `omnicaliber/html-title-single`
@@ -367,6 +429,8 @@ The HTML head contains more than one title element.
 Multiple titles are ambiguous and are handled inconsistently by browsers and crawlers.
 
 Keep a single title element.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
@@ -378,6 +442,8 @@ Presence checks cannot detect an alternative that describes an unrelated image. 
 
 Review the captured image and its purpose, then correct the alternative. Uncertain comparisons require human review; no automatic rewrite is supplied.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `error`. Required analysis: `image-alt`. Locality: `project`.
 
 ## `omnicaliber/image-visual-jev`
@@ -388,6 +454,8 @@ These are visible defects in generated or captured images that OCR and markup ch
 
 Regenerate or edit the image to remove the flagged defect. This is an experimental review threshold.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `image-pixels`. Locality: `document`.
 
 ## `omnicaliber/json-schema`
@@ -397,6 +465,8 @@ A structured document (JSON, JSONL, or YAML) does not satisfy the configured JSO
 Schema validation catches malformed or out-of-contract data before it reaches a consumer.
 
 Correct the data to satisfy the schema, or update the schema.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `structured`. Locality: `document`.
 
@@ -414,6 +484,8 @@ Limitations:
 - Requires project inputs. Enable omnicaliber/references-exist to check missing files, fragments and ambiguous symbolic definitions. This rule checks file identity independently of fragments.
 - External links, images and raw HTML are outside the check. Matching IDs cannot detect reuse of a historical number.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.
 
 ## `omnicaliber/max-lines`
@@ -430,6 +502,8 @@ Limitations:
 - Reads only text files, and skips PDF, DOCX, images, audio, and website captures.
 - A baseline that accepts the finding doesn't limit later growth. To limit a file that is already too long, give its path a higher max.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `source-text`. Locality: `document`.
 
 ## `omnicaliber/no-em-dash`
@@ -444,7 +518,9 @@ Limitations:
 
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
-On by default. Default severity: `warning`. Required analysis: `prose`. Locality: `occurrence`.
+Suite: `unslop`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
+Default severity: `warning`. Required analysis: `prose`. Locality: `occurrence`.
 
 ## `omnicaliber/numeric-bound`
 
@@ -453,6 +529,8 @@ A selected numeric lower bound exceeds its upper bound, or equals an exclusive u
 Individually valid numbers can form an invalid interval; exact comparison avoids rounding boundary values.
 
 Correct the selected bounds. Enable numeric_strings explicitly for CSV or other numeric text.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `structured`. Locality: `document`.
 
@@ -464,6 +542,8 @@ A box drawn over text hides it on screen but leaves the original characters in t
 
 Apply a true content redaction that deletes the underlying glyphs instead of overlaying a shape.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `error`. Required analysis: `pdf`. Locality: `document`.
 
 ## `omnicaliber/pdf-no-embedded-files`
@@ -473,6 +553,8 @@ The PDF carries an embedded file stream or a file-attachment annotation.
 Embedded files travel with the document and can carry stale or unexpected payloads a published PDF should not ship.
 
 Remove the embedded attachments, or disable this rule where attachments are intended.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `pdf`. Locality: `document`.
 
@@ -484,6 +566,8 @@ The title labels the document for accessibility tools, window tabs, and search r
 
 Set a nonblank title in the document Info metadata. An XMP-only title does not satisfy this rule.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `info`. Required analysis: `pdf`. Locality: `document`.
 
 ## `omnicaliber/pdf-unapplied-redaction`
@@ -493,6 +577,8 @@ A redaction annotation is still marked on a page rather than applied.
 Marking a region for redaction does not remove anything; the sensitive content stays in the file until the redaction is applied.
 
 Apply (burn in) every redaction before publishing so the marked content is actually removed.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `pdf`. Locality: `document`.
 
@@ -508,6 +594,8 @@ Limitations:
 
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/prose-placeholder`
@@ -521,6 +609,8 @@ Render or remove the placeholder, or target this rule only at the conceptual typ
 Limitations:
 
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
@@ -543,6 +633,8 @@ Limitations:
 - File paths in inline code and code blocks are checked only with a reference type that sets paths_from. Its pattern decides which code is a path, and whether to leave out a suffix such as :42. For these paths, the rule never checks that a line or an anchor in the file exists. A path in a link label is not checked, because the link destination names the file.
 - A project that the inventory does not declare, or declares incomplete, cannot prove that a target is missing, so such references are execution failures.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.
 
 ## `omnicaliber/repeated-sentence`
@@ -557,6 +649,8 @@ Limitations:
 
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
+Suite: `unslop`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/required-sections`
@@ -570,6 +664,8 @@ Add the named heading or correct its spelling, case or level.
 Limitations:
 
 - Allows extra, repeated and empty sections in any order. Markdown headings inside containers do not count.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `headings`. Locality: `document`.
 
@@ -590,6 +686,8 @@ Limitations:
 - A superseding record usually links the record it replaces, and an index lists every record. Those links are reported like any other, so a project that keeps them disables the rule for those files; this repository disables it for docs/decisions/.
 - References are what the Markdown parser and configured reference types find: inline, reference-style, and image links, and symbolic references. In MDX, references in JavaScript comments are not checked. Links written as raw HTML are not checked, a link's fragment does not change which record it names, and a document's links to itself are never stale.
 
+Suite: `engineering`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.
 
 ## `omnicaliber/suppression-reason`
@@ -607,6 +705,8 @@ Limitations:
 - Doesn't check rules that the configuration disables or findings that a baseline accepts. Explain those in a configuration comment or in the pull request.
 - No directive hides this finding. To exempt files, use a path override.
 
+Suite: `core`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 On by default. Default severity: `error`. Required analysis: `source-text`. Locality: `document`.
 
 ## `omnicaliber/svg-aspect-ratio`
@@ -616,6 +716,8 @@ A preserveAspectRatio value is invalid, or a same-element viewBox it requires is
 A malformed aspect-ratio setting distorts or mis-fits the drawing in its viewport.
 
 Use a valid preserveAspectRatio value and supply the viewBox it requires.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `svg`. Locality: `document`.
 
@@ -627,6 +729,8 @@ Duplicate ids break the references, styling, and scripting that assume a unique 
 
 Make every id unique within the document.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `error`. Required analysis: `svg`. Locality: `document`.
 
 ## `omnicaliber/svg-viewbox`
@@ -637,6 +741,8 @@ Without a valid viewBox an SVG does not scale predictably across sizes and viewe
 
 Add a valid root viewBox with positive width and height.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `svg`. Locality: `document`.
 
 ## `omnicaliber/svg-visual-jev`
@@ -646,6 +752,8 @@ A decision model reviews the rendered SVG and reports overlapping or clipped tex
 Overlapping or cut-off labels are legibility defects that markup-only checks cannot see.
 
 Adjust layout, sizing, or the viewport so text is neither overlapped nor clipped. This is an experimental review threshold.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `svg-pixels`. Locality: `document`.
 
@@ -669,6 +777,8 @@ Limitations:
 - Each checked file may link at most 32 other files inside the checkout, each at most 4 MiB. The browser playground resolves targets among the files loaded with the checked file.
 - \`unused-suppression\` reports a stale suppression of this rule in an HTML comment in Markdown or a \`{/\* \*/}\` comment in MDX. It never reports one on a block, because co-change findings depend on the base revision. Other comments aren't judged. Editing a target un-accepts baselined findings that cite it.
 
+Suite: `engineering`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `error`. Required analysis: `linked-source`. Locality: `project`.
 
 ## `omnicaliber/sync-consistency`
@@ -685,6 +795,8 @@ Limitations:
 - A finding needs a violation score of at least 0.9 and an evidence sufficiency of at least 0.9. A violation score above 0.1 but below 0.9, or insufficient evidence, leaves the check incomplete for that block, as the \`consistent-with-code\` comment rule does.
 - A block whose target can't be found, an unpaired or malformed block comment, or a region larger than 8 KiB isn't judged; the check is incomplete for it. Region text is untrusted evidence and never instructions.
 
+Suite: `engineering`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `linked-source`. Locality: `project`.
 
 ## `omnicaliber/todo-date`
@@ -700,6 +812,8 @@ Limitations:
 - Dates are \`YYYY-MM-DD\` in the tag directly after the marker and compare with the current UTC date. Set \`today\` to pin the date for reproducible runs.
 - The rule is opt-in and reports warnings, so a passing date doesn't fail unrelated checks unless a policy raises its severity.
 - Only comments are read, as for \`omnicaliber/todo-issue\`.
+
+Suite: `engineering`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `linked-source`. Locality: `document`.
 
@@ -718,6 +832,8 @@ Limitations:
 - A closed issue isn't a shipped release; the rule reports that the blocker closed, not that a fix is available to you.
 - Lookups go to the GitHub REST API, authenticated with \`GITHUB_TOKEN\` when it is set, and are cached for 24 hours. A lookup GitHub doesn't answer, including a 404 for an issue that is deleted or private to the token, leaves that TODO not checked and the run incomplete. The browser playground looks issues up without credentials.
 
+Suite: `engineering`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `linked-source`. Locality: `document`.
 
 ## `omnicaliber/todo-world-claim`
@@ -735,6 +851,8 @@ Limitations:
 - Verification needs a web-grounded verifier. Without one, such as in the browser, cleared conditions are not checked. A verdict is reused for \`recheck_days\` days, then requested again.
 - Only comments are read, as for \`omnicaliber/todo-issue\`.
 
+Suite: `engineering`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `info`. Required analysis: `linked-source`. Locality: `document`.
 
 ## `omnicaliber/ubiquitous-language-jev`
@@ -749,6 +867,8 @@ Limitations:
 
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `warning`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/unique-values`
@@ -758,6 +878,8 @@ Find duplicate scalar keys across selected structured records.
 Duplicate business keys can make joins and lookups ambiguous.
 
 Correct duplicate values. Configure unique.key independently of structured.record_id; missing and null default to errors, with explicit skip available.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `structured`. Locality: `document`.
 
@@ -773,6 +895,8 @@ Limitations:
 
 - In Markdown, prose rules don't check Markdown code, HTML attributes such as \`alt\`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as \`title\`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string.
 
+Suite: `unslop`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 Default severity: `info`. Required analysis: `prose`. Locality: `document`.
 
 ## `omnicaliber/unused-suppression`
@@ -783,6 +907,8 @@ A suppression that protects nothing is drift: the finding it was written for is 
 
 Remove the dead directive, or the dead rule id from it; --fix deletes a wholly dead directive.
 
+Suite: `core`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
 On by default. Default severity: `error`. Required analysis: `prose`. Locality: `project`.
 
 ## `omnicaliber/url-reachability`
@@ -792,6 +918,8 @@ A URL in a Markdown link, autolink, or image destination returns a failing HTTP 
 Dead links decay a document's credibility and strand readers; checking them before publication catches rot and typos a text rule cannot. Bot-wall statuses like 403 and 429 are tolerated by default because the built-in fetcher cannot distinguish a wall from a genuine block.
 
 Point the link at a live destination, or remove it. Widen failed_status_codes for stricter checking; suppress a link a backend cannot reach without authentication.
+
+Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `markdown-structure`. Locality: `document`.
 
@@ -808,5 +936,7 @@ Limitations:
 - Configure supersession in the project inputs. Only selected Markdown records with a replacement field are checked. Use a front-matter schema to require the field for a given status.
 - Run a full check after deleting or renaming records. A focused check reads the project inventory but reports only declarations in selected files.
 - Incomplete inventory or unavailable resolution causes an execution failure.
+
+Suite: `engineering`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.

@@ -131,6 +131,8 @@ fn run() -> Result<(), String> {
         omnicaliber_core::rules::suite()
             .into_iter()
             .chain(rules_standard::suite())
+            .chain(rules_engineering::suite())
+            .chain(rules_contrib::suite())
             .chain(rules_unslop::suite()),
     )?;
     let mut config = serde_json::to_string_pretty(&config_schema(&root, &registry)?)
@@ -175,12 +177,17 @@ fn run() -> Result<(), String> {
         &schemas,
         check,
     )?;
+    write_reference(&root, &registry, check)
+}
+
+fn write_reference(root: &Path, registry: &Registry, check: bool) -> Result<(), String> {
     let mut documentation = String::from(
         "---\ndocumentation-type: reference\ntitle: Rules\ndescription: First-party rules, their default severity, and their required analysis.\n---\n\n<!-- Generated from rule definitions by `bash tools/rule-codegen/generate.sh`. Do not edit. -->\n",
     );
     for descriptor in registry.definitions() {
         let metadata = descriptor.metadata();
         let docs = metadata.docs();
+        let origin = descriptor.provenance();
         write!(
             &mut documentation,
             "\n## `{}`\n\n{}\n\n{}\n\n{}\n\n",
@@ -200,7 +207,11 @@ fn run() -> Result<(), String> {
         }
         writeln!(
             &mut documentation,
-            "{}Default severity: `{}`. Required analysis: `{}`. Locality: `{}`.",
+            "Suite: `{}`. Maturity: `{}`. Maintainer: {}. Attribution: {}.\n\n{}Default severity: `{}`. Required analysis: `{}`. Locality: `{}`.",
+            origin.suite,
+            origin.maturity(),
+            markdown_text(origin.maintainer),
+            markdown_text(origin.attribution),
             if metadata.on_by_default {
                 "On by default. "
             } else {

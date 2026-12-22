@@ -8,6 +8,7 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 crate::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> = Some("Remove unused suppression directives.");
     type Options = Options;
     type Prepared = PreparedSuppressionFinalizer;

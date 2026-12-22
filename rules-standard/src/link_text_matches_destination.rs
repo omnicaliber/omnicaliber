@@ -43,6 +43,7 @@ struct Pattern {
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> =
         Some("Link each identifier to the file that defines it.");
     type Options = Options;

@@ -9,6 +9,7 @@ pub(crate) struct Options {}
 pub(crate) struct Definition;
 omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
+    const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> = Some(
         "Name the actor and action. Replace vague claims with specific evidence and break up long strings of nouns.",
     );

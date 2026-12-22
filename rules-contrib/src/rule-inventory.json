@@ -1,0 +1,12 @@
+[
+  {
+    "definition": "Definition",
+    "module": "documentation",
+    "source": "rules-contrib/src/documentation.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "documentation_jev",
+    "source": "rules-contrib/src/documentation_jev.rs"
+  }
+]

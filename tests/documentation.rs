@@ -3,7 +3,7 @@
 mod common;
 use common::{Primary, lint};
 use omnicaliber_core::artifacts::markdown::Document;
-use rules_standard::evaluation::documentation::DocumentationPolicy;
+use rules_contrib::evaluation::documentation::DocumentationPolicy;
 use serde_json::json;
 
 fn policy(mode: &str) -> DocumentationPolicy {
@@ -41,7 +41,7 @@ fn sentence_modes_boundaries_and_section_overrides() {
     let mut p = policy("procedural");
     p.section_modes.insert(
         "Context".into(),
-        rules_standard::evaluation::documentation::TextMode::Descriptive,
+        rules_contrib::evaluation::documentation::TextMode::Descriptive,
     );
     assert!(check(&format!("## Context\n\n{twenty}extra."), p).is_empty());
 }
@@ -129,7 +129,7 @@ fn paragraphs_and_unicode_evidence() {
 }
 #[test]
 fn exceptions_are_exact_quoted_and_do_not_hide_surrounding_prose() {
-    use rules_standard::evaluation::documentation::{Exception, ExceptionCategory};
+    use rules_contrib::evaluation::documentation::{Exception, ExceptionCategory};
     for category in [
         ExceptionCategory::UiLabel,
         ExceptionCategory::Diagnostic,
@@ -147,7 +147,7 @@ fn exceptions_are_exact_quoted_and_do_not_hide_surrounding_prose() {
 #[test]
 fn structure_uses_declared_roles_instead_of_magic_headings() {
     let mut p = policy("procedural");
-    p.document_type = rules_standard::evaluation::documentation::DocumentType::Tutorial;
+    p.document_type = rules_contrib::evaluation::documentation::DocumentType::Tutorial;
     p.structure = true;
     p.roles = [
         ("prerequisites", "Start"),
@@ -234,7 +234,7 @@ fn parenthesized_identifiers_do_not_create_paragraph_sentences() {
 #[test]
 fn procedure_roles_follow_reading_order() {
     let mut policy = policy("procedural");
-    policy.document_type = rules_standard::evaluation::documentation::DocumentType::HowTo;
+    policy.document_type = rules_contrib::evaluation::documentation::DocumentType::HowTo;
     policy.structure = true;
     policy.roles = [
         ("prerequisites", "Prepare"),

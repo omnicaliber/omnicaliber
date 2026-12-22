@@ -22,6 +22,10 @@ export type RuleService =
   | 'project-files'
   | 'document-review';
 export interface CatalogRule {
+  suite: string;
+  maturity: 'preview' | 'stable';
+  maintainer: string;
+  attribution: string;
   id: RuleId;
   analysis: string;
   options_schema: Record<string, unknown>;

@@ -205,7 +205,7 @@ maps these decisions to current code and verification steps.
 Current evidence: [registry](../../src/registry.rs),
 [catalog](../../src/rules/catalog.rs), [configuration](../../src/config.rs),
 [semantic dispatch](../../src/semantic.rs), and
-[first-party evaluator](../../rules-unslop/src/preferred_terms.rs).
+[first-party evaluator](../../rules-standard/src/preferred_terms.rs).
 This record supersedes the relevant decisions in
 [ADR 0025](0025-compiled-in-first-party-rule-crate.md); that historical record is
 unchanged.

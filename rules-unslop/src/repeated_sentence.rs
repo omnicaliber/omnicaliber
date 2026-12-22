@@ -110,6 +110,7 @@ impl ProseCheck for RepeatedSentence {
 
 omnicaliber_core::rule_definition!(RepeatedSentence);
 impl RuleDefinition for RepeatedSentence {
+    const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> =
         Some("Avoid repeating a sentence of eight or more words verbatim.");
     type Options = crate::EmptyOptions;

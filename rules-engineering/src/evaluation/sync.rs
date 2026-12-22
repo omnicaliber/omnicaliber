@@ -10,10 +10,7 @@
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 use omnicaliber_core::{
-    artifacts::{
-        evidence::{ArtifactRef, Snapshot},
-        text::SourceComment,
-    },
+    artifacts::{evidence::Snapshot, text::SourceComment},
     execution::{
         Finding, RelatedLocation,
         linked_source::{
@@ -28,8 +25,6 @@ use omnicaliber_core::{
 const RULE: &str = "omnicaliber/sync";
 const PREFIX: &str = "omnicaliber-sync";
 const LABEL: &str = "omnicaliber-label";
-/// Project namespace for linked files in finding evidence.
-const PROJECT: &str = "checkout";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Link<'a> {
@@ -606,7 +601,7 @@ fn select_target<'a>(
                 problem.code,
                 problem.message(&format!("`{name}` in `{path}`")),
                 span.clone(),
-                vec![cited(linked, problem.span)],
+                vec![linked.cited(problem.span)],
             ));
             None
         }
@@ -673,7 +668,7 @@ fn check_value(
     }
     let related = vec![
         RelatedLocation::SameArtifact(local.span),
-        cited(&linked, remote.span),
+        linked.cited(remote.span),
     ];
     let typed = match (&local.value, &remote.value) {
         (Comparable::Scalar(a), Comparable::Scalar(b)) => {
@@ -777,7 +772,7 @@ pub(crate) fn locate<'a>(
                             spans.len()
                         ),
                         span.clone(),
-                        spans.into_iter().map(|span| cited(&linked, span)).collect(),
+                        spans.into_iter().map(|span| linked.cited(span)).collect(),
                     ));
                     return None;
                 }
@@ -892,7 +887,7 @@ impl<'a> CoChange<'a> {
             block.opening.clone(),
             vec![
                 RelatedLocation::SameArtifact(block.content.clone()),
-                cited(linked, current),
+                linked.cited(current),
             ],
         ));
     }
@@ -1259,8 +1254,7 @@ fn find<'a>(
                 several
                     .iter()
                     .map(|target| {
-                        cited(
-                            linked,
+                        linked.cited(
                             target
                                 .value_span
                                 .clone()
@@ -1313,17 +1307,6 @@ fn resolve(from: &str, path: &str) -> Resolved {
 
 fn extension(path: &str) -> &str {
     path.rsplit_once('.').map_or("", |(_, extension)| extension)
-}
-
-pub(crate) fn cited(linked: &LinkedFile, anchor: Range<usize>) -> RelatedLocation {
-    RelatedLocation::CrossArtifact {
-        artifact: ArtifactRef {
-            project: PROJECT.into(),
-            path: linked.path.clone(),
-            revision: linked.snapshot.digest().to_owned(),
-        },
-        anchor: Some(anchor),
-    }
 }
 
 fn describe(value: &Value, typed: bool) -> String {

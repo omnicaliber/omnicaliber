@@ -664,7 +664,8 @@ The [retrieval module](../../src/retrieval.rs) shall own corpus identity, lexica
 search, eligibility exclusions, and original byte coordinates. Search shall use
 case-insensitive literal terms with OR semantics and rank documents by distinct
 matching terms. It shall report total matches before limiting results. Reading
-shall supply complete eligible document ranges, including qualifications outside
+shall supply complete eligible ranges for the requested sections or documents,
+including qualifications outside
 matching paragraphs. No shell command, embedding model, vector database, or
 open-web search shall run.
 
@@ -680,8 +681,12 @@ The host shall accept at most 256 approved sources totaling 8 MiB. Empty or
 duplicate identities, missing authority or scope, and a corpus with no eligible
 content shall fail. Search queries shall contain 1 through 512 bytes. The review
 loop shall return at most 16 document IDs per search and record omitted matches.
-The first action shall be a search. Only body sections from previously read documents
-may be selected. Rust shall include each selected section's descendants and its
+The first action shall be a search. For the returned documents, search shall
+report the number of matching body sections and preview up to 16, ranked by
+distinct matching terms. A read may request entire documents or specific
+sections. A preview alone shall never qualify as evidence. Every passage in
+the final selection must have appeared in a successful read.
+For both reads and final selections, Rust shall include each section's descendants and its
 ancestor introductions, preserving nested exceptions and parent qualifications.
 Other eligible sections shall be recorded as omitted from the judgment. Invalid actions, oversized
 contexts, and provider failures shall remain failures without truncation.
@@ -732,12 +737,12 @@ before paid selection; skipped candidates shall still count toward that limit.
 The policy's optional `suppression_rule` names the rule whose Markdown
 suppression comments apply. Rule-less suppression comments apply with or
 without it. The internal README experiment names `omnicaliber/fact-check`. The built-in rule uses its own ID.
-The normal README example shall use semantic selection without a phrase list.
-Paid execution shall remain disabled in the committed README policies because of
-its measured cost and latency. The file-based runner shall require explicit
+The standalone README experiment shall use semantic selection without a phrase list.
+Its committed policy shall disable paid execution because of the measured cost and latency.
+The file-based runner shall require explicit
 `enabled: true` before execution; a disabled policy shall fail before credentials,
 source capture, or provider calls. Planning shall remain available.
-A separately named focused configuration may retain lexical regression filters.
+The focused native rule configuration shall use phrase filters and the repository recipe shall only plan the review.
 
 The loop shall allow 1 through 32 actions per claim and 1,024 through 196,608
 serialized evidence bytes. Generation requests shall fit 262,144 bytes. These are

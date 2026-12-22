@@ -894,11 +894,18 @@ fn mixed_cli_baseline_matches_native_and_never_overwrites_on_incomplete_work() {
         assert!(written.status.success(), "{written:?}");
         assert_eq!(fs::read(fixture.0.join("accepted.json")).unwrap(), original);
     }
+    fs::write(
+        fixture.0.join("native.json"),
+        r#"{"rules":{"omnicaliber/no-em-dash":{}}}"#,
+    )
+    .unwrap();
     let native = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .arg("check")
         .current_dir(&fixture.0)
         .args([
             "--no-env-file",
+            "--config",
+            "native.json",
             "--rule",
             "omnicaliber/no-em-dash",
             "--baseline",

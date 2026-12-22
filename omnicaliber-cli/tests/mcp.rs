@@ -1038,7 +1038,7 @@ fn worker_rules_need_a_trusted_folder() {
         };
         assert_eq!(rule("team/check")["origin"], "rules");
         assert_eq!(rule("team/check")["configured_by"], json!(["rules"]));
-        assert_eq!(rule("omnicaliber/no-em-dash")["origin"], "default");
+        assert_eq!(rule("omnicaliber/no-em-dash")["origin"], "rules");
         assert_eq!(rule("team/check")["plugin"], "team 1.0.0", "{response}");
         assert_eq!(rule("team/check")["severity"], "warning", "{response}");
         assert_eq!(rule("team/check")["blocks"], false, "{response}");

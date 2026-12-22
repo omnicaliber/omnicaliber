@@ -10,11 +10,6 @@
     "source": "rules-unslop/src/em_dash.rs"
   },
   {
-    "definition": "PreferredTerms",
-    "module": "preferred_terms",
-    "source": "rules-unslop/src/preferred_terms.rs"
-  },
-  {
     "definition": "RepeatedSentence",
     "module": "repeated_sentence",
     "source": "rules-unslop/src/repeated_sentence.rs"

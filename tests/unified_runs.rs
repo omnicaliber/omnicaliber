@@ -736,7 +736,6 @@ fn default_rules_that_cannot_check_a_file_are_skipped_in_the_report() {
     let config = json!({"rules": {"omnicaliber/json-schema": schema}});
     let defaults = [
         "omnicaliber/front-matter-truncated-value",
-        "omnicaliber/no-em-dash",
         "omnicaliber/unused-suppression",
     ];
     for report in [check(&config).unwrap(), host(&config, &[], false).unwrap()] {
@@ -758,9 +757,13 @@ fn default_rules_that_cannot_check_a_file_are_skipped_in_the_report() {
     for config in [&asked, &overridden] {
         assert!(check(config).unwrap_err().contains("fields selectors"));
         let report = host(config, &[], false).unwrap();
-        assert_eq!(skipped(&report), defaults, "{report}");
+        assert_eq!(
+            skipped(&report),
+            [defaults[0], "omnicaliber/no-em-dash", defaults[1]],
+            "{report}"
+        );
     }
     let named = ["omnicaliber/no-em-dash".to_owned()];
-    let error = host(&config, &named, false).unwrap_err();
+    let error = host(&asked, &named, false).unwrap_err();
     assert!(error.contains("no-em-dash"), "{error}");
 }
