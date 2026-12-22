@@ -1,0 +1,6 @@
+{
+  "structured": { "fields": ["$.title"] },
+  "rules": {
+    "omnicaliber/no-em-dash": { "severity": "error" }
+  }
+}

@@ -30,6 +30,8 @@ mod describe;
 mod digests;
 pub(crate) mod facts;
 #[cfg(not(target_arch = "wasm32"))]
+mod fetch;
+#[cfg(not(target_arch = "wasm32"))]
 mod file_sets;
 #[cfg(not(target_arch = "wasm32"))]
 mod formats;

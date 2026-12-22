@@ -1,0 +1,8 @@
+{
+  "rules": {
+    "omnicaliber/required-sections": {
+      "severity": "error",
+      "options": { "names": ["Verification"], "level": 2 }
+    }
+  }
+}

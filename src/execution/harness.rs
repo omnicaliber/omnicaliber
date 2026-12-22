@@ -192,19 +192,30 @@ impl ExpectedStop {
     }
 }
 
-/// Resolve an explicit exemption independently of format and target selection.
+/// Effective policy for a fixture before format and target selection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RuleScope {
+    /// Neither defaults nor matching settings select this rule.
+    OutOfScope,
+    /// The effective settings turn the rule off.
+    Disabled,
+    /// The rule is enabled even if it cannot check the fixture.
+    Enabled,
+}
+
+/// Resolve a project assertion against the same policy as the run.
 ///
 /// # Errors
 /// Rejects unknown rule identifiers and invalid paths.
-pub fn disabled(host: &Host, path: &Path, rule: &str) -> Result<bool, String> {
-    if host.known_rules().undefined(rule) {
+pub fn rule_scope(host: &Host, path: &Path, rule: &str) -> Result<RuleScope, String> {
+    if host.registry.get(rule).is_none() && host.configuration().plugins().rule(rule).is_err() {
         return Err(format!("unknown rule {rule}"));
     }
-    Ok(host
-        .file_settings(Some(path))?
-        .rules
-        .get(rule)
-        .is_some_and(|setting| !setting.enabled))
+    Ok(match host.file_settings(Some(path))?.rules.get(rule) {
+        None => RuleScope::OutOfScope,
+        Some(setting) if setting.enabled => RuleScope::Enabled,
+        Some(_) => RuleScope::Disabled,
+    })
 }
 
 /// One expected finding, identified by rule and primary location.
@@ -346,6 +357,41 @@ pub struct Suite {
     /// Directory the suite loaded from; resolves `config` and each `fixture`.
     #[serde(skip)]
     root: PathBuf,
+}
+
+/// One suite's pinned configuration and the processes allowed between cases.
+pub struct SuiteWorkers<'a> {
+    host: Box<Host>,
+    ids: &'a BTreeSet<String>,
+}
+
+impl<'a> SuiteWorkers<'a> {
+    /// # Errors
+    /// Rejects names that do not identify configured process plugins.
+    pub fn new(host: Host, ids: &'a BTreeSet<String>) -> Result<Self, String> {
+        host.validate_workers(ids)?;
+        Ok(Self {
+            host: Box::new(host),
+            ids,
+        })
+    }
+
+    /// Start a fresh host for the next case.
+    ///
+    /// # Errors
+    /// Returns an error if the configured extractors cannot start.
+    pub fn case_host(&self) -> Result<Host, String> {
+        self.host.case_host(!self.ids.is_empty())
+    }
+
+    /// Keep selected processes only after a complete evaluation and passing assertions.
+    pub fn finish_case(&self, passed_and_complete: bool, cancellation: &Cancellation) {
+        if passed_and_complete && !cancellation.cancelled() {
+            self.host.finish_case(self.ids);
+        } else {
+            self.host.finish_case(&BTreeSet::new());
+        }
+    }
 }
 
 /// Outcome of one case: `failure` is `None` on success.
@@ -586,14 +632,16 @@ impl Suite {
         cancellation: &Cancellation,
     ) -> Result<SuiteOutcome, String> {
         let config = self.root.join(&self.config);
-        let suite = Box::new(Host::load(registry, &config)?);
-        suite.validate_workers(&self.reuse_workers)?;
-        let root = suite.configuration().root();
+        let suite = SuiteWorkers::new(Host::load(registry, &config)?, &self.reuse_workers)?;
+        let root = suite.host.configuration().root();
         let mut cases = Vec::with_capacity(self.cases.len());
         for case in &self.cases {
             let prepare = |fixtures: &[Materialized]| {
-                let host =
-                    suite.case_host(case.fixed.is_none() && !self.reuse_workers.is_empty())?;
+                let host = if case.fixed.is_some() {
+                    suite.host.case_host(false)?
+                } else {
+                    suite.case_host()?
+                };
                 Self::prepare(host, case, fixtures, network.clone(), cancellation)
             };
             let mut evaluation = None;
@@ -601,11 +649,7 @@ impl Suite {
                 .run_case(root, case, prepare, &mut evaluation)
                 .await
                 .err();
-            if failure.is_some() || evaluation.is_some() || cancellation.cancelled() {
-                suite.finish_case(&BTreeSet::new());
-            } else {
-                suite.finish_case(&self.reuse_workers);
-            }
+            suite.finish_case(failure.is_none() && evaluation.is_none(), cancellation);
             cases.push(CaseOutcome {
                 rule: case.rule.clone(),
                 name: case.name.clone(),

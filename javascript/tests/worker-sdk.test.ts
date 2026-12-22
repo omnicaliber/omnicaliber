@@ -10,6 +10,7 @@ import type {
 import { worker as comparison } from '../examples/compare-prose.ts';
 import { worker as deployment } from '../examples/deployment.ts';
 import {
+  Fetcher,
   Invocation,
   Scalars,
   scalarRule,
@@ -553,5 +554,82 @@ test('record rules enumerate scalar rows and retain projection errors', async ()
       }),
     ),
     /enumeration/,
+  );
+});
+
+test('a fetch-only export isolates failures and keeps partial evidence', async () => {
+  const calls: string[] = [];
+  const result = { id: 'A', scope: 'body', artifacts: [], errors: ['missing'] };
+  const ticket = new Fetcher({
+    async fetch(url) {
+      calls.push(url);
+      if (url.endsWith('/private')) {
+        throw new Error('secret');
+      }
+      return result;
+    },
+  });
+  const worker = new Worker('sample', '1', { ticket });
+  const source = {
+    protocol: 2,
+    request: 1,
+    export: 'ticket',
+    options: {},
+    url: 'https://example.org/private',
+    operation: 'fetch',
+  } as const;
+  for (const invalid of [
+    { ...source, operation: 'enumerate' as const },
+    { ...request(), export: 'ticket' },
+    source,
+  ]) {
+    const [reply] = await Array.fromAsync(worker.respond(invalid));
+    assert.ok(reply.error);
+    assert.doesNotMatch(reply.error, /secret/);
+    assert.equal(reply.result, undefined);
+  }
+  const url = 'https://example.org/A';
+  const [reply] = await Array.fromAsync(
+    worker.respond({ ...source, request: 2, url }),
+  );
+  assert.equal(reply.request, 2);
+  assert.deepEqual(reply.result, result);
+  assert.deepEqual(calls, [source.url, url]);
+});
+
+test('plain fetcher objects dispatch the same operations as Fetcher instances', async () => {
+  const result = { id: 'A', scope: 'body', artifacts: [], errors: ['missing'] };
+  const ticket = {
+    fetch: () => result,
+    enumerate: (url: string) => ({
+      scope: 'tickets',
+      items: [{ id: 'A', url, revision: '1', evidence: result }],
+      errors: [],
+    }),
+  };
+  const worker = new Worker('sample', '1', {
+    ticket,
+    single: { fetch: ticket.fetch },
+  });
+  const source = {
+    protocol: 2,
+    request: 1,
+    export: 'ticket',
+    options: {},
+    url: 'https://example.org/A',
+  } as const;
+  const listing = await worker.handle({ ...source, operation: 'enumerate' });
+  assert.deepEqual(listing.items[0].evidence, result);
+  assert.deepEqual(
+    await worker.handle({ ...source, operation: 'fetch' }),
+    result,
+  );
+  assert.deepEqual(
+    await worker.handle({ ...source, export: 'single', operation: 'fetch' }),
+    result,
+  );
+  await assert.rejects(
+    worker.handle({ ...source, export: 'single', operation: 'enumerate' }),
+    /does not support enumeration/,
   );
 });

@@ -1,0 +1,7 @@
+{
+  "id": "sample",
+  "version": "1.0.0",
+  "protocol": 2,
+  "command": ["python3", "./fetch.py"],
+  "fetchers": ["ticket"]
+}

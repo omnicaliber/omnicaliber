@@ -256,7 +256,8 @@ export type RuleService =
   | 'web-search'
   | 'url-retrieval'
   | 'issue-states'
-  | 'project-files';
+  | 'project-files'
+  | 'document-review';
 
 export interface RuleCatalogEntry {
   id: string;

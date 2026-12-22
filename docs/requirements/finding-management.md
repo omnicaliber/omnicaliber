@@ -1218,7 +1218,7 @@ files or a revision mismatch shall fail the rules that depend on them.
 | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Open source, [Bazel Skyframe](https://bazel.build/reference/skyframe)                                                                                    | Invalidate consumers of changed inputs. Treat an unknown dependency set conservatively.              | Requiring workers to read every input through the host. Workers can import modules directly, so authors declare the files. |
 | Commercial, [SonarQube Server](https://docs.sonarsource.com/sonarqube-server/2025.4/analyzing-source-code/incremental-analysis/introduction)             | Check dependencies across files and configuration before reusing prior results.                      | Skipping analysis of an unchanged file on the strength of a baseline. Acceptance requires current finding evidence.        |
-| Academic, Build Systems à la Carte, section 4.2.2 | Adapt verifying traces by hashing dependency names and contents into the rule's evaluation identity. | Storing a separate trace for every finding. All findings from that evaluation share the same dependency evidence.          |
+| Academic, Build Systems à la Carte, section 4.2.2 | Adapt verifying traces by hashing dependency names and contents into the rule's evaluation identity. | Copying the implementation trace per finding. Every subject uses the same implementation.                                  |
 
 A function body hash misses changes to imported helpers. A version string
 alone relies on someone remembering to update it.
@@ -1543,7 +1543,47 @@ Dockerfile cannot. For a worker checking individual images, require the
 same subject key in both coverage lists. Checking Redis instead of Moto
 can preserve the count while leaving Moto untested. Match findings by
 subject as well as location. A zero count or a count that disagrees with
-the subject list cannot establish coverage.
+the subject list cannot establish coverage. If a finding lacks a required
+key or names an unchecked subject, retain it and leave missing findings
+for that rule uncertain. The worker may have reported the same problem
+under the wrong key.
+
+#### Two repairs in one file
+
+In the blog trial,
+fixing a menu link alone confirmed the repair. Fixing a featured URL in
+the same edit changed a file lookup and left both findings uncertain.
+
+With the [worker declarations](rules.md#evidence-for-file-set-comparisons)
+for each subject, the menu depends only on the shared evidence. Confirm its repair
+in either edit. If the featured file changes from missing to present, the
+artifact finding stays uncertain. The same holds if several of its
+values change. If both links depend on that lookup, declare it once at
+comparison scope. A change then leaves both uncertain.
+
+After verifying shared evidence, require the same known names and
+revisions for the finding's subject in both runs. If either run supplies
+`subject_dependencies`, require an explicit entry on both sides. A missing
+entry or unknown value leaves that subject uncertain. Report the reason
+in text and JSON. The host saves a null map when the worker
+declares only shared inputs. Two explicit nulls use that shared evidence.
+A missing field in a saved comparison leaves the scope unknown.
+Never infer independence from separate source spans or a clean gate.
+
+[Visual Studio C++](https://learn.microsoft.com/en-us/visualstudio/extensibility/visual-cpp-project-extensibility)
+groups reads by source. One record per file costs less space but puts
+both URLs back in the same group. Follow [Bazel](https://bazel.build/remote/caching)
+in declaring inputs for each independent action. Use the checked subject
+as the unit because a clean run has no finding to carry a declaration.
+
+Like the verifying traces in Build Systems à la Carte,
+compare saved dependency values. Store shared inputs once plus one map
+per subject that uses this feature. A value used by a subset costs one
+copy per affected subject. A table of references would save repeated
+revisions at the cost of validating each reference. A single digest
+would hide which values were unknown. These sources give no storage
+measurements for saved findings or way to verify a worker's claim that
+the menu ignores the lookup.
 
 ### Verifying a worker fix
 

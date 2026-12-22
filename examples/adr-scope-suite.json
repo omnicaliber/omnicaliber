@@ -1,0 +1,17 @@
+{
+  "config": "adr-scope.json",
+  "cases": [
+    {
+      "name": "exclude the index",
+      "path": "adrs/README.md",
+      "text": "## Decision\n\nUse SQLite.",
+      "expect": [{ "rule": "omnicaliber/required-sections", "out_of_scope": true }]
+    },
+    {
+      "name": "check the numbered record",
+      "path": "adrs/0001-storage.md",
+      "text": "## Decision\n\nUse SQLite.",
+      "expect": [{ "rule": "omnicaliber/required-sections", "lines": [] }]
+    }
+  ]
+}

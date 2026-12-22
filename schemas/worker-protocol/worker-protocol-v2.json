@@ -162,7 +162,7 @@
       "properties": {
         "export": {
           "type": "string",
-          "description": "Exported adapter, rule, or reporter name within the worker."
+          "description": "Exported adapter, fetcher, rule, or reporter name within the worker."
         },
         "options": {
           "$ref": "#/$defs/RecordUnknown",
@@ -179,6 +179,170 @@
         }
       ],
       "description": "A request for one export, which takes one response."
+    },
+    "FetchRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "fetch"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation",
+        "url"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/ExportRequest"
+        }
+      ],
+      "description": "Read one resource using a repository-defined fetcher."
+    },
+    "EnumerateRequest": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "const": "enumerate"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation",
+        "url"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/ExportRequest"
+        }
+      ],
+      "description": "List one bounded collection through an explicitly selected fetcher."
+    },
+    "ListedResource": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/Fetched"
+        }
+      },
+      "required": [
+        "id",
+        "url",
+        "revision"
+      ],
+      "description": "Omit evidence to request a subsequent fetch by the same export.",
+      "additionalProperties": false
+    },
+    "Fetched": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FetchedArtifact"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "scope",
+        "artifacts",
+        "errors"
+      ],
+      "description": "A worker reports missing coverage alongside the inputs it obtained.",
+      "additionalProperties": false
+    },
+    "FetchedArtifact": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "format": {
+          "anyOf": [
+            {
+              "type": "string",
+              "const": "md"
+            },
+            {
+              "type": "string",
+              "const": "txt"
+            },
+            {
+              "type": "string",
+              "const": "json"
+            },
+            {
+              "type": "string",
+              "const": "html"
+            }
+          ]
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "format",
+        "content"
+      ],
+      "description": "Text representation. The host derives the filename from the name and format.",
+      "additionalProperties": false
+    },
+    "Enumerated": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ListedResource"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "scope",
+        "items",
+        "errors"
+      ],
+      "description": "Discovery coverage is independent of the completeness of each capture.",
+      "additionalProperties": false
     },
     "AdaptRequest": {
       "type": "object",
@@ -1372,6 +1536,10 @@
           },
           "description": "Stable subjects actually checked. Omit only for a whole-set judgment."
         },
+        "subject_dependencies": {
+          "$ref": "#/$defs/RecordDependencyDeclaration",
+          "description": "Additional external inputs per checked subject, including clean subjects."
+        },
         "targets_examined": {
           "type": "integer",
           "minimum": 0,
@@ -1527,6 +1695,38 @@
       "properties": {
         "result": {
           "$ref": "#/$defs/Compared"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "EnumerateResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/Enumerated"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/Response"
+        }
+      ]
+    },
+    "FetchResponse": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/Fetched"
         }
       },
       "required": [
@@ -3450,6 +3650,13 @@
       "properties": {},
       "additionalProperties": {
         "$ref": "#/$defs/CollectedSet"
+      }
+    },
+    "RecordDependencyDeclaration": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": {
+        "$ref": "#/$defs/DependencyDeclaration"
       }
     },
     "RecordString": {

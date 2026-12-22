@@ -1,0 +1,13 @@
+{
+  "rules": {},
+  "overrides": [
+    {
+      "files": ["adrs/[0-9][0-9][0-9][0-9]-*.md"],
+      "rules": {
+        "omnicaliber/required-sections": {
+          "options": { "names": ["Decision"], "level": 2 }
+        }
+      }
+    }
+  ]
+}

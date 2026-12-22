@@ -2821,6 +2821,66 @@ fn dockerfile_repair_is_independent_of_an_unrelated_failed_input() {
     assert!(diff.to_string().contains("missing.md"));
 }
 
+#[test]
+fn augmented_menu_assignments_cannot_pass_silently() {
+    let project = Project::with_worker(
+        &["declarations"],
+        &["pelicanconf.py"],
+        r"
+if r['operation'] == 'collect':
+    projection = r['declarations']
+    result = {'facts': [], 'errors': []}
+    for menu in projection['declarations']:
+        if menu['name'] != 'MENUITEMS':
+            continue
+        if not menu.get('parts'):
+            result['errors'].append('unreadable MENUITEMS')
+            continue
+        for part in menu['parts']:
+            if part.get('value', {}).get('value') == '/pages/gone.html':
+                location = {'kind': 'declaration', 'identity': projection['identity'], 'fact': part['id']}
+                result['facts'].append({'value': 'missing-page', 'location': location})
+else:
+    file = r['sets']['all']['files'][0]
+    result = {'findings': [
+        {'message': fact, 'requires_complete': [], 'primary':
+            {'kind': 'fact', 'set': 'all', 'path': file['path'], 'index': i}}
+        for i, fact in enumerate(file['facts'])
+    ]}
+",
+    );
+    let check = |menu: &str| {
+        project.write(
+            "pelicanconf.py",
+            format!("DIRECT_TEMPLATES = ['index']\nMENUITEMS = {menu}\n"),
+        );
+        project.invoke_with_timeout(&["check", "--output-format", "json", "pelicanconf.py"])
+    };
+    let valid = "(('P', '/pages/p.html'),)";
+    let broken = "(('P', '/pages/p.html'), ('Gone', '/pages/gone.html'))";
+    let clean = check(valid);
+    assert_eq!(clean.code, Some(0), "{}", clean.stdout);
+    let original = check(broken);
+    assert_eq!(original.code, Some(1), "{}", original.stdout);
+    assert_eq!(original.findings(), ["pelicanconf.py: missing-page"]);
+    let appended = check(&format!(
+        "{valid}\nMENUITEMS += (('Gone', '/pages/gone.html'),)"
+    ));
+    let grouped = check(&format!(
+        "{valid}\n((MENUITEMS)) += (('Gone', '/pages/gone.html'),)"
+    ));
+    let unknown = check(&format!("{broken}\nMENUITEMS += load_menu()"));
+    for run in [&appended, &grouped, &unknown] {
+        assert_eq!(run.code, Some(2), "{}", run.stdout);
+        assert!(
+            run.failures().join(" ").contains("unreadable MENUITEMS"),
+            "{}",
+            run.stdout
+        );
+    }
+    assert_eq!(unknown.findings(), original.findings());
+}
+
 fn parity_project(path: &str) -> Project {
     let project = Project::example();
     project.configure(&json!({"project/action-parity": {"sets":{
@@ -3021,5 +3081,138 @@ else:
             assert!(errors.contains("declaration identity mismatch"), "{errors}");
             assert!(errors.contains("unknown declaration evidence"), "{errors}");
         }
+    }
+}
+
+#[test]
+fn saved_blog_links_compare_each_subjects_external_inputs() {
+    let project = Project::with_worker(
+        &["source"],
+        &["pelicanconf.py"],
+        r"
+if r['operation'] == 'collect':
+    facts = []
+    for line in r['source'].splitlines():
+        url = line.split(chr(39))[1]
+        start = r['source'].index(url)
+        facts.append({'value':url, 'location':{'kind':'source',
+            'span':{'start':start, 'end':start+len(url)}}})
+    result = {'facts': facts}
+else:
+    file = r['sets']['all']['files'][0]
+    names = ['menu', 'artifact']
+    offline = pathlib.Path('maintenance').exists()
+    artifact = pathlib.Path(file['facts'][1])
+    inputs = {'exists': str(artifact.exists()),
+              'size': str(artifact.stat().st_size) if artifact.exists() else 'missing'}
+    result = {'subjects': names, 'targets_examined': 2,
+        'subject_dependencies': {'menu': {'values': {}}, 'artifact': {'values': inputs}},
+        'findings': [{'message': 'broken ' + names[i], 'subject': names[i],
+            'primary': {'kind':'fact', 'set':'all', 'path':file['path'], 'index':i}}
+            for i, url in enumerate(file['facts'])
+            if offline or (url != '/about/' if i == 0 else url != 'report.pdf' or not artifact.exists())]}
+result['dependencies'] = {'values': {} if r['operation'] == 'collect' else {'offline': str(offline)}}
+",
+    );
+    project.write("report.pdf", "report");
+    let save = |name: &str, menu: &str, artifact: &str, code| {
+        project.write(
+            "pelicanconf.py",
+            format!("MENUITEMS = ['{menu}']\nFEATURED = '{artifact}'\n"),
+        );
+        let run = project.run(&["--save-run", name, "pelicanconf.py"]);
+        assert_eq!(run.code, Some(code), "{}", run.stderr);
+    };
+    save("before.run", "/old-about/", "old-report.pdf", 1);
+    save("menu.run", "/about/", "old-report.pdf", 1);
+    save("both.run", "/about/", "report.pdf", 0);
+    project.write("other.pdf", "report");
+    save("stable.run", "/old-about/", "other.pdf", 1);
+    project.write("maintenance", "");
+    save("offline.run", "/about/", "report.pdf", 1);
+    fs::remove_file(project.0.path().join("worker.py")).unwrap();
+    let diff = |old: &str, new: &str| {
+        project
+            .invoke(&["run-diff", old, new, "--output-format", "json"])
+            .report()
+    };
+    check_unattributed_finding(&project);
+    let menu = diff("before.run", "menu.run");
+    assert_eq!(menu["counts"]["resolved"], 1, "{menu}");
+    assert_eq!(menu["counts"]["unchanged"], 1, "{menu}");
+    let both = diff("before.run", "both.run");
+    assert_eq!(both["counts"]["resolved"], 1, "{both}");
+    assert_eq!(both["counts"]["uncertain"], 1, "{both}");
+    let reason = "subject artifact dependencies changed";
+    assert!(both.to_string().contains(reason));
+    assert!(
+        project
+            .invoke(&["run-diff", "before.run", "both.run"])
+            .stdout
+            .contains(reason)
+    );
+
+    assert_eq!(diff("stable.run", "both.run")["counts"]["resolved"], 2);
+    let stable: Value =
+        serde_json::from_slice(&fs::read(project.0.path().join("both.run")).unwrap()).unwrap();
+    let pointer = "/file_sets/0/comparison/subject_dependencies";
+    for (value, reason) in [
+        (Value::Null, "declaration missing"),
+        (json!({"values":{"exists":null}}), "dependency unknown"),
+    ] {
+        let mut missing = stable.clone();
+        missing.pointer_mut(pointer).unwrap()["artifact"] = value;
+        project.write("missing.run", missing.to_string());
+        let report = diff("stable.run", "missing.run");
+        assert_eq!(report["counts"]["resolved"], 1, "{report}");
+        assert!(report.to_string().contains(reason), "{report}");
+    }
+    let mut incomplete = stable.clone();
+    incomplete["file_sets"][0]["comparison"]
+        .as_object_mut()
+        .unwrap()
+        .remove("subject_dependencies");
+    project.write("incomplete.run", incomplete.to_string());
+    let incomplete = diff("stable.run", "incomplete.run");
+    assert_eq!(incomplete["counts"]["uncertain"], 2);
+    assert!(
+        incomplete
+            .to_string()
+            .contains("missing subject dependency scope")
+    );
+    let shared = diff("offline.run", "both.run");
+    assert_eq!(shared["counts"]["uncertain"], 2, "{shared}");
+    assert!(shared.to_string().contains("compare dependency changed"));
+}
+
+fn check_unattributed_finding(project: &Project) {
+    let before: Value =
+        serde_json::from_slice(&fs::read(project.0.path().join("before.run")).unwrap()).unwrap();
+    for key in [Value::Null, json!("unknown")] {
+        let mut altered = before.clone();
+        let findings = altered["artifacts"][0]["findings"].as_array_mut().unwrap();
+        let menu = findings
+            .iter_mut()
+            .find(|f| f["subject"] == "menu")
+            .unwrap();
+        menu["subject"] = key;
+        project.write("unattributed.run", altered.to_string());
+        let report = project
+            .invoke(&[
+                "run-diff",
+                "before.run",
+                "unattributed.run",
+                "--output-format",
+                "json",
+            ])
+            .report();
+        assert_eq!(report["counts"]["resolved"], 0, "{report}");
+        assert_eq!(report["counts"]["new"], 1, "{report}");
+        assert_eq!(report["counts"]["uncertain"], 1, "{report}");
+        assert!(
+            report
+                .to_string()
+                .contains("finding conflicts with subject coverage")
+        );
     }
 }

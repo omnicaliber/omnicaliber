@@ -1,0 +1,23 @@
+[
+  {
+    "id": "github-bug",
+    "source": "github",
+    "when": { "artifact": "issue.json", "pointer": "/labels", "contains": "bug" },
+    "target": "body.md",
+    "config": "reproduction.json"
+  },
+  {
+    "id": "published-notes",
+    "source": "notion",
+    "when": { "artifact": "page.json", "pointer": "/properties/Published", "equals": true },
+    "target": "*.txt",
+    "config": "published.json"
+  },
+  {
+    "id": "ticket-bug",
+    "source": "sample/ticket",
+    "when": { "artifact": "source-metadata.json", "pointer": "/kind", "equals": "bug" },
+    "target": "source-body.md",
+    "config": "reproduction.json"
+  }
+]

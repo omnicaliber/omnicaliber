@@ -1,3 +1,9 @@
+export type {
+  Enumerated,
+  Fetched,
+  FetchedArtifact,
+  ListedResource,
+} from '../../schemas/worker-protocol/typescript/worker-protocol.ts';
 export { LocatedText } from './located-text.ts';
 export { WorkerDecisions } from './worker/decisions.ts';
 export {
@@ -37,6 +43,7 @@ export {
   ResultCollector,
 } from './worker/invocation.ts';
 export {
+  Fetcher,
   inputRule,
   scalarRule,
   Worker,

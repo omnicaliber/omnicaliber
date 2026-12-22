@@ -62,6 +62,7 @@ fn rules_that_depend_on_other_files_declare_project() {
     assert_eq!(
         project,
         [
+            "omnicaliber/fact-check-with-approved-sources",
             "omnicaliber/image-alt-jev",
             "omnicaliber/link-text-matches-destination",
             "omnicaliber/references-exist",

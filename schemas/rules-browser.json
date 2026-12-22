@@ -1274,6 +1274,72 @@
     "supports_confidence_threshold": false
   },
   {
+    "analysis": "linked-source",
+    "asynchronous": true,
+    "availability": {
+      "available": false,
+      "reason": "this analysis or host service is unavailable in the browser"
+    },
+    "fix": "Compare the cited passages, check the scope and correct the promise or the approved policy.",
+    "fix_safety": null,
+    "id": "omnicaliber/fact-check-with-approved-sources",
+    "limitations": [
+      "Select Markdown or plain text files and name each reference relative to the checkout root. Only selected sentences are checked. An unresolved comparison is not a contradiction.",
+      "Requires a budget for OpenRouter decisions and GPT-4.1 Mini. Use `--plan` to estimate selection before sending content. Executed JSON reports include approved text."
+    ],
+    "locality": "project",
+    "on_by_default": false,
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "claim_contains": {
+          "default": [],
+          "description": "Select sentences containing any of these strings, ignoring case.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_claims": {
+          "default": 16,
+          "description": "First matching sentences to consider, in document order.",
+          "format": "uint",
+          "maximum": 128,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "references": {
+          "description": "Markdown and plain text paths relative to the checkout root.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "description": "Shared applicability, such as product, plan and period.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "references",
+        "scope"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A proposal can promise a service that its contract limits to a different plan or time of day.",
+    "semantics": "1",
+    "services": [
+      "decision-model",
+      "document-review"
+    ],
+    "severity": "error",
+    "summary": "Reports claims that contradict approved documents and flags disagreements among the references.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
     "analysis": "markdown-metadata",
     "asynchronous": false,
     "availability": {

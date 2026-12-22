@@ -67,6 +67,7 @@ impl Config {
             || manifest.browser_module.is_some()
             || manifest.encoding.is_some()
             || !manifest.reporters.is_empty()
+            || !manifest.fetchers.is_empty()
             || manifest.rules.values().any(|r| {
                 r.requires != ["prose"]
                     || !r.services.is_empty()

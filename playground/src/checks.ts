@@ -49,6 +49,7 @@ const serviceNames: Record<RuleService, string> = {
   'url-retrieval': 'URL retrieval',
   'issue-states': 'GitHub issue states',
   'project-files': 'project files',
+  'document-review': 'approved document review',
 };
 
 export function requiresModel(rule: CatalogRule): boolean {
@@ -177,6 +178,10 @@ export function defaultOptions(rule: CatalogRule): string {
     },
     'omnicaliber/email-address-policy': {
       allowlist: ['example.com', '*.example.com'],
+    },
+    'omnicaliber/fact-check-with-approved-sources': {
+      references: ['examples/approved-source/contract.md'],
+      scope: 'Enterprise support',
     },
     'omnicaliber/link-text-matches-destination': {
       patterns: [

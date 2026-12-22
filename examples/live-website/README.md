@@ -31,7 +31,8 @@ node javascript/src/website-cli.mjs http://127.0.0.1:8000/mixed.html \
 
 The output directory must not already exist. To check your own website, replace
 the URL and choose a readiness selector that identifies its loaded content.
-Use a different output directory for each capture.
+Use a different output directory for each capture. Website evidence includes
+full URLs. Keep credentials out of URLs, including queries and fragments.
 
 ## Rules and expected results
 
@@ -161,3 +162,88 @@ images are outside coverage. Context limits, missing pixels, hash mismatches,
 observed DOM changes, and provider failures remain incomplete results. Animation
 and CSS-only changes are not frozen; inspect the captured pixels when reviewing
 a finding. Neither this rule nor axe proves a page accessible.
+
+## Recheck saved evidence
+
+Use a local ruleset to check the saved HTML without reopening the page.
+
+```sh
+node javascript/src/website-cli.mjs --replay website-mixed \
+  --lint ./target/debug/omnicaliber --config examples/live-website/prose.json
+```
+
+With the original website policy, replay names the axe rules that need a live
+browser and exits 2. It still reports prose findings. Replay checks hashes
+before using saved files. Use trusted captures and policies. A model rule
+can still call its provider.
+
+## Audit the deployed documentation
+
+From the repository root, check the pages in the documentation sitemap.
+This example uses deterministic rules. Choose a new directory for each run.
+
+```sh
+node javascript/src/website-cli.mjs \
+  --sitemap https://www.omnicaliber.com/sitemap-index.xml \
+  --output docs-audit --lint ./target/debug/omnicaliber \
+  --config examples/live-website/prose.json
+```
+
+Read `docs-audit/batch.json` to match each numbered directory to a listed URL.
+Check discovery separately from the page totals. If a child sitemap fails,
+every known page could pass while part of the inventory remains unknown.
+Trust the sitemap and its pages before running a browser against them.
+The host checks the origin of listed URLs but allows page redirects.
+
+Recheck just the placeholder links without opening a browser or fetching
+the sitemap again.
+
+```sh
+node javascript/src/website-cli.mjs --replay-batch docs-audit \
+  --lint ./target/debug/omnicaliber --config examples/live-website/prose.json \
+  --rule omnicaliber/html-placeholder-link
+```
+
+The [batch limits](../../docs/requirements/websites.md#sitemap-discovery-and-coverage)
+bound the work. An incomplete audit exits 2 even if some pages have findings.
+Replay preserves those gaps.
+
+## Check an issue or a Notion page
+
+Choose the website command above to check the visible interface. Choose the
+API commands below to check the author's content. Replace the URLs with
+resources you can read. Use a fresh private output directory for each capture.
+The files can contain private text.
+
+Set `GITHUB_TOKEN` in the environment for private issues. This example checks
+every issue for a label and a level-two heading named "Steps to reproduce".
+For a mix of bugs and feature requests, use a [resource policy](../resource-policies/README.md)
+to require the heading only on issues labeled `bug`.
+
+```sh
+node javascript/src/remote-cli.mjs github https://github.com/OWNER/REPO/issues/123 \
+  --output issue-capture --lint ./target/debug/omnicaliber --config examples/remote.json
+```
+
+Set `NOTION_TOKEN` for an integration that can read the page. The same policy
+checks the page title and looks for em dashes in nested text blocks. For a
+finding on a block, append a hash sign and the filename without `.txt` to
+the page URL. A failed subtree still allows findings on other blocks.
+
+```sh
+node javascript/src/remote-cli.mjs notion https://www.notion.so/Notes-0123456789abcdef0123456789abcdef \
+  --output page-capture --lint ./target/debug/omnicaliber --config examples/remote.json
+```
+
+Omit both lint options to capture only. To try a different policy against
+the saved inputs, replace the config in this command. Use `page-capture`
+instead for the Notion example.
+
+```sh
+node javascript/src/remote-cli.mjs replay issue-capture \
+  --lint ./target/debug/omnicaliber --config examples/remote.json
+```
+
+Check `manifest.json` for the retrieval scope, file hashes and failures.
+Exit 2 indicates incomplete evidence or execution failure. Exit 1 means a
+finding reached the configured severity threshold.

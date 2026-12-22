@@ -97,7 +97,7 @@ pub struct Declarations {
 ///
 /// Rust `const` and `static` items are read at any depth. JavaScript and
 /// TypeScript `const`, `let`, and `var` declarations and Python assignments are
-/// read at module scope, where a name has one binding. Destructuring patterns
+/// read at module scope, one occurrence per binding. Destructuring patterns
 /// are skipped. Parse errors keep the declarations the parser recovered.
 #[must_use]
 pub fn extract_declarations(source: &str, language: Language) -> Declarations {
@@ -178,6 +178,21 @@ fn named_children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
         .filter(|child| !child.is_extra())
         .collect();
     children.into_iter()
+}
+
+fn python_assignment_name(mut target: Node<'_>) -> Option<Node<'_>> {
+    while target.kind() == "tuple_pattern" {
+        // A comma distinguishes unpacking from grouping, even with one name.
+        let mut cursor = target.walk();
+        if target
+            .children(&mut cursor)
+            .any(|child| child.kind() == ",")
+        {
+            return None;
+        }
+        target = named_children(target).next()?;
+    }
+    (target.kind() == "identifier").then_some(target)
 }
 
 struct Reader<'a> {
@@ -266,22 +281,28 @@ impl Reader<'_> {
             }
             let Some(assignment) = statement
                 .named_child(0)
-                .filter(|child| child.kind() == "assignment")
+                .filter(|child| matches!(child.kind(), "assignment" | "augmented_assignment"))
             else {
                 continue;
             };
             let Some(name) = assignment
                 .child_by_field_name("left")
-                .filter(|left| left.kind() == "identifier")
+                .and_then(python_assignment_name)
             else {
                 continue;
             };
-            declarations.push(self.declaration(
-                statement,
-                name,
-                assignment.child_by_field_name("right"),
-                Kind::Variable,
-            ));
+            let right = assignment.child_by_field_name("right");
+            let declaration = if assignment.kind() == "augmented_assignment" {
+                // The operand locates the update but cannot supply the resulting value or parts.
+                Declaration {
+                    value: Value::not_evaluable("augmented assignment"),
+                    value_span: right.map(|node| node.byte_range()),
+                    ..self.declaration(statement, name, None, Kind::Variable)
+                }
+            } else {
+                self.declaration(statement, name, right, Kind::Variable)
+            };
+            declarations.push(declaration);
         }
     }
 
@@ -671,6 +692,33 @@ mod tests {
         assert_eq!(declarations[0].value, declarations[1].value);
         for decl in &declarations[2..] {
             assert!(matches!(decl.value, Value::NotEvaluable(_)));
+        }
+    }
+
+    #[test]
+    fn python_augmented_assignments_keep_operand_evidence() {
+        let source = "(é) = 1\n# scale\n((é)) *= 3\né += (4,)\n(a,) = (1,)\n(b, c) = (2, 3)\nx.y += 5\nx[0] += 6\ndef f():\n    local += 7\n";
+        let result = extract_declarations(source, Language::Python);
+        assert_eq!(result.errors, Vec::<String>::new());
+        let [first, scale, append] = result.declarations.as_slice() else {
+            panic!("{result:?}");
+        };
+        assert_eq!(first.value, Value::Number("1".into()));
+        assert_eq!(comment_text(scale), ["scale"]);
+        for (update, statement, operand) in
+            [(scale, "((é)) *= 3", "3"), (append, "é += (4,)", "(4,)")]
+        {
+            assert_eq!(&source[update.span.clone()], statement);
+            assert_eq!(&source[update.name_span.clone()], "é");
+            assert_eq!(
+                update.value_span.clone().map(|span| &source[span]),
+                Some(operand)
+            );
+            assert_eq!(
+                update.value,
+                Value::NotEvaluable("augmented assignment".into())
+            );
+            assert_eq!(update.parts, []);
         }
     }
 

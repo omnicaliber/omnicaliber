@@ -11,7 +11,51 @@ from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
-from omnicaliber_worker import CAPABILITY, Facts, Rule, Scalars, Worker
+from omnicaliber_worker import (
+    CAPABILITY,
+    Facts,
+    Fetched,
+    Fetcher,
+    Rule,
+    Scalars,
+    Worker,
+)
+
+
+class FetcherTests(unittest.TestCase):
+    def test_fetch_only_export_isolates_failures_and_keeps_partial_evidence(self):
+        calls = []
+        result: Fetched = {
+            "id": "A",
+            "scope": "body",
+            "artifacts": [],
+            "errors": ["missing"],
+        }
+
+        def fetch(url):
+            calls.append(url)
+            if url.endswith("/private"):
+                raise OSError("secret")
+            return result
+
+        worker = Worker("sample", "1", {"ticket": Fetcher(fetch)})
+        request = {
+            "protocol": 2,
+            "request": 1,
+            "export": "ticket",
+            "options": {},
+            "url": "https://example.org/private",
+            "operation": "fetch",
+        }
+        for operation in ("enumerate", "check-inputs@1", "fetch"):
+            (reply,) = worker.respond({**request, "operation": operation})
+            self.assertNotIn("secret", reply["error"])
+            self.assertNotIn("result", reply)
+        url = "https://example.org/A"
+        (reply,) = worker.respond({**request, "request": 2, "url": url})
+        self.assertEqual(reply["request"], 2)
+        self.assertEqual(reply["result"], result)
+        self.assertEqual(calls, [request["url"], url])
 
 
 class WorkerSdkTests(unittest.TestCase):

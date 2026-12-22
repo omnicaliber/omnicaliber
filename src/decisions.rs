@@ -366,6 +366,8 @@ pub struct OpenRouter {
     /// verifier rides alongside so the omnicaliber/fact-check rule can reach it without a
     /// second provider threaded through every lint entry point (ADR 0023).
     verifier: Option<Arc<OpenRouter>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) review_generator: Option<Arc<crate::generation::Client>>,
 }
 impl OpenRouter {
     /// Construct a provider with a host-owned transport and no persistent cache.
@@ -411,6 +413,8 @@ impl OpenRouter {
             artifact: None,
             sources: BTreeMap::new(),
             cancel: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            review_generator: None,
             verifier: None,
             #[cfg(not(target_arch = "wasm32"))]
             endpoint: "host-transport".into(),
@@ -518,9 +522,20 @@ impl OpenRouter {
             artifact: None,
             sources: BTreeMap::new(),
             cancel: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            review_generator: None,
             verifier: None,
             host_cache_identity: None,
         })
+    }
+
+    /// Supply the companion client for rules that declare document review.
+    /// The review engine verifies that the clients share a budget.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn with_review_generator(mut self, client: crate::generation::Client) -> Self {
+        self.review_generator = Some(Arc::new(client));
+        self
     }
 
     /// Attach a distinct web-grounded verifier used only for omnicaliber/fact-check verdicts.

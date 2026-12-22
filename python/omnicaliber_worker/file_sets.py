@@ -204,6 +204,7 @@ class CollectedSets(_TargetCount, _Dependencies, Mapping[str, CollectedSet]):
     """The sets of a rule by their names in the manifest."""
 
     def __init__(self, sets: Mapping[str, Mapping]) -> None:
+        self._subject_dependencies: dict[str, dict] | None = None
         self._subjects: list[str] | None = None
         self._sets = {
             name: CollectedSet(
@@ -213,8 +214,17 @@ class CollectedSets(_TargetCount, _Dependencies, Mapping[str, CollectedSet]):
             for name, given in sets.items()
         }
 
-    def report_subjects(self, subjects: Iterable[str]) -> None:
-        """Name every independently checked subject, including clean ones."""
+    def report_subjects(
+        self,
+        subjects: Iterable[str],
+        *,
+        dependencies: Mapping[str, Mapping[str, str | None]] | None = None,
+    ) -> None:
+        """Name every checked subject, including clean ones.
+
+        Declare shared inputs with declare_dependencies. If any subject has
+        extra inputs, give each subject its own map, even when empty.
+        """
         keys = list(subjects)
         if (
             self._subjects is not None
@@ -222,6 +232,15 @@ class CollectedSets(_TargetCount, _Dependencies, Mapping[str, CollectedSet]):
             or len(keys) != len(set(keys))
         ):
             raise ValueError("report unique nonempty subject names once")
+        if dependencies is not None:
+            if set(dependencies) != set(keys):
+                raise ValueError("declare dependencies for every checked subject")
+            entries = {}
+            for key, values in dependencies.items():
+                declaration = _Dependencies()
+                declaration.declare_dependencies(values)
+                entries[key] = declaration._declaration()["dependencies"]
+            self._subject_dependencies = entries
         self._subjects = keys
 
     def __getitem__(self, name: str) -> CollectedSet:
@@ -294,4 +313,6 @@ class FileSetRule:
         }
         if sets._subjects is not None:
             result["subjects"] = sets._subjects
+        if sets._subject_dependencies is not None:
+            result["subject_dependencies"] = sets._subject_dependencies
         return result

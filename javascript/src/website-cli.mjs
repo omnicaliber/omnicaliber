@@ -1,13 +1,20 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { readManifest, verifyArtifact } from './remote.mjs';
+import { redactUrls } from './remote-batch.mjs';
+import { auditSitemap } from './sitemap.mjs';
 import { captureWebsite } from './website.mjs';
 
 const help = `Usage: node javascript/src/website-cli.mjs URL --output NEW_DIRECTORY [options]
 Capture a live page for omnicaliber. Requires Playwright's Chromium or Google Chrome.
 
+  --sitemap URL               Audit listed pages instead of a positional URL (requires --output, --lint and --config)
+  --replay-batch DIR          Recheck a sitemap batch with --lint and --config
+  --replay DIR                Instead of URL and --output, lint saved evidence with --lint and --config
   --mode rendered|static       Default: rendered; static disables JavaScript
   --channel chromium|chrome   Default: bundled Chromium; chrome uses installed Chrome
   --ready-selector CSS        Wait for a visible element after the load event
@@ -23,11 +30,15 @@ Provider findings are saved in providers/PROVIDER/report.json.
 Without --lint, saves artifacts only. No crawl or screenshot comparison is performed.
 `;
 
+let temporary;
 try {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       help: { type: 'boolean' },
+      sitemap: { type: 'string' },
+      'replay-batch': { type: 'string' },
+      replay: { type: 'string' },
       output: { type: 'string' },
       mode: { type: 'string' },
       channel: { type: 'string' },
@@ -43,8 +54,34 @@ try {
   });
   if (values.help) {
     process.stdout.write(help);
+  } else if ('sitemap' in values || 'replay-batch' in values) {
+    if (
+      positionals.length > 0 ||
+      values.replay !== undefined ||
+      ('replay-batch' in values
+        ? !values['replay-batch'] ||
+          Object.keys(values).some(
+            (key) =>
+              !['replay-batch', 'lint', 'config', 'budget', 'rule'].includes(
+                key,
+              ),
+          )
+        : !values.output || !values.sitemap)
+    ) {
+      throw new Error(help);
+    }
+    process.exitCode = await auditSitemap(values);
   } else {
-    if (positionals.length !== 1 || !values.output) {
+    if (
+      values.replay
+        ? positionals.length ||
+          !values.lint ||
+          Object.keys(values).some(
+            (key) =>
+              !['replay', 'config', 'lint', 'rule', 'budget'].includes(key),
+          )
+        : positionals.length !== 1 || !values.output
+    ) {
       throw new Error(help);
     }
     if (!values.lint && (values.rule || values.config)) {
@@ -53,7 +90,14 @@ try {
     if (values.budget && !values.lint) {
       throw new Error('--budget requires --lint');
     }
-    const output = path.resolve(values.output);
+    const output = path.resolve(values.replay ?? values.output);
+    const saved = values.replay ? await readManifest(output) : undefined;
+    if (saved && !['static', 'rendered'].includes(saved.mode)) {
+      throw new Error('Expected a website capture');
+    }
+    if (saved) {
+      values.mode = saved.mode;
+    }
     const html = values.mode === 'static' ? 'source.html' : 'rendered.html';
     let plan = {
       providers: [],
@@ -99,24 +143,47 @@ try {
         plan.analyses[id] !== 'image-alt' &&
         !imageAnalyses.has(plan.analyses[id]),
     );
-    const manifest = await captureWebsite({
-      url: positionals[0],
-      output,
-      mode: values.mode,
-      channel: values.channel,
-      readySelector: values['ready-selector'],
-      providers: plan.providers,
-      analyses: contextualRules.length > 0 ? ['image-alt'] : [],
-      ...(values.width && { width: Number(values.width) }),
-      ...(values.height && { height: Number(values.height) }),
-      ...(values.timeout && { timeout: Number(values.timeout) }),
-    });
+    const manifest =
+      saved ??
+      (await captureWebsite({
+        url: positionals[0],
+        output,
+        mode: values.mode,
+        channel: values.channel,
+        readySelector: values['ready-selector'],
+        providers: plan.providers,
+        analyses: contextualRules.length > 0 ? ['image-alt'] : [],
+        ...(values.width && { width: Number(values.width) }),
+        ...(values.height && { height: Number(values.height) }),
+        ...(values.timeout && { timeout: Number(values.timeout) }),
+      }));
     process.stdout.write(`${path.join(output, 'manifest.json')}\n`);
+    const sourceUrl = new URL(manifest.requestedUrl);
+    process.stdout.write(`${sourceUrl.origin}${sourceUrl.pathname}\n`);
     for (const error of manifest.errors) {
-      process.stderr.write(`${error}\n`);
+      process.stderr.write(`${redactUrls(error)}\n`);
     }
-    let status = manifest.complete ? 0 : 2;
-    for (const provider of manifest.providers) {
+    let status = manifest.complete && manifest.errors.length === 0 ? 0 : 2;
+    if (saved) {
+      for (const provider of plan.providers) {
+        process.stderr.write(
+          Object.keys(provider.rules).join(', ') +
+            ': requires a live browser session\n',
+        );
+        status = 2;
+      }
+      if (contextualRules.length > 0 && !manifest.imageAlt) {
+        process.stderr.write(
+          contextualRules.join(', ') +
+            ': needs image contexts captured in a live browser session\n',
+        );
+        status = 2;
+        contextualRules.length = 0;
+      }
+      temporary = await mkdtemp(path.join(os.tmpdir(), 'omnicaliber-replay-'));
+    }
+    const reports = saved ? [] : manifest.providers;
+    for (const provider of reports) {
       status = Math.max(
         status,
         { clean: 0, findings: 1, error: 2 }[provider.gate] ?? 2,
@@ -125,16 +192,43 @@ try {
         process.stdout.write(`${path.join(output, provider.report)}\n`);
       }
       for (const failure of provider.failures) {
-        process.stderr.write(`${failure.extension}: ${failure.message}\n`);
+        process.stderr.write(
+          `${failure.extension}: ${redactUrls(failure.message)}\n`,
+        );
       }
     }
-    const nativeConfig = path.join(output, 'resolved-native-rules.json');
+    const nativeConfig = path.join(
+      temporary ?? output,
+      'resolved-native-rules.json',
+    );
     if (values.lint) {
       await writeFile(nativeConfig, JSON.stringify(plan.native, null, 2), {
         flag: 'wx',
       });
     }
-    if (values.lint && manifest.complete && plan.workers.length > 0) {
+    async function available(file) {
+      if (!saved) {
+        return manifest.complete;
+      }
+      try {
+        const artifact = manifest.artifacts.find((item) => item.path === file);
+        if (!artifact) {
+          throw new Error(`Missing artifact: ${file}`);
+        }
+        await verifyArtifact(output, artifact);
+        return true;
+      } catch (error) {
+        process.stderr.write(`${redactUrls(error.message)}\n`);
+        status = 2;
+        return false;
+      }
+    }
+    const canCheckHtml = Boolean(
+      values.lint &&
+        (plan.workers.length > 0 || contentRules.length > 0) &&
+        (await available(html)),
+    );
+    if (canCheckHtml && plan.workers.length > 0) {
       const result = spawnSync(
         values.lint,
         [
@@ -153,9 +247,11 @@ try {
         [0, 1, 2].includes(result.status) ? result.status : 2,
       );
     }
-    if (values.lint && manifest.complete) {
+    if (values.lint && (saved || manifest.complete)) {
       const inputs =
-        contentRules.length > 0 ? [{ file: html, rules: contentRules }] : [];
+        canCheckHtml && contentRules.length > 0
+          ? [{ file: html, rules: contentRules }]
+          : [];
       for (const rule of imageRules) {
         const artifacts = manifest.artifacts.filter(
           (artifact) =>
@@ -178,6 +274,9 @@ try {
         );
       }
       for (const input of inputs) {
+        if (input.file !== html && !(await available(input.file))) {
+          continue;
+        }
         const arguments_ = [
           'check',
           '--config',
@@ -201,6 +300,15 @@ try {
       }
     }
     if (contextualRules.length > 0) {
+      const accounting =
+        saved && values.budget
+          ? await mkdtemp(path.join(output, 'replay-'))
+          : output;
+      if (accounting !== output) {
+        process.stdout.write(
+          `${path.join(accounting, 'model-accounting.json')}\n`,
+        );
+      }
       const result = spawnSync(
         values.lint,
         [
@@ -214,7 +322,7 @@ try {
                 '--budget',
                 path.resolve(values.budget),
                 '--accounting-report',
-                path.join(output, 'model-accounting.json'),
+                path.join(accounting, 'model-accounting.json'),
               ]
             : []),
           ...contextualRules.flatMap((rule) => ['--rule', rule]),
@@ -234,6 +342,10 @@ try {
     process.exitCode = status;
   }
 } catch (error) {
-  process.stderr.write(`${error.message}\n`);
+  process.stderr.write(`${redactUrls(error.message)}\n`);
   process.exitCode = 2;
+} finally {
+  if (temporary) {
+    await rm(temporary, { recursive: true, force: true });
+  }
 }

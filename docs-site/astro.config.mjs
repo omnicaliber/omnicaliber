@@ -42,6 +42,7 @@ export default defineConfig({
             { label: 'Add skills to your agent', slug: 'how-to/agent-skills' },
             { label: 'Build the CLI from source', slug: 'how-to/build-cli' },
             { label: 'Check a local file', slug: 'how-to/check-local-files' },
+            { label: 'Check remote content', slug: 'how-to/remote-content' },
             {
               label: 'Check prose and images with Pangram',
               slug: 'how-to/pangram',

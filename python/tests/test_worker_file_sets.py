@@ -67,7 +67,9 @@ class FileSetTests(unittest.TestCase):
     def test_stage_declarations_and_subjects(self):
         def compare(sets, _options):
             sets.declare_dependencies({"catalog": "r7"})
-            sets.report_subjects(["moto"])
+            sets.report_subjects(
+                ["moto", "redis"], dependencies={"moto": {"pin": None}, "redis": {}}
+            )
             yield sets["usages"].files[0].finding("pin", subject="moto")
 
         collected = respond(
@@ -75,7 +77,11 @@ class FileSetTests(unittest.TestCase):
         )
         self.assertEqual(collected["result"]["dependencies"], {"values": {}})
         result = respond(COMPARE, compare=compare)["result"]
-        self.assertEqual(result["subjects"], ["moto"])
+        self.assertEqual(result["subjects"], ["moto", "redis"])
+        self.assertEqual(
+            result["subject_dependencies"],
+            {"moto": {"values": {"pin": None}}, "redis": {"values": {}}},
+        )
         self.assertEqual(result["findings"][0]["subject"], "moto")
         self.assertEqual(result["dependencies"]["values"], {"catalog": "r7"})
 

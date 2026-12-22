@@ -241,6 +241,21 @@ Limitations:
 
 Default severity: `info`. Required analysis: `prose`. Locality: `document`.
 
+## `omnicaliber/fact-check-with-approved-sources`
+
+Reports claims that contradict approved documents and flags disagreements among the references.
+
+A proposal can promise a service that its contract limits to a different plan or time of day.
+
+Compare the cited passages, check the scope and correct the promise or the approved policy.
+
+Limitations:
+
+- Select Markdown or plain text files and name each reference relative to the checkout root. Only selected sentences are checked. An unresolved comparison is not a contradiction.
+- Requires a budget for OpenRouter decisions and GPT-4.1 Mini. Use \`--plan\` to estimate selection before sending content. Executed JSON reports include approved text.
+
+Default severity: `error`. Required analysis: `linked-source`. Locality: `project`.
+
 ## `omnicaliber/front-matter-schema`
 
 A Markdown document's YAML frontmatter does not satisfy the configured JSON Schema.

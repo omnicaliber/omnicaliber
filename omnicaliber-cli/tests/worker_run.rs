@@ -1420,11 +1420,14 @@ impl Project {
     }
 
     async fn policy_with_args(&self, cases: Value, status: i32, args: &[&str]) -> String {
+        self.policy_suite(json!({"cases":cases}), status, args)
+            .await
+    }
+
+    async fn policy_suite(&self, mut suite: Value, status: i32, args: &[&str]) -> String {
         fs::create_dir_all(self.path().join("tests")).unwrap();
-        self.write(
-            "tests/suite.json",
-            &json!({"config":"../omnicaliber.json","cases":cases}).to_string(),
-        );
+        suite["config"] = json!("../omnicaliber.json");
+        self.write("tests/suite.json", &suite.to_string());
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(20),
             tokio::process::Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
@@ -1440,6 +1443,130 @@ impl Project {
         assert_eq!(output.status.code(), Some(status), "{output:?}");
         String::from_utf8(output.stderr).unwrap()
     }
+}
+
+fn counted_policy() -> Project {
+    let project = Project::new(
+        &json!({
+            "rules":{"team/check":{"severity":"warning"},"omnicaliber/no-em-dash":{}},
+            "overrides":[{"files":["strict.md"],"rules":{"team/check":{"severity":"error"}}}]
+        }),
+        &format!(
+            "{FLAG_BAD}
+result['targets_examined'] = 1
+if 'broken' in text:
+    result['errors'] = ['bad-header']
+if 'edit' in text:
+    open(__file__, 'a').write('\\n# changed implementation\\n')
+"
+        ),
+    );
+    let worker = format!(
+        "open('events','a').write('start\\n')\n{}\nopen('events','a').write('closed\\n')\n",
+        project.read("worker.py")
+    );
+    project.write("worker.py", &worker);
+    project
+}
+
+#[tokio::test]
+async fn project_policy_reuses_only_named_workers_across_independent_cases() {
+    let project = counted_policy();
+    let mut cases = json!([
+        {"name":"warning","path":"a.md","text":"bad — idea","expect":[
+            {"rule":"team/check","findings":[{"line":1,"severity":"warning"}]},
+            {"rule":"omnicaliber/no-em-dash","lines":[1]}]},
+        {"name":"override","path":"strict.md","text":"bad","expect":[
+            {"rule":"team/check","findings":[{"line":1,"severity":"error"}]}]},
+        {"name":"clean","path":"a.md","text":"good","expect":[
+            {"rule":"team/check","lines":[]},{"rule":"omnicaliber/no-em-dash","lines":[]}]}
+    ]);
+    for _ in 0..2 {
+        project.write("events", "");
+        let isolated = project.policy(cases.clone(), 0).await;
+        assert_eq!(project.read("events"), "start\nclosed\n".repeat(3));
+        project.write("events", "");
+        let shared = project
+            .policy_suite(json!({"cases":cases,"reuse_workers":["team"]}), 0, &[])
+            .await;
+        assert_eq!(shared, isolated);
+        assert_eq!(project.read("events"), "start\nclosed\n");
+        cases.as_array_mut().unwrap().reverse();
+    }
+    let mut config: Value = serde_json::from_str(&project.read("omnicaliber.json")).unwrap();
+    config["plugins"].as_array_mut().unwrap().push(json!({
+        "manifest": Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/plugins/phrases.json"),
+        "version":"1.0.0"
+    }));
+    project.write("omnicaliber.json", &config.to_string());
+    project.write("events", "");
+    project
+        .policy_suite(json!({"cases":cases,"reuse_workers":["phrases"]}), 0, &[])
+        .await;
+    assert_eq!(project.read("events"), "start\nclosed\n".repeat(3));
+}
+
+#[tokio::test]
+async fn project_policy_retires_workers_before_recovery() {
+    let project = counted_policy();
+    let good = json!({"name":"next","path":"a.md","text":"good","expect":[{"rule":"team/check","lines":[]}]});
+    for (text, status) in [
+        ("bad", 1),
+        ("broken", 2),
+        ("edit", 2),
+        ("expected broken", 0),
+    ] {
+        let mut first = good.clone();
+        first["name"] = json!("first");
+        first["text"] = json!(text);
+        if text == "expected broken" {
+            first["expect"] = json!([]);
+            first["stop"] =
+                json!({"rule":"team/check","status":"failed","reason_contains":"bad-header"});
+        }
+        let cases = json!([first, good]);
+        let isolated = project.policy(cases.clone(), status).await;
+        project.write("events", "");
+        let shared = project
+            .policy_suite(json!({"cases":cases,"reuse_workers":["team"]}), status, &[])
+            .await;
+        assert_eq!(shared, isolated);
+        assert!(!shared.contains("FAIL next"), "{shared}");
+        assert_eq!(
+            project.read("events"),
+            "start\nclosed\n".repeat(2),
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn project_policy_rejects_non_process_ids_before_running_cases() {
+    let project = counted_policy();
+    project.write(
+        "browser.json",
+        &json!({"protocol":2,"id":"browser","version":"1.0.0",
+        "browser_module":"scanner.mjs","rules":{"scan":{"requires":["omnicaliber/live-page@1"],
+        "options_schema":{"type":"object"}}}})
+        .to_string(),
+    );
+    project.write("scanner.mjs", "");
+    let mut config: Value = serde_json::from_str(&project.read("omnicaliber.json")).unwrap();
+    config["plugins"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"manifest":"browser.json","version":"1.0.0"}));
+    project.write("omnicaliber.json", &config.to_string());
+    for id in ["missing", "team/check", "browser"] {
+        let error = project.policy_suite(json!({"reuse_workers":[id],"cases":[
+            {"name":"skip","path":"a.md","text":"bad","expect":[{"rule":"team/check","lines":[1]}]}
+        ]}), 2, &[]).await;
+        assert!(
+            error.contains(id) && error.contains("configured process plugin"),
+            "{error}"
+        );
+    }
+    assert_eq!(project.read("events"), "");
 }
 
 #[tokio::test]
@@ -1809,6 +1936,82 @@ async fn project_policy_distinguishes_levels_exemptions_and_silence() {
             .await
             .contains("exactly one")
     );
+}
+
+#[tokio::test]
+async fn project_policy_checks_scope_even_when_both_documents_are_clean() {
+    let mut config: Value =
+        serde_json::from_str(include_str!("../../examples/adr-scope.json")).unwrap();
+    let suite: Value =
+        serde_json::from_str(include_str!("../../examples/adr-scope-suite.json")).unwrap();
+    let cases = &suite["cases"];
+    let project = Project::new(&config, FIND_NOTHING);
+    project.policy(cases.clone(), 0).await;
+    for (key, value) in [("lines", json!([])), ("disabled", json!(true))] {
+        let mut wrong = cases.clone();
+        wrong[0]["expect"][0] = json!({"rule":"omnicaliber/required-sections",(key):value});
+        project.policy(wrong, 1).await;
+    }
+    config["overrides"][0]["files"] = json!(["adrs/*.md"]);
+    project.write("omnicaliber.json", &config.to_string());
+    let errors = project.policy(cases.clone(), 1).await;
+    assert!(
+        errors.contains("expected out of scope for adrs/README.md"),
+        "{errors}"
+    );
+    let mut clean = cases.clone();
+    clean[0]["expect"] = cases[1]["expect"].clone();
+    project.policy(clean, 0).await;
+}
+
+#[tokio::test]
+async fn project_policy_rejects_disabled_skipped_and_unknown_scope_claims() {
+    let dash = "omnicaliber/no-em-dash";
+    let project = Project::new(
+        &json!({"rules":{(dash):{}},
+        "overrides":[{"files":["off.md"],"rules":{(dash):{"enabled":false}}}]}),
+        FIND_NOTHING,
+    );
+    let case = |path: &str, rule: &str| {
+        json!({"name":path,"path":path,"text":"[]",
+        "expect":[{"rule":rule,"out_of_scope":true}]})
+    };
+    let errors = project
+        .policy(json!([case("off.md", dash), case("skip.json", dash)]), 1)
+        .await;
+    for path in ["off.md", "skip.json"] {
+        assert!(
+            errors.contains(&format!("expected out of scope for {path}")),
+            "{errors}"
+        );
+    }
+    project.write("omnicaliber.json", r#"{"rules":{}}"#);
+    project.policy(json!([case("default.md", dash)]), 1).await;
+    for invalid in [json!(false), json!(null)] {
+        let mut wrong = case("a.md", dash);
+        wrong["expect"][0]["out_of_scope"] = invalid;
+        project.policy(json!([wrong]), 2).await;
+    }
+    let mut mixed = case("a.md", dash);
+    mixed["expect"][0]["disabled"] = json!(true);
+    project.policy(json!([mixed]), 2).await;
+    let mut stopped = case("a.md", dash);
+    stopped["stop"] = json!({"rule":dash,"status":"failed","reason_contains":"missing"});
+    project.policy(json!([stopped]), 2).await;
+
+    let failing = Project::new(
+        &both_rules(),
+        "result = {'findings': [], 'errors': ['cannot read input']}",
+    );
+    for rule in ["team/code", "team/typo"] {
+        let errors = failing.policy(json!([case("a.md", rule)]), 2).await;
+        assert!(errors.contains("cannot read input"), "{errors}");
+        assert_eq!(
+            errors.contains("unknown rule"),
+            rule == "team/typo",
+            "{errors}"
+        );
+    }
 }
 
 #[tokio::test]

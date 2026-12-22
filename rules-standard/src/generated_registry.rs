@@ -6,6 +6,7 @@ pub(super) fn suite() -> Vec<Descriptor> {
         Descriptor::of::<super::acronym_expansion::Definition>(),
         Descriptor::of::<super::ai_generated_image::Definition>(),
         Descriptor::of::<super::ai_generated_prose::Definition>(),
+        Descriptor::of::<super::approved_source::Definition>(),
         Descriptor::of::<super::date_interval::Definition>(),
         Descriptor::of::<super::documentation::Definition>(),
         Descriptor::of::<super::documentation_jev::Definition>(),

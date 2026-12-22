@@ -584,6 +584,9 @@ pub enum LinkOutcome {
 pub struct ArtifactReport {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     value_checks: Vec<super::linked_source::ValueCheck>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    document_reviews: Vec<crate::document_review::Report>,
     #[serde(skip_serializing_if = "Option::is_none")]
     partial_values: Option<String>,
     #[serde(skip)]
@@ -907,6 +910,13 @@ impl ArtifactReport {
     #[must_use]
     pub fn claim_analyses(&self) -> &[crate::claims::ClaimAnalysis] {
         &self.claim_analyses
+    }
+
+    /// Reviews retain the approved passages and all selected claim outcomes.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn document_reviews(&self) -> &[crate::document_review::Report] {
+        &self.document_reviews
     }
     /// Read the captured path.
     #[must_use]
@@ -1494,6 +1504,8 @@ impl ArtifactReport {
         self.unread.sort_by_key(|unread| unread.location.span.start);
         self.inputs.extend(other.inputs);
         self.value_checks.extend(other.value_checks);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.document_reviews.extend(other.document_reviews);
         self.partial_values = self.partial_values.take().or(other.partial_values);
         self.findings.extend(other.findings);
         self.resolve_suppression_fixes();
@@ -1563,6 +1575,8 @@ pub struct ArtifactAccumulator {
     selected: Vec<RuleId>,
     pub(super) worker_targets: std::collections::BTreeMap<RuleId, u32>,
     pub(super) empty_targets: std::collections::BTreeMap<RuleId, &'static str>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) document_reviews: Vec<crate::document_review::Report>,
     pub(super) value_checks: Vec<super::linked_source::ValueCheck>,
     pub(super) partial_values: Option<String>,
     inputs: std::collections::BTreeMap<String, std::collections::BTreeMap<String, InputSource>>,
@@ -1624,6 +1638,8 @@ impl ArtifactAccumulator {
             revision: None,
             snapshot: None,
             value_checks: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            document_reviews: Vec::new(),
             partial_values: None,
             inputs: std::collections::BTreeMap::default(),
             findings: Vec::new(),
@@ -1835,6 +1851,8 @@ impl ArtifactAccumulator {
             worker_targets: self.worker_targets,
             empty_targets: self.empty_targets,
             value_checks: self.value_checks,
+            #[cfg(not(target_arch = "wasm32"))]
+            document_reviews: self.document_reviews,
             partial_values: self.partial_values,
             inputs: self.inputs,
             completed,

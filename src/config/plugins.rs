@@ -31,6 +31,10 @@ pub(crate) struct Manifest {
     #[serde(default)]
     #[serde(deserialize_with = "unique_map")]
     pub reporters: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fetchers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enumerators: Vec<String>,
 }
 /// The format of a worker's messages.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -208,10 +212,13 @@ pub(crate) fn schema_with_location(
     let validator = jsonschema::validator_for(schema)
         .map_err(|e| format!("{name}: invalid options schema: {e}"))?;
     validator.validate(value).map_err(|e| {
-        locate(
-            e.instance_path().as_str(),
-            format!("{name}: invalid options at {}: {e}", e.instance_path()),
-        )
+        let path = e.instance_path().as_str();
+        let message = if path.is_empty() {
+            format!("{name}: invalid options: {e}")
+        } else {
+            format!("{name}: invalid options at {path}: {e}")
+        };
+        locate(path, message)
     })
 }
 pub(crate) fn identity(id: &str) -> Result<(), String> {

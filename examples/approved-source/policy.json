@@ -1,0 +1,11 @@
+{
+  "rules": {
+    "omnicaliber/fact-check-with-approved-sources": {
+      "options": {
+        "references": ["examples/approved-source/contract.md"],
+        "scope": "Enterprise support",
+        "max_claims": 4
+      }
+    }
+  }
+}

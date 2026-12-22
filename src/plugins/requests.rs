@@ -48,6 +48,8 @@ macro_rules! host_requests {
 }
 host_requests!(
     AdaptRequest,
+    EnumerateRequest[FACTS, SENDS_FACTS],
+    FetchRequest[FACTS, SENDS_FACTS],
     ReportRequest,
     InputCheckRequest[FACTS, SENDS_FACTS, DECIDES],
     InputPlanRequest[FACTS, SENDS_FACTS],
@@ -139,6 +141,36 @@ mod tests {
         };
         assert_eq!(options, &json!({"custom": [null, {"nested": true}, 42]}));
         wire
+    }
+
+    #[test]
+    fn source_requests_preserve_wire_contract() {
+        let options = object(&json!({"custom": [null, {"nested": true}, 42]})).unwrap();
+        let export = "example".to_owned();
+        check(
+            EnumerateRequest {
+                export: export.clone(),
+                operation: EnumerateRequestOperation::Enumerate,
+                options: options.clone(),
+                protocol: 99,
+                request: UNNUMBERED,
+                url: "https://example.org/tickets".into(),
+            },
+            "EnumerateRequest",
+            "enumerate",
+        );
+        check(
+            FetchRequest {
+                export,
+                operation: FetchRequestOperation::Fetch,
+                options,
+                protocol: 99,
+                request: UNNUMBERED,
+                url: "https://example.org/tickets/42".into(),
+            },
+            "FetchRequest",
+            "fetch",
+        );
     }
 
     #[test]

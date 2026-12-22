@@ -54,6 +54,7 @@ fn evidence<T: serde::de::DeserializeOwned>(
 /// What a compare step returned. An inner error covers only its own finding.
 pub(crate) struct Comparison {
     pub(crate) dependencies: Option<protocol::DependencyDeclaration>,
+    pub(crate) subject_dependencies: Option<BTreeMap<String, protocol::DependencyDeclaration>>,
     pub(crate) subjects: Option<Vec<String>>,
     pub(crate) targets_examined: Option<u32>,
     pub(crate) findings: Vec<Result<Compared, String>>,
@@ -193,6 +194,7 @@ impl Host {
         let mut errors = Vec::new();
         let targets_examined = super::adapters::take_count(&mut result, &mut errors);
         let dependencies = evidence(&mut result, "dependencies", &mut errors);
+        let subject_dependencies = evidence(&mut result, "subject_dependencies", &mut errors);
         let subjects = evidence(&mut result, "subjects", &mut errors);
         let rest: protocol::Compared = serde_json::from_value(result)
             .map_err(|error| format!("invalid compare result: {error}"))?;
@@ -217,6 +219,7 @@ impl Host {
         errors.extend(rest.errors);
         Ok(Comparison {
             dependencies,
+            subject_dependencies,
             subjects,
             targets_examined,
             findings,

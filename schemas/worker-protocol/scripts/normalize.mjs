@@ -60,6 +60,10 @@ const CLOSED = new Set([
   "Compared",
   "MappedText",
   "Adapted",
+  "Enumerated",
+  "ListedResource",
+  "Fetched",
+  "FetchedArtifact",
   "ReportResult",
 ]);
 

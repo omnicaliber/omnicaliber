@@ -1,0 +1,8 @@
+{
+  "id": "board",
+  "version": "1.0.0",
+  "protocol": 2,
+  "command": ["node", "./../../javascript/examples/tickets.ts"],
+  "fetchers": ["ticket"],
+  "enumerators": ["ticket"]
+}

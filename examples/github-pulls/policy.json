@@ -1,0 +1,9 @@
+[
+  {
+    "id": "code-verification",
+    "source": "review/pull",
+    "when": { "artifact": "source-metadata.json", "pointer": "/requires_verification", "equals": true },
+    "target": "source-body.md",
+    "config": "verification.json"
+  }
+]

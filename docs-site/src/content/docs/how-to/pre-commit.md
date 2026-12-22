@@ -143,6 +143,21 @@ The missing flag stays uncertain because the second run skipped the registry.
 The worker declares that it reads no external inputs.
 It calls `member.declare_dependencies({})` during collection and `sets.declare_dependencies({})` during comparison.
 
+### Verify each subject
+
+<!-- TODO(release:0.15.0): Verify that run-diff compares inputs for each subject. -->
+
+**Unreleased.** [Build the CLI from `main`](/how-to/build-cli/) to compare inputs for each subject.
+
+Suppose you fix a menu link and add a missing featured file in one edit.
+The worker [declares the file lookup](/how-to/python-rule/#declare-inputs-for-each-subject) only for the featured file.
+Run `omnicaliber run-diff before.run after.run` after both checks pass.
+
+With matching shared evidence, the menu finding counts as resolved.
+The featured file finding stays uncertain because the lookup changed from missing to present.
+If either run declares inputs per subject, both runs need an entry for that subject.
+A missing entry or an unknown value leaves that repair uncertain.
+
 ## Change the files that the hook checks
 
 The 0.12.0 hooks pass filenames to the CLI before it selects files for ordinary checks.

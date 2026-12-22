@@ -93,11 +93,53 @@ model Request {
 
 /** A request for one export, which takes one response. */
 model ExportRequest extends Request {
-  /** Exported adapter, rule, or reporter name within the worker. */
+  /** Exported adapter, fetcher, rule, or reporter name within the worker. */
   export: string;
 
   /** Caller-supplied options, validated against the export's own schema. */
   options: Record<unknown>;
+}
+
+/** Read one resource using a repository-defined fetcher. */
+model FetchRequest extends ExportRequest {
+  operation: "fetch";
+  url: string;
+}
+
+/** List one bounded collection through an explicitly selected fetcher. */
+model EnumerateRequest extends ExportRequest {
+  operation: "enumerate";
+  url: string;
+}
+
+/** Omit evidence to request a subsequent fetch by the same export. */
+model ListedResource {
+  id: string;
+  url: string;
+  revision: string;
+  evidence?: Fetched;
+}
+
+/** Discovery coverage is independent of the completeness of each capture. */
+model Enumerated {
+  scope: string;
+  items: ListedResource[];
+  errors: string[];
+}
+
+/** Text representation. The host derives the filename from the name and format. */
+model FetchedArtifact {
+  name: string;
+  format: "md" | "txt" | "json" | "html";
+  content: string;
+}
+
+/** A worker reports missing coverage alongside the inputs it obtained. */
+model Fetched {
+  id: string;
+  scope: string;
+  artifacts: FetchedArtifact[];
+  errors: string[];
 }
 
 /** Decode a source document into mapped prose fragments. */
@@ -444,6 +486,8 @@ model Compared {
   dependencies?: DependencyDeclaration;
   /** Stable subjects actually checked. Omit only for a whole-set judgment. */
   subjects?: string[];
+  /** Additional external inputs per checked subject, including clean subjects. */
+  subject_dependencies?: Record<DependencyDeclaration>;
   /** Number of distinct targets this rule examined during this call. */
   @minValue(0)
   @maxValue(4294967295)
@@ -508,6 +552,14 @@ model CollectResponse extends Response {
 
 model CompareResponse extends Response {
   result: Compared;
+}
+
+model EnumerateResponse extends Response {
+  result: Enumerated;
+}
+
+model FetchResponse extends Response {
+  result: Fetched;
 }
 
 model AdaptResponse extends Response {

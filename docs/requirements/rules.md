@@ -883,6 +883,11 @@ locations, prose exclusions, and invalid metadata.
 
 ## Path-scoped overrides
 
+To choose an additional configuration for one captured file based on a
+field in another, use [resource-aware policies](websites.md#resource-aware-policies)
+in the API host. The host can use the same configuration even when
+the temporary directory falls outside the repository.
+
 Overrides change the rules for a file. The top-level `exclude` array instead
 keeps files out of directory and glob discovery. See the
 [input contract](cli.md#inputs-and-output).
@@ -1380,8 +1385,13 @@ A worker must report a positive `targets_examined` for the file. The host
 cannot verify that count independently. A count for a whole comparison
 cannot establish coverage of one member.
 
-Instead of `lines`, a project expectation can require either of these results.
+Each expectation shall use exactly one of `lines` or the following assertions.
 
+- `{"rule":"omnicaliber/required-sections","out_of_scope":true}` requires a
+  known rule with no entry after defaults, base settings and matching overrides
+  take effect. Reject unknown names even when the rule has no findings.
+  An enabled rule remains in scope if it skips the format, has no targets,
+  completes cleanly or stops. An explicit exemption also fails this assertion.
 - `{"rule":"omnicaliber/no-em-dash","disabled":true}` requires a known rule
   with an effective `enabled: false` at the fixture path. A missing entry,
   suppression, format mismatch or lack of targets proves no exemption.
@@ -1389,6 +1399,68 @@ Instead of `lines`, a project expectation can require either of these results.
   compares a nonempty multiset of primary lines paired with emitted levels
   (`info`, `warning` or `error`). Repeat a pair for each occurrence. A change
   in level fails even if the primary line stays the same. Show both lists.
+
+### Check which paths a rule covers
+
+Run `omnicaliber test examples/adr-scope-suite.json`. The
+[policy](../../examples/adr-scope.json) puts the section rule and its options
+in the numbered record override. The [suite](../../examples/adr-scope-suite.json)
+uses identical text for the index and a numbered record. Widen the pattern to
+`adrs/*.md` and the index assertion shall fail even though it has a Decision
+section. Remove the override and the numbered record shall fail. Testing only
+the index would miss a deleted rule because the host still knows its name.
+
+The runner shall check the full policy even for a scope assertion. Report
+independent failures alongside scope errors. An unexpected interruption
+still fails the case. A separate configuration query would miss a broken
+worker on the same fixture.
+
+- [ESLint Config Inspector](https://eslint.org/blog/2024/04/eslint-config-inspector/)
+  shows merged rules for a file path. We use the same view of selection.
+  Checking one glob alone would miss another override that includes the index.
+  The inspector guide describes interactive use. It gives no regression test
+  for an absent entry.
+- [GitHub's branch rules API](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch)
+  lists active rules for a proposed branch without requiring a push.
+  It omits disabled rules. We also accept a path that does not exist, but
+  merging absence and explicit disablement would let a disabled base entry
+  pass the index test and conceal a change in policy.
+- [Lonetti and Marchetti](https://arxiv.org/abs/1809.02712) distinguish an
+  XACML rule's target match from its condition result. We test selection
+  separately because zero findings fit both documents. Their coverage
+  criteria concern access control. They do not establish how to merge
+  file overrides or whether these two paths cover every intended filename.
+
+### Reuse in project policy tests
+
+Add `reuse_workers` only for plugins that can handle independent requests.
+For example, save this suite beside the [example policy](../../examples/plugins/policy.json).
+The override for `clean.md` changes the phrase to `forbidden`.
+
+```json
+{
+  "config": "policy.json",
+  "reuse_workers": ["phrases"],
+  "cases": [
+    {
+      "name": "default phrase",
+      "path": "a.md",
+      "text": "Café & tea",
+      "expect": [{ "rule": "phrases/avoid", "lines": [1] }]
+    },
+    {
+      "name": "override",
+      "path": "clean.md",
+      "text": "forbidden",
+      "expect": [{ "rule": "phrases/avoid", "lines": [1] }]
+    }
+  ]
+}
+```
+
+A plugin that remembers the first phrase would miss the second finding.
+Leave it off the list. The [worker isolation rules](#worker-isolation-between-cases)
+apply to every export, including adapters that the case never names.
 
 ### Expected interruptions in either suite
 
@@ -1432,7 +1504,7 @@ satisfy `stop`.
 Report the incomplete evaluation and any withheld count even on success.
 Compare surviving findings as usual. The project case may omit `expect`
 when it has a `stop`. It cannot require the stopped rule to be clean or
-disabled. In a plugin suite, `stop.rule` must match the case rule. Omit
+disabled or out of scope. In a plugin suite, `stop.rule` must match the case rule. Omit
 `fixed` and supply a separate silent control. Empty or omitted `expect`
 in the stopped case requires zero surviving findings. The underlying
 `check` result and gate stay unchanged.
@@ -1667,7 +1739,7 @@ Evidence: [`src/execution/harness.rs`](../../src/execution/harness.rs),
 
 ### Worker isolation between cases
 
-`plugin test-suite` shall load the configuration and pinned manifests once
+Both `test` and `plugin test-suite` shall load the configuration and pinned manifests once
 per suite. Every case and separate fix check gets a fresh plan, inputs,
 source buffers, file sets, options selected for its paths and result.
 Changing a file on disk that a rule opens directly can still affect the rule.
@@ -1675,7 +1747,7 @@ Changing a file on disk that a rule opens directly can still affect the rule.
 By default each case starts its own workers. A suite author may set
 `"reuse_workers": ["phrases"]` beside `config`, as in the
 [phrase suite](../../examples/plugins/phrases.cases.json). Each entry must
-name a process plugin in that configuration. An unknown ID or a component
+name a process plugin in that configuration. An unknown ID, browser module or component
 is a setup error (exit 2). Listing a plugin promises that **all** its
 exports answer each request independently. A cache keyed only by path
 breaks that promise when two cases supply different text for the same path.
@@ -1690,7 +1762,11 @@ incomplete evaluation, even when a `stop` assertion passes. The case keeps
 its own findings and evaluation errors. Fix checks start fresh. The suite
 closes remaining processes before returning, including between suite
 files in one command. [ADR 0078](../decisions/0078-suite-workers.md)
-records the lifetime decision.
+records the rule suite decision. [ADR 0080](../decisions/0080-policy-workers.md)
+extends it to project suites. Rerun the suite after editing configuration
+or manifests. The project runner shall still select the full policy for
+each fixture and share the suite budget. A failed setup for one case
+shall retire workers before the next case.
 
 #### Comparison and rationale
 
@@ -1708,6 +1784,15 @@ records the lifetime decision.
   forward and backward in [harness tests](../../tests/harness.rs). Random
   order in the CLI would make failures harder to reproduce. Passing both
   orders cannot prove a third-party worker is stateless.
+
+The same tradeoffs apply to a full policy. A shared plan could keep the
+first path's overrides. A process per rule would still let an adapter
+retain text. We keep the per-plugin choice and rebuild the plan instead.
+The [policy tests](../../omnicaliber-cli/tests/worker_run.rs) compare
+findings, errors and exit codes with isolated execution. They count starts
+and check shutdown, including after a matched interruption. None of the
+sources above establishes how much time a project saves or whether its
+workers handle changing options safely.
 
 ### Finding codes and message assertions
 
@@ -2650,7 +2735,59 @@ See the [authoring guide](../../examples/plugins/README.md),
 [loader](../../src/plugins/mod.rs), [runner](../../src/execution/plugins.rs), and
 [contract tests](../../omnicaliber-cli/tests/plugins.rs).
 
-### Worker processes
+### Source workers
+
+A command manifest may list local export names in `fetchers`. Each name
+shall be unique across exports. Browser modules and sandboxed components
+cannot export fetchers. Loading a policy or replaying saved files shall
+never request a fetch. The caller selects a qualified export explicitly.
+
+The Python and JavaScript Worker SDKs accept a `Fetcher` alongside rule
+exports. Its `fetch` callback reads one URL. Its optional `enumerate`
+callback lists a collection at one URL. JavaScript callbacks may return
+a promise. Both SDKs expose `Fetched` and `FetchedArtifact` for single
+resources and `Enumerated` and `ListedResource` for collections.
+A worker may supply `evidence` on every entry from one list response.
+The runner then checks each resource without calling `fetch`.
+The SDKs pass results through to the host, including coverage
+errors. They reject unsupported operations before invoking a callback.
+If a callback raises an exception, the SDK reports the failed operation
+without exposing service details in the reply.
+
+The host shall send a protocol 2 `fetch` request with the local export,
+empty options and one HTTP or HTTPS URL of at most 8192 bytes. Reject
+credentials, queries and fragments. Apply the configured worker timeout,
+[message encoding](#message-encodings) and 8 MiB request and reply limits.
+
+The result shall include a stable resource `id`, its coverage `scope`,
+an array of `artifacts` and an array of coverage `errors`. The ID, scope
+and each error shall contain nonblank text without control characters,
+up to 1024 bytes each. Allow up to 100 items per array and require at
+least one artifact or error. Each artifact has a unique `name` of 1 to 64
+lowercase ASCII letters, digits, underscores or hyphens, a `format` of
+`md`, `txt`, `json` or `html` and a string `content`. An empty string
+represents observed empty content. Report unavailable content as an error.
+
+#### Optional collection discovery
+
+A command manifest can list distinct local names from `fetchers` in
+`enumerators`. Only those fetchers accept an explicit `enumerate` request.
+Use the same URL, empty options, transport and timeout constraints as
+`fetch`. The worker owns pagination and filtering within one reply.
+
+Return an object with `scope`, `items` and `errors`. Use the fetch limits
+for scope and errors. Report every discovery gap, including truncation.
+An empty array of items with no errors means the collection was empty.
+The host keeps up to 100 entries and reports overflow as incomplete.
+
+Each entry supplies a stable `id`, a resource `url` under the same URL
+rules and a `revision` for duplicate detection. Use the ID constraints
+for revisions. An optional `evidence` object must be a valid fetch result
+with the same ID. Omit it for [deferred retrieval](websites.md#repository-collections).
+The host reports invalid entries alongside valid siblings. Errors within
+inline evidence describe capture gaps independently of discovery.
+
+## Worker processes
 
 A worker shall answer requests until the host closes its standard input. The
 manifest selects the [encoding](#message-encodings) of the messages. [ADR 0062](../decisions/0062-worker-protocol-2.md)
@@ -2977,7 +3114,7 @@ or withheld results. A missing collection or comparison cannot prove absence.
 
 Each `collect` and `compare` response can supply `dependencies` with a
 `values` map. Declare adapter dependencies separately. An empty map asserts
-that the recorded inputs and implementation suffice. Report an unknown
+that the stage has no extra shared inputs. Report an unknown
 revision as null. Follow the [worker threat model](#worker-threat-model).
 The host trusts the declaration, including any use of retained state.
 Use opaque revisions and never include secrets. Omitting a declaration
@@ -2985,10 +3122,34 @@ keeps findings reportable and prevents confirmation of a fix.
 
 A whole-set judgment covers every member. For independent checks,
 return `subjects` on every comparison, including clean ones, and a matching
-`subject` on each finding. Each key depends on all the recorded sets and
-collection stages. Keep this scope conservative because a rule can consult
-any supplied fact. The list of sets in `requires_complete` only controls
-when a finding can be published. See [verifying a file-set fix](finding-management.md#verifying-a-file-set-fix).
+`subject` on each finding. All subjects still depend on every set,
+collection, adapter and shared `compare.dependencies` value. The list in
+`requires_complete` only controls when the host can publish a finding.
+
+A worker can declare additional inputs in `compare.subject_dependencies`.
+Use stable keys that identify the check across edits. Include every
+checked subject, even when its extra inputs are empty. Each entry
+attests that the shared evidence and the listed values cover everything
+that could affect that subject, including failed lookups. If the worker
+cannot separate the inputs, keep them in the shared declaration.
+
+For example, a worker collects the menu and featured URLs from
+`pelicanconf.py` with `member.declare_dependencies({})`. During comparison
+it checks the menu against collected pages and looks up the featured
+file on disk. The Python worker reports both checks even when both pass.
+
+```python
+sets.declare_dependencies({})
+sets.report_subjects(
+    ["menu", "artifact"],
+    dependencies={"menu": {}, "artifact": {"exists": revision}},
+)
+```
+
+Use `"present"` or `"missing"` for a known result and `None` for an unknown
+one. Report a failed check separately. The protocol encodes the artifact
+entry as `{"values": {"exists": "present"}}`. Give a broken menu link
+`subject="menu"`. See [verifying a file-set fix](finding-management.md#verifying-a-file-set-fix).
 
 #### Staged members
 
@@ -4252,9 +4413,11 @@ same declarations:
   TSX `const`, `let`, and `var` bindings to an identifier, and Python assignments
   to one name, only at module scope. Destructuring and function-local bindings
   aren't declarations. In a chained assignment such as `A = B = 1`, the first
-  name is declared but not evaluable. A `variable`'s value is its initializer;
-  the extractor doesn't read later reassignments. A name bound more than once
-  yields one declaration per binding.
+  name is declared but not evaluable. JavaScript and TypeScript variables
+  retain their initializers. The extractor ignores later writes to them.
+  Python reports each direct assignment to a name in source order, including
+  augmented assignments. A name bound more than once yields one declaration
+  per binding.
 - Configuration keys in JSON, YAML, and TOML. Every mapping key is a `key`
   declaration named by its dotted key path, such as `upload.max_bytes`. A
   backslash escapes a `.` or `\` inside one key. Array items have no key path.
@@ -4308,6 +4471,45 @@ Evidence: [code extraction](../../syntax/src/declarations.rs),
 [configuration keys](../../src/artifacts/declarations.rs),
 [host validation](../../src/plugins/declarations.rs), and
 [integration tests](../../tests/worker_facts.rs).
+
+### Python augmented assignments
+
+A menu check that sees only the first line here can miss a broken link.
+
+```python
+MENUITEMS = (("P", "/pages/p.html"),)
+MENUITEMS += (("Gone", "/pages/gone.html"),)
+```
+
+The native provider shall emit a second `variable` for `MENUITEMS`. Its
+value is `not-evaluable` with reason `augmented assignment`. The value span
+covers the right operand. The update has no literal parts, even for a tuple.
+The same rule applies to other augmented operators and computed operands.
+Parentheses around a name leave the target unchanged. A comma in `(name,)`
+means unpacking. Unpacking, attribute writes and subscript writes remain
+outside the single-name scope.
+
+The projection stays complete when extraction succeeds. Workers that need
+the whole menu must inspect every occurrence and report the check incomplete
+when they cannot read an update. They can still report broken links proved
+by other evidence. Marking the file incomplete would also block checks of
+unrelated settings.
+
+We follow [Python's AST](https://docs.python.org/3/library/ast.html#ast.AugAssign)
+in treating an update as a separate statement. Omitting it makes the two-line
+example indistinguishable from the first line alone. Exposing the operand
+as a new initializer would lose the old menu. Even concatenation assumes
+a particular type. [Python](https://docs.python.org/3/reference/simple_stmts.html#augmented-assignment-statements)
+allows an operator to change the previous object in place.
+
+[Semgrep Community Edition](https://docs.semgrep.dev/writing-rules/data-flow/constant-propagation)
+propagates scalar constants within a file. Its commercial AppSec Platform
+also follows them across functions and files. Neither scope establishes
+the contents of a Python collection. [Monat, Ouadjaout and Miné](https://drops.dagstuhl.de/entities/document/10.4230/LIPIcs.ECOOP.2020.17)
+model Python types by abstract interpretation in Mopsa. We keep the
+single-file scope and leave runtime types and mutation analysis out of the
+provider because the worker only needs to know that the menu changed.
+Neither source reports results for this menu check.
 
 ### Literal parts in TypeScript and Python
 
@@ -4895,6 +5097,42 @@ research and dogfooding assessment.
 
 #### Direct document review
 
+The opt-in native rule `omnicaliber/fact-check-with-approved-sources` shall check Markdown
+and plain text files through the linked-source stage. The
+[example policy](../../examples/approved-source/policy.json) names the
+authoritative documents and their shared scope. Run it with
+[`check` and a budget](cli.md#approved-source-document-verification).
+
+- `scope` shall be nonblank. It applies to both the target and each reference.
+- `references` shall name distinct checkout-relative paths. Outside a Git
+  checkout the run directory serves as the root. Use slash separators.
+  The final component may be `*.md`, `*.markdown` or `*.txt` to select
+  non-hidden entries in one directory, in lexical order. Each pattern must
+  match. Reject absolute paths, traversal, references outside the checkout,
+  repeated files and aliases of the checked document. The linked-source
+  limit of 32 distinct files applies across rules. The target may contain
+  up to 256 KiB. Each disk reference may contain up to 4 MiB and the total
+  reference text up to 8 MiB. A missing or unreadable reference shall fail
+  the review before any model call for that target.
+- `claim_contains` shall select sentences containing any listed string,
+  ignoring case. An empty list selects all candidates. `max_claims` limits
+  selection to the first matching sentences (1 to 128, default 16).
+  Markdown directives for the rule shall apply before model selection and
+  count toward suppression usage. A selection with no candidates shall fail
+  unless directives suppressed all matching candidates.
+- The rule shall use the [native review engine](decisions.md#approved-document-retrieval).
+  A contradiction or a reference coherence warning shall produce a finding
+  on the claim with related source ranges. Both default to error severity.
+  The regular severity and baseline policies shall apply. Evaluation and
+  localization failures shall remain errors alongside independent findings.
+  Missing support, irrelevance and uncertain classifications shall produce
+  no contradiction finding.
+- The JSON artifact shall retain `document_reviews` with the corpus, claim
+  spans, omissions, outcome scores and search history. Evidence ranges
+  describe what the judge read. They can include a whole document. The
+  report can expose sensitive text even when the rule finds no problems.
+  The next run shall capture the current files and directory membership.
+
 The source repository's `document-review` recipe runs the live README/spec
 review. Its planning mode shall make no model calls; its execute mode shall use
 the explicit shared budget.
@@ -5080,17 +5318,19 @@ metadata. A rule that needs no service declares an empty set. The set can depend
 on the rule's effective options: `omnicaliber/fact-check` needs web search only
 when its `verifier` is `parallel`.
 
-| Service          | What it supplies                                                   |
-| ---------------- | ------------------------------------------------------------------ |
-| `decision-model` | Judgments from a model, which can cost money and need a credential |
-| `web-search`     | Answers that cite web sources, from the model's attached verifier  |
-| `url-retrieval`  | HTTP requests for URLs that the checked file names                 |
-| `issue-states`   | The states of GitHub issues and pull requests                      |
-| `project-files`  | The project inventory that references resolve against              |
+| Service           | What it supplies                                                           |
+| ----------------- | -------------------------------------------------------------------------- |
+| `decision-model`  | Judgments from a model, which can cost money and need a credential         |
+| `web-search`      | Answers that cite web sources, from the model's attached verifier          |
+| `url-retrieval`   | HTTP requests for URLs that the checked file names                         |
+| `issue-states`    | The states of GitHub issues and pull requests                              |
+| `project-files`   | The project inventory that references resolve against                      |
+| `document-review` | Budgeted evidence discovery and conflict localization for linked documents |
 
 - A host shall state which services it offers and compare that set with the rule's.
   It shall not infer one need from another. A rule that needs any service shall
   have an asynchronous execution stage.
+- A rule that needs `document-review` shall use the linked-source stage and declare `decision-model`.
 - A rule that needs `web-search` shall also declare `decision-model`, because the
   verifier is attached to the model's client. Registration shall reject it
   otherwise.

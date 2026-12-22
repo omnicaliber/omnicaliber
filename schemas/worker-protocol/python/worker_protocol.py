@@ -46,6 +46,20 @@ class Request:
     operation: str
 
 
+class Format(Enum):
+    md = "md"
+    txt = "txt"
+    json = "json"
+    html = "html"
+
+
+@dataclass
+class FetchedArtifact:
+    name: str
+    format: Format
+    content: str
+
+
 class Action(Enum):
     get = "get"
     put = "put"
@@ -305,15 +319,6 @@ class SetFinding:
 
 
 @dataclass
-class Compared:
-    findings: list[SetFinding]
-    dependencies: DependencyDeclaration | None = None
-    subjects: list[str] | None = None
-    targets_examined: int | None = None
-    errors: list[str] | None = None
-
-
-@dataclass
 class MappedText:
     text: str
     span: Span
@@ -343,11 +348,6 @@ class Response:
 @dataclass
 class CollectResponse(Response):
     result: Collected
-
-
-@dataclass
-class CompareResponse(Response):
-    result: Compared
 
 
 @dataclass
@@ -646,6 +646,9 @@ RecordUnknown: TypeAlias = dict[str, Any]
 RecordCollectedSet: TypeAlias = dict[str, CollectedSet]
 
 
+RecordDependencyDeclaration: TypeAlias = dict[str, DependencyDeclaration]
+
+
 RecordString: TypeAlias = dict[str, str]
 
 
@@ -671,6 +674,26 @@ class FrontMatter:
 class ExportRequest(Request):
     export: str
     options: RecordUnknown
+
+
+@dataclass
+class FetchRequest(ExportRequest):
+    operation: Literal["fetch"]
+    url: str
+
+
+@dataclass
+class EnumerateRequest(ExportRequest):
+    operation: Literal["enumerate"]
+    url: str
+
+
+@dataclass
+class Fetched:
+    id: str
+    scope: str
+    artifacts: list[FetchedArtifact]
+    errors: list[str]
 
 
 @dataclass
@@ -758,8 +781,28 @@ class Checked:
 
 
 @dataclass
+class Compared:
+    findings: list[SetFinding]
+    dependencies: DependencyDeclaration | None = None
+    subjects: list[str] | None = None
+    subject_dependencies: RecordDependencyDeclaration | None = None
+    targets_examined: int | None = None
+    errors: list[str] | None = None
+
+
+@dataclass
 class CheckResponse(Response):
     result: Checked
+
+
+@dataclass
+class CompareResponse(Response):
+    result: Compared
+
+
+@dataclass
+class FetchResponse(Response):
+    result: Fetched
 
 
 @dataclass
@@ -1002,6 +1045,21 @@ RecordRelationshipDeclaration: TypeAlias = dict[str, RelationshipDeclaration]
 
 
 @dataclass
+class ListedResource:
+    id: str
+    url: str
+    revision: str
+    evidence: Fetched | None = None
+
+
+@dataclass
+class Enumerated:
+    scope: str
+    items: list[ListedResource]
+    errors: list[str]
+
+
+@dataclass
 class FileReferences:
     origin: ReferenceTarget
     matches: list[ReferenceMatch]
@@ -1015,6 +1073,11 @@ class LiteralPart:
     key: str | None = None
     value: DeclarationValue | None = None
     reference: str | None = None
+
+
+@dataclass
+class EnumerateResponse(Response):
+    result: Enumerated
 
 
 @dataclass

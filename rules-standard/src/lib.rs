@@ -2,6 +2,7 @@
 mod acronym_expansion;
 mod ai_generated_image;
 mod ai_generated_prose;
+mod approved_source;
 mod date_interval;
 mod documentation;
 mod documentation_jev;

@@ -1,6 +1,6 @@
 {
   "name": "omnicaliber-javascript",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -20,7 +20,7 @@
     "lint:fix": "biome check --write .. && cd .. && javascript/node_modules/.bin/eslint --fix --max-warnings 0 javascript examples/*.mjs examples/docs eslint.config.mjs playground/src playground/vite.config.ts && javascript/node_modules/.bin/biome check --write .",
     "format": "biome format --write ..",
     "format:check": "biome format ..",
-    "test:website": "node --test tests/website.test.mjs tests/accessibility.test.mjs"
+    "test:website": "node --test tests/website.test.mjs tests/remote.test.mjs tests/accessibility.test.mjs"
   },
   "devDependencies": {
     "@babel/core": "8.1.7",
@@ -34,6 +34,7 @@
   },
   "dependencies": {
     "@msgpack/msgpack": "3.1.3",
-    "playwright": "1.66.0"
+    "playwright": "1.66.0",
+    "saxes": "6.0.0"
   }
 }

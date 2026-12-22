@@ -1,0 +1,8 @@
+{
+  "rules": {
+    "omnicaliber/required-sections": {
+      "severity": "error",
+      "options": { "names": ["Steps to reproduce"], "level": 2 }
+    }
+  }
+}

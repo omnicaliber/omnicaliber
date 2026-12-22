@@ -2,7 +2,7 @@
 visibility: public
 ---
 
-# Live website capture
+# Live websites and direct retrieval
 
 ## Host and invocation
 
@@ -124,6 +124,240 @@ findings, and 2 for capture, invocation, or lint execution failures. The manifes
 the manifest supplies the relationship to website URLs. Existing accounting,
 provider credentials, and rule behavior belong to the invoked Rust CLI.
 
+## Replay of saved website evidence
+
+The website host shall accept `--replay DIR` with `--lint` and `--config` in
+place of the URL and capture options. It shall resolve the supplied policy
+against the saved HTML path without opening a browser. It shall identify
+selected live providers by rule ID and return 2 if any require a browser.
+A saved report describes the previous run. Replay shall never count it as
+a fresh check. Contextual image checks require the saved image contexts.
+
+On explicit replay, verify the recorded hashes of selected HTML and image
+files and check available inputs even after an incomplete capture. Report a
+missing or changed input and retain other findings. An incomplete capture
+still exits 2. Replay does not prevent a selected rule from contacting its
+own provider. Only replay trusted local captures with trusted policies.
+
+## Direct retrieval through APIs
+
+The [API host](../../javascript/src/remote-cli.mjs) shall accept `github` or
+`notion`, one HTTPS URL and `--output NEW_DIRECTORY`. Supply both `--lint`
+and `--config` to check the capture. Use `replay DIR` with those options to
+check it again without contacting the source. Use the website host instead
+to check the rendered user interface.
+
+The host shall send credentials only to the selected service's API and refuse
+redirects. It shall omit query strings and fragments from source identity,
+omit authentication headers from evidence and remove both source tokens
+from the environment of the lint process. The host shall limit API retrieval
+to 100 requests, 90 seconds and 500 Notion blocks. It shall report exhausted
+limits as incomplete.
+
+- For a GitHub issue, fetch the record once. Reject pull requests. Save
+  title, state and label names in `issue.json` and the original Markdown in
+  `body.md`. A null or empty body produces an empty file. A missing body
+  field or failed request leaves the body unavailable. Comments and
+  attachments are outside scope.
+- For a Notion page, save the title and number and checkbox properties in
+  `page.json`. Follow paginated child lists and save the joined plain text
+  of each block's rich text under its undashed block ID with a `.txt`
+  extension. This excludes formatting, captions, table cells, other property
+  types, files, comments, child pages and databases. Report unsupported
+  blocks, missing continuations and inaccessible subtrees. A synced copy
+  that refers to another block makes the capture incomplete. Report its
+  block ID without following the reference outside the selected page.
+  Continue checking other blocks. The observation can span multiple edits.
+
+Both hosts shall print the source URL without its query or fragment and the
+manifest path. Website captures retain URLs in evidence, so callers must
+use credential-free website URLs. The API manifest
+records the source kind, resource ID when available, scope, start and finish
+times, errors, capture completeness and SHA-256 of each saved input.
+Diagnostics name the saved representation. A JSON location identifies the
+field, and a block filename identifies the block even if siblings move.
+An incomplete run exits 2 and keeps findings from available inputs.
+Otherwise the CLI's severity gate determines success or exit 1.
+
+See the [capture and replay examples](../../examples/live-website/README.md).
+
+### Repository fetchers
+
+The API host shall also accept `PLUGIN/FETCHER URL` with `--output`, `--lint`
+and `--config`. Invoke [the selected worker](rules.md#source-workers) through
+`plugin read-source`. Never choose a command from a URL. Only run trusted
+policies and workers. The program inherits the invoking environment and
+must enforce its own destination, authentication and redirect policy.
+The built-in API limits above apply only to GitHub and Notion.
+
+Save each representation as `source-NAME.FORMAT`. Record the qualified
+export, URL, resource ID, scope and coverage errors with the capture.
+Keep valid artifacts on partial coverage. A failed exchange leaves an
+incomplete manifest without raw worker output. Replay shall verify saved
+paths and hashes and run local checks without invoking the fetch operation.
+See the [ticket example](../../examples/source-worker/README.md).
+
+## Batch capture and replay
+
+The source defines membership, stable IDs, revisions and discovery errors.
+The runner saves evidence supplied during discovery and visits deferred
+resources once per ID after discovery. Repeated listings share a capture.
+A different URL or revision for the same ID leaves discovery incomplete.
+Keep each listing when the source supplies its position.
+
+Record the capture format in `batch.json`. Both hosts report discovery,
+capture and evaluation separately. Verify the manifest digest, requested URL
+and identity before evaluation or replay. A live check can finish during
+capture. Replay uses only the saved evidence and the new policy. Never
+retry discovery or retrieval on replay.
+
+### Repository collections
+
+Run `remote-cli.mjs PLUGIN/FETCHER URL --enumerate` with `--output NEW_DIR`,
+`--lint` and `--config`. Request one [inventory](rules.md#source-workers)
+from the named export. Save the requested URL and the worker's description
+of the collection. Discovery has 90 seconds within a five-minute batch.
+
+Save inline evidence without another read. For each deferred item, use
+the original fetcher and the listed URL. Never take a command, export or
+policy path from the reply. Check the returned ID against the listing.
+A revision describes the listing. A later fetch can observe newer content,
+so the capture records its own time and hashes. Apply resource policies as
+for a single capture. Use `replay-batch DIR` to evaluate saved inputs again.
+
+The [pull request worker](../../examples/github-pulls/README.md) uses both
+paths. Drafts and closed requests without a merge supply inline text.
+Other requests need a file list to select the verification policy. Keep
+this selection in the repository so the host needs no GitHub review logic.
+
+## Batch checks of open GitHub issues
+
+Run `github-issues OWNER/REPO` with `--output NEW_DIR`, `--lint` and
+`--config`. The [batch example](../../examples/resource-policies/README.md#check-open-issues)
+also selects a reproduction check for bugs. Apply the same checks and
+credential restrictions as for one issue.
+
+The GitHub source shall request open issues in creation order, oldest first.
+Follow [pagination](https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api)
+even when a page contains only pull requests. Use the next relation to advance
+the page number on the fixed API endpoint. Exclude records with
+[`pull_request`](https://docs.github.com/en/rest/issues/issues#list-repository-issues).
+Check the first observation of each node ID once. Compare the update time,
+title, body, labels and state on repeats. Report conflicting revisions as
+incomplete. Issues can open or close between requests, so completion means
+the source exhausted the visible results during the recorded interval.
+It cannot guarantee membership at a single instant.
+
+Run requests and checks serially. Stop discovery on an HTTP error, including
+a rate limit, or after 100 requests or 90 seconds including capture writes.
+If GitHub reports zero remaining requests, finish the current page and mark
+discovery incomplete only if another page is needed. Check saved captures.
+Give the batch five minutes including discovery. At the deadline,
+stop launching checks and report unfinished work as incomplete.
+
+Save `batch.json` with the repository and filters, discovery interval, errors,
+completion flag and resource count. Each entry records the URL, ID, revision
+digest, capture manifest digest or save error, and original exit status.
+Entry positions start at one and name the capture directories.
+`replay-batch DIR` shall verify the capture manifests, identities and artifact
+hashes and apply the supplied policy offline without changing the original
+report. Keep discovery gaps and continue past missing or damaged captures.
+
+Report discovery completeness separately from the fraction of discovered
+resources checked. A successful empty query passes. Unknown membership or
+any incomplete check exits 2 even when other checks found violations.
+Otherwise return the highest individual exit status.
+
+### Which design choices we adopted and rejected
+
+- Follow [Ansible dynamic inventory](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_inventory.html)
+  by separating discovery from execution. Reject a bare URL list as proof of
+  coverage. It cannot distinguish an empty backlog from a failed query.
+  Keep discovery in the source and pass the runner observations and errors.
+  Repository workers can opt into the same model. A fetcher that only
+  handles single resources has no obligation to list them.
+- Follow [Cloud Custodian's query and augmentation steps](https://github.com/cloud-custodian/cloud-custodian/blob/master/c7n/query.py).
+  Fetch details only when the list lacks evidence. The GitHub fixture makes
+  two list requests, including a page of pull requests, and no issue requests.
+  Fetching every issue again would cost another request per issue and could
+  mix revisions. The Notion fixture makes three calls for one page because
+  discovery returns only its identity and URL. The page and its children
+  require separate reads.
+- Follow [Notion's query status](https://developers.notion.com/reference/query-a-data-source)
+  when assessing coverage. Reject a shared rule that treats the last page
+  as proof of success. At the query limit, Notion can return
+  `has_more: false` with an incomplete status. The
+  [fixture](../../javascript/tests/remote.test.mjs) preserves that gap even
+  when the page check succeeds. Only GitHub exposes a collection command.
+
+## Resource-aware policies
+
+A feature request and a bug report can have identical Markdown bodies.
+A path override sees `body.md` in both. The [API host](../../javascript/src/remote-cli.mjs)
+shall let the project use the issue's labels to choose an additional
+configuration for its body. This works on the initial capture and on
+`replay` without another request to the source.
+
+### Selecting checks
+
+With `--lint` and `--config`, the host shall accept `--resource-policy FILE`.
+The file contains a nonempty JSON array. Validate its entries before
+retrieval, including entries for other sources. Reject unknown keys, duplicate
+IDs and invalid selectors. Each entry has the following fields.
+
+| Field                            | Contract                                                                                                                                                                                  |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                             | Unique nonempty name using ASCII letters, digits, underscores, hyphens and dots.                                                                                                          |
+| `source`                         | Exact capture source, one of `github`, `notion` or a qualified repository fetcher.                                                                                                        |
+| `when.artifact`                  | Exact JSON filename allowed for that source.                                                                                                                                              |
+| `when.pointer`                   | Nonempty [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) starting with `/`. Decode `~1` as a slash and `~0` as a tilde. Follow only the object's own properties or array elements. |
+| `when.equals` or `when.contains` | Supply exactly one. Compare a string or boolean for equality, or look for an exact string in an array of strings. Comparisons are case sensitive and preserve types.                      |
+| `target`                         | Exact artifact filename allowed for that source. For Notion, `*.txt` selects all verified text blocks.                                                                                    |
+| `config`                         | Nonblank path to a trusted CLI configuration, resolved relative to the policy file. The CLI loads it when selected.                                                                       |
+
+The [selector](../../javascript/src/resource-policy.mjs) shall read condition
+data from the same bytes that passed the capture hash check. Both the
+condition and targets must belong to this capture. Never expand paths,
+commands or configuration from resource values. Keep the policy and its
+configurations under the same trust requirements as a local lint run.
+
+Reject duplicate object keys after decoding JSON escapes in the policy
+file or a condition artifact. A duplicate makes the whole JSON document
+ambiguous. Keep the artifact available to base checks. When a Notion
+capture reports potentially truncated title mentions, a condition on
+`/title` is incomplete even if the saved prefix matches. Conditions on
+observed checkbox properties remain available.
+
+Run the base configuration on all verified inputs. For each entry with
+the current source, in declaration order, report the policy ID, condition
+location and target. Apply the following outcomes independently.
+
+| Observation                                                                                     | Outcome                                                                                                 |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| The condition matches and targets are available.                                                | Run the additional configuration once on the selected targets. Keep the CLI's locations in those files. |
+| The condition has the expected type and does not match.                                         | Report a skip. An observed empty label array belongs here.                                              |
+| The metadata failed verification, contains invalid JSON, lacks the field or has the wrong type. | Report an incomplete check. Never infer that an unreadable label list excludes a bug.                   |
+| A match has no verified target.                                                                 | Report an incomplete check. An observed empty body is available and must still receive a heading check. |
+
+A failed retrieval, verification or check leaves the run incomplete with
+exit 2. Keep findings on available targets, including Notion blocks outside
+a failed subtree. Otherwise exit 1 if any configuration reaches its severity
+threshold, or 0. No entry can disable a base rule or cancel another entry.
+The [examples](../../examples/resource-policies/README.md) use separate
+configurations so a heading rule runs only once per bug.
+
+### Resource policy comparisons
+
+These design comparisons use documentation and published research.
+The [tests](../../javascript/tests/remote.test.mjs) exercise the local host.
+
+| Approach                                                                                                                                                                                                                                                                     | Decision for one captured resource                                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [AWS Glue Data Quality](https://docs.aws.amazon.com/glue/latest/dg/dqdl.html) supports row evaluation and can mark filtered rows as skipped.                                                                                                                                 | Keep the decision local to one resource and show skips explicitly. Counting a filtered feature request as a successful heading check would exaggerate coverage.                                               |
+| [Kyverno preconditions](https://release-1-17-0.kyverno.io/docs/policy-types/cluster-policy/preconditions/) narrow which matched resources receive a rule.                                                                                                                    | Select the source first, then inspect a field. Keep the selector small. Complex conditions and comparisons belong in rule code, consistent with [ADR 0042](../decisions/0042-managed-relationship-inputs.md). |
+| [JSON Schema conditionals](https://json-schema.org/understanding-json-schema/reference/conditionals) select a subschema within a JSON instance.                                                                                                                              | Use the existing schema rule when the fields share one record. For a Markdown heading selected by JSON metadata, preserve the Markdown parser, original file and line number.                                 |
+| [Bohannon et al., Conditional Functional Dependencies for Data Cleaning](https://www.pure.ed.ac.uk/ws/files/17664269/Bohannon_Fan_ET_AL_2007_Conditional_Functional_Dependencies_for_Data_Cleaning.pdf) restrict consistency requirements to records meeting value patterns. | A label or publication flag can limit where a requirement holds. This host has evidence for a single resource. It cannot establish uniqueness or consistency across a collection.                             |
+
 ## Comparisons and evidence
 
 The research survey preceded this
@@ -149,9 +383,74 @@ but does not compare pixels against an approved baseline.
 JavaScript content, image retrieval, screenshots, static mode, failures, output
 reuse, and passing captured HTML to the Rust CLI.
 
+## Batch checks of sitemap pages
+
+Run the website CLI with `--sitemap URL --output NEW_DIR`, `--lint` and
+`--config`. The [sitemap example](../../examples/live-website/README.md#audit-the-deployed-documentation)
+checks the deployed documentation. Coverage extends only to listed pages.
+
+### Sitemap discovery and coverage
+
+Read a UTF-8 XML URL set or an index of URL sets. Fetch each child once.
+Reject document type declarations, nested indexes and redirects on sitemap
+requests. Require absolute HTTP(S) locations on the root sitemap's origin
+without embedded credentials. Report invalid locations and continue with
+valid entries. A failed or malformed sitemap leaves discovery incomplete.
+A valid empty URL set completes with no pages.
+
+Save the root URL, discovery interval and sitemap outcomes in `batch.json`.
+Record each page's source sitemap, position and original location. Visit
+each distinct URL once after URL parsing and fragment removal. Keep query
+strings. Record the requested and final page URLs and the capture manifest
+digest so distinct URLs remain traceable across redirects. The origin check
+applies to listings. Page navigation and subresources follow the single-page
+browser policy. Use trusted sitemaps.
+
+Allow 32 sitemap requests including the root, 15 seconds per request,
+8 MiB of decoded response bodies in total, 10,000 entries across all lists
+and 100 distinct pages. Stop discovery after 90 seconds. Run one page at
+a time with a five-minute deadline for the batch including discovery.
+At the deadline stop the page check and its lint subprocesses. Retain any
+completed capture for replay even if evaluation timed out. Omit URL queries
+and fragments from source diagnostics. Report exhausted limits and mark
+unfinished work incomplete. Model budgets
+still apply per CLI invocation.
+
+The [GitHub batch](#batch-checks-of-open-github-issues) can check issue bodies
+from the listing itself. A sitemap gives the runner addresses. The website
+host must plan checks before each static or rendered capture. Use the batch
+runner to record outcomes and continue after independent failures.
+
+Report discovery, capture and evaluation separately. If a child sitemap fails,
+the number of undiscovered pages is unknown. If a listed page times out,
+count it among discovered pages and identify the failed capture. Keep findings
+from other pages in both cases. Exit 2 for any incomplete stage. Otherwise
+apply the usual findings gate.
+
+For [replay](#replay-of-saved-website-evidence), use `--replay-batch DIR`
+with `--lint` and `--config`. Verify saved evidence and
+preserve discovery gaps without fetching the sitemap or revisiting pages.
+Report missing captures and rules that need a live browser. Continue checking
+available evidence under the supplied policy.
+
+### Sitemap design choices
+
+- Follow [Pa11y CI](https://github.com/pa11y/pa11y-ci#sitemaps) in accepting
+  one index and testing pages from its child sitemaps. Omit its URL rewriting
+  option because a staging response cannot establish what visitors saw at
+  the listed production URL.
+- Follow [Scrapy](https://docs.scrapy.org/en/latest/topics/spiders.html#sitemapspider)
+  in treating child sitemap selection separately from page processing. Skip
+  its optional discovery through `robots.txt` and alternate language links.
+  Either could expand the audit beyond the inventory the caller supplied.
+- Follow [Screaming Frog's list mode](https://www.screamingfrog.co.uk/seo-spider/tutorials/how-to-audit-xml-sitemaps/)
+  to keep the audit bounded by the listings. Leave out its comparison with
+  a link crawl. Finding unlisted pages or proving that a page has no inbound
+  links requires independent evidence about the site's links.
+
 ## Someday
 
-Authenticated interaction steps, cross-page inventories, accessibility-tree
+Authenticated interaction steps, link crawling, accessibility-tree
 extraction, screenshot comparisons, and scheduled change monitoring require further
 contracts. [changedetection.io](https://changedetection.io/docs/api_v1/) offers
 steps, filters, and history that illustrate those separate capabilities.

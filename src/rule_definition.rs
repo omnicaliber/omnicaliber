@@ -176,6 +176,8 @@ pub enum SourceRequirements {
     Comments,
     /// Extract declarations too when the language provides them.
     CommentsAndDeclarations,
+    /// A Markdown or plain text document with optional Markdown directives.
+    Document,
 }
 
 /// Typed authoring contract; serialized options stop at this boundary.
@@ -363,7 +365,7 @@ impl Descriptor {
                 self.metadata.id
             ));
         }
-        check_web_search(metadata)?;
+        check_model_services(metadata)?;
         check_locality(metadata, self.reads_other_files)
     }
     fn validator(&self) -> Result<&jsonschema::Validator, String> {
@@ -378,9 +380,17 @@ impl Descriptor {
             .map_err(Clone::clone)
     }
 }
-/// Reject web search without a decision model. The verifier that searches is
-/// attached to the model's client, and the model decides what may leave (ADR 0023).
-fn check_web_search(metadata: &Metadata) -> Result<(), String> {
+/// Check prerequisites for services attached to the model client.
+fn check_model_services(metadata: &Metadata) -> Result<(), String> {
+    if metadata.needs(RuleService::DocumentReview)
+        && (!metadata.needs(RuleService::DecisionModel)
+            || metadata.analysis() != Analysis::LinkedSource)
+    {
+        return Err(format!(
+            "{}: document review requires a decision model and linked sources",
+            metadata.id
+        ));
+    }
     if metadata.needs(RuleService::WebSearch) && !metadata.needs(RuleService::DecisionModel) {
         return Err(format!(
             "{}: web search also requires a decision model",
@@ -613,7 +623,7 @@ impl Registry {
                     metadata.id
                 ));
             }
-            check_web_search(metadata)?;
+            check_model_services(metadata)?;
             if [
                 metadata.docs.summary,
                 metadata.docs.rationale,

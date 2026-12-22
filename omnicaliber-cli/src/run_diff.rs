@@ -836,6 +836,9 @@ fn set_scope<'a>(run: &'a Run, paths: &Paths<'_>, rule: &str) -> Result<SetScope
         return Err("incomplete, suppressed or withheld comparison".into());
     }
     declaration(&record["comparison"]["dependencies"], "compare")?;
+    if record["comparison"].get("subject_dependencies").is_none() {
+        return Err("missing subject dependency scope".into());
+    }
     let subjects = match record["comparison"]
         .get("subjects")
         .ok_or("missing comparison scope")?
@@ -856,6 +859,18 @@ fn set_scope<'a>(run: &'a Run, paths: &Paths<'_>, rule: &str) -> Result<SetScope
         }
         _ => return Err("invalid subject coverage".into()),
     };
+    for finding in run
+        .artifacts
+        .iter()
+        .flat_map(|a| &a.findings)
+        .filter(|f| f.rule_id == rule)
+    {
+        match (&subjects, finding.subject.as_deref()) {
+            (None, None) => {}
+            (Some(keys), Some(key)) if keys.contains(key) => {}
+            _ => return Err("finding conflicts with subject coverage".into()),
+        }
+    }
     if let Some(count) = record.get("worker_targets") {
         let count = count.as_u64().ok_or("invalid worker target count")?;
         if count == 0 {
@@ -951,6 +966,28 @@ fn verify_sets<'a>(
     Ok((a, b))
 }
 
+fn verify_subject(a: &SetScope<'_>, b: &SetScope<'_>, subject: Option<&str>) -> Result<(), String> {
+    let left = &a.record["comparison"]["subject_dependencies"];
+    let right = &b.record["comparison"]["subject_dependencies"];
+    let key = match (&a.subjects, &b.subjects, subject) {
+        (None, None, None) if left.is_null() && right.is_null() => return Ok(()),
+        (Some(old), Some(new), Some(key)) if old.contains(key) && new.contains(key) => key,
+        _ => return Err("subject coverage missing or changed".into()),
+    };
+    if left.is_null() && right.is_null() {
+        return Ok(());
+    }
+    let before = &left[key];
+    let after = &right[key];
+    let stage = format!("subject {key}");
+    declaration(before, &stage)?;
+    declaration(after, &stage)?;
+    if before != after {
+        return Err(format!("{stage} dependencies changed"));
+    }
+    Ok(())
+}
+
 fn verify_finding(sets: &VerifiedSets<'_>, path: &str, finding: &Finding) -> Result<(), String> {
     let (a, b) = sets.as_ref().map_err(Clone::clone)?;
     for fragment in &finding.fragments {
@@ -960,11 +997,7 @@ fn verify_finding(sets: &VerifiedSets<'_>, path: &str, finding: &Finding) -> Res
             return Err(format!("finding snapshot conflicts with member: {source}"));
         }
     }
-    match (&a.subjects, &b.subjects, finding.subject.as_deref()) {
-        (None, None, None) => Ok(()),
-        (Some(left), Some(right), Some(key)) if left.contains(key) && right.contains(key) => Ok(()),
-        _ => Err("subject coverage missing or changed".into()),
-    }
+    verify_subject(a, b, finding.subject.as_deref())
 }
 
 impl Diff {

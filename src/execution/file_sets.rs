@@ -841,19 +841,12 @@ impl Host {
             let sets = wire_sets(evaluation, &incomplete);
             match self.compare(&evaluation.rule.id, sets, cancel).await {
                 Err(error) => failures.push(error),
-                Ok(Comparison {
-                    dependencies,
-                    subjects,
-                    findings,
-                    errors,
-                    targets_examined,
-                }) => {
-                    evaluation.comparison =
-                        Some(serde_json::json!({"dependencies":dependencies, "subjects":subjects}));
-                    evaluation.worker_targets = targets_examined;
+                Ok(comparison) => {
+                    evaluation.comparison = Some(comparison_evidence(&comparison));
+                    evaluation.worker_targets = comparison.targets_examined;
                     let mut reported = HashSet::new();
                     let mut withholding = HashSet::new();
-                    for (index, compared) in findings.into_iter().enumerate() {
+                    for (index, compared) in comparison.findings.into_iter().enumerate() {
                         let pending = compared.and_then(|compared| {
                             let pending = evaluation
                                 .place(compared.finding)
@@ -881,7 +874,7 @@ impl Host {
                         }
                     }
                     withheld = withholding.difference(&reported).count();
-                    failures.extend(errors);
+                    failures.extend(comparison.errors);
                 }
             }
         }
@@ -1369,6 +1362,14 @@ impl Evaluation<'_> {
             format!("no set has the file {:?}", reference.path)
         })
     }
+}
+
+fn comparison_evidence(comparison: &Comparison) -> serde_json::Value {
+    serde_json::json!({
+        "dependencies": comparison.dependencies,
+        "subjects": comparison.subjects,
+        "subject_dependencies": comparison.subject_dependencies,
+    })
 }
 
 /// The compare request's sets. Every file is listed, also without a fact.

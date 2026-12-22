@@ -206,6 +206,31 @@ fn server(actions: Vec<Value>) -> (String, std::thread::JoinHandle<Vec<Value>>) 
 }
 
 #[tokio::test]
+async fn uncached_generation_repeats_identical_requests() {
+    let (url, thread) = server(vec![json!({"attempt": 1}), json!({"attempt": 2})]);
+    let account = account(1.0, false);
+    let client = generator(&url, &account).without_cache();
+    for attempt in 1..=2 {
+        let outcome = client
+            .generate(
+                &omnicaliber_core::accounting::RequestContext::new("offer.md", "review"),
+                "Select evidence",
+                json!({}),
+                json!({"type":"object"}),
+                &Cancellation::default(),
+            )
+            .await
+            .unwrap();
+        let omnicaliber_core::decisions::DecisionOutcome::Evaluated(reply) = outcome else {
+            panic!("expected a generation response");
+        };
+        assert_eq!(reply.value["attempt"], attempt);
+    }
+    assert_eq!(thread.join().unwrap().len(), 2);
+    assert_eq!(account.report().unwrap().cached_decisions, 0);
+}
+
+#[tokio::test]
 async fn search_again_then_read_preserves_context_and_reuses_exact_actions() {
     let (url, thread) = server(vec![
         action("search", "download", &[]),
@@ -1186,5 +1211,141 @@ async fn invalid_selection_thresholds_fail_before_requests() {
             .is_err()
         );
         assert!(calls.selection_calls.lock().unwrap().is_empty());
+    }
+}
+
+mod common;
+
+#[tokio::test]
+async fn approved_source_rule_keeps_findings_evidence_and_uncertainty_together() {
+    use omnicaliber_core::{
+        execution::{
+            Services,
+            linked_source::{Linked, LinkedFiles, lint_linked_source_async},
+            run::linked_files::Checkout,
+        },
+        formats::Format,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("offer.txt");
+    let text = "Phone support runs all day. We ship worldwide.";
+    std::fs::write(&target, text).unwrap();
+    std::fs::write(
+        dir.path().join("hours.md"),
+        "Weekdays only.\n\n## Draft\n\nSaturday too.",
+    )
+    .unwrap();
+    let checkout = Checkout::new(dir.path().to_owned());
+    let reader = checkout.reader(&target, "offer.txt", Format::Text).unwrap();
+    std::fs::write(dir.path().join("ref.txt"), "Weekdays").unwrap();
+    assert!(matches!(reader.read("ref.txt"), Linked::Unsupported(_)));
+    assert!(matches!(reader.read_document("ref.txt"), Linked::Found(_)));
+    assert!(matches!(reader.read("ref.txt"), Linked::Unsupported(_)));
+    let account = account(1.0, false);
+    let (model, _) = decisions(
+        vec![
+            coherent(0.99),
+            judgment("contradiction"),
+            coherent(0.99),
+            uncertain_judgment(),
+        ],
+        &account,
+    );
+    let model = model.with_review_generator(generator("http://127.0.0.1:1", &account));
+    let rule = common::rule(
+        "omnicaliber/fact-check-with-approved-sources",
+        json!({"scope":"Enterprise","references":["*.md"]}),
+    );
+    let (report, _) = lint_linked_source_async(
+        Format::Text,
+        text,
+        &[rule],
+        reader.inputs(),
+        Services::new(Some(&model)),
+        &Cancellation::default(),
+    )
+    .await;
+    let report = report.unwrap();
+    let artifact = &report.artifacts()[0];
+    assert!(artifact.failures().is_empty(), "{artifact:?}");
+    let review = &artifact.document_reviews()[0];
+    assert_eq!(review.evaluations[1].status, "unresolved");
+    assert_eq!(review.corpus.documents()[0].excluded.len(), 1);
+    assert_eq!(artifact.findings().len(), 1);
+    let finding = &artifact.findings()[0];
+    assert_eq!(finding.finding_code.as_deref(), Some("contradiction"));
+    assert_eq!(
+        &text[finding.primary().span.clone()],
+        "Phone support runs all day."
+    );
+    assert_eq!(
+        json!(finding)["related"][0]["CrossArtifact"]["artifact"]["path"],
+        "hours.md"
+    );
+}
+
+#[tokio::test]
+async fn approved_source_reopens_decisions_and_rechecks_changed_evidence() {
+    use omnicaliber_core::{
+        decision_cache::DecisionCache,
+        execution::{
+            Services, linked_source::lint_linked_source_async, run::linked_files::Checkout,
+        },
+        formats::Format,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("offer.md");
+    let text = "We offer phone support every day.";
+    std::fs::write(&target, text).unwrap();
+    let account = account(1.0, false);
+    let (model, calls) = decisions(
+        vec![
+            coherent(0.99),
+            judgment("supported"),
+            coherent(0.99),
+            judgment("contradiction"),
+        ],
+        &account,
+    );
+    let rule = common::rule(
+        "omnicaliber/fact-check-with-approved-sources",
+        json!({"scope":"Enterprise","references":["hours.txt"]}),
+    );
+    for (hours, status, requests) in [
+        ("Every day.", "supported", 2),
+        ("Every day.", "supported", 2),
+        ("Weekdays only.", "contradiction", 4),
+    ] {
+        std::fs::write(dir.path().join("hours.txt"), hours).unwrap();
+        let cache = DecisionCache::open(
+            dir.path().join("decisions.db"),
+            Duration::from_secs(60),
+            "test",
+        )
+        .await
+        .unwrap();
+        let provider = model
+            .clone()
+            .with_cache(cache)
+            .with_review_generator(generator("http://127.0.0.1:1", &account));
+        let checkout = Checkout::new(dir.path().to_owned());
+        let reader = checkout
+            .reader(&target, "offer.md", Format::Markdown)
+            .unwrap();
+        let (report, _) = lint_linked_source_async(
+            Format::Markdown,
+            text,
+            std::slice::from_ref(&rule),
+            reader.inputs(),
+            Services::new(Some(&provider)),
+            &Cancellation::default(),
+        )
+        .await;
+        let report = report.unwrap();
+        let artifact = &report.artifacts()[0];
+        assert!(artifact.failures().is_empty(), "{artifact:?}");
+        assert_eq!(artifact.document_reviews()[0].evaluations[0].status, status);
+        assert_eq!(calls.calls.lock().unwrap().len(), requests);
+        assert_eq!(calls.selection_calls.lock().unwrap().len(), 1);
     }
 }

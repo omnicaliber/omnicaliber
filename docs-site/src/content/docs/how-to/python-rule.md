@@ -499,6 +499,26 @@ the full spelling, its UTF-8 byte range, the configured type and the result
 of resolving the target. The [installation path example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#check-installation-paths)
 shows how two commands can name the same file through different paths.
 
+### Declare inputs for each subject
+
+<!-- TODO(release:0.15.0): Verify that report_subjects accepts dependencies. -->
+
+**Unreleased.** [Build the CLI from `main`](/how-to/build-cli/) and use the Python worker package from the same checkout.
+
+Suppose a rule checks menu links and the existence of a featured file.
+Only the second check reads the file system.
+Declare shared inputs with `sets.declare_dependencies`.
+Give each check a stable name, such as `menu` or `artifact`.
+Use the same name for the `subject` on each finding.
+
+Call `sets.report_subjects(["menu", "artifact"], dependencies={"menu": {}, "artifact": {"exists": revision}})` even when both checks pass.
+Set `revision` to `"present"` or `"missing"` for a known result.
+For a failed lookup, use `None` and report the failure separately.
+The empty map for `menu` means that the shared inputs cover that check.
+If both checks need the lookup, declare it with the shared inputs.
+
+See [how to verify each repair](/how-to/pre-commit/#verify-each-subject).
+
 ### Compare values in declarations
 
 Use CLI 0.14.0 and the matching worker package.
@@ -509,6 +529,20 @@ Use `member.declaration_fact(part.evidence, value)` to attach the location of a 
 The [array and tuple example](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/README.md#compare-an-array-and-a-tuple)
 compares TypeScript and Python labels.
 Change only the Python label. The finding points to the TypeScript label and quotes the Python label.
+
+### Check Python updates to a name
+
+<!-- TODO(release:0.15.0): Verify that Python declarations include augmented assignments. -->
+
+**Unreleased.** [Build the CLI from `main`](/how-to/build-cli/) to check augmented assignments.
+
+Read all declarations for a name in source order.
+For example, `MENU = ("Home",)` followed by `MENU += ("News",)` gives two declarations.
+The second value is `not-evaluable` with reason `augmented assignment`.
+Its span covers the right operand. It has no literal parts.
+
+If your rule needs the final menu, report an incomplete check.
+The first tuple alone cannot establish which links the menu contains.
 
 ### If a worker method is missing
 

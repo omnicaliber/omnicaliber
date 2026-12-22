@@ -54,6 +54,7 @@ pub(crate) struct Plugins {
     rules: BTreeMap<String, String>,
     adapters: BTreeMap<String, String>,
     reporters: BTreeMap<String, String>,
+    fetchers: BTreeMap<String, String>,
 }
 
 impl Plugins {
@@ -172,7 +173,9 @@ impl Plugins {
             ));
         }
         if manifest.browser_module.is_some()
-            && (!manifest.adapters.is_empty() || !manifest.reporters.is_empty())
+            && (!manifest.adapters.is_empty()
+                || !manifest.reporters.is_empty()
+                || !manifest.fetchers.is_empty())
         {
             return Err("browser modules only export rules".into());
         }
@@ -203,6 +206,7 @@ impl Plugins {
             .keys()
             .chain(manifest.adapters.keys())
             .chain(manifest.reporters.keys())
+            .chain(&manifest.fetchers)
         {
             if !exports.insert(name) {
                 return Err(format!(
@@ -251,6 +255,17 @@ impl Plugins {
             jsonschema::validator_for(&adapter.options_schema)
                 .map_err(|e| format!("{name}: {e}"))?;
         }
+        let mut enabled = std::collections::BTreeSet::new();
+        for name in &manifest.enumerators {
+            if !manifest.fetchers.contains(name) || !enabled.insert(name) {
+                return Err(format!(
+                    "{name}: enumerators must list distinct declared fetchers"
+                ));
+            }
+        }
+        for name in &manifest.fetchers {
+            register(&mut self.fetchers, manifest, name)?;
+        }
         for (name, schema) in &manifest.reporters {
             register(&mut self.reporters, manifest, name)?;
             jsonschema::validator_for(schema).map_err(|e| format!("{name}: {e}"))?;
@@ -277,6 +292,11 @@ impl Plugins {
 
     pub(crate) fn adapter_worker(&self, id: &str) -> Result<&Worker, String> {
         self.owner(&self.adapters, id)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn fetcher(&self, id: &str) -> Result<&Worker, String> {
+        self.owner(&self.fetchers, id)
     }
 
     pub(crate) fn reporter_worker(&self, id: &str) -> Result<&Worker, String> {

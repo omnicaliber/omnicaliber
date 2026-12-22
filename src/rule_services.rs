@@ -24,16 +24,19 @@ pub enum RuleService {
     /// The project inventory that references resolve against. Files that a
     /// linked-source rule reads come with its input instead.
     ProjectFiles,
+    /// Budgeted discovery and conflict localization for approved documents.
+    DocumentReview,
 }
 
 impl RuleService {
     /// Every service, in the order that reports list them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::DecisionModel,
         Self::WebSearch,
         Self::UrlRetrieval,
         Self::IssueStates,
         Self::ProjectFiles,
+        Self::DocumentReview,
     ];
 
     /// Name for messages, as in "needs a decision model".
@@ -45,6 +48,7 @@ impl RuleService {
             Self::UrlRetrieval => "URL retrieval",
             Self::IssueStates => "GitHub issue states",
             Self::ProjectFiles => "project files",
+            Self::DocumentReview => "approved document review",
         }
     }
 
@@ -161,7 +165,7 @@ mod tests {
         );
         assert_eq!(
             names(&RuleService::ALL),
-            "a decision model, web search, URL retrieval, GitHub issue states, and project files"
+            "a decision model, web search, URL retrieval, GitHub issue states, project files, and approved document review"
         );
     }
 

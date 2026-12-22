@@ -2,10 +2,18 @@
 
 export type ExportRequest = Request & {
   /**
-   * Exported adapter, rule, or reporter name within the worker.
+   * Exported adapter, fetcher, rule, or reporter name within the worker.
    */
   export: string;
   options: RecordUnknown;
+};
+export type FetchRequest = ExportRequest & {
+  operation: 'fetch';
+  url: string;
+};
+export type EnumerateRequest = ExportRequest & {
+  operation: 'enumerate';
+  url: string;
 };
 export type AdaptRequest = ExportRequest & {
   operation: 'adapt';
@@ -92,6 +100,12 @@ export type CollectResponse = Response & {
 };
 export type CompareResponse = Response & {
   result: Compared;
+};
+export type EnumerateResponse = Response & {
+  result: Enumerated;
+};
+export type FetchResponse = Response & {
+  result: Fetched;
 };
 export type AdaptResponse = Response & {
   result: Adapted;
@@ -240,6 +254,28 @@ export interface Request {
    * Discriminator property for Request.
    */
   operation: string;
+}
+export interface ListedResource {
+  id: string;
+  url: string;
+  revision: string;
+  evidence?: Fetched;
+}
+export interface Fetched {
+  id: string;
+  scope: string;
+  artifacts: FetchedArtifact[];
+  errors: string[];
+}
+export interface FetchedArtifact {
+  name: string;
+  format: 'md' | 'txt' | 'json' | 'html';
+  content: string;
+}
+export interface Enumerated {
+  scope: string;
+  items: ListedResource[];
+  errors: string[];
 }
 export interface RuleCheck {
   /**
@@ -530,6 +566,7 @@ export interface Compared {
    * Stable subjects actually checked. Omit only for a whole-set judgment.
    */
   subjects?: string[];
+  subject_dependencies?: RecordDependencyDeclaration;
   /**
    * Number of distinct targets this rule examined during this call.
    */
@@ -539,6 +576,9 @@ export interface Compared {
    * What the rule couldn't decide. The rule is incomplete, and its findings stay.
    */
   errors?: string[];
+}
+export interface RecordDependencyDeclaration {
+  [k: string]: DependencyDeclaration;
 }
 export interface MappedText {
   text: string;

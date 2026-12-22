@@ -64,6 +64,19 @@ pub(crate) enum PluginCommand {
         #[arg(required = true, value_name = "SUITE")]
         suites: Vec<PathBuf>,
     },
+    /// Read one URL with a trusted command worker and print its result as JSON.
+    ReadSource {
+        /// List a collection through a fetcher that declares enumeration.
+        #[arg(long)]
+        enumerate: bool,
+        /// Configuration that pins the worker.
+        #[arg(long)]
+        config: PathBuf,
+        /// Qualified plugin-id/export-name.
+        fetcher: String,
+        /// HTTP(S) resource without credentials, query or fragment.
+        url: String,
+    },
     /// Print the rules that a live-page host would run, without starting a
     /// browser or a plugin.
     BrowserPlan {
@@ -88,6 +101,30 @@ pub(crate) async fn run(command: PluginCommand) -> Result<u8, String> {
                 crate::network_at(&network, std::path::Path::new("."))?,
             )
             .await
+        }
+        PluginCommand::ReadSource {
+            enumerate,
+            config,
+            fetcher,
+            url,
+        } => {
+            let host = Host::load(&crate::composition::registry()?, &config)?;
+            if enumerate {
+                let result = host
+                    .enumerate(&fetcher, &url, &Cancellation::default())
+                    .await?;
+                println!(
+                    "{}",
+                    serde_json::to_string(&result).map_err(|e| e.to_string())?
+                );
+                return Ok(if result.errors.is_empty() { 0 } else { 2 });
+            }
+            let result = host.fetch(&fetcher, &url, &Cancellation::default()).await?;
+            println!(
+                "{}",
+                serde_json::to_string(&result).map_err(|e| e.to_string())?
+            );
+            Ok(if result.errors.is_empty() { 0 } else { 2 })
         }
         PluginCommand::BrowserPlan {
             config,

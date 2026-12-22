@@ -1,0 +1,5 @@
+{
+  "rules": {
+    "omnicaliber/prose-placeholder": { "severity": "error" }
+  }
+}

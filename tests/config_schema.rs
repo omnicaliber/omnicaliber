@@ -139,7 +139,7 @@ fn example_configs_match_schema() {
         .filter(|path| {
             matches!(path.extension().and_then(|value| value.to_str()), Some("json" | "json5"))
                 // These are data fixtures for separate formats, not rule configs.
-                && !matches!(path.file_name().and_then(|value| value.to_str()), Some("frequency-cases.json" | "reference-types.json" | "budget.json5" | "model-fix-proposals.json" | "model-fix-budget.json5"))
+                && !matches!(path.file_name().and_then(|value| value.to_str()), Some("adr-scope-suite.json" | "frequency-cases.json" | "reference-types.json" | "budget.json5" | "model-fix-proposals.json" | "model-fix-budget.json5" | "verification-budget.json"))
         })
         .collect();
     paths.sort();

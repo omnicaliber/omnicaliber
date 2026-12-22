@@ -13,6 +13,16 @@ The schema describes the values in a message. They travel as lines of JSON, or a
 MessagePack when the plugin's manifest selects it
 ([encodings](../../docs/requirements/rules.md#message-encodings)).
 
+For direct retrieval, a command worker handles `FetchRequest` and sends
+`FetchResponse` or an error. The host provides the URL and assigns filenames
+to the returned representations. See the [ticket example](../../examples/source-worker/README.md)
+and [result constraints](../../docs/requirements/rules.md#source-workers).
+
+Fetchers listed in `enumerators` also accept `EnumerateRequest`. Return
+`EnumerateResponse` with one bounded inventory. Supply `evidence` on each
+`ListedResource` that already has its inputs. See the
+[collection contract](../../docs/requirements/rules.md#optional-collection-discovery).
+
 ## Layout
 
 | Path                            | Generated from | Consumed by                                     |

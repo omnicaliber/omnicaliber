@@ -1,5 +1,4 @@
-//! Bounded reading of the files that `omnicaliber-sync` directives link, for
-//! core's linked-source stage (ADR 0052).
+//! Bounded checkout access for linked-source rules (ADR 0052).
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -7,7 +6,8 @@ use std::{
 };
 
 use crate::execution::linked_source::{
-    BaseFile, BaseRevision, Formats, Linked, LinkedFiles, LinkedInputs, SourceFacts, linked_facts,
+    BaseFile, BaseRevision, Formats, Linked, LinkedFiles, LinkedInputs, MAX_LINKED_FILES,
+    SourceFacts, linked_facts,
 };
 
 use super::read_log::ReadLog;
@@ -235,12 +235,131 @@ impl Reader<'_> {
     }
 }
 
+impl Reader<'_> {
+    fn expand(&self, pattern: &str) -> Result<Vec<String>, String> {
+        let (dir, leaf) = pattern.rsplit_once('/').unwrap_or(("", pattern));
+        let Some(suffix) = leaf.strip_prefix('*') else {
+            return Ok(vec![pattern.to_owned()]);
+        };
+        let parent = self.root.join(dir);
+        self.checkout.log.note(&parent);
+        self.checkout.log.note_below(self.root, dir);
+        let texts = &self.checkout.texts;
+        let mut matched = std::collections::BTreeSet::new();
+        let mut consider = |name: &std::ffi::OsStr| -> Result<(), String> {
+            let name = name
+                .to_str()
+                .ok_or("non-UTF-8 name in approved directory")?;
+            if name.ends_with(suffix) && !name.starts_with('.') {
+                if name.contains(['\\', ':']) {
+                    return Err(format!("invalid approved name {name}"));
+                }
+                matched.insert(if dir.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{dir}/{name}")
+                });
+                if matched.len() > MAX_LINKED_FILES {
+                    return Err(format!("too many approved documents matching {pattern}"));
+                }
+            }
+            Ok(())
+        };
+        let parent = if texts.is_inline() {
+            parent
+        } else {
+            let parent = resolved_path(&parent)?;
+            if !parent.starts_with(self.root) {
+                return Err(format!("{pattern} is outside the checkout"));
+            }
+            let error = |e| format!("{pattern}: {e}");
+            for entry in std::fs::read_dir(&parent).map_err(error)? {
+                consider(&entry.map_err(error)?.file_name())?;
+            }
+            parent
+        };
+        for path in texts.paths() {
+            if path.parent() == Some(&parent)
+                && let Some(name) = path.file_name()
+            {
+                consider(name)?;
+            }
+        }
+        if matched.is_empty() {
+            return Err(format!("no approved documents match {pattern}"));
+        }
+        Ok(matched.into_iter().collect())
+    }
+
+    fn unique(&self, paths: &[String]) -> Result<(), String> {
+        let mut seen = std::collections::HashSet::new();
+        for path in std::iter::once(&self.checked).chain(paths) {
+            let absolute = self.root.join(path);
+            self.checkout.log.note_below(self.root, path);
+            if self.checkout.texts.is_inline() {
+                continue;
+            }
+            let resolved = resolved_path(&absolute)?;
+            if !resolved.starts_with(self.root) {
+                return Err(format!("{path} is outside the checkout"));
+            }
+            if !resolved.is_file() {
+                // Missing or unreadable files are reported by the ordinary linked read.
+                continue;
+            }
+            let handle =
+                same_file::Handle::from_path(resolved).map_err(|e| format!("{path}: {e}"))?;
+            if !seen.insert(handle) {
+                return Err(format!(
+                    "{path}: duplicate approved document or self-reference"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl LinkedFiles for Reader<'_> {
+    fn approved_paths(&self, patterns: &[String]) -> Result<Vec<String>, String> {
+        let mut paths = Vec::new();
+        for pattern in patterns {
+            if pattern
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+                || pattern.contains([':', '\\'])
+            {
+                return Err(format!("invalid approved path: {pattern}"));
+            }
+            for path in self.expand(pattern)? {
+                if path == self.checked || paths.contains(&path) {
+                    return Err(format!(
+                        "{path}: duplicate approved document or self-reference"
+                    ));
+                }
+                paths.push(path);
+                if paths.len() > MAX_LINKED_FILES {
+                    return Err("too many approved documents".into());
+                }
+            }
+        }
+        self.unique(&paths)?;
+        Ok(paths)
+    }
+
     fn incoming(&self) -> Option<&[usize]> {
         self.checkout.incoming.get(&self.checked).map(Vec::as_slice)
     }
 
     fn read(&self, path: &str) -> Linked {
+        match self.read_document(path) {
+            Linked::Found(_) if Format::from_path(path) == Some(Format::Text) => {
+                Linked::Unsupported(path.rsplit('.').next().unwrap_or_default().to_owned())
+            }
+            linked => linked,
+        }
+    }
+
+    fn read_document(&self, path: &str) -> Linked {
         let Ok(mut cache) = self.checkout.cache.lock() else {
             return Linked::Unreadable("linked-file cache is poisoned".into());
         };
@@ -249,6 +368,14 @@ impl LinkedFiles for Reader<'_> {
             .or_insert_with(|| {
                 self.checkout.log.note_below(self.root, path);
                 match load(self.root, &self.checkout.texts, path) {
+                    Ok(text) if Format::from_path(path) == Some(Format::Text) => linked_facts(
+                        path,
+                        &text,
+                        Ok(Some(SourceFacts {
+                            declarations: None,
+                            comments: Vec::new(),
+                        })),
+                    ),
                     Ok(text) => linked_facts(path, &text, self.formats().facts(path, &text)),
                     Err(linked) => linked,
                 }

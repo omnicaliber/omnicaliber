@@ -47,6 +47,16 @@ pub struct Policy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suppression_rule: Option<crate::rule_id::RuleId>,
 }
+impl Policy {
+    fn selects(&self, text: &str) -> bool {
+        self.claim_contains.is_empty()
+            || self
+                .claim_contains
+                .iter()
+                .any(|needle| text.to_lowercase().contains(&needle.to_lowercase()))
+    }
+}
+
 impl Default for Policy {
     fn default() -> Self {
         Self {
@@ -171,6 +181,21 @@ pub async fn review(
     decisions: &OpenRouter,
     cancel: &Cancellation,
 ) -> Result<Report, String> {
+    review_with_suppressions(target, corpus, policy, generator, decisions, cancel, None).await
+}
+
+/// Use the calling stage's directives so it can account for hidden claims.
+/// # Errors
+/// Returns the same setup errors as [`review`].
+pub async fn review_with_suppressions(
+    target: &Source,
+    corpus: &Corpus,
+    policy: &Policy,
+    generator: &generation::Client,
+    decisions: &OpenRouter,
+    cancel: &Cancellation,
+    directives: Option<&crate::finding_management::suppressions::Suppressions>,
+) -> Result<Report, String> {
     if target.scope.trim().is_empty()
         || target.path.trim().is_empty()
         || target.text.trim().is_empty()
@@ -194,7 +219,7 @@ pub async fn review(
             "document review requires generation and decisions to share one account".into(),
         );
     }
-    let (claims, suppressed, errors) = extract(target, policy.suppression_rule.as_ref())?;
+    let (claims, suppressed, errors) = extract(target, policy, directives)?;
     let mut report = Report {
         target: target.path.clone(),
         target_digest: crate::decision_cache::digest(target.text.as_bytes()),
@@ -208,13 +233,7 @@ pub async fn review(
     };
     for selected in claims {
         let claim = selected.claim;
-        if report.evaluations.len() >= policy.max_claims
-            || (!policy.claim_contains.is_empty()
-                && !policy
-                    .claim_contains
-                    .iter()
-                    .any(|needle| claim.text.to_lowercase().contains(&needle.to_lowercase())))
-        {
+        if report.evaluations.len() >= policy.max_claims || !policy.selects(&claim.text) {
             report.omitted += 1;
             continue;
         }
@@ -250,7 +269,7 @@ pub async fn review(
         }
         report.evaluations.push(evaluation);
     }
-    if report.evaluations.is_empty() {
+    if report.evaluations.is_empty() && !(directives.is_some() && suppressed > 0) {
         report
             .errors
             .push("claim selection produced no reviewable candidates".into());
@@ -544,10 +563,17 @@ struct SelectedClaim {
 
 fn extract(
     target: &Source,
-    suppression_rule: Option<&crate::rule_id::RuleId>,
+    policy: &Policy,
+    directives: Option<&crate::finding_management::suppressions::Suppressions>,
 ) -> Result<(Vec<SelectedClaim>, usize, Vec<String>), String> {
     let document = Document::parse(&target.text);
-    let suppressions = crate::finding_management::suppressions::Suppressions::new(&document);
+    let local;
+    let suppressions = if let Some(directives) = directives {
+        directives
+    } else {
+        local = crate::finding_management::suppressions::Suppressions::new(&document);
+        &local
+    };
     let ranges: Vec<Range<usize>> = if target.markdown {
         document
             .nodes()
@@ -612,7 +638,8 @@ fn extract(
             }
             let offset = start + begin;
             if target.markdown
-                && suppression_rule.map_or_else(
+                && (directives.is_none() || policy.selects(&paragraph[begin..finish]))
+                && policy.suppression_rule.as_ref().map_or_else(
                     || suppressions.suppressed_by_blanket(&document, offset),
                     |rule| suppressions.suppressed(&document, rule.as_str(), offset),
                 )

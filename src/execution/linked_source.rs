@@ -1,5 +1,4 @@
-//! Rules over one source file's comments and declarations and the files that
-//! its comments link (ADR 0052).
+//! Rules over one document or source file and its linked inputs (ADR 0052).
 //!
 //! The stage runs before the file's views, so they can count the directives
 //! that it used when they judge unused ones.
@@ -140,6 +139,30 @@ pub struct ValueCheck {
 
 /// Bounded access to linked files.
 pub trait LinkedFiles {
+    /// Target format and budgeted generator for a rule that declares document review.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn review_context(&self) -> Option<(Format, &crate::generation::Client)> {
+        None
+    }
+
+    /// Read document evidence, including plain text without source annotations.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read_document(&self, path: &str) -> Linked {
+        self.read(path)
+    }
+
+    /// Expand approved names inside the checkout and reject aliases of the target.
+    /// # Errors
+    /// Missing, ambiguous or inaccessible inputs leave the review incomplete.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn approved_paths(&self, _patterns: &[String]) -> Result<Vec<String>, String> {
+        Err("this host cannot resolve approved references".into())
+    }
+
+    /// Keep claim coverage and evidence even when no diagnostic is visible.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reviewed(&self, _report: crate::document_review::Report) {}
+
     /// Restrict this check to incoming value directives at these byte offsets.
     fn incoming(&self) -> Option<&[usize]> {
         None
@@ -239,11 +262,8 @@ struct Limited<'a> {
     distinct: std::sync::Mutex<std::collections::BTreeSet<String>>,
 }
 
-impl LinkedFiles for Limited<'_> {
-    fn incoming(&self) -> Option<&[usize]> {
-        self.files.incoming()
-    }
-    fn read(&self, path: &str) -> Linked {
+impl Limited<'_> {
+    fn read_with(&self, path: &str, read: impl FnOnce() -> Linked) -> Linked {
         let Ok(mut distinct) = self.distinct.lock() else {
             return Linked::Unreadable("linked-file state is poisoned".into());
         };
@@ -254,7 +274,26 @@ impl LinkedFiles for Limited<'_> {
             distinct.insert(path.to_owned());
         }
         drop(distinct);
-        self.files.read(path)
+        read()
+    }
+}
+
+impl LinkedFiles for Limited<'_> {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn approved_paths(&self, patterns: &[String]) -> Result<Vec<String>, String> {
+        self.files.approved_paths(patterns)
+    }
+
+    fn incoming(&self) -> Option<&[usize]> {
+        self.files.incoming()
+    }
+    fn read(&self, path: &str) -> Linked {
+        self.read_with(path, || self.files.read(path))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read_document(&self, path: &str) -> Linked {
+        self.read_with(path, || self.files.read_document(path))
     }
 
     fn base_revision(&self) -> BaseRevision {
@@ -577,12 +616,51 @@ impl crate::artifacts::text::TextSource for Text<'_> {
 
 /// Records which linked files a check read, so the report can cite them.
 struct Recording<'a> {
+    #[cfg(not(target_arch = "wasm32"))]
+    review: Option<(Format, &'a crate::generation::Client)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    reports: std::sync::Mutex<Vec<crate::document_review::Report>>,
     checks: std::sync::Mutex<Vec<ValueCheck>>,
     files: &'a dyn LinkedFiles,
     read: std::sync::Mutex<std::collections::BTreeMap<String, InputSource>>,
 }
 
-impl Recording<'_> {
+impl<'a> Recording<'a> {
+    fn new(
+        files: &'a dyn LinkedFiles,
+        format: Format,
+        rule: &Rule,
+        provider: Option<&'a crate::decisions::OpenRouter>,
+    ) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        let _ = (format, rule, provider);
+        Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            review: provider
+                .filter(|_| {
+                    rule.metadata()
+                        .needs(crate::rule_services::RuleService::DocumentReview)
+                })
+                .and_then(|client| client.review_generator.as_deref())
+                .map(|generator| (format, generator)),
+            #[cfg(not(target_arch = "wasm32"))]
+            reports: std::sync::Mutex::default(),
+            checks: std::sync::Mutex::default(),
+            files,
+            read: std::sync::Mutex::default(),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn take_reviews(&self) -> Vec<crate::document_review::Report> {
+        std::mem::take(
+            &mut *self
+                .reports
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+
     fn record(&self, key: String, input: InputSource) {
         if let Ok(mut read) = self.read.lock() {
             read.insert(key, input);
@@ -603,6 +681,27 @@ fn input(source: &str, path: String, snapshot: Option<Snapshot>) -> InputSource 
 }
 
 impl LinkedFiles for Recording<'_> {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn approved_paths(&self, patterns: &[String]) -> Result<Vec<String>, String> {
+        if self.review.is_none() {
+            return Err("document review was not granted".into());
+        }
+        self.files.approved_paths(patterns)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn review_context(&self) -> Option<(Format, &crate::generation::Client)> {
+        self.review
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reviewed(&self, report: crate::document_review::Report) {
+        self.reports
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(report);
+    }
+
     fn incoming(&self) -> Option<&[usize]> {
         self.files.incoming()
     }
@@ -626,6 +725,13 @@ impl LinkedFiles for Recording<'_> {
     }
 
     fn read(&self, path: &str) -> Linked {
+        #[cfg(not(target_arch = "wasm32"))]
+        let linked = if self.review.is_some() {
+            self.files.read_document(path)
+        } else {
+            self.files.read(path)
+        };
+        #[cfg(target_arch = "wasm32")]
         let linked = self.files.read(path);
         let snapshot = match &linked {
             Linked::Found(file) => Some(file.snapshot.clone()),
@@ -827,8 +933,19 @@ pub(super) async fn run(
         let declarations = rules.iter().any(|rule| {
             rule.descriptor().source_requirements == SourceRequirements::CommentsAndDeclarations
         });
-        let facts = format_facts(reader, source, declarations, comments.native)?
-            .ok_or_else(|| NO_COMMENTS.to_owned())?;
+        let facts = if reader == Format::Text
+            && rules
+                .iter()
+                .all(|rule| rule.descriptor().source_requirements == SourceRequirements::Document)
+        {
+            SourceFacts {
+                declarations: None,
+                comments: Vec::new(),
+            }
+        } else {
+            format_facts(reader, source, declarations, comments.native)?
+                .ok_or_else(|| NO_COMMENTS.to_owned())?
+        };
         Ok::<_, String>((linked, source, facts))
     })();
     match prepared {
@@ -923,6 +1040,8 @@ async fn check(
     let comments = directive_comments(format, file, adapted, &mut artifact);
     let suppressions = Suppressions::from_comments(document, comments).for_rules(rules);
     let mut inputs = std::collections::BTreeMap::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut reviews = Vec::new();
     let mut checks = Vec::new();
     let mut completed = Vec::new();
     let mut failed = Vec::new();
@@ -934,11 +1053,7 @@ async fn check(
             sink.error(error);
         }
         for rule in distinct(rules) {
-            let recording = Recording {
-                checks: std::sync::Mutex::default(),
-                files,
-                read: std::sync::Mutex::default(),
-            };
+            let recording = Recording::new(files, format, rule, provider);
             let result = match (rule.executor(), granted.as_ref()) {
                 (Executor::LinkedSource(check), _) => check(file, &recording, &suppressions),
                 (Executor::SourceFile(check), _) => check(file, &suppressions),
@@ -977,6 +1092,8 @@ async fn check(
                 &mut failed
             };
             outcome.push(rule.id().to_owned());
+            #[cfg(not(target_arch = "wasm32"))]
+            reviews.extend(recording.take_reviews());
             checks.extend(recording.checks.into_inner().unwrap_or_default());
             let read = recording.read.into_inner().unwrap_or_default();
             if !read.is_empty() {
@@ -985,6 +1102,10 @@ async fn check(
         }
     }
     artifact.record_inputs(inputs);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        artifact.document_reviews = reviews;
+    }
     artifact.value_checks = checks;
     if files.incoming().is_some() {
         artifact.partial_values = rules.first().map(|rule| rule.id().to_owned());

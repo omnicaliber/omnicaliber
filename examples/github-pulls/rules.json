@@ -1,0 +1,7 @@
+{
+  "plugins": [{ "manifest": "plugin.json", "version": "1.0.0", "timeout_seconds": 30 }],
+  "structured": { "fields": ["$.title"] },
+  "rules": {
+    "omnicaliber/no-em-dash": { "severity": "error" }
+  }
+}

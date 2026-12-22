@@ -14,7 +14,7 @@ use omnicaliber_core::{
     execution::{file_type::DeferredModel, model_calls::ModelService, run::RunServices},
     extractors::ConfiguredPrograms,
     plugins::Host,
-    rule_services::RuleService,
+    rule_services::{RuleService, RuleServices},
 };
 
 use crate::{CacheArguments, HostArguments, env_api_key_at};
@@ -38,12 +38,9 @@ impl Providers {
 /// Which model services the selected rules use.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Needs {
-    /// Any rule calls the decision model.
-    model: bool,
+    services: RuleServices,
     /// A worker rule calls models through the host.
     workers: bool,
-    /// An `omnicaliber/fact-check` rule uses the web-grounded verifier.
-    verifier: bool,
 }
 
 impl Needs {
@@ -65,8 +62,9 @@ impl Needs {
         let mut needs = Self::default();
         for selected in rules {
             for rule in &selected.builtin {
-                needs.model |= rule.metadata().needs(RuleService::DecisionModel);
-                needs.verifier |= rule.metadata().needs(RuleService::WebSearch);
+                for service in rule.metadata().services().iter() {
+                    needs.services = needs.services.with(service);
+                }
             }
             for rule in selected.workers.iter().filter(|_| workers_run) {
                 if host.calls_models(rule)? {
@@ -80,7 +78,15 @@ impl Needs {
                 }
             }
         }
-        needs.model |= needs.workers;
+        if needs.services.contains(RuleService::DocumentReview) && access.account.is_none() {
+            return Err(
+                "approved document review requires --budget with decision and generation prices"
+                    .into(),
+            );
+        }
+        if needs.workers {
+            needs.services = needs.services.with(RuleService::DecisionModel);
+        }
         Ok(needs)
     }
 }
@@ -224,7 +230,7 @@ impl ModelAccess {
         needs: Needs,
         cache: &SharedCache,
     ) -> Result<ModelServices, String> {
-        if !needs.model {
+        if !needs.services.contains(RuleService::DecisionModel) {
             let (access, providers, cache) = (self.clone(), providers.clone(), Arc::clone(cache));
             return Ok(ModelServices::deferred(DeferredModel::new(move || {
                 let (access, providers, cache) =
@@ -240,10 +246,46 @@ impl ModelAccess {
         let mut cache = cache.lock().await;
         let model = self.model(providers, &key, &mut cache).await?;
         let verifier = needs
-            .verifier
+            .services
+            .contains(RuleService::WebSearch)
             .then(|| self.verifier(providers, &self.key("PARALLEL_API_KEY")?, cache.as_ref()))
             .transpose()?;
+        let model = self.review_model(model, providers, needs, &key)?;
         ModelServices::new(model, verifier, needs)
+    }
+
+    fn review_model(
+        &self,
+        model: OpenRouter,
+        providers: &Providers,
+        needs: Needs,
+        key: &str,
+    ) -> Result<OpenRouter, String> {
+        if !needs.services.contains(RuleService::DocumentReview) {
+            return Ok(model);
+        }
+        if providers.decisions.provider != omnicaliber_core::decisions::Provider::Openrouter
+            || providers.decisions.endpoint.is_some()
+        {
+            return Err("approved document review requires the default OpenRouter endpoint".into());
+        }
+        let generator = omnicaliber_core::generation::Client::new(
+            key,
+            omnicaliber_core::generation::Config {
+                model: "openai/gpt-4.1-mini".into(),
+                endpoint: "https://openrouter.ai/api/v1/chat/completions".into(),
+                max_tokens: 2048,
+                timeout_seconds: providers.decisions.settings.timeout_seconds,
+            },
+            self.account
+                .clone()
+                .ok_or("document review requires --budget")?,
+        )?;
+        Ok(model.with_review_generator(if self.cache.network.no_cache {
+            generator.without_cache()
+        } else {
+            generator
+        }))
     }
 
     async fn model(
@@ -383,7 +425,7 @@ impl SessionModels {
     ) -> Result<ModelServices, String> {
         let needs = Needs::of(host, rules, &self.access)?;
         // A budgeted session is already connected.
-        if !needs.model && self.priced.is_none() {
+        if !needs.services.contains(RuleService::DecisionModel) && self.priced.is_none() {
             let (session, providers) = (self.clone(), configured.clone());
             return Ok(ModelServices::deferred(DeferredModel::new(move || {
                 let (session, providers) = (session.clone(), providers.clone());
@@ -396,11 +438,18 @@ impl SessionModels {
         let providers = self.priced.as_ref().unwrap_or(configured);
         let mut connections = self.connections.lock().await;
         let model = self.model(providers, &mut connections).await?;
-        let verifier = if needs.verifier {
+        let verifier = if needs.services.contains(RuleService::WebSearch) {
             Some(self.verifier(providers, &mut connections)?)
         } else {
             None
         };
+        let connected = connections
+            .model
+            .as_ref()
+            .ok_or("missing connected decision model")?;
+        let model = self
+            .access
+            .review_model(model, providers, needs, &connected.key)?;
         ModelServices::new(model, verifier, needs)
     }
 

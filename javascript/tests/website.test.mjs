@@ -5,6 +5,8 @@ import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { auditSitemap, sitemapInventory } from '../src/sitemap.mjs';
 import { captureWebsite } from '../src/website.mjs';
 
 const png = Buffer.from(
@@ -29,6 +31,35 @@ await writeFile(
   }),
 );
 const server = createServer((request, response) => {
+  if (request.url === '/index.xml') {
+    response.end(`<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <sitemap><loc>${origin}/bad.xml?hidden-query</loc></sitemap>
+      <sitemap><loc>${origin}/bad.xml</loc></sitemap>
+      <sitemap><loc>${origin}/pages.xml</loc></sitemap>
+    </sitemapindex>`);
+    return;
+  }
+  if (request.url === '/bad.xml?hidden-query') {
+    response.writeHead(404).end();
+    return;
+  }
+  if (request.url === '/bad.xml') {
+    response.end('<urlset>');
+    return;
+  }
+  if (request.url === '/pages.xml') {
+    response.end(`<urlset>
+      <url><loc>${origin}/fragment</loc></url>
+      <url><loc>${origin}/redirect#a</loc></url>
+      <url><loc>${origin}/redirect#b</loc></url>
+      <url><loc>${origin}/broken</loc></url>
+    </urlset>`);
+    return;
+  }
+  if (request.url === '/one.xml') {
+    response.end(`<urlset><url><loc>${origin}/fragment</loc></url></urlset>`);
+    return;
+  }
   if (request.url === '/icon.svg') {
     response
       .writeHead(200, { 'content-type': 'image/svg+xml' })
@@ -228,14 +259,20 @@ async function run(arguments_) {
       ['src/website-cli.mjs', ...arguments_],
       {
         stdio: 'pipe',
+        timeout: 30_000,
+        killSignal: 'SIGKILL',
       },
     );
+    let stdout = '';
+    child.stdout.on('data', (data) => {
+      stdout += data;
+    });
     let stderr = '';
     child.stderr.on('data', (data) => {
       stderr += data;
     });
     child.on('error', reject);
-    child.on('exit', (code) => resolve({ code, stderr }));
+    child.on('close', (code) => resolve({ code, stderr, stdout }));
   });
 }
 
@@ -303,4 +340,209 @@ test('image fragments preserve provenance without blocking capture', async () =>
     ),
   );
   assert.equal(manifest.imageReferences[0].url, `${origin}/icon.svg#logo`);
+});
+
+test('website replay checks saved HTML, identifies live checks and keeps capture failures', {
+  skip: !process.env.OMNICALIBER_BIN,
+}, async () => {
+  const output = path.join(root, 'for-replay');
+  const capture = await run([
+    `${origin}/?query-secret#fragment-secret`,
+    '--output',
+    output,
+    '--ready-selector',
+    '#ready',
+  ]);
+  assert.equal(capture.code, 0, capture.stderr);
+  assert.doesNotMatch(capture.stdout, /query-secret|fragment-secret/);
+  const arguments_ = [
+    '--replay',
+    output,
+    '--lint',
+    process.env.OMNICALIBER_BIN,
+    '--config',
+    '../examples/live-website/website.json',
+    '--rule',
+    'omnicaliber/no-em-dash',
+  ];
+  const result = await run(arguments_);
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.stdout + result.stderr, /omnicaliber\/no-em-dash/);
+  assert.ok(result.stdout.includes(origin));
+  assert.doesNotMatch(result.stdout, /query-secret|fragment-secret/);
+  const mixed = await run([...arguments_, '--rule', 'axe-core/button-name']);
+  assert.equal(mixed.code, 2, mixed.stderr);
+  assert.match(mixed.stderr, /axe-core\/button-name.*live browser/);
+  assert.match(mixed.stdout + mixed.stderr, /omnicaliber\/no-em-dash/);
+  await writeFile(path.join(output, 'rendered.html'), 'changed');
+  const changed = await run(arguments_);
+  assert.equal(changed.code, 2);
+  assert.match(changed.stderr, /Changed artifact/);
+  const broken = path.join(root, 'replay-broken');
+  await captureWebsite({ url: `${origin}/broken`, output: broken });
+  const incomplete = await run(['--replay', broken, ...arguments_.slice(2)]);
+  assert.equal(incomplete.code, 2);
+  assert.match(incomplete.stderr, /404/);
+});
+
+test('sitemap discovery bounds visits and keeps query identity and XML escapes', async () => {
+  const entries = Array.from(
+    { length: 101 },
+    (_, index) => `<url><loc>${origin}/?a=1&amp;b=${index}</loc></url>`,
+  ).join('');
+  const inventory = sitemapInventory(
+    origin,
+    async () =>
+      new Response(
+        `<urlset><url/><url><loc>https://other.example/</loc></url>${entries}</urlset>`,
+      ),
+  );
+  const items = await Array.fromAsync(inventory.discover());
+  assert.match(items[0].error, /invalid/);
+  assert.match(items[1].error, /out-of-scope/);
+  assert.equal(items[2].url, `${origin}/?a=1&b=0`);
+  assert.equal(items.filter((item) => item.url).length, 100);
+  assert.match(items.at(-1).error, /page limit/);
+});
+
+test('sitemap distinguishes empty membership from invalid XML and oversized responses', async () => {
+  for (const [xml, pattern] of [
+    ['<urlset/>', undefined],
+    ['<!DOCTYPE urlset><urlset/>', /DOCTYPE/],
+    ['<html/>', /Expected/],
+    [' '.repeat(8 * 1024 * 1024 + 1), /byte limit/],
+  ]) {
+    const inventory = sitemapInventory(origin, async () => new Response(xml));
+    const items = await Array.fromAsync(inventory.discover());
+    if (pattern) {
+      assert.match(items[0].error, pattern);
+    } else {
+      assert.deepEqual(items, []);
+    }
+  }
+});
+
+test('sitemap audit keeps findings across discovery and capture gaps and verifies replay', {
+  skip: !process.env.OMNICALIBER_BIN,
+}, async () => {
+  const output = path.join(root, 'sitemap');
+  const policy = [
+    '--lint',
+    process.env.OMNICALIBER_BIN,
+    '--config',
+    lintConfig,
+  ];
+  const result = await run([
+    '--sitemap',
+    `${origin}/index.xml`,
+    '--ready-selector',
+    '#ready, img[alt="Logo"], img[src="/missing"]',
+    '--output',
+    output,
+    ...policy,
+  ]);
+  assert.equal(result.code, 2, result.stderr);
+  assert.doesNotMatch(result.stderr, /hidden-query/);
+  assert.match(result.stdout, /discovery incomplete, checked 2\/3/);
+  assert.match(result.stdout, /captured 2\/3/);
+  const file = path.join(output, 'batch.json');
+  const saved = await readFile(file, 'utf8');
+  const batch = JSON.parse(saved);
+  assert.equal(batch.errors.length, 2);
+  assert.deepEqual(
+    batch.items.map((item) => item.status),
+    [0, 1, 2],
+  );
+  assert.equal(batch.items[1].listings.length, 2);
+  assert.equal(batch.items[1].finalUrl, `${origin}/nested/page`);
+  const replay = ['--replay-batch', output, ...policy];
+  await writeFile(path.join(output, '1', 'rendered.html'), 'changed');
+  await rm(path.join(output, '3', 'manifest.json'));
+  const damaged = await run(replay);
+  assert.equal(damaged.code, 2);
+  assert.match(damaged.stderr, /Changed artifact/);
+  assert.match(damaged.stderr, /Item 3/);
+  assert.match(damaged.stdout, /discovery incomplete, checked 1\/3/);
+  assert.match(damaged.stdout + damaged.stderr, /omnicaliber\/no-em-dash/);
+  assert.equal(await readFile(file, 'utf8'), saved);
+});
+
+test('static sitemap audit replays with a changed policy and reports live rules', {
+  skip: !process.env.OMNICALIBER_BIN,
+}, async () => {
+  const output = path.join(root, 'static-batch');
+  const lint = ['--lint', process.env.OMNICALIBER_BIN, '--config'];
+  const result = await run([
+    '--sitemap',
+    `${origin}/one.xml`,
+    '--mode',
+    'static',
+    '--output',
+    output,
+    ...lint,
+    lintConfig,
+  ]);
+  assert.equal(result.code, 0, result.stderr);
+  const replay = [
+    '--replay-batch',
+    output,
+    ...lint,
+    '../examples/live-website/website.json',
+    '--rule',
+    'omnicaliber/no-em-dash',
+  ];
+  const offline = await run(replay);
+  assert.equal(offline.code, 0, offline.stderr);
+  const live = await run([...replay, '--rule', 'axe-core/button-name']);
+  assert.equal(live.code, 2);
+  assert.match(live.stderr, /axe-core\/button-name.*live browser/);
+});
+
+test('batch deadline stops the active lint process and keeps its capture replayable', {
+  skip: process.platform === 'win32' || !process.env.OMNICALIBER_BIN,
+  timeout: 20_000,
+}, async () => {
+  const output = path.join(root, 'deadline');
+  const lint = path.join(root, 'slow-lint');
+  const marker = path.join(root, 'lint.pid');
+  await writeFile(
+    lint,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+if (process.argv[2] === 'plugin') {
+  console.log(JSON.stringify({providers:[],workers:[],native:{},analyses:{'omnicaliber/no-em-dash':'html'}}));
+} else {
+  fs.writeFileSync(${JSON.stringify(marker)},String(process.pid));
+  setTimeout(() => process.exit(1), 30000);
+}
+`,
+    { mode: 0o700 },
+  );
+  const status = await auditSitemap(
+    { sitemap: `${origin}/one.xml`, output, lint, config: lintConfig },
+    5000,
+  );
+  assert.equal(status, 2);
+  const pid = Number(await readFile(marker, 'utf8'));
+  // Allow the OS to reap the lint process after its parent exits.
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      assert.equal(error.code, 'ESRCH');
+      break;
+    }
+    await delay(25);
+  }
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  const replay = await run([
+    '--replay-batch',
+    output,
+    '--lint',
+    process.env.OMNICALIBER_BIN,
+    '--config',
+    lintConfig,
+  ]);
+  assert.equal(replay.code, 0, replay.stderr);
+  assert.match(replay.stdout, /checked 1\/1/);
 });

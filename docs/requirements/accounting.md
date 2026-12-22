@@ -351,7 +351,13 @@ retrieval and whole-corpus modes shall stop there, because downstream work
 depends on which candidates pass selection. Neither path shall present its
 estimate as the cost of the complete adaptive run.
 
-The normal README policy shall cap each invocation at $1.50; the focused
+The [approved-source rule](rules.md#direct-document-review) shall share the
+check command's budget with other rules. Selection, coherence, judgment,
+discovery and localization shall retain their stage labels in the ledger.
+The example budget sets a USD 0.10 admission limit. The provider can report
+a different cost from an estimate.
+
+The internal experiment's normal README policy shall cap each invocation at $1.50; the focused
 regression policy shall retain its $0.75 cap. Both committed repository policies
 shall disable paid execution. The file-based runner shall require explicit
 `enabled: true` before executing, checking it before credential loading,

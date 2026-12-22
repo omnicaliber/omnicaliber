@@ -832,6 +832,45 @@
       "title": "Options",
       "type": "object"
     },
+    "omnicaliber/fact-check-with-approved-sources": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "claim_contains": {
+          "default": [],
+          "description": "Select sentences containing any of these strings, ignoring case.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_claims": {
+          "default": 16,
+          "description": "First matching sentences to consider, in document order.",
+          "format": "uint",
+          "maximum": 128,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "references": {
+          "description": "Markdown and plain text paths relative to the checkout root.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "description": "Shared applicability, such as product, plan and period.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "references",
+        "scope"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
     "omnicaliber/front-matter-schema": {
       "$defs": {
         "SchemaDocument": {

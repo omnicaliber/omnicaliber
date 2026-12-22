@@ -68,7 +68,7 @@ pub mod error {
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct AdaptRequest {
-    #[doc = "Exported adapter, rule, or reporter name within the worker."]
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     pub operation: AdaptRequestOperation,
     #[doc = "Caller-supplied options, validated against the export's own schema."]
@@ -1249,7 +1249,7 @@ pub struct CollectRequest {
     #[doc = "Present only for sets requiring declarations."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub declarations: ::std::option::Option<Declarations>,
-    #[doc = "Exported adapter, rule, or reporter name within the worker."]
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     #[doc = "Present when the set requires `front_matter`."]
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
@@ -1715,7 +1715,7 @@ impl ::std::convert::From<&CommentFact> for CommentFact {
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct CompareRequest {
-    #[doc = "Exported adapter, rule, or reporter name within the worker."]
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     pub operation: CompareRequestOperation,
     #[doc = "Caller-supplied options, validated against the export's own schema."]
@@ -1873,6 +1873,10 @@ impl ::std::convert::From<&CompareResponse> for CompareResponse {
 #[doc = "        \"$ref\": \"#/$defs/SetFinding\""]
 #[doc = "      }"]
 #[doc = "    },"]
+#[doc = "    \"subject_dependencies\": {"]
+#[doc = "      \"description\": \"Additional external inputs per checked subject, including clean subjects.\","]
+#[doc = "      \"$ref\": \"#/$defs/RecordDependencyDeclaration\""]
+#[doc = "    },"]
 #[doc = "    \"subjects\": {"]
 #[doc = "      \"description\": \"Stable subjects actually checked. Omit only for a whole-set judgment.\","]
 #[doc = "      \"type\": \"array\","]
@@ -1900,6 +1904,9 @@ pub struct Compared {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub errors: ::std::vec::Vec<::std::string::String>,
     pub findings: ::std::vec::Vec<SetFinding>,
+    #[doc = "Additional external inputs per checked subject, including clean subjects."]
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub subject_dependencies: ::std::option::Option<RecordDependencyDeclaration>,
     #[doc = "Stable subjects actually checked. Omit only for a whole-set judgment."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub subjects: ::std::vec::Vec<::std::string::String>,
@@ -3431,6 +3438,210 @@ impl ::std::convert::From<&EmailAddresses> for EmailAddresses {
         value.clone()
     }
 }
+#[doc = "List one bounded collection through an explicitly selected fetcher."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"List one bounded collection through an explicitly selected fetcher.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"allOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/ExportRequest\""]
+#[doc = "    }"]
+#[doc = "  ],"]
+#[doc = "  \"required\": ["]
+#[doc = "    \"operation\","]
+#[doc = "    \"url\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"operation\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"enumerate\""]
+#[doc = "    },"]
+#[doc = "    \"url\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct EnumerateRequest {
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
+    pub export: ::std::string::String,
+    pub operation: EnumerateRequestOperation,
+    #[doc = "Caller-supplied options, validated against the export's own schema."]
+    pub options: RecordUnknown,
+    #[doc = "Protocol version; always 2 for this schema."]
+    pub protocol: i64,
+    #[doc = "Numbers this process's requests from 1. Every response repeats it."]
+    pub request: ::std::num::NonZeroU64,
+    pub url: ::std::string::String,
+}
+impl ::std::convert::From<&EnumerateRequest> for EnumerateRequest {
+    fn from(value: &EnumerateRequest) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`EnumerateRequestOperation`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"enumerate\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum EnumerateRequestOperation {
+    #[serde(rename = "enumerate")]
+    Enumerate,
+}
+impl ::std::convert::From<&Self> for EnumerateRequestOperation {
+    fn from(value: &EnumerateRequestOperation) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for EnumerateRequestOperation {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Enumerate => f.write_str("enumerate"),
+        }
+    }
+}
+impl ::std::str::FromStr for EnumerateRequestOperation {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "enumerate" => Ok(Self::Enumerate),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for EnumerateRequestOperation {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for EnumerateRequestOperation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for EnumerateRequestOperation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "`EnumerateResponse`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"allOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/Response\""]
+#[doc = "    }"]
+#[doc = "  ],"]
+#[doc = "  \"required\": ["]
+#[doc = "    \"result\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"result\": {"]
+#[doc = "      \"$ref\": \"#/$defs/Enumerated\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct EnumerateResponse {
+    #[doc = "The export that this answers for."]
+    pub export: ::std::string::String,
+    pub id: ::std::string::String,
+    pub protocol: i64,
+    #[doc = "The number of the request that this answers."]
+    pub request: ::std::num::NonZeroU64,
+    pub result: Enumerated,
+    pub version: ::std::string::String,
+}
+impl ::std::convert::From<&EnumerateResponse> for EnumerateResponse {
+    fn from(value: &EnumerateResponse) -> Self {
+        value.clone()
+    }
+}
+#[doc = "Discovery coverage is independent of the completeness of each capture."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Discovery coverage is independent of the completeness of each capture.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"errors\","]
+#[doc = "    \"items\","]
+#[doc = "    \"scope\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"errors\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"type\": \"string\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"items\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/ListedResource\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"scope\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Enumerated {
+    pub errors: ::std::vec::Vec<::std::string::String>,
+    pub items: ::std::vec::Vec<ListedResource>,
+    pub scope: ::std::string::String,
+}
+impl ::std::convert::From<&Enumerated> for Enumerated {
+    fn from(value: &Enumerated) -> Self {
+        value.clone()
+    }
+}
 #[doc = "Failure response; `error` is a human-readable message."]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
@@ -3490,7 +3701,7 @@ impl ::std::convert::From<&ErrorResponse> for ErrorResponse {
 #[doc = "  ],"]
 #[doc = "  \"properties\": {"]
 #[doc = "    \"export\": {"]
-#[doc = "      \"description\": \"Exported adapter, rule, or reporter name within the worker.\","]
+#[doc = "      \"description\": \"Exported adapter, fetcher, rule, or reporter name within the worker.\","]
 #[doc = "      \"type\": \"string\""]
 #[doc = "    },"]
 #[doc = "    \"options\": {"]
@@ -3503,7 +3714,7 @@ impl ::std::convert::From<&ErrorResponse> for ErrorResponse {
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct ExportRequest {
-    #[doc = "Exported adapter, rule, or reporter name within the worker."]
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     #[doc = "Discriminator property for Request."]
     pub operation: ::std::string::String,
@@ -3561,7 +3772,7 @@ impl ::std::convert::From<&ExportRequest> for ExportRequest {
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct ExtractCodeDiagnosticsRequest {
-    #[doc = "Exported adapter, rule, or reporter name within the worker."]
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     pub files: RecordDependencySource,
     pub operation: ExtractCodeDiagnosticsRequestOperation,
@@ -3725,7 +3936,7 @@ impl ::std::convert::From<&ExtractCodeDiagnosticsResponse> for ExtractCodeDiagno
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct ExtractCommentsRequest {
-    #[doc = "Exported adapter, rule, or reporter name within the worker."]
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     pub operation: ExtractCommentsRequestOperation,
     #[doc = "Caller-supplied options, validated against the export's own schema."]
@@ -3888,7 +4099,7 @@ impl ::std::convert::From<&ExtractCommentsResponse> for ExtractCommentsResponse 
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct ExtractDeclarationsRequest {
-    #[doc = "Exported adapter, rule, or reporter name within the worker."]
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     pub operation: ExtractDeclarationsRequestOperation,
     #[doc = "Caller-supplied options, validated against the export's own schema."]
@@ -4057,7 +4268,7 @@ impl ::std::convert::From<&ExtractDeclarationsResponse> for ExtractDeclarationsR
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct ExtractDependenciesRequest {
-    #[doc = "Exported adapter, rule, or reporter name within the worker."]
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     pub files: RecordDependencySource,
     pub operation: ExtractDependenciesRequestOperation,
@@ -4779,6 +4990,370 @@ impl ::std::convert::TryFrom<&::std::string::String> for FactReferenceKind {
     }
 }
 impl ::std::convert::TryFrom<::std::string::String> for FactReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "Read one resource using a repository-defined fetcher."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Read one resource using a repository-defined fetcher.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"allOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/ExportRequest\""]
+#[doc = "    }"]
+#[doc = "  ],"]
+#[doc = "  \"required\": ["]
+#[doc = "    \"operation\","]
+#[doc = "    \"url\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"operation\": {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"fetch\""]
+#[doc = "    },"]
+#[doc = "    \"url\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct FetchRequest {
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
+    pub export: ::std::string::String,
+    pub operation: FetchRequestOperation,
+    #[doc = "Caller-supplied options, validated against the export's own schema."]
+    pub options: RecordUnknown,
+    #[doc = "Protocol version; always 2 for this schema."]
+    pub protocol: i64,
+    #[doc = "Numbers this process's requests from 1. Every response repeats it."]
+    pub request: ::std::num::NonZeroU64,
+    pub url: ::std::string::String,
+}
+impl ::std::convert::From<&FetchRequest> for FetchRequest {
+    fn from(value: &FetchRequest) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`FetchRequestOperation`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"string\","]
+#[doc = "  \"enum\": ["]
+#[doc = "    \"fetch\""]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum FetchRequestOperation {
+    #[serde(rename = "fetch")]
+    Fetch,
+}
+impl ::std::convert::From<&Self> for FetchRequestOperation {
+    fn from(value: &FetchRequestOperation) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for FetchRequestOperation {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Fetch => f.write_str("fetch"),
+        }
+    }
+}
+impl ::std::str::FromStr for FetchRequestOperation {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "fetch" => Ok(Self::Fetch),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for FetchRequestOperation {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for FetchRequestOperation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for FetchRequestOperation {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+#[doc = "`FetchResponse`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"allOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"$ref\": \"#/$defs/Response\""]
+#[doc = "    }"]
+#[doc = "  ],"]
+#[doc = "  \"required\": ["]
+#[doc = "    \"result\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"result\": {"]
+#[doc = "      \"$ref\": \"#/$defs/Fetched\""]
+#[doc = "    }"]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+pub struct FetchResponse {
+    #[doc = "The export that this answers for."]
+    pub export: ::std::string::String,
+    pub id: ::std::string::String,
+    pub protocol: i64,
+    #[doc = "The number of the request that this answers."]
+    pub request: ::std::num::NonZeroU64,
+    pub result: Fetched,
+    pub version: ::std::string::String,
+}
+impl ::std::convert::From<&FetchResponse> for FetchResponse {
+    fn from(value: &FetchResponse) -> Self {
+        value.clone()
+    }
+}
+#[doc = "A worker reports missing coverage alongside the inputs it obtained."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"A worker reports missing coverage alongside the inputs it obtained.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"artifacts\","]
+#[doc = "    \"errors\","]
+#[doc = "    \"id\","]
+#[doc = "    \"scope\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"artifacts\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"$ref\": \"#/$defs/FetchedArtifact\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"errors\": {"]
+#[doc = "      \"type\": \"array\","]
+#[doc = "      \"items\": {"]
+#[doc = "        \"type\": \"string\""]
+#[doc = "      }"]
+#[doc = "    },"]
+#[doc = "    \"id\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"scope\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Fetched {
+    pub artifacts: ::std::vec::Vec<FetchedArtifact>,
+    pub errors: ::std::vec::Vec<::std::string::String>,
+    pub id: ::std::string::String,
+    pub scope: ::std::string::String,
+}
+impl ::std::convert::From<&Fetched> for Fetched {
+    fn from(value: &Fetched) -> Self {
+        value.clone()
+    }
+}
+#[doc = "Text representation. The host derives the filename from the name and format."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Text representation. The host derives the filename from the name and format.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"content\","]
+#[doc = "    \"format\","]
+#[doc = "    \"name\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"content\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"format\": {"]
+#[doc = "      \"anyOf\": ["]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"md\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"txt\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"json\""]
+#[doc = "        },"]
+#[doc = "        {"]
+#[doc = "          \"type\": \"string\","]
+#[doc = "          \"const\": \"html\""]
+#[doc = "        }"]
+#[doc = "      ]"]
+#[doc = "    },"]
+#[doc = "    \"name\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FetchedArtifact {
+    pub content: ::std::string::String,
+    pub format: FetchedArtifactFormat,
+    pub name: ::std::string::String,
+}
+impl ::std::convert::From<&FetchedArtifact> for FetchedArtifact {
+    fn from(value: &FetchedArtifact) -> Self {
+        value.clone()
+    }
+}
+#[doc = "`FetchedArtifactFormat`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"anyOf\": ["]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"md\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"txt\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"json\""]
+#[doc = "    },"]
+#[doc = "    {"]
+#[doc = "      \"type\": \"string\","]
+#[doc = "      \"const\": \"html\""]
+#[doc = "    }"]
+#[doc = "  ]"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(
+    :: serde :: Deserialize,
+    :: serde :: Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum FetchedArtifactFormat {
+    #[serde(rename = "md")]
+    Md,
+    #[serde(rename = "txt")]
+    Txt,
+    #[serde(rename = "json")]
+    Json,
+    #[serde(rename = "html")]
+    Html,
+}
+impl ::std::convert::From<&Self> for FetchedArtifactFormat {
+    fn from(value: &FetchedArtifactFormat) -> Self {
+        value.clone()
+    }
+}
+impl ::std::fmt::Display for FetchedArtifactFormat {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Md => f.write_str("md"),
+            Self::Txt => f.write_str("txt"),
+            Self::Json => f.write_str("json"),
+            Self::Html => f.write_str("html"),
+        }
+    }
+}
+impl ::std::str::FromStr for FetchedArtifactFormat {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "md" => Ok(Self::Md),
+            "txt" => Ok(Self::Txt),
+            "json" => Ok(Self::Json),
+            "html" => Ok(Self::Html),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for FetchedArtifactFormat {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for FetchedArtifactFormat {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for FetchedArtifactFormat {
     type Error = self::error::ConversionError;
     fn try_from(
         value: ::std::string::String,
@@ -5573,7 +6148,7 @@ impl ::std::convert::From<&HeadingFacts> for HeadingFacts {
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct InputCheckRequest {
-    #[doc = "Exported adapter, rule, or reporter name within the worker."]
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     pub inputs: ::std::collections::BTreeMap<::std::string::String, InputCheckRequestInputsValue>,
     pub operation: InputCheckRequestOperation,
@@ -6134,7 +6709,7 @@ impl ::std::convert::TryFrom<::std::string::String> for InputIdentityCapability 
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct InputPlanRequest {
     pub capabilities: ::std::vec::Vec<FactCapability>,
-    #[doc = "Exported adapter, rule, or reporter name within the worker."]
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     pub limits: PlanLimits,
     pub operation: InputPlanRequestOperation,
@@ -6413,6 +6988,51 @@ pub struct InputsPlanned {
 }
 impl ::std::convert::From<&InputsPlanned> for InputsPlanned {
     fn from(value: &InputsPlanned) -> Self {
+        value.clone()
+    }
+}
+#[doc = "Omit evidence to request a subsequent fetch by the same export."]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"description\": \"Omit evidence to request a subsequent fetch by the same export.\","]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"required\": ["]
+#[doc = "    \"id\","]
+#[doc = "    \"revision\","]
+#[doc = "    \"url\""]
+#[doc = "  ],"]
+#[doc = "  \"properties\": {"]
+#[doc = "    \"evidence\": {"]
+#[doc = "      \"$ref\": \"#/$defs/Fetched\""]
+#[doc = "    },"]
+#[doc = "    \"id\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"revision\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
+#[doc = "    \"url\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    }"]
+#[doc = "  },"]
+#[doc = "  \"additionalProperties\": false"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ListedResource {
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub evidence: ::std::option::Option<Fetched>,
+    pub id: ::std::string::String,
+    pub revision: ::std::string::String,
+    pub url: ::std::string::String,
+}
+impl ::std::convert::From<&ListedResource> for ListedResource {
+    fn from(value: &ListedResource) -> Self {
         value.clone()
     }
 }
@@ -7402,6 +8022,52 @@ impl ::std::convert::From<::std::collections::BTreeMap<::std::string::String, Co
         Self(value)
     }
 }
+#[doc = "`RecordDependencyDeclaration`"]
+#[doc = r""]
+#[doc = r" <details><summary>JSON schema</summary>"]
+#[doc = r""]
+#[doc = r" ```json"]
+#[doc = "{"]
+#[doc = "  \"type\": \"object\","]
+#[doc = "  \"additionalProperties\": {"]
+#[doc = "    \"$ref\": \"#/$defs/DependencyDeclaration\""]
+#[doc = "  }"]
+#[doc = "}"]
+#[doc = r" ```"]
+#[doc = r" </details>"]
+#[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
+#[serde(transparent)]
+pub struct RecordDependencyDeclaration(
+    pub ::std::collections::BTreeMap<::std::string::String, DependencyDeclaration>,
+);
+impl ::std::ops::Deref for RecordDependencyDeclaration {
+    type Target = ::std::collections::BTreeMap<::std::string::String, DependencyDeclaration>;
+    fn deref(&self) -> &::std::collections::BTreeMap<::std::string::String, DependencyDeclaration> {
+        &self.0
+    }
+}
+impl ::std::convert::From<RecordDependencyDeclaration>
+    for ::std::collections::BTreeMap<::std::string::String, DependencyDeclaration>
+{
+    fn from(value: RecordDependencyDeclaration) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<&RecordDependencyDeclaration> for RecordDependencyDeclaration {
+    fn from(value: &RecordDependencyDeclaration) -> Self {
+        value.clone()
+    }
+}
+impl
+    ::std::convert::From<::std::collections::BTreeMap<::std::string::String, DependencyDeclaration>>
+    for RecordDependencyDeclaration
+{
+    fn from(
+        value: ::std::collections::BTreeMap<::std::string::String, DependencyDeclaration>,
+    ) -> Self {
+        Self(value)
+    }
+}
 #[doc = "`RecordDependencySource`"]
 #[doc = r""]
 #[doc = r" <details><summary>JSON schema</summary>"]
@@ -8112,7 +8778,7 @@ impl ::std::convert::From<&RelationshipNode> for RelationshipNode {
 #[doc = r" </details>"]
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, PartialEq)]
 pub struct ReportRequest {
-    #[doc = "Exported adapter, rule, or reporter name within the worker."]
+    #[doc = "Exported adapter, fetcher, rule, or reporter name within the worker."]
     pub export: ::std::string::String,
     pub operation: ReportRequestOperation,
     #[doc = "Caller-supplied options, validated against the export's own schema."]

@@ -1,0 +1,16 @@
+[
+  {
+    "id": "BUG-42",
+    "revision": "3",
+    "kind": "bug",
+    "title": "The export button disappears",
+    "body": "## Steps to reproduce\n\nOpen the dashboard and resize the window.\n"
+  },
+  {
+    "id": "IDEA-7",
+    "revision": "1",
+    "kind": "enhancement",
+    "title": "Export selected rows",
+    "body": "Let me select rows before downloading the report."
+  }
+]

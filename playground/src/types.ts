@@ -19,7 +19,8 @@ export type RuleService =
   | 'web-search'
   | 'url-retrieval'
   | 'issue-states'
-  | 'project-files';
+  | 'project-files'
+  | 'document-review';
 export interface CatalogRule {
   id: RuleId;
   analysis: string;

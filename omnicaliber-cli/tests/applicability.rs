@@ -18,6 +18,9 @@ use std::{collections::BTreeSet, process::Command};
 
 fn configured(id: &str) -> Rule {
     let settings = match id {
+        "omnicaliber/fact-check-with-approved-sources" => {
+            json!({"references":["contract.md"],"scope":"Enterprise"})
+        }
         "omnicaliber/documentation" | "omnicaliber/documentation-jev" => {
             json!({"documentation":{"edition":"ASD-STE100 Issue 9","document_type":"technical","mode":"descriptive"}})
         }
@@ -130,6 +133,9 @@ fn catalog_documents_every_rule() {
 
 fn expected_services(id: &str) -> &'static [RuleService] {
     match id {
+        "omnicaliber/fact-check-with-approved-sources" => {
+            &[RuleService::DecisionModel, RuleService::DocumentReview]
+        }
         "omnicaliber/documentation-jev"
         | "omnicaliber/unslop-jev"
         | "omnicaliber/ubiquitous-language-jev"
@@ -182,7 +188,8 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
             &[Image]
         } else if matches!(
             id,
-            "omnicaliber/sync"
+            "omnicaliber/fact-check-with-approved-sources"
+                | "omnicaliber/sync"
                 | "omnicaliber/sync-consistency"
                 | "omnicaliber/todo-issue"
                 | "omnicaliber/todo-date"

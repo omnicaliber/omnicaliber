@@ -45,10 +45,14 @@ pub struct Client {
     key: String,
     http: reqwest::Client,
     account: Account,
-    cache: Arc<Mutex<BTreeMap<String, Generated>>>,
+    cache: Option<Arc<Mutex<BTreeMap<String, Generated>>>>,
 }
 
 impl Client {
+    pub(crate) const fn config(&self) -> &Config {
+        &self.config
+    }
+
     /// Require a finite budget and sufficient output reservation before any call.
     /// # Errors
     /// Rejects invalid provider settings and accounting assumptions.
@@ -74,8 +78,15 @@ impl Client {
                 .build()
                 .map_err(|e| e.to_string())?,
             account,
-            cache: Arc::default(),
+            cache: Some(Arc::default()),
         })
+    }
+
+    /// Bypass exact-response reuse and request coalescing for this client.
+    #[must_use]
+    pub fn without_cache(mut self) -> Self {
+        self.cache = None;
+        self
     }
 
     pub(crate) fn account(&self) -> &Account {
@@ -83,7 +94,9 @@ impl Client {
     }
 
     pub(crate) async fn discard(&self, generated: &Generated) {
-        self.cache.lock().await.remove(&generated.cache_key);
+        if let Some(cache) = &self.cache {
+            cache.lock().await.remove(&generated.cache_key);
+        }
     }
 
     /// Generate one schema-constrained action. State must include all dependencies.
@@ -110,14 +123,19 @@ impl Client {
                     .reserve(&self.config.model, &body, 0, context)?;
                 return Ok(DecisionOutcome::Planned);
             }
-            let mut cache = self.cache.lock().await;
-            let key = crate::decision_cache::digest(body.to_string().as_bytes());
-            if let Some(value) = cache.get(&key) {
-                self.account
-                    .cache_hit(context, None, Some(value.cost_usd))?;
-                return Ok(DecisionOutcome::Evaluated(value.clone()));
-            }
-            self.account.cache_miss()?;
+            let pending = if let Some(cache) = &self.cache {
+                let cache = cache.lock().await;
+                let key = crate::decision_cache::digest(body.to_string().as_bytes());
+                if let Some(value) = cache.get(&key) {
+                    self.account
+                        .cache_hit(context, None, Some(value.cost_usd))?;
+                    return Ok(DecisionOutcome::Evaluated(value.clone()));
+                }
+                self.account.cache_miss()?;
+                Some((cache, key))
+            } else {
+                None
+            };
             let mut value = complete(
                 &self.http,
                 &self.config.endpoint,
@@ -132,11 +150,13 @@ impl Client {
                 .map_err(|e| e.to_string())?
                 .validate(&value.value)
                 .map_err(|_| "generation violated action schema")?;
-            if cache.len() >= 256 {
-                cache.clear();
+            if let Some((mut cache, key)) = pending {
+                if cache.len() >= 256 {
+                    cache.clear();
+                }
+                value.cache_key.clone_from(&key);
+                cache.insert(key, value.clone());
             }
-            value.cache_key.clone_from(&key);
-            cache.insert(key, value.clone());
             Ok(DecisionOutcome::Evaluated(value))
         };
         tokio::select! {

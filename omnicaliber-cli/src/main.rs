@@ -1363,45 +1363,25 @@ fn report_views(cache: Option<&omnicaliber_core::view_cache::ViewCache>) {
     }
 }
 
-/// Plan the run and connect its models. `loaded` is the configuration that discovery
-/// already read, so a run uses one version of it and can read it from a pipe.
-async fn prepare_run(
-    args: &Arguments,
-    inputs: &[RunInput],
-    loaded: Option<(Config, PathBuf)>,
-    account: Option<&omnicaliber_core::accounting::Account>,
-    cache: &model_services::SharedCache,
-    fixture: Option<&Texts>,
-) -> Result<PreparedRun, String> {
-    let (config, root) = match loaded {
-        Some(loaded) => loaded,
-        None => read_config(args)?,
-    };
-    let search = if fixture.is_none() && incoming::enabled(&config, args, inputs) {
-        Some(config.exclusions(&root)?)
-    } else {
-        None
-    };
+fn compile_policy(
+    config: Config,
+    root: &std::path::Path,
+) -> Result<(Host, model_services::Providers), String> {
     let providers = model_services::Providers::of(&config);
-    let config = config.compile(&composition::registry()?, &root)?;
+    let config = config.compile(&composition::registry()?, root)?;
     let host = Host::new(
         config,
         omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
-    )?
-    .with_format(args.format.as_deref())
-    .with_jobs(worker_count(args.jobs));
-    let host = attach_caches(host, args)?;
-    let host = if args.dependencies.enabled() {
-        host.with_dependency_report()
-    } else {
-        host
-    };
-    let host = if let Some(installation) = &args.installation {
-        installation.attach(host)?
-    } else {
-        host
-    };
-    let requested = if fixture.is_some() {
+    )?;
+    Ok((host, providers))
+}
+
+fn requested_paths(
+    args: &Arguments,
+    inputs: &[RunInput],
+    fixture: bool,
+) -> Vec<omnicaliber_core::plugins::Requested> {
+    if fixture {
         omnicaliber_core::execution::run::named(inputs)
     } else if args.pre_commit {
         args.files
@@ -1422,7 +1402,54 @@ async fn prepare_run(
             .collect()
     } else {
         file_sets::requested(&args.files)
+    }
+}
+
+/// Plan the run and connect its models. `loaded` is the configuration that discovery
+/// already read, so a run uses one version of it and can read it from a pipe.
+async fn prepare_run(
+    args: &Arguments,
+    inputs: &[RunInput],
+    loaded: Option<(Config, PathBuf)>,
+    account: Option<&omnicaliber_core::accounting::Account>,
+    cache: &model_services::SharedCache,
+    fixture: Option<(&Texts, &project_tests::Policy<'_>)>,
+) -> Result<PreparedRun, String> {
+    let (host, providers, search, fixture) = if let Some((texts, policy)) = fixture {
+        (
+            policy.workers.case_host()?,
+            policy.providers.clone(),
+            None,
+            Some(texts),
+        )
+    } else {
+        let (config, root) = match loaded {
+            Some(loaded) => loaded,
+            None => read_config(args)?,
+        };
+        let search = if incoming::enabled(&config, args, inputs) {
+            Some(config.exclusions(&root)?)
+        } else {
+            None
+        };
+        let (host, providers) = compile_policy(config, &root)?;
+        (host, providers, search, None)
     };
+    let host = host
+        .with_format(args.format.as_deref())
+        .with_jobs(worker_count(args.jobs));
+    let host = attach_caches(host, args)?;
+    let host = if args.dependencies.enabled() {
+        host.with_dependency_report()
+    } else {
+        host
+    };
+    let host = if let Some(installation) = &args.installation {
+        installation.attach(host)?
+    } else {
+        host
+    };
+    let requested = requested_paths(args, inputs, fixture.is_some());
     let request = PlanRequest {
         inputs: inputs.to_vec(),
         arguments: Some(&requested),
@@ -1431,7 +1458,11 @@ async fn prepare_run(
         // that it can price. A rule that needs another one has nothing to
         // preview, and must not reach the network during a dry run (ADR 0028).
         offered: if args.plan {
-            RuleServices::of(&[RuleService::DecisionModel, RuleService::WebSearch])
+            RuleServices::of(&[
+                RuleService::DecisionModel,
+                RuleService::WebSearch,
+                RuleService::DocumentReview,
+            ])
         } else {
             RuleServices::of(&RuleService::ALL)
         },
@@ -2103,6 +2134,7 @@ omnicaliber plugin add <repository> approve export tag
 omnicaliber plugin browser-plan <capture> config rule
 omnicaliber plugin fetch from locked
 omnicaliber plugin inspect
+omnicaliber plugin read-source <fetcher> <url> config enumerate
 omnicaliber plugin test-component <manifest> <files> output-format=text|json|sarif
 omnicaliber plugin test-suite <suites> cache-dir no-cache
 omnicaliber plugin update <repository> approve export tag

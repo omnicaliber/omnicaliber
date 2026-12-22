@@ -368,8 +368,32 @@ Save this suite as `suite.json` and run `omnicaliber test suite.json`.
 Both cases pass. Change `error` to `warning` in the configuration. The article now fails on line 1.
 Remove the override. The transcript also fails. Only an explicit exemption for a known rule passes that test.
 
-Use one of `lines`, `findings` or `disabled` per rule.
+Use one assertion per rule.
 Repeat each line and level pair as often as it occurs. Order has no effect.
+
+### Check which files a rule covers
+
+<!-- TODO(release:0.15.0): Verify that the assertion shipped. -->
+
+**Unreleased.** To try `out_of_scope`, [build the CLI from `main`](/how-to/build-cli/).
+
+Suppose only numbered decision records need a Decision section.
+Put the rule and its options in the override for `adrs/[0-9][0-9][0-9][0-9]-*.md`.
+Use this expectation for `adrs/README.md`.
+
+```json
+{ "rule": "omnicaliber/required-sections", "out_of_scope": true }
+```
+
+The rule must be known and have no entry for that path after defaults and overrides apply.
+Use `disabled: true` for an explicit exemption.
+Use `lines: []` for a numbered record that passes the check.
+A skipped check satisfies none of these assertions.
+
+From the repository root, run `omnicaliber test examples/adr-scope-suite.json`.
+Both files have a Decision section.
+Change the pattern in `examples/adr-scope.json` to `adrs/*.md` and run the suite again.
+The index now fails because the rule applies to it.
 
 ### Test a worker failure
 
@@ -385,6 +409,29 @@ For a [file comparison](/how-to/python-rule/#test-an-incomplete-comparison), nam
 
 The command shows the error even when the case passes. A second error fails the case.
 
+## Read one resource with a worker
+
+<!-- TODO(release:0.15.0): Verify that the command shipped. -->
+
+**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+
+Select a trusted worker by its plugin ID and export name.
+The command runs the configured program with your permissions.
+Use an HTTP or HTTPS URL without credentials, a query or a fragment.
+
+```sh
+omnicaliber plugin read-source --config policy.json tracker/ticket https://example.org/tickets/42
+```
+
+The command prints the resource ID, scope, artifacts and errors as JSON.
+It exits with status 2 if the worker reports incomplete coverage or fails.
+It does not run lint rules.
+To save the files and check them, follow the [ticket example](/how-to/remote-content/#use-a-source-worker-for-another-service).
+
+To inspect a collection, add `--enumerate` and supply the collection URL.
+The plugin must list the fetcher in `enumerators`.
+This command prints the inventory and leaves deferred resources for the batch command.
+
 ## Reuse workers between test cases
 
 By default, `omnicaliber plugin test-suite` starts separate workers for each case.
@@ -399,6 +446,14 @@ A worker that caches text by path can return the first case's text for the secon
 
 The CLI discards the workers after a failed assertion, cancellation or incomplete check.
 Fix checks and separate suites always start new workers.
+
+<!-- TODO(release:0.15.0): Verify that policy suites accept reuse_workers. -->
+
+**Unreleased.** To try this option, [build the CLI from `main`](/how-to/build-cli/).
+
+For `omnicaliber test`, put the same `reuse_workers` list beside `config` in the project suite.
+Each case still checks the full policy.
+The CLI starts new processes for plugins outside the list.
 
 ## Inspect a rule's dependencies
 
@@ -608,6 +663,36 @@ It also prevents the CLI from writing a baseline. Correct the search error and s
 
 An error in a file does not stop watch mode. After you correct the file, the CLI
 checks it again. Ctrl+C stops watch mode with exit code 0.
+
+## Check a proposal against a contract
+
+<!-- TODO(release:0.15.0): Verify that the approved-source rule shipped. -->
+
+**Unreleased.** [Build the CLI from `main`](/how-to/build-cli/) to try this rule.
+
+The sample proposal promises phone support at all hours.
+The contract limits phone support to business hours. Only email support is available at all hours.
+
+Run this command from the repository root to estimate the cost of selecting sentences.
+It makes no network requests. The estimate excludes the cost of comparing claims with the contract.
+
+```sh
+omnicaliber check examples/approved-source/proposal.md \
+  --config examples/approved-source/policy.json \
+  --budget examples/verification-budget.json --plan
+```
+
+For a paid check, review the model prices and spending limit in the budget file.
+Set `OPENROUTER_API_KEY` and replace `--plan` with `--output-format json`.
+The check sends document text to OpenRouter.
+
+Inspect `artifacts[].document_reviews` for evidence and unresolved claims.
+Exit code 0 does not mean the contract supports every claim.
+Keep the report private because it includes text from the contract.
+
+To check your own files, set `options.scope` and `options.references` in the policy.
+Use paths relative to the repository root for the references.
+Pass the proposal as the input file.
 
 ## Cost estimate
 

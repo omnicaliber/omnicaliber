@@ -59,6 +59,12 @@ pub(crate) fn run_identities(
         if let Some(identity) = identities.get_mut(rule.rule_id()) {
             let model = provider.identity(rule.metadata().needs(RuleService::WebSearch));
             *identity = extend(identity, &json!({"model": model}));
+            #[cfg(not(target_arch = "wasm32"))]
+            if rule.metadata().needs(RuleService::DocumentReview)
+                && let Some(generator) = &provider.review_generator
+            {
+                *identity = extend(identity, &json!({"document_review": generator.config()}));
+            }
         }
     }
     identities

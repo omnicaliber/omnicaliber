@@ -16,6 +16,11 @@
   },
   {
     "definition": "Definition",
+    "module": "approved_source",
+    "source": "rules-standard/src/approved_source.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "date_interval",
     "source": "rules-standard/src/date_interval.rs"
   },

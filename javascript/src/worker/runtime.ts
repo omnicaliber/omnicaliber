@@ -9,6 +9,10 @@ import type {
   Compared,
   CompareRequest,
   DecisionReply,
+  Enumerated,
+  EnumerateRequest,
+  Fetched,
+  FetchRequest,
   InputCheckRequest,
   InputPlanRequest,
   InputsChecked,
@@ -23,7 +27,27 @@ import { type CheckOutput, Invocation, validateScalars } from './invocation.ts';
 
 export type Request = InputCheckRequest | InputPlanRequest;
 export type SetRequest = CollectRequest | CompareRequest;
-export type AnyRule = WorkerRule | DocumentRule | FileSetRule;
+export type SourceRequest = FetchRequest | EnumerateRequest;
+export type WorkerRequest = Request | CheckRequest | SetRequest | SourceRequest;
+export type WorkerExport = WorkerRule | DocumentRule | FileSetRule | Fetcher;
+
+export type ReadSource<T> = (url: string) => T | Promise<T>;
+
+export class Fetcher {
+  readonly fetch: ReadSource<Fetched>;
+  readonly enumerate?: ReadSource<Enumerated>;
+
+  constructor(callbacks: {
+    fetch: ReadSource<Fetched>;
+    enumerate?: ReadSource<Enumerated>;
+  }) {
+    this.fetch = callbacks.fetch;
+    if (callbacks.enumerate) {
+      this.enumerate = callbacks.enumerate;
+    }
+  }
+}
+
 export interface WorkerRule {
   evaluate(
     request: Request,
@@ -119,26 +143,33 @@ export interface WorkerResponse {
   export: string;
   id: string;
   version: string;
-  result?: Checked | Collected | Compared | InputsChecked | InputsPlanned;
+  result?:
+    | Checked
+    | Collected
+    | Compared
+    | Fetched
+    | Enumerated
+    | InputsChecked
+    | InputsPlanned;
   error?: string;
 }
 
 export class Worker {
   readonly #identity: string;
   readonly #version: string;
-  readonly #rules: Readonly<Record<string, AnyRule>>;
+  readonly #rules: Readonly<Record<string, WorkerExport>>;
 
   constructor(
     identity: string,
     version: string,
-    rules: Record<string, AnyRule>,
+    rules: Record<string, WorkerExport>,
   ) {
     this.#identity = identity;
     this.#version = version;
     this.#rules = Object.freeze({ ...rules });
   }
 
-  #rule(name: string): AnyRule {
+  #rule(name: string): WorkerExport {
     if (!Object.hasOwn(this.#rules, name)) {
       throw new RangeError('unknown rule export');
     }
@@ -167,14 +198,44 @@ export class Worker {
   /**
   Return the result of a request for one export.
   */
-  async handle(
+  handle(request: FetchRequest): Promise<Fetched>;
+  handle(request: EnumerateRequest): Promise<Enumerated>;
+  handle(
     request: Request,
     decisions?: WorkerDecisions,
-  ): Promise<InputsChecked | InputsPlanned> {
+  ): Promise<InputsChecked | InputsPlanned>;
+  handle(
+    request: Request | SourceRequest,
+    decisions?: WorkerDecisions,
+  ): Promise<InputsChecked | InputsPlanned | Fetched | Enumerated>;
+  async handle(
+    request: Request | SourceRequest,
+    decisions?: WorkerDecisions,
+  ): Promise<InputsChecked | InputsPlanned | Fetched | Enumerated> {
+    if (request.operation === 'fetch' || request.operation === 'enumerate') {
+      const source = this.#rule(request.export);
+      if (!('fetch' in source)) {
+        throw new TypeError('source operations require a fetcher');
+      }
+      const callback: ReadSource<Fetched | Enumerated> | undefined =
+        source[request.operation];
+      if (!callback) {
+        throw new TypeError('fetcher does not support enumeration');
+      }
+      try {
+        return await callback.call(source, request.url);
+      } catch {
+        // Service errors can contain credentials or private response bodies.
+        throw new Error(`source ${request.operation} failed`);
+      }
+    }
     if (!['plan-inputs@1', 'check-inputs@1'].includes(request.operation)) {
       throw new TypeError('unsupported worker operation');
     }
     const rule = this.#rule(request.export);
+    if ('fetch' in rule) {
+      throw new TypeError('fetchers require fetch or enumerate');
+    }
     if (rule instanceof DocumentRule) {
       throw new TypeError('document rules require check');
     }
@@ -189,7 +250,7 @@ export class Worker {
   export that raised it.
   */
   async *respond(
-    request: Request | CheckRequest | SetRequest,
+    request: WorkerRequest,
     decisions?: WorkerDecisions,
   ): AsyncGenerator<WorkerResponse> {
     const work: {
@@ -274,7 +335,7 @@ export class Worker {
         request = await channel.read()
       ) {
         for await (const response of this.respond(
-          request as Request | CheckRequest | SetRequest,
+          request as WorkerRequest,
           decisions,
         )) {
           channel.write(response);

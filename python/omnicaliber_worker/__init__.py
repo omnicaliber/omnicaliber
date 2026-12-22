@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
 from types import MappingProxyType
+from typing import Literal, TypedDict, cast
 
 from ._channel import standard_streams
 from ._limits import MAX_RECORDS
@@ -47,10 +48,14 @@ __all__ = [
     "DocumentFinding",
     "DocumentRule",
     "Edit",
+    "Enumerated",
     "Evidence",
     "ExtractionOutcome",
     "Fact",
     "Facts",
+    "Fetched",
+    "FetchedArtifact",
+    "Fetcher",
     "Field",
     "FileSetRule",
     "Finding",
@@ -59,6 +64,7 @@ __all__ = [
     "InputRule",
     "Invocation",
     "LeadingComment",
+    "ListedResource",
     "LocatedText",
     "Member",
     "Outcome",
@@ -825,12 +831,51 @@ class Rule:
     check: Callable[[Facts, dict], Iterable[Finding | Outcome] | None]
 
 
+class FetchedArtifact(TypedDict):
+    name: str
+    format: Literal["md", "txt", "json", "html"]
+    content: str
+
+
+class Fetched(TypedDict):
+    id: str
+    scope: str
+    artifacts: list[FetchedArtifact]
+    errors: list[str]
+
+
+class _ResourceIdentity(TypedDict):
+    id: str
+    url: str
+    revision: str
+
+
+class ListedResource(_ResourceIdentity, total=False):
+    """Omit evidence when the host should fetch this item separately."""
+
+    evidence: Fetched
+
+
+class Enumerated(TypedDict):
+    scope: str
+    items: list[ListedResource]
+    errors: list[str]
+
+
+@dataclass(frozen=True)
+class Fetcher:
+    """Read one resource and optionally list a collection by URL."""
+
+    fetch: Callable[[str], Fetched]
+    enumerate: Callable[[str], Enumerated] | None = None
+
+
 class Worker:
     def __init__(
         self,
         identity: str,
         version: str,
-        rules: Mapping[str, Rule | InputRule | DocumentRule | FileSetRule],
+        rules: Mapping[str, Rule | InputRule | DocumentRule | FileSetRule | Fetcher],
     ) -> None:
         self.identity = identity
         self.version = version
@@ -839,6 +884,21 @@ class Worker:
     def handle(self, request: dict, decisions: Decisions | None = None) -> dict:
         """Return the result of a request for one export."""
         rule = self._rule(request["export"])
+        operation = request["operation"]
+        if operation in ("fetch", "enumerate"):
+            if not isinstance(rule, Fetcher):
+                raise ValueError("source operations require a fetcher")
+            callback = rule.fetch if operation == "fetch" else rule.enumerate
+            if callback is None:
+                raise ValueError("fetcher does not support enumeration")
+            url = request["url"]
+            try:
+                return cast(dict, callback(url))
+            except Exception:
+                # Service errors can contain credentials or private response bodies.
+                raise ValueError(f"source {operation} failed") from None
+        if isinstance(rule, Fetcher):
+            raise ValueError("fetchers require fetch or enumerate")
         options = request["options"]
         if isinstance(rule, DocumentRule):
             raise ValueError("document rules require check")
@@ -860,7 +920,6 @@ class Worker:
 
             return invocation.result(evaluate(), request.get("plan"))
         declared = dict(rule.inputs(options))
-        operation = request["operation"]
         if operation == "plan-inputs@1":
             if not declared:
                 raise ValueError("a scalar rule must request at least one input")
@@ -898,7 +957,9 @@ class Worker:
 
         return facts.result(evaluate(), request.get("plan"))
 
-    def _rule(self, export: str) -> Rule | InputRule | DocumentRule | FileSetRule:
+    def _rule(
+        self, export: str
+    ) -> Rule | InputRule | DocumentRule | FileSetRule | Fetcher:
         if export not in self.rules:
             raise ValueError("unknown rule export")
         return self.rules[export]

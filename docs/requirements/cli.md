@@ -9,7 +9,27 @@ visibility: public
 `suggest FILE... --generation-config FILE --budget FILE` shall expose the
 [review-only suggestion contract](finding-management.md#cli-generation-and-comparison-with-other-tools).
 Text shall be the default output, with `--output-format json` for structured
-results. Model generation shall occur only through this explicit command.
+results. Suggestion generation shall require this explicit command.
+
+## Approved-source document verification
+
+`check` shall run [approved-source review](rules.md#direct-document-review)
+when the selected rules enable it. The CLI shall require `--budget` with
+prices for the configured decision model and `openai/gpt-4.1-mini` plus a
+finite run limit. Use the default OpenRouter endpoint. A custom endpoint or
+another provider shall fail before review. The CLI shall use the configured
+decision timeout for generation and reserve up to 2,048 output tokens.
+
+```sh
+omnicaliber check examples/approved-source/proposal.md \
+  --config examples/approved-source/policy.json \
+  --budget examples/verification-budget.json --plan
+```
+
+`--plan` shall return the ordinary [planning ledger](accounting.md#planning).
+It estimates sentence selection only. Without that flag, review can send
+content to OpenRouter and incur charges. The CLI shall apply the normal
+finding policy and exit codes. Exit 0 alone does not establish support.
 
 ## Baseline review
 
@@ -243,8 +263,15 @@ the success semantics in [finding management](finding-management.md).
 
 When a [rule option fails schema validation](rules.md#configuration-schema)
 in a JSON or JSON5 file, the CLI shall print the file path, one-based line
-and UTF-8 byte column, rule ID, option path and validator message. Preserve
-the override index when present. The command shall exit with status 2.
+and UTF-8 byte column, rule ID, option path (if any) and validator message.
+Preserve the override index when present. The command shall exit with status 2.
+
+For worker rules, use `invalid options` for errors on the whole options
+object. For example, print `phrases/avoid: invalid options:` followed by
+the validator message.
+Underline that object for both extra and missing properties. For an error
+inside the object, include the JSON Pointer, as in
+`phrases/avoid: invalid options at /phrase:`, and mark the value there.
 
 Show the source line and underline the value as written, including quotes
 and escapes. Align the carets by display width. For a value that spans lines,
@@ -254,6 +281,16 @@ the rule entry. Keep the error without a position or excerpt when the source
 is unavailable or ambiguous. Custom semantic checks keep their own messages.
 
 #### How other tools locate errors
+
+[Ajv's `errorsText`](https://github.com/ajv-validator/ajv/blob/master/lib/core.ts)
+names the input (by default, `data`) even when the instance path is empty.
+We use `options` because that is the key the author can find in the file.
+Omit `at` when there is no path to print. Substituting `/` would point to
+a property with an empty name under [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901#section-5).
+Keep the empty pointer for source lookup so it selects the whole object.
+
+The sources below guide what to highlight. None compares how readers
+interpret different labels for the root object.
 
 - **Commercial.** [Altova XMLSpy](https://www.altova.com/manual/xmlspy/spyprofessional/xsjson_validate.html)
   pairs a validation message with a mark on the source line. Keep both so
@@ -3166,6 +3203,12 @@ process credentials without reading dotenv files. With `--budget`, print one
 ledger to standard error after all cases, including failures. The sandbox-only
 policy rejects this command.
 
+By default, each case starts fresh processes. A suite can put
+`"reuse_workers": ["phrases"]` beside `config` to
+[reuse selected processes](rules.md#reuse-in-project-policy-tests).
+Validate all names before running any case. Report the offending ID and
+exit 2 if it does not name a configured process plugin.
+
 Report each case name and fixture path. On failure show the expected and
 actual lines and any asserted levels by rule or explain why the check failed. Continue with later
 cases. Exit 0 when all pass, 1 for unmet expectations and 2 for invalid input
@@ -3184,6 +3227,14 @@ Use one `plugin` group for component management and author commands.
   [rule-test suites](rules.md#rule-testing-harness-for-plugin-authors).
   The sandbox-only policy shall reject suites and browser plans. It shall
   allow `plugin test-component` on named fixtures.
+- `plugin read-source --config FILE PLUGIN/FETCHER URL` shall invoke the
+  selected [source worker](rules.md#source-workers) and print its result
+  as JSON. Exit 0 for complete coverage. Exit 2 for a partial result or a
+  failure. Only a valid result goes to standard output. The command neither
+  writes a capture nor runs rules.
+  With `--enumerate`, print the selected fetcher's collection response
+  without fetching deferred resources. Exit 2 on discovery errors. The
+  batch host checks the coverage of individual captures separately.
 - `plugin browser-plan --config FILE [--rule ID]... CAPTURE.html` shall print the
   [live-page plan](rules.md#live-page-scanner-providers).
 

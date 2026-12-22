@@ -648,6 +648,11 @@ native-only; it adds no browser, binding, or worker protocol capability.
 
 ## Approved-document retrieval
 
+The [approved-source rule](rules.md#direct-document-review) shall share
+the native review engine and pass its active suppression tracker. The
+rule host owns severity, baselines and exit status. The standalone Rust
+example uses `Report::exit_status`.
+
 The native `document_review::review` service shall use structured generation to
 choose search queries, read approved documents, and select evidence sections. Rust shall
 execute each action against an immutable caller-approved corpus. Jev shall then
@@ -726,7 +731,7 @@ Suppression, optional lexical filters, and `max_claims` shall bound candidates
 before paid selection; skipped candidates shall still count toward that limit.
 The policy's optional `suppression_rule` names the rule whose Markdown
 suppression comments apply. Rule-less suppression comments apply with or
-without it. The README policies name `omnicaliber/fact-check`.
+without it. The internal README experiment names `omnicaliber/fact-check`. The built-in rule uses its own ID.
 The normal README example shall use semantic selection without a phrase list.
 Paid execution shall remain disabled in the committed README policies because of
 its measured cost and latency. The file-based runner shall require explicit
@@ -808,7 +813,8 @@ every outcome. These thresholds have no measured accuracy guarantee.
 The corpus digest shall include membership, content, authority, scope, exclusions,
 and extraction version. Every generative action shall depend on that digest and
 the exact preceding history. The generation client shall reuse exact responses
-within one client lifetime, with a 256-entry bound. Invalid host actions shall
+within one client lifetime, with a 256-entry bound. The CLI's `--no-cache`
+shall bypass this reuse and coalescing. Invalid host actions shall
 be removed from that cache so a later review can retry. It shall not apply wall-clock
 expiry. Persistent intermediate reuse and interrupted-run checkpoints are not
 implemented. Existing exact-input decision caching shall remain available for

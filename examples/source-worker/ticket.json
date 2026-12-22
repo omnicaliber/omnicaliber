@@ -1,0 +1,6 @@
+{
+  "kind": "bug",
+  "id": "BUG-42",
+  "title": "The export button disappears",
+  "body": "## Steps to reproduce\n\nOpen the dashboard and resize the window.\n"
+}

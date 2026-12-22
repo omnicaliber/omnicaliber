@@ -7037,6 +7037,44 @@ fn option_schema_marks_object_for_missing_key_and_omits_ambiguous_location() {
 }
 
 #[test]
+fn option_schema_marks_worker_options_for_extra_and_missing_keys() {
+    let manifest =
+        serde_json::to_string(&workspace_root().join("examples/plugins/phrases.json")).unwrap();
+    for (name, options, reason) in [
+        (
+            "worker.json",
+            r#"{"phrase":"test","typo":true}"#,
+            "Additional properties are not allowed ('typo' was unexpected)",
+        ),
+        (
+            "worker.json5",
+            "{phrase:'test',typo:true}",
+            "Additional properties are not allowed ('typo' was unexpected)",
+        ),
+        ("worker.json", "{}", r#""phrase" is a required property"#),
+        ("worker.json5", "{}", r#""phrase" is a required property"#),
+    ] {
+        let source = format!(
+            r#"{{"plugins":[{{"manifest":{manifest},"version":"1.0.0"}}],"rules":{{"phrases/avoid":{{"options":
+  {options}
+}}}}}}"#
+        );
+        let error = option_failure(name, &source);
+        assert!(
+            error.contains(&format!(
+                "{name}:2:3: phrases/avoid: invalid options: {reason}"
+            )),
+            "{error}"
+        );
+        let underline = "^".repeat(options.len());
+        assert!(
+            error.contains(&format!("\n  {options}\n  {underline}\n")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn option_schema_marks_worker_values() {
     let config = serde_json::json!({
         "plugins": [{"manifest": workspace_root().join("examples/plugins/phrases.json"), "version": "1.0.0"}],
