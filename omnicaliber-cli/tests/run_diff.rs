@@ -496,7 +496,7 @@ fn a_model_score_needs_no_explanation_and_prose_cannot_verify_a_repair() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let mut old = save_two_files(dir);
-    let rule = "omnicaliber/unslop-jev";
+    let rule = "omnicaliber/unslop-decision-model";
     let a = &mut old["artifacts"][0];
     a["selected"] = json!([rule]);
     a["completed"] = json!([rule]);

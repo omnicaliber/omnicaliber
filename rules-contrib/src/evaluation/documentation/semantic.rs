@@ -15,9 +15,9 @@ pub(crate) async fn lint(
 ) -> CheckResult {
     let mut report = CheckResult::default();
     let Some(provider) = provider else {
-        report
-            .errors
-            .push("omnicaliber/documentation-jev requires an OpenRouter client".into());
+        report.errors.push(
+            "omnicaliber/documentation-decision-model requires a decision-model provider".into(),
+        );
         return report;
     };
     if let Err(error) = policy.validate() {
@@ -40,7 +40,7 @@ pub(crate) async fn lint(
     };
     if blocks.is_empty() {
         report.errors.push(
-            "omnicaliber/documentation-jev incomplete: no document prose supplies context".into(),
+            "omnicaliber/documentation-decision-model incomplete: no document prose supplies context".into(),
         );
         return report;
     }
@@ -49,7 +49,11 @@ pub(crate) async fn lint(
         .filter_map(|block| {
             let occurrence = block.view.occurrence(0..block.view.text().len()).ok()?;
             (!occurrence.spans.iter().any(|span| {
-                suppressions.suppressed(document, "omnicaliber/documentation-jev", span.start)
+                suppressions.suppressed(
+                    document,
+                    "omnicaliber/documentation-decision-model",
+                    span.start,
+                )
             }))
             .then_some((block, occurrence))
         })
@@ -57,7 +61,7 @@ pub(crate) async fn lint(
     let suppressed_blocks = blocks.len() - eligible.len();
     if eligible.is_empty() {
         report.errors.push(
-            "omnicaliber/documentation-jev incomplete: all document context was suppressed".into(),
+            "omnicaliber/documentation-decision-model incomplete: all document context was suppressed".into(),
         );
         return report;
     }
@@ -77,19 +81,19 @@ pub(crate) async fn lint(
     }
     for &(check, instructions) in CHECKS {
         if suppressed_blocks > 0 || (check == "required-content" && omitted_literals > 0) {
-            report.errors.push(format!("omnicaliber/documentation-jev {check} incomplete: {suppressed_blocks} suppressed blocks and {omitted_literals} opaque literals; omitted content cannot support an absence claim").into());
+            report.errors.push(format!("omnicaliber/documentation-decision-model {check} incomplete: {suppressed_blocks} suppressed blocks and {omitted_literals} opaque literals; omitted content cannot support an absence claim").into());
             if check == "required-content" {
                 continue;
             }
         }
         if check == "vocabulary-usage" && policy.dictionary.is_none() {
-            report.errors.push("omnicaliber/documentation-jev vocabulary-usage incomplete: caller-supplied Issue 9 dictionary is missing".into());
+            report.errors.push("omnicaliber/documentation-decision-model vocabulary-usage incomplete: caller-supplied Issue 9 dictionary is missing".into());
             continue;
         }
         let questions = questions(instructions);
         let answer = provider
             .decide_with_context(
-                &provider.request_context("omnicaliber/documentation-jev"),
+                &provider.request_context("omnicaliber/documentation-decision-model"),
                 serde_json::json!({"policy": policy, "document": context, "title": title, "check": check, "scope":{"suppressed_blocks":suppressed_blocks,"opaque_literals":omitted_literals,"complete_document":suppressed_blocks == 0 && omitted_literals == 0}}),
                 &questions,
             )
@@ -162,8 +166,9 @@ fn record(
                 "possible {check} violation; model score {score:.3}. Judgment over retained document context; review source evidence and incomplete-check errors. This is not a conformance certification."
             ),
         );
-        item.rule_id =
-            omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/documentation-jev");
+        item.rule_id = omnicaliber_core::rule_id::RuleId::from_static(
+            "omnicaliber/documentation-decision-model",
+        );
         item.confidence = Some(score);
         item.related = evidence
             .iter()
@@ -177,7 +182,7 @@ fn record(
         report
             .errors
             .push(omnicaliber_core::execution::ExecutionError::inconclusive(
-                format!("omnicaliber/documentation-jev {check} incomplete: uncertain judgment"),
+                format!("omnicaliber/documentation-decision-model {check} incomplete: uncertain judgment"),
                 evidence[0].clone(),
                 format!(
                     "violation {score:.3}, sufficient context {:.3}",

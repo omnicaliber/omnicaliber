@@ -1,4 +1,4 @@
-//! Definition and configuration for `omnicaliber/image-visual-jev`.
+//! Definition and configuration for `omnicaliber/image-visual-decision-model`.
 use omnicaliber_core::execution::rule_executor::PreparedImagePixels;
 use omnicaliber_core::rule_definition::{Metadata, RuleDefinition};
 
@@ -17,7 +17,9 @@ impl RuleDefinition for Definition {
     type Prepared = PreparedImagePixels;
     fn metadata() -> Metadata {
         Metadata {
-            id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/image-visual-jev"),
+            id: omnicaliber_core::rule_id::RuleId::from_static(
+                "omnicaliber/image-visual-decision-model",
+            ),
             docs: omnicaliber_core::rules::catalog::RuleDoc {
                 summary: "A decision model reviews PNG pixels for overlapping text, clipped text, or malformed anatomy.",
                 rationale: "These are visible defects in generated or captured images that OCR and markup checks cannot see.",

@@ -42,8 +42,14 @@ visibility: public
 For [required sections](rules.md#required-sections), use the original bytes
 between top-level headings. Ignore Unicode whitespace, parsed HTML comments
 in Markdown and MDX expressions that contain only whitespace, line comments
-or block comments. Count any other source,
-including a code example or a list. A quoted heading belongs to the quote.
+or block comments. Skip the markers of parsed list items. A marker alone
+or followed only by a comment leaves the section empty. Count other source,
+including a populated list or a literal marker inside a code example.
+[CommonMark](https://spec.commonmark.org/0.31.2/#list-items) allows empty
+items. We use its distinction between the marker and the contents because
+a list template can supply the marker before the author answers.
+The [template comparison](rules.md#required-sections) gives no evidence
+that a marker alone answers a question. A quoted heading belongs to the quote.
 It cannot end the surrounding section.
 
 [Research on book segmentation](https://aclanthology.org/D17-1077/) assigns

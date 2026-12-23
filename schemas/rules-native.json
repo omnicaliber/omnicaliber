@@ -517,7 +517,7 @@
     },
     "fix": "Review retained source evidence and uncalibrated scores. Supply missing context or correct the prose.",
     "fix_safety": null,
-    "id": "omnicaliber/documentation-jev",
+    "id": "omnicaliber/documentation-decision-model",
     "limitations": [],
     "locality": "document",
     "maintainer": "OmniCaliber",
@@ -1789,7 +1789,7 @@
     },
     "fix": "Review the captured image and its purpose, then correct the alternative. Uncertain comparisons require human review; no automatic rewrite is supplied.",
     "fix_safety": null,
-    "id": "omnicaliber/image-alt-jev",
+    "id": "omnicaliber/image-alt-decision-model",
     "limitations": [],
     "locality": "project",
     "maintainer": "OmniCaliber",
@@ -1821,7 +1821,7 @@
     },
     "fix": "Regenerate or edit the image to remove the flagged defect. This is an experimental review threshold.",
     "fix_safety": null,
-    "id": "omnicaliber/image-visual-jev",
+    "id": "omnicaliber/image-visual-decision-model",
     "limitations": [],
     "locality": "document",
     "maintainer": "OmniCaliber",
@@ -2007,6 +2007,140 @@
     "severity": "warning",
     "suite": "standard",
     "summary": "A text file has more lines than the configured max. Every line counts, including blank lines, comments, and frontmatter.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "linked-source",
+    "asynchronous": false,
+    "attribution": "OmniCaliber",
+    "availability": {
+      "available": true
+    },
+    "fix": "Update either list or allow a deliberate extra on the side where it occurs.",
+    "fix_safety": null,
+    "id": "omnicaliber/name-sets",
+    "limitations": [
+      "Check both checkout-relative files to see both directions. Each checked file reports its own occurrences. The linked file limits of `omnicaliber/sync` apply.",
+      "Use `equal`, `subset` or `superset` from left to right. Names match exactly. Each side may allow extra names with `allow_extra`.",
+      "Select one regex capture in raw text, optionally under a unique Markdown heading, or static top-level keys of a named TypeScript object or Python dictionary. Unresolved keys prevent claims of absence on that side."
+    ],
+    "locality": "project",
+    "maintainer": "OmniCaliber",
+    "maturity": "preview",
+    "on_by_default": false,
+    "options_schema": {
+      "$defs": {
+        "Comparison": {
+          "additionalProperties": false,
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/Side"
+            },
+            "relation": {
+              "$ref": "#/$defs/Relation"
+            },
+            "right": {
+              "$ref": "#/$defs/Side"
+            }
+          },
+          "required": [
+            "left",
+            "right",
+            "relation"
+          ],
+          "type": "object"
+        },
+        "Relation": {
+          "enum": [
+            "equal",
+            "subset",
+            "superset"
+          ],
+          "type": "string"
+        },
+        "Selector": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "pattern": {
+                  "type": "string"
+                },
+                "section": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "pattern"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "keys": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "keys"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Side": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_extra": {
+              "default": [],
+              "description": "Permit these names to occur only on this side.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "file": {
+              "description": "Slash-separated path from the checkout root.",
+              "type": "string"
+            },
+            "select": {
+              "$ref": "#/$defs/Selector"
+            }
+          },
+          "required": [
+            "file",
+            "select"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "comparisons": {
+          "items": {
+            "$ref": "#/$defs/Comparison"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "comparisons"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "A registry and its documentation can drift even when they list names in different orders.",
+    "semantics": "1",
+    "services": [],
+    "severity": "error",
+    "suite": "engineering",
+    "summary": "A name in one file is missing from the selected section or declaration in another.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   },
@@ -2530,7 +2664,7 @@
       "type": "object"
     },
     "rationale": "A title and valid metadata can hide missing sections in a specification.",
-    "semantics": "4",
+    "semantics": "5",
     "services": [],
     "severity": "warning",
     "suite": "standard",
@@ -2711,7 +2845,7 @@
     },
     "fix": "Adjust layout, sizing, or the viewport so text is neither overlapped nor clipped. This is an experimental review threshold.",
     "fix_safety": null,
-    "id": "omnicaliber/svg-visual-jev",
+    "id": "omnicaliber/svg-visual-decision-model",
     "limitations": [],
     "locality": "document",
     "maintainer": "OmniCaliber",
@@ -2990,7 +3124,7 @@
     },
     "fix": "Use the glossary's preferred term, or update the glossary if the usage is intended.",
     "fix_safety": null,
-    "id": "omnicaliber/ubiquitous-language-jev",
+    "id": "omnicaliber/ubiquitous-language-decision-model",
     "limitations": [
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
@@ -3133,7 +3267,7 @@
     },
     "fix": "Rewrite the flagged sentence. Each sub-check has its own stable ID to target.",
     "fix_safety": null,
-    "id": "omnicaliber/unslop-jev",
+    "id": "omnicaliber/unslop-decision-model",
     "limitations": [
       "In Markdown, prose rules don't check Markdown code, HTML attributes such as `alt`, or hidden and code elements in HTML blocks. An indented admonition body after a blank line is code in CommonMark, so it isn't checked either, but the report lists it as unread. In MDX, prose rules also leave out component props such as `title`, and JavaScript in imports, exports, and expressions. The report lists JavaScript as unread when it holds JSX with text or is only a string."
     ],
@@ -3329,6 +3463,65 @@
     "severity": "error",
     "suite": "engineering",
     "summary": "A record declares an invalid replacement or belongs to a supersession cycle.",
+    "supports_comment_bodies": false,
+    "supports_confidence_threshold": false
+  },
+  {
+    "analysis": "linked-source",
+    "asynchronous": false,
+    "attribution": "OmniCaliber",
+    "availability": {
+      "available": true
+    },
+    "fix": "Select one release for the installer and worker. Update the pins and refresh the affected lock files.",
+    "fix_safety": null,
+    "id": "omnicaliber/version-pins",
+    "limitations": [
+      "By default, only the root `.pre-commit-config.yaml` participates. Set `groups` to compare hook files, Python project dependencies and inline script dependencies.",
+      "The check reads exact declarations. It cannot establish installed versions or runtime compatibility.",
+      "For commit pins, supply verified full hashes in `revisions`. Unknown revisions and ranges leave the check incomplete."
+    ],
+    "locality": "project",
+    "maintainer": "OmniCaliber",
+    "maturity": "preview",
+    "on_by_default": false,
+    "options_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "default": [
+            [
+              ".pre-commit-config.yaml"
+            ]
+          ],
+          "description": "Each group lists the checkout paths that share a release.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "revisions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Verified full installer commit hashes and their numeric releases.",
+          "type": "object"
+        }
+      },
+      "title": "Options",
+      "type": "object"
+    },
+    "rationale": "An update to the hook can leave a Python rule on an older worker.",
+    "semantics": "2",
+    "services": [],
+    "severity": "error",
+    "suite": "engineering",
+    "summary": "OmniCaliber release pins in one group disagree.",
     "supports_comment_bodies": false,
     "supports_confidence_threshold": false
   }

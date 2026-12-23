@@ -11,7 +11,7 @@ use omnicaliber_core::{
     execution::Finding,
 };
 
-const ID: &str = "omnicaliber/ubiquitous-language-jev";
+const ID: &str = "omnicaliber/ubiquitous-language-decision-model";
 const QUESTION: &str = "terminology";
 const INSTRUCTIONS: &str = "Does the candidate misuse the project's terminology according to the glossary? \
 Report a mismatch only when the candidate clearly uses a different name for a defined concept or conflates concepts the glossary distinguishes. \
@@ -63,7 +63,7 @@ pub(crate) async fn lint(
     let Some(provider) = provider else {
         report
             .errors
-            .push(format!("{ID} requires an OpenRouter client").into());
+            .push(format!("{ID} requires a decision-model provider").into());
         return report;
     };
     let prose = document.prose();
@@ -101,7 +101,7 @@ pub(crate) async fn lint(
         async move {
             let answer = provider
                 .decide_with_context(
-                    &provider.request_context("omnicaliber/ubiquitous-language-jev"),
+                    &provider.request_context("omnicaliber/ubiquitous-language-decision-model"),
                     serde_json::json!({
                         "glossary": policy.glossary,
                         "candidate": &prose.text()[occurrence.text.clone()],

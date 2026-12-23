@@ -226,7 +226,7 @@ fn new_rules_validate_even_when_disabled_and_are_not_defaults() {
     let ids = [
         "omnicaliber/repeated-sentence",
         "omnicaliber/html-placeholder-link",
-        "omnicaliber/image-visual-jev",
+        "omnicaliber/image-visual-decision-model",
     ];
     for id in ids {
         let config: Config =
@@ -258,7 +258,7 @@ fn new_rules_validate_even_when_disabled_and_are_not_defaults() {
         common::lint(
             &Document::parse(""),
             &[common::rule(
-                "omnicaliber/image-visual-jev",
+                "omnicaliber/image-visual-decision-model",
                 serde_json::json!({})
             )]
         )

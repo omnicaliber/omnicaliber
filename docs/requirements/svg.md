@@ -51,19 +51,19 @@ directives. CDATA containing comment-like text shall not supply directives.
 
 The CLI shall detect `.svg` case-insensitively and accept `--format svg`,
 including for stdin. SVG shall support the
-[default rules](rules.md#rule-selection-and-defaults), `omnicaliber/em-dash-frequency`, and `omnicaliber/unslop-jev` through the shared prose
+[default rules](rules.md#rule-selection-and-defaults), `omnicaliber/em-dash-frequency`, and `omnicaliber/unslop-decision-model` through the shared prose
 runners. Front-matter and reference checks shall fail explicitly. Baselines and
 text/JSON diagnostics shall use original SVG source evidence. SDK document
 constructors and the incremental Markdown runner remain Markdown-only.
 
 The following rules shall be opt-in and reject frequency or schema options:
 
-| Rule                           | Behavior                                                                                                                                                                       |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `omnicaliber/svg-viewbox`      | Require a root `viewBox`; validate every SVG `viewBox` as exactly four finite numbers with positive width and height. Negative origins and exponent notation are allowed.      |
-| `omnicaliber/svg-aspect-ratio` | Validate the entire `preserveAspectRatio` value; require a same-element `viewBox` except on `image`. Accept SVG 1.1 `defer`, valid alignments, and optional `meet` or `slice`. |
-| `omnicaliber/svg-unique-ids`   | Report each repeated unqualified `id` after its first occurrence, including foreign elements.                                                                                  |
-| `omnicaliber/svg-visual-jev`   | Run the experimental rendered-image checks described below.                                                                                                                    |
+| Rule                                    | Behavior                                                                                                                                                                       |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `omnicaliber/svg-viewbox`               | Require a root `viewBox`; validate every SVG `viewBox` as exactly four finite numbers with positive width and height. Negative origins and exponent notation are allowed.      |
+| `omnicaliber/svg-aspect-ratio`          | Validate the entire `preserveAspectRatio` value; require a same-element `viewBox` except on `image`. Accept SVG 1.1 `defer`, valid alignments, and optional `meet` or `slice`. |
+| `omnicaliber/svg-unique-ids`            | Report each repeated unqualified `id` after its first occurrence, including foreign elements.                                                                                  |
+| `omnicaliber/svg-visual-decision-model` | Run the experimental rendered-image checks described below.                                                                                                                    |
 
 Missing `viewBox` and zero dimensions are policy findings, not XML parse errors.
 An omitted `preserveAspectRatio` is valid. The rules shall not require origins
@@ -88,7 +88,7 @@ except navigation links on `a`. Local markup and text findings shall survive
 rendering or provider failures. The renderer supports static SVG; it does not
 reproduce embedding-page styles, interaction, or animation.
 
-`omnicaliber/svg-visual-jev` shall send that PNG as an inline `image_url` part in the
+`omnicaliber/svg-visual-decision-model` shall send that PNG as an inline `image_url` part in the
 OpenRouter Decisions `state` array. It shall ask separate Noul questions for the
 `overlapping_text` and `clipped_text` defects and for the `pie_chart` chart-type
 judgment, which warns that a pie or doughnut chart encodes quantity as angle and

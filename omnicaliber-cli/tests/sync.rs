@@ -1620,10 +1620,71 @@ fn unordered_mismatches_show_each_sequence_in_source_order() {
         let output = f.check(&[], &[path]);
         let diagnostics = text(&output);
         assert!(
-            diagnostics
-                .contains("`PARAMS` is [30, 5, 15] here but [5, 20, 30] in `settings.py#PARAMS`"),
+            diagnostics.contains("`x.ts#PARAMS` = [30, 5, 15], `settings.py#PARAMS` = [5, 20, 30]"),
             "{path}: {diagnostics}"
         );
+    }
+}
+
+#[test]
+fn sequence_differences_name_both_ends_of_the_link() {
+    let f = Fixture::new("sequence-differences", SYNC);
+    for (option, local, target, expected) in [
+        (
+            "unordered ",
+            "['utm_source', 'gclid', 'ref']",
+            "['ref', 'utm_source']",
+            r#""gclid" appears in `params.ts#KEYS` and is missing from `settings.py#PARAMS`"#,
+        ),
+        (
+            "unordered ",
+            "[1, 1, '1']",
+            "['1', '1', True]",
+            r#"Count of "1": 1 in `params.ts#KEYS`, 2 in `settings.py#PARAMS`. Count of 1: 2 in `params.ts#KEYS`, 0 in `settings.py#PARAMS`. true appears in `settings.py#PARAMS` and is missing from `params.ts#KEYS`"#,
+        ),
+        (
+            "",
+            "[1, 'x', 2]",
+            "[1, 2, 'x']",
+            r#"First difference at index 1: `params.ts#KEYS` has "x", `settings.py#PARAMS` has 2 (same values in a different order)"#,
+        ),
+        (
+            "",
+            "[1]",
+            "[1, None]",
+            "First difference at index 1: `params.ts#KEYS` ends here, `settings.py#PARAMS` has null",
+        ),
+        (
+            "",
+            "[true]",
+            "[]",
+            "First difference at index 0: `params.ts#KEYS` has true, `settings.py#PARAMS` ends here",
+        ),
+        (
+            "unordered ",
+            "[1,2,3,4,5,6]",
+            "[]",
+            "2 more differing values omitted",
+        ),
+    ] {
+        f.write(
+            "params.ts",
+            &format!(
+                "// omnicaliber-sync: {option}settings.py#PARAMS\nconst KEYS = {local} as const;\n"
+            ),
+        );
+        f.write("settings.py", &format!("PARAMS = {target}\n"));
+        for path in ["params.ts", "settings.py"] {
+            let report = f.json(&[path]);
+            let source = report["artifacts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["path"] == "params.ts")
+                .unwrap();
+            let message = source["findings"][0]["message"].as_str().unwrap();
+            assert!(message.contains(expected), "{path}: {message}");
+        }
     }
 }
 
@@ -1671,6 +1732,16 @@ fn synced_sequences_keep_types_and_multiplicity() {
                 .iter()
                 .find(|a| a["path"] == "a.ts")
                 .unwrap();
+            if outcome == "not-literal" {
+                let finding = &source["findings"][0];
+                assert_eq!(finding["finding_code"], "not-literal");
+                assert!(
+                    !finding["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("missing from")
+                );
+            }
             assert_eq!(source["value_checks"][0]["outcome"], outcome, "{report}");
             assert_eq!(
                 source["findings"].as_array().unwrap().len(),
@@ -1901,8 +1972,179 @@ fn duplicate_drift_distinguishes_set_members_from_array_items() {
     for path in ["a.ts", "b.ts"] {
         let diagnostics = text(&f.check(&[], &[path]));
         assert!(
-            diagnostics.contains("[1, 1] here but set [1, 1]"),
+            diagnostics.contains("[1, 1], `b.ts#B` = set [1, 1]"),
             "{diagnostics}"
         );
     }
+}
+
+fn names_fixture(
+    name: &str,
+    left: serde_json::Value,
+    right: serde_json::Value,
+    relation: &str,
+) -> Fixture {
+    let mut pair = serde_json::json!({"relation":relation});
+    pair["left"] = left;
+    pair["right"] = right;
+    Fixture::new(
+        name,
+        &format!(r#""omnicaliber/name-sets": {{"options":{{"comparisons":[{pair}]}}}}"#),
+    )
+}
+
+fn registry() -> serde_json::Value {
+    serde_json::json!({"file":"rules.ts","select":{"keys":"RULES"}})
+}
+
+fn docs(path: &str) -> serde_json::Value {
+    serde_json::json!({"file":path,"select":{"section":"Supported rules","pattern":"`([^`]+)`"}})
+}
+
+#[test]
+fn name_sets_locate_each_difference_and_ignore_other_scopes() {
+    let f = names_fixture("registry", registry(), docs("README.md"), "equal");
+    let files = ["rules.ts", "README.md"];
+    f.write(files[0], "const OTHER = {ignore:1};\nconst RULES = {'ads-hide':{nested:true}, 'cookie-banner':1,\n 'tracking-pixel': true};");
+    f.write(files[1], "# `elsewhere`\n## Supported rules\n- `cookie-banner`\n- `ads-hide`\n- `popup-block`\n## More\n`tracking-pixel`");
+    let out = f.check(&[], &files);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("rules.ts:3:2:")
+            && log.contains("README.md section")
+            && log.contains("tracking-pixel"),
+        "{log}"
+    );
+    assert!(
+        log.contains("README.md:5:4:")
+            && log.contains("rules.ts declaration")
+            && log.contains("popup-block"),
+        "{log}"
+    );
+    f.write(files[1], "## Supported rules\n`cookie-banner` `tracking-pixel` `ads-hide` `ads-hide`\n## More\n`ignore-me`");
+    let out = f.check(&[], &files);
+    assert!(out.status.success(), "{}", text(&out));
+}
+
+#[test]
+fn name_sets_direction_and_exceptions() {
+    for relation in ["subset", "superset"] {
+        let mut quick = docs("quick.md");
+        quick["allow_extra"] = serde_json::json!(["demo"]);
+        let reference = docs("reference.md");
+        let (left, right) = if relation == "subset" {
+            (quick, reference)
+        } else {
+            (reference, quick)
+        };
+        let f = names_fixture(relation, left, right, relation);
+        let files = ["quick.md", "reference.md"];
+        f.write(files[0], "## Supported rules\n`demo` `foo`");
+        f.write(files[1], "## Supported rules\n`bar` `foo`");
+        let out = f.check(&[], &files);
+        assert!(out.status.success(), "{}", text(&out));
+        f.write(files[1], "## Supported rules\n`Foo`");
+        let reference_only = f.check(&[], &["reference.md"]);
+        assert!(reference_only.status.success(), "{}", text(&reference_only));
+        let quick_only = f.check(&[], &["quick.md"]);
+        assert_eq!(quick_only.status.code(), Some(1), "{}", text(&quick_only));
+        assert!(text(&quick_only).contains("quick.md:2:9:"));
+        let out = f.check(&[], &files);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(text(&out).contains("quick.md:2:9:"), "{}", text(&out));
+    }
+}
+
+#[test]
+fn name_sets_distinguish_partial_and_empty_objects() {
+    let f = names_fixture(
+        "objects",
+        registry(),
+        serde_json::json!({"file":"rules.py","select":{"keys":"INDEX"}}),
+        "equal",
+    );
+    let files = ["rules.ts", "rules.py"];
+    f.write(files[1], "INDEX = {'b':1, 'a':2}");
+    f.write(files[0], "const RULES = {a: true, b: false};");
+    let out = f.check(&[], &files);
+    assert!(out.status.success(), "{}", text(&out));
+    f.write(files[0], "const RULES = {};");
+    let out = f.check(&[], &files);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("rules.py:1:10:"), "{}", text(&out));
+    f.write(files[0], "const RULES = {c:1, ...more};");
+    let out = f.check(&[], &files);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(2), "{log}");
+    assert!(
+        log.contains("unresolved object keys") && log.contains("rules.ts:1:16:"),
+        "{log}"
+    );
+    assert!(!log.contains("missing from rules.ts"), "{log}");
+}
+
+#[test]
+fn name_sets_require_both_scopes() {
+    let f = names_fixture("scopes", registry(), docs("README.md"), "equal");
+    f.write("rules.ts", "const RULES = {a:true};");
+    for source in [
+        None,
+        Some("# Wrong"),
+        Some("## Supported rules\n## Supported rules"),
+    ] {
+        if let Some(source) = source {
+            f.write("README.md", source);
+        }
+        let out = f.check(&[], &["rules.ts"]);
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+        assert!(!text(&out).contains("is missing from"), "{}", text(&out));
+    }
+    f.write("README.md", "## Supported rules\n");
+    assert_eq!(f.check(&[], &["rules.ts"]).status.code(), Some(1));
+    f.write("rules.ts", "const RULES = build();");
+    assert_eq!(f.check(&[], &["README.md"]).status.code(), Some(2));
+}
+
+#[test]
+fn name_sets_keep_occurrences_when_one_capture_fails() {
+    let f = names_fixture(
+        "partial",
+        serde_json::json!({"file":"list.md","select":{"section":"One","pattern":"item:([a-z]*)"}}),
+        serde_json::json!({"file":"list.md","select":{"section":"Two","pattern":"item:([a-z]*)"}}),
+        "equal",
+    );
+    f.write(
+        "list.md",
+        "# One\nitem:a item:\n## Nested\nitem:a\n# Two\nitem:b\n",
+    );
+    let out = f.check(&[], &["list.md"]);
+    let log = text(&out);
+    assert_eq!(out.status.code(), Some(2), "{log}");
+    assert_eq!(log.matches("missing or empty capture").count(), 1, "{log}");
+    assert!(
+        log.contains("list.md:2:6:") && log.contains("list.md:4:6:"),
+        "{log}"
+    );
+    assert!(!log.contains("list.md:6:6:"), "{log}");
+}
+
+#[test]
+fn name_sets_reject_ambiguous_extractors_and_unsafe_paths() {
+    for select in [
+        serde_json::json!({"pattern":"no group"}),
+        serde_json::json!({"pattern":"(a)(b)"}),
+        serde_json::json!({"pattern":"(a)","keys":"INDEX"}),
+        serde_json::json!({"pattern":"("}),
+    ] {
+        let side = serde_json::json!({"file":"list.md","select":select});
+        let f = names_fixture("invalid", side, registry(), "equal");
+        f.write("list.md", "hello");
+        f.write("rules.ts", "const RULES = {};");
+        assert_eq!(f.check(&[], &["list.md"]).status.code(), Some(2));
+    }
+    let f = names_fixture("path", docs("../outside.md"), registry(), "equal");
+    f.write("rules.ts", "const RULES = {};");
+    let out = f.check(&[], &["rules.ts"]);
+    assert!(text(&out).contains("checkout-relative"), "{}", text(&out));
 }

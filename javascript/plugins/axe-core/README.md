@@ -13,7 +13,7 @@ Each rule's `options` accept `exclude`, an array of CSS selectors specific to th
 The [worked website example](../../../examples/live-website/README.md) combines
 axe and native rules. The [contract](../../../docs/requirements/websites.md)
 documents retained evidence, frame/shadow limits, incomplete judgments, and exit
-status. `image-alt` checks for alternatives; `omnicaliber/image-alt-jev` separately
+status. `image-alt` checks for alternatives; `omnicaliber/image-alt-decision-model` separately
 compares a captured image with its alternative and local page context.
 
 `plugin.json` enumerates this engine version's exports. When updating axe,

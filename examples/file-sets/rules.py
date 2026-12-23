@@ -103,12 +103,10 @@ def collect_labels(member: Member, _options: dict) -> Iterator[Fact | Incomplete
     if len(matches) != 1 or not matches[0].parts or matches[0].parts[0].kind != "array":
         yield Incomplete("expected one ACTIONS array or tuple")
         return
-    root, *parts = matches[0].parts
+    root = matches[0].parts[0]
     yield member.declaration_fact(root.evidence, "root")
     positioned = True
-    for part in parts:
-        if part.parent != root.id:
-            continue
+    for part in root.children:
         if part.kind == "spread":
             yield Incomplete("a spread makes later ACTIONS positions unknown")
             positioned = False

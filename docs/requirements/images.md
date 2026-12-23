@@ -16,7 +16,7 @@ accepts Tesseract language combinations such as `eng+fra`.
 
 The built-in Tesseract backend runs locally. Missing executables, unsupported bytes, decoding failures,
 nonzero OCR exits, and malformed TSV shall produce input errors with exit code
-2\. Local text rules shall require no API credentials. Selecting `omnicaliber/unslop-jev`
+2\. Local text rules shall require no API credentials. Selecting `omnicaliber/unslop-decision-model`
 shall send extracted text through the existing remote prose runner.
 
 The pure Rust adapter `artifacts::image::Document::from_tesseract_tsv` shall
@@ -116,7 +116,7 @@ shall retain the whole word box. Confidence is an engine score, not a calibrated
 probability. All recognized words shall participate, regardless of confidence.
 
 The CLI shall support `omnicaliber/no-em-dash`, `omnicaliber/em-dash-frequency`, `omnicaliber/repeated-sentence`,
-and `omnicaliber/unslop-jev` over OCR text.
+and `omnicaliber/unslop-decision-model` over OCR text.
 Diagnostics shall name the image and print word boxes, OCR confidence, and
 explicitly labeled transcript offsets. Aggregate findings shall include boxes
 for all occurrences. Text resembling suppression comments shall remain ordinary
@@ -147,7 +147,7 @@ The rule needs no OCR. See [Pangram detection](decisions.md#pangram-detection).
 
 The [website capture contract](websites.md#semantic-image-alt-correspondence)
 supplies displayed pixels, alt text, and page context to the registered
-`omnicaliber/image-alt-jev` rule through the website input adapter.
+`omnicaliber/image-alt-decision-model` rule through the website input adapter.
 It checks clear semantic mismatches with explicit uncertainty. This does not add
 alternative-text evaluation to standalone raster inputs, which lack an embedding
 document and purpose.
@@ -169,7 +169,7 @@ purpose; a standalone raster cannot establish whether its alternative is useful.
 
 ## Visual quality review
 
-The opt-in `omnicaliber/image-visual-jev` rule reviews PNG pixels independently of OCR.
+The opt-in `omnicaliber/image-visual-decision-model` rule reviews PNG pixels independently of OCR.
 `visual::Image::from_png` validates and retains the supplied PNG and its original
 pixel dimensions. The adapter accepts screenshots, illustrations, and photos.
 This initial visual adapter rejects JPEG and malformed PNG files. Existing JPEG
@@ -264,7 +264,7 @@ field from original PNG bytes; `check_image` supplies it automatically.
 The `image_extraction::ImageExtractor` trait shall accept captured document bytes
 and their PDF or DOCX format. Hosts shall select the backend. The CLI shall use
 installed Poppler `pdfimages` for PDF and the native DOCX package reader for
-DOCX. It shall extract images only when `omnicaliber/image-visual-jev` is selected. Existing
+DOCX. It shall extract images only when `omnicaliber/image-visual-decision-model` is selected. Existing
 PDF publishing checks shall run independently and retain their completed
 findings when image extraction fails.
 
@@ -362,7 +362,7 @@ visual checks for all candidates because model classification is unresolved.
 
 Completed findings shall survive extraction, classification, or evaluation
 failures elsewhere in the document. Any such failure shall make the CLI exit 2.
-Pixel rules such as `omnicaliber/image-visual-jev` read each picture. Prose rules
+Pixel rules such as `omnicaliber/image-visual-decision-model` read each picture. Prose rules
 whose `derivations` end in `image-ocr` read its OCR text, and an OCR failure on
 one picture fails only those rules. A pixel check's failure fails only that
 check. Native DOCX text checks, reference checks, baselines, and fixes remain

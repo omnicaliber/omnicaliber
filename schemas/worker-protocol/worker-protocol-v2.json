@@ -911,6 +911,9 @@
         "key": {
           "type": "string"
         },
+        "key_id": {
+          "type": "string"
+        },
         "computed_key_id": {
           "type": "string"
         },

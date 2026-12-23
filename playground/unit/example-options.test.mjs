@@ -14,8 +14,13 @@ test('every native rule has example options accepted by its real validator', () 
   }
 });
 
-// Their settings depend on the project, so a default would report most documents.
-const projectSpecific = ['omnicaliber/front-matter-schema', 'omnicaliber/email-address-policy', 'omnicaliber/required-sections'];
+// These checks need the project's own settings.
+const projectSpecific = [
+  'omnicaliber/front-matter-schema',
+  'omnicaliber/email-address-policy',
+  'omnicaliber/required-sections',
+  'omnicaliber/name-sets',
+];
 
 test('defaults select supported local checks with frequency instead of the em-dash ban', () => {
   const expected = catalog.filter(rule => rule.availability.available &&

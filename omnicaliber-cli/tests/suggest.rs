@@ -258,7 +258,7 @@ fn unsupported_check_keeps_local_findings_and_prevents_generation() {
     let fixture = Fixture::new("http://127.0.0.1:1");
     fixture.json(
         "rules.json",
-        &json!({"rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/unslop-jev": {}}}),
+        &json!({"rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/unslop-decision-model": {}}}),
     );
     let report = result(&fixture.run(&[]), 2);
     assert_eq!(report["files"][0]["findings"].as_array().unwrap().len(), 1);

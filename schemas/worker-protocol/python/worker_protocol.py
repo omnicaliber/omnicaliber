@@ -1072,6 +1072,7 @@ class LiteralPart:
     kind: Kind5
     parent: str | None = None
     key: str | None = None
+    key_id: str | None = None
     computed_key_id: str | None = None
     computed_key_text: str | None = None
     computed_key_reference: str | None = None

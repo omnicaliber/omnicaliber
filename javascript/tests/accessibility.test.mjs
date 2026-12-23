@@ -579,7 +579,7 @@ test('ordinary rule selection discovers contextual captures from configuration',
       '--config',
       config,
       '--rule',
-      'omnicaliber/image-alt-jev',
+      'omnicaliber/image-alt-decision-model',
     ],
     environment,
   );

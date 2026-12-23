@@ -126,7 +126,7 @@ async fn a_model_identifies_only_the_rules_that_call_it() {
     let rules = configured(&[
         ("omnicaliber/no-em-dash", json!({})),
         (
-            "omnicaliber/documentation-jev",
+            "omnicaliber/documentation-decision-model",
             json!({"documentation": {
                 "edition": "ASD-STE100 Issue 9",
                 "document_type": "reference",
@@ -173,7 +173,7 @@ async fn a_model_identifies_only_the_rules_that_call_it() {
         .filter(|id| first[*id] != other[*id])
         .map(ToString::to_string)
         .collect();
-    assert_eq!(changed, ["omnicaliber/documentation-jev"]);
+    assert_eq!(changed, ["omnicaliber/documentation-decision-model"]);
 }
 
 #[test]

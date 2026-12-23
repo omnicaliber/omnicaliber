@@ -927,6 +927,7 @@ model LiteralPart {
   id: string;
   parent?: string;
   key?: string;
+  key_id?: string;
   computed_key_id?: string;
   computed_key_text?: string;
   computed_key_reference?: string;

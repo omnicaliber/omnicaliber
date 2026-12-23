@@ -21,7 +21,7 @@ all supporting occurrences, word count, measured rate, and policy. Passing
 frequency checks shall produce no finding. Neither rule proposes an autofix.
 
 The Rust synchronous runner shall run duplicate rule IDs once and sort findings
-by source offset, then rule ID. Requesting `omnicaliber/unslop-jev` through that runner shall
+by source offset, then rule ID. Requesting `omnicaliber/unslop-decision-model` through that runner shall
 fail; it requires the [async runner](decisions.md).
 
 Each [native suite](#where-a-rule-belongs) groups checks by purpose. Each definition
@@ -45,10 +45,15 @@ partial results without treating incomplete evaluation as clean.
 
 Rule IDs shall be descriptive names such as `omnicaliber/no-em-dash`, not the opaque
 alphanumeric codes common in Python linters, so a reader can tell what a finding
-means without a lookup. Unlike ESLint, whose rules are synchronous, this project
+means without a lookup. A rule ID shall stay the same across decision models and
+providers. For example, `omnicaliber/documentation-decision-model` distinguishes
+the semantic checks from `omnicaliber/documentation`. Both hosted and local
+models use the same semantic rule ID.
+
+Unlike ESLint, whose rules are synchronous, this project
 separates a synchronous runner from an [async runner](decisions.md):
 deterministic checks need neither a network nor credentials, while model-backed
-rules run only on the async runner. That separation is why `omnicaliber/unslop-jev` fails on
+rules run only on the async runner. That separation is why `omnicaliber/unslop-decision-model` fails on
 the synchronous runner.
 
 ## Built-in applicability
@@ -374,12 +379,13 @@ only when a rule can depend on other files.
 | `omnicaliber/front-matter-truncated-value`                        | `Document`   | Parsed metadata and source bytes after each scalar                                              |
 | `omnicaliber/max-lines`                                           | `Document`   | Line count, the limit, current suppressions                                                     |
 | `omnicaliber/suppression-reason`                                  | `Document`   | Suppression directives and their reasons                                                        |
-| `omnicaliber/unslop-jev`                                          | `Document`   | Sentence judgments, segmentation, suppressions, word count, provider settings                   |
+| `omnicaliber/unslop-decision-model`                               | `Document`   | Sentence judgments, segmentation, suppressions, word count, provider settings                   |
+| `omnicaliber/name-sets`                                           | `Project`    | The two files and the selectors for each comparison                                             |
 | `omnicaliber/sync`, `omnicaliber/sync-consistency`                | `Project`    | The file's directives, declarations, and blocks, and the files they link                        |
 | `omnicaliber/references-exist`, `omnicaliber/stale-adr-reference` | `Project`    | The document's references, the project inventory, and the records they name                     |
 | `omnicaliber/valid-adr-replacement`                               | `Project`    | Record types, replacement declarations and the project identifier inventory                     |
 | `omnicaliber/link-text-matches-destination`                       | `Project`    | Link text and the project paths that local destinations resolve to                              |
-| `omnicaliber/image-alt-jev`                                       | `Project`    | The captured image contexts, and the capture's manifest and image files                         |
+| `omnicaliber/image-alt-decision-model`                            | `Project`    | The captured image contexts, and the capture's manifest and image files                         |
 | `omnicaliber/unused-suppression`                                  | `Project`    | Directives, and which findings of the other selected rules they hid                             |
 
 `execution::incremental::IncrementalLint` retains occurrence judgments for one document
@@ -522,6 +528,77 @@ Implementation: [registry](../../src/registry.rs),
 [unslop suite](../../rules-unslop/src/lib.rs).
 Tests: [registry contracts](../../tests/registry.rs).
 
+### OmniCaliber release pins
+
+The [version pin rule](../../rules-engineering/src/version_pins.rs) is an
+opt-in preview in the engineering suite. It reports errors. Checking any
+member of a group shall read its peers through the bounded linked-source
+reader. No worker, package resolver, Git history or network is necessary.
+The [staged-file tests](../../omnicaliber-cli/tests/version_pins.rs) cover
+both directions.
+
+By default, check only `.pre-commit-config.yaml` at the checkout root.
+A project can replace that scope with `groups`, a list of disjoint lists of
+checkout-relative paths. Each group represents one release choice. Keep
+separate environments in different groups. Each group fits the linked-file
+budget of one checked file and up to 32 peers. A run needs at least one
+selected member to trigger that group. Pass every path explicitly in CI
+to catch deletions and files omitted from discovery.
+
+- In YAML hook files, read the `rev` of the official HTTPS
+  `omnicaliber/omnicaliber-pre-commit` installer on GitHub and
+  `additional_dependencies` on all hooks, including local test hooks.
+  The system hook in the main repository uses the CLI on `PATH`.
+- In TOML read `project.dependencies`. In Python read the dependencies
+  array in one inline `# /// script` block. Exclude `project.optional-dependencies`,
+  dependency groups, lock files and shell commands. A file
+  with several independent hook environments needs a narrower policy
+  than this rule provides.
+- Match the normalized Python names `omnicaliber-worker` and
+  `omnicaliber-pre-commit` with unconditional `==` pins. Accept extras
+  after the package name, as in `omnicaliber-worker[msgpack]==0.16.0`.
+  Compare the package version regardless of the selected extras. An
+  empty list, a missing name or an invalid extra makes the check incomplete.
+  A named Git requirement for the same installer also participates,
+  with or without extras. The rule cannot infer versions of executables on disk.
+
+Compare three decimal release components without leading zeroes, ignoring
+a leading `v` or `V`. A full installer commit hash counts only when the
+project maps it to a verified release in `revisions`. A frozen tag comment
+can be stale. The rule trusts the mapping and never verifies it remotely.
+
+A lone installer needs no worker. The default hook file may contain no
+relevant pin. Other configurations require a supported declaration in each
+listed file. Missing or unreadable peers, malformed inputs, dynamic
+dependencies, ranges, conditional requirements and unresolved revisions
+leave the check incomplete. Keep comparisons between exact pins even
+when another declaration fails. Report both versions, anchor the finding
+in the checked file and cite the other declaration. Neither a match nor
+a mismatch establishes installed versions or API compatibility.
+
+#### Why compare declarations
+
+[Apache Maven Enforcer](https://maven.apache.org/enforcer-archives/enforcer-LATEST/enforcer-rules/dependencyConvergence.html)
+reports dependency paths when versions of one artifact diverge. We keep
+both locations but relate different package names by release and group.
+Resolving a dependency tree would answer a different question when the
+hook and the worker have separate installers.
+
+[Huang and colleagues' LibHarmo](https://arxiv.org/abs/2002.11066)
+finds direct dependencies on different versions across Maven modules.
+It estimates the work to unify versions from API use. We follow its
+focus on direct declarations. The pins alone give us no basis to choose
+an upgrade over a rollback or judge overlapping ranges.
+
+[GitHub Dependabot groups](https://docs.github.com/en/code-security/tutorials/secure-your-dependencies/optimizing-pr-creation-version-updates)
+select packages by name patterns and update level and propose a shared
+pull request. That can prevent partial updates. It leaves manual edits
+unchecked. Generating both files from one version also prevents drift
+when projects control both writers. A native check costs us format
+support, but works on hand-edited inputs even when the worker fails.
+The sync rule needs directional comments and literal equality, which
+would treat `v0.16.0` and `omnicaliber-worker==0.16.0` as different.
+
 ### Contributed rules
 
 [ADR 0081](../decisions/0081-native-rule-suites.md) separates suite membership from default selection.
@@ -593,7 +670,7 @@ Choose a native suite by the purpose of the check.
 | `rules-standard`    | Broadly reusable checks, including configurable mechanisms | `json-schema`, `references-exist`, `preferred-terms`        |
 | `rules-unslop`      | Opinionated writing conventions                            | `no-em-dash`, `em-dash-frequency`                           |
 | `rules-engineering` | Software project conventions                               | `todo-date`, `stale-adr-reference`, `valid-adr-replacement` |
-| `rules-contrib`     | Specialized checks outside the other suites                | `documentation`, `documentation-jev` (Issue 9)              |
+| `rules-contrib`     | Specialized checks outside the other suites                | `documentation`, `documentation-decision-model` (Issue 9)   |
 
 Contrib accepts checks for a narrower audience, such as teams that follow a particular writing standard.
 A community contribution can go straight into standard. A maintainer's own
@@ -698,7 +775,7 @@ other files in the same run store their results. Only a host grant enables
   `confidence_threshold` in `0.0..=1.0`; other rules shall reject it. See
   [Finding severity and confidence](#finding-severity-and-confidence).
 - `omnicaliber/em-dash-frequency` shall require a finite, non-negative
-  `max_per_1000_words`, even when disabled. `omnicaliber/no-em-dash` and `omnicaliber/unslop-jev` shall
+  `max_per_1000_words`, even when disabled. `omnicaliber/no-em-dash` and `omnicaliber/unslop-decision-model` shall
   reject that option.
 - Unknown rule IDs and unknown configuration fields shall fail validation.
 - Selection shall restrict the enabled set. By default, selecting an unknown or disabled rule
@@ -863,24 +940,24 @@ other, for relevance, or for fix safety. See
   `omnicaliber/svg-aspect-ratio`, `omnicaliber/svg-unique-ids`, `omnicaliber/pdf-covered-text`,
   `omnicaliber/pdf-unapplied-redaction`) default to `error`; best-practice and SEO rules (the
   `html-*` rules, `omnicaliber/svg-viewbox`, `omnicaliber/repeated-sentence`, `omnicaliber/no-em-dash`,
-  `omnicaliber/ubiquitous-language-jev`, the visual rules, accessibility checks) default to
-  `warning`; subjective stylistic rules (`omnicaliber/em-dash-frequency`, `omnicaliber/unslop-jev`,
+  `omnicaliber/ubiquitous-language-decision-model`, the visual rules, accessibility checks) default to
+  `warning`; subjective stylistic rules (`omnicaliber/em-dash-frequency`, `omnicaliber/unslop-decision-model`,
   `omnicaliber/pdf-title-required`) default to `info`. `omnicaliber/no-em-dash` defaults to `warning`;
   this repository raises it to `error` in its own configuration.
 - **Confidence** shall be an optional raw probability the check produces: present
-  for single-judgment model checks (including Pangram,`omnicaliber/svg-visual-jev`, `omnicaliber/image-visual-jev`,
-  `omnicaliber/ubiquitous-language-jev`, `omnicaliber/sync-consistency`) and absent for deterministic and aggregate checks.
+  for single-judgment model checks (including Pangram,`omnicaliber/svg-visual-decision-model`, `omnicaliber/image-visual-decision-model`,
+  `omnicaliber/ubiquitous-language-decision-model`, `omnicaliber/sync-consistency`) and absent for deterministic and aggregate checks.
   Confidence shall never be derived from severity nor severity from confidence.
 - **A confidence threshold** shall be configurable per rule only for rules that
-  declare support. `omnicaliber/svg-visual-jev` and `omnicaliber/image-visual-jev` default to `0.8`;
+  declare support. `omnicaliber/svg-visual-decision-model` and `omnicaliber/image-visual-decision-model` default to `0.8`;
   both Pangram rules default to `0.95` and warning severity.
-  `omnicaliber/ubiquitous-language-jev` has no reporting threshold unless configured.
+  `omnicaliber/ubiquitous-language-decision-model` has no reporting threshold unless configured.
   The optional `confidence_threshold` shall be in `0.0..=1.0`. A model finding below its
   rule's threshold shall be treated as low-confidence: excluded from the gate and
   omitted from output unless `--show-low-confidence` is passed.
-  `omnicaliber/ubiquitous-language-jev` keeps its glossary-policy threshold for detection;
+  `omnicaliber/ubiquitous-language-decision-model` keeps its glossary-policy threshold for detection;
   its reporting threshold filters the resulting captured probabilities.
-  `omnicaliber/unslop-jev` keeps its per-detector thresholds and rejects a central threshold
+  `omnicaliber/unslop-decision-model` keeps its per-detector thresholds and rejects a central threshold
   because its aggregate findings have no single confidence. See [ADR 0046](../decisions/0046-browser-result-policy.md).
 - **The quality gate** shall fail the run (exit 1) only when at least one
   reported finding resolves to `error` severity and passes its confidence
@@ -1341,7 +1418,7 @@ The four [SVG rules](svg.md) shall be recognized in configuration, overrides,
 and CLI selection. They accept only `enabled`; schema and frequency options
 shall fail even when disabled. Their locality is `Document`. They require the
 SVG runner; Markdown and shared synchronous prose runners shall reject them.
-SVG prose shall also support the shared em-dash rules and async `omnicaliber/unslop-jev`.
+SVG prose shall also support the shared em-dash rules and async `omnicaliber/unslop-decision-model`.
 
 ## HTML SEO rules
 
@@ -1818,7 +1895,10 @@ language, and shall not bind to any one SDK's test runner.
 A suite has a `config` path and a nonempty array of `cases`
 ([ADR 0069](../decisions/0069-rule-test-cases.md)). Each case names one
 qualified `rule` to run. The loader shall require a silent case for **each**
-distinct rule. An empty or omitted `expect` asserts silence only without
+distinct rule. Validate every suite before selecting a
+[case by name](cli.md#plugin-author-commands). Only selected cases load their fixtures
+and run. They use the same finding and stop assertions as the full suite.
+An empty or omitted `expect` asserts silence only without
 an [expected interruption](#expected-interruptions-in-either-suite).
 List every surviving finding by `finding` (the case's rule) and
 [primary location](#comparing-findings).
@@ -1863,20 +1943,30 @@ For a [file-set rule](#rules-over-file-sets), choose how to supply the members.
 - To check against a checkout, name one member by `path` or `fixture`. Its
   content replaces that member. The rule reads the others from disk.
 - To isolate discovery, supply a nonempty `files` array. Each entry has a
-  distinct configuration-relative `path` subject to the checks above and a
-  UTF-8 `text`. Only these paths participate in set matching. Apply the
+  distinct configuration-relative `path` subject to the checks above and
+  exactly one of `text` or `fixture`. Apply the path checks from `omnicaliber test`
+  to each fixture. Read its UTF-8 contents relative to the suite, even when
+  the configuration lives elsewhere. A missing or unreadable file fails
+  that case with the logical path and fixture name. Only logical paths
+  participate in set matching. Apply the
   configured patterns, exclusions, member limit and path ordering. Ignore
   disk files and Git ignore files. A symlink on disk cannot merge two
-  inline paths. A pattern with no match still fails.
+  inline paths. An unmatched required pattern still fails.
   Each expectation shall name its primary `path` from this array, even for
   one file. Only spans in the primary evidence count toward the substring.
   Related locations cannot satisfy it. Other cases shall omit the expectation's `path`.
 
 A `files` case shall reject a case-level `path`, `format` or `fixed` and fail
 if the rule doesn't compare files. The host writes nothing. A worker opening
-a path itself sees the real filesystem. Omit a file to model absence. The
-entry object leaves room for a future unreadable state. Today all entries
-require text.
+a path itself sees the real filesystem. Omit a file to model absence.
+
+We follow the fresh inputs of [pytest function fixtures](https://docs.pytest.org/en/stable/how-to/fixtures.html#fixture-scopes)
+and the path map in [Jest's manual file mock](https://jestjs.io/docs/manual-mocks#examples).
+Jest's example loads that map in `beforeEach`. We reject executable setup
+hooks in the suite. A declarative source lets the host validate file names
+before starting any worker and keeps the same case usable across languages.
+The [action cases](../../examples/file-sets/rules.cases.json) reuse one TypeScript
+file with different Python tuples.
 
 Both modes compare findings in every member, including files with unknown
 extensions. An unexpected incomplete comparison fails the case.
@@ -2146,7 +2236,7 @@ File workers shall parse whole inputs before rules select eligible content.
 context described above. It does not permit parsing arbitrary byte ranges as
 standalone documents. Current local checks remain serial within a file.
 
-Sentence judgments for `omnicaliber/unslop-jev` already use a bounded async queue after
+Sentence judgments for `omnicaliber/unslop-decision-model` already use a bounded async queue after
 prose extraction and suppression filtering. The runner shall combine results
 using the whole document's word count and policy. Its `Document` locality
 continues to describe the final finding, even though individual sentence
@@ -3651,8 +3741,9 @@ evidence shall appear as `relatedLocations` in SARIF.
 A rule can call `sets.declare_dependencies({})` with an older Python worker that
 lacks the method. The CLI shall recognize the Python SDK's exact `AttributeError`
 for a missing `CollectedSets.declare_dependencies` or `CollectedSets.report_subjects`
-during comparison, or `Member.declare_dependencies` or `Member.declaration_fact`
-during collection. Other
+during comparison, or `Member.declare_dependencies`, `Member.declarations`
+or `Member.declaration_fact` during collection. A missing property can
+prevent collection just as a missing method can. Other
 attribute errors, including misspelled methods, shall get no version advice.
 
 Once per report, stderr shall name the missing methods and suggest checking the
@@ -4294,7 +4385,9 @@ cannot satisfy an H2 requirement. The usual rule configuration and evidence
 checks still apply. Moving an unchanged, unique heading can preserve acceptance.
 Changing the heading or switching to file-level evidence requires fresh review.
 An empty body adds the prefix `empty-` to that heading's code. Rule
-semantics version 4 separates these checks from earlier presence checks.
+semantics version 5 excludes empty list markers from body content.
+A new finding on an unchanged list can reflect this rule change. Keep
+comparisons with earlier versions unassessed.
 Accepting `Behavior` leaves `Out of scope` open even when
 both findings point to 1:1. Under [ADR 0040](../decisions/0040-revision-correspondence-and-acceptance.md),
 competing findings with the same check and evidence remain ambiguous even
@@ -4572,7 +4665,7 @@ Evidence: [ADR 0038](../decisions/0038-host-managed-worker-decisions.md),
 
 ## Documentation policies
 
-`documentation` and `omnicaliber/documentation-jev` accept a `documentation` policy object.
+`documentation` and `omnicaliber/documentation-decision-model` accept a `documentation` policy object.
 Both require `edition`, `document_type`, and `mode`. Configuration validates
 these options even when the rule is disabled. Overrides replace the whole
 policy object. Other rules reject this option. Both rules require Markdown
@@ -4818,7 +4911,22 @@ ordinary writes and the original operator for augmented assignments.
 This follows the distinction between a name and a
 [Python subscript target](https://docs.python.org/3/library/ast.html#ast.Subscript).
 Reporting the assigned string as the whole dictionary would mislead
-workers. Following aliases or calls would require more than target syntax.
+workers.
+
+For a standalone Python method call on a name or its subscript, report
+the root name with reason `possible mutating call` for these methods of
+[built-in collections](https://docs.python.org/3/library/stdtypes.html).
+
+- Lists use `append`, `extend`, `insert`, `remove`, `pop`, `clear`, `reverse` and `sort`.
+- Dictionaries also use `update`, `setdefault` and `popitem`.
+- Sets add `add`, `discard`, `difference_update`, `intersection_update` and
+  `symmetric_difference_update`.
+
+Use the same scope as assignments. Keep the statement and name spans.
+Leave the operator, operand, value span and parts empty. A custom method
+can share a name without changing anything. We accept that uncertainty
+because ignoring `MENU.append(link)` leaves a stale menu. Calls embedded
+in other expressions and writes through aliases remain outside this check.
 
 The projection stays complete when extraction succeeds. Workers that need
 the whole menu must inspect every occurrence and report the check incomplete
@@ -4856,7 +4964,7 @@ The native providers attach `parts` to TypeScript and TSX arrays and objects
 and to Python lists, tuples and dictionaries. Both readers also expose
 name references and [sets](#which-references-and-sets-can-sync-compare). Python lists and tuples use
 the array representation. Dictionaries use object parts with decoded
-string keys. Unpacking leaves an unknown child. The [Oxc reader](../../syntax/src/typescript.rs)
+string keys. Unpacking produces a `spread` child. The [Oxc reader](../../syntax/src/typescript.rs)
 uses the same parse and scalar decoder as sync. The scalar `value` of a
 collection remains non-evaluable. Adapters need no new operation.
 
@@ -4865,7 +4973,10 @@ collection remains non-evaluable. Adapters need no new operation.
   duplicate keys. An empty array has an `array` root and no children. A
   missing declaration has no root.
 - Each part has evidence in the captured UTF-8 source. An `object` child
-  property carries its static `key` and points at the value expression.
+  property carries its decoded static `key`. Its `key_id` covers the original
+  token including quotes and escapes. Its `id` still points at the value.
+  Use `part.key_evidence` in Python or `part.keyEvidence` in TypeScript.
+  Both fields are absent or null for computed keys.
   Comments and trailing commas add no elements. Type assertions such as
   `as const` leave the contents visible.
 - A `leaf` carries a typed value or a `not-evaluable` reason. A bare or dotted name
@@ -4880,6 +4991,20 @@ collection remains non-evaluable. Adapters need no new operation.
   leave a comparison incomplete even in a fully parsed file. Parse failures
   retain diagnostics and any recovered declarations. Neither the host nor
   the example runs project code or asks a model to supply unknown values.
+
+Python exposes `part.children` as an immutable tuple of direct children
+for both `parts` and `operand`. We adapt [ESLint visitor keys](https://eslint.org/docs/latest/extend/custom-parsers#parseforeslint-return-object)
+to one ordered child sequence. A dictionary would lose duplicate properties.
+We follow ESTree's [array spread](https://github.com/estree/estree/blob/master/es2015.md#expressions)
+and [object spread](https://github.com/estree/estree/blob/master/es2018.md#expressions)
+and use `spread` for Python unpacking too. A spread has evidence but no
+resolved contents. Expanding it could invent keys or positions.
+
+[ESLint reports](https://eslint.org/docs/latest/extend/custom-rules#reporting-problems)
+can point at a node or specify a location. We follow node selection
+and reject worker-supplied offsets for declaration facts. The host can
+verify the selected token against the captured source. For `"ads-hide": true`,
+a rule can now underline `"ads-hide"` even if another key also has value `true`.
 
 For `{ [AutomationReasons.OS_IDLE]: { weight: 0.5 } }`, the child object
 retains its `weight` leaf. It has no static `key`. Its `computed_key_text`
@@ -4948,6 +5073,129 @@ function bodies and trivia. A small file with many literal entries can still
 produce a large request. These sources give no comparable worker payload
 measurements or guarantees about Oxc recovery.
 
+## Compare sets of names
+
+Use the opt-in preview rule `omnicaliber/name-sets` when the same names
+appear in different forms. A rule registry and its README should agree in
+both directions. A quickstart may show fewer options than the reference.
+Two implementations may register the same names in different orders.
+
+Try the [shared playground examples](../../examples/name-sets/README.md)
+or save this as `omnicaliber.json` in the checkout root.
+
+```json
+{
+  "rules": {
+    "omnicaliber/name-sets": {
+      "options": {
+        "comparisons": [
+          {
+            "left": {"file": "rules.ts", "select": {"keys": "RULES"}},
+            "relation": "equal",
+            "right": {
+              "file": "README.md",
+              "select": {"section": "Supported rules", "pattern": "`([^`]+)`"}
+            }
+          },
+          {
+            "left": {
+              "file": "quick.md",
+              "select": {"section": "Options", "pattern": "(--[a-z-]+)"},
+              "allow_extra": ["--demo"]
+            },
+            "relation": "subset",
+            "right": {
+              "file": "reference.md",
+              "select": {"pattern": "(--[a-z-]+)"}
+            }
+          },
+          {
+            "left": {"file": "rules.ts", "select": {"keys": "RULES"}},
+            "relation": "equal",
+            "right": {"file": "rules.py", "select": {"keys": "INDEX"}}
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+Run this at the root of a fresh repository with that configuration. The first check
+passes. The second reports the obsolete README entry and the registry key
+missing from the README.
+
+```sh
+echo "const RULES = {'ads-hide': true, 'tracking-pixel': true};" > rules.ts
+echo "INDEX = {'tracking-pixel': 1, 'ads-hide': 2}" > rules.py
+printf '%s\n' '## Options' '--demo --quiet' > quick.md
+echo 'Options include --quiet and --verbose.' > reference.md
+printf '%s\n' '## Supported rules' '- `ads-hide`' '- `tracking-pixel`' > README.md
+omnicaliber check README.md quick.md reference.md rules.ts rules.py
+printf '%s\n' '## Supported rules' '- `ads-hide`' '- `popup-block`' > README.md
+omnicaliber check README.md rules.ts
+```
+
+### Scope and evidence
+
+Require at least one comparison. Each side names a slash-separated path
+from the checkout root. Follow [ADR 0052](../decisions/0052-linked-source-stage.md)
+for supported files, read limits and suppressions. Each checked member reads
+its peer and reports only occurrences in the checked member. Check both to
+see both directions. Unrelated files trigger no comparison. A missing peer
+makes the check incomplete.
+
+- `pattern` uses one Rust regex capture group. Scan non-overlapping matches
+  in raw source, including comments and examples. An optional `section`
+  selects the body of a unique top-level Markdown heading by decoded text
+  with whitespace folded. Include subsections and stop before the next
+  heading of equal or higher rank. A missing or ambiguous heading or a
+  match with a missing or empty capture makes extraction incomplete.
+- `keys` selects the direct static keys of one named object literal, such as
+  a TypeScript registry or Python dictionary. Ignore nested keys and values.
+  Missing or ambiguous declarations, nonliteral initializers, parse errors
+  and unresolved keys such as spreads make extraction incomplete. Keep
+  known occurrences. A resolved empty object or a selected body with no
+  matches gives a complete empty set.
+- `subset` requires each left name on the right. `superset` requires each
+  right name on the left. `equal` requires both. Compare decoded keys and
+  captured text exactly, without trimming, case folding or Unicode
+  normalization. Order and repetition don't affect membership. Report
+  each unmatched occurrence at its key or capture and identify the opposite
+  file and selector. A side's `allow_extra` exempts those exact names from
+  reporting there. They still count as members.
+
+### Why a separate rule
+
+[Sync](#synced-values) starts from a comment attached to a declaration
+or block. Adding a reverse check would require editing the README too.
+Use independent selectors so either file can supply evidence without
+annotations. For Agent Browser Shield, this replaces the membership check
+between `RULE_DEFAULTS` keys and a skill's rule list. Patterns can also
+compare lists of site rule types or DOM marker names. Checking which
+rules default to off or whether each rule belongs to the right group
+still needs values or grouping logic.
+
+Follow the [dbt relationships test](https://github.com/dbt-labs/dbt-adapters/blob/main/dbt-adapters/src/dbt/include/global_project/macros/generic_test_sql/relationships.sql)
+in checking each occurrence against another column's membership. Use two
+directions for equality. dbt filters null inputs. Skipping a failed capture
+here could hide a broken selector, so report it as incomplete.
+
+[Google Cloud SQL assertions](https://docs.cloud.google.com/knowledge-catalog/docs/auto-data-quality-overview)
+let authors choose tables, project values and filter exceptions in SQL.
+Any returned row fails the assertion. Keep the offending occurrence, but
+limit exceptions to named extras so reviewers can read them without tracing
+a query. This gives up conditional exceptions based on other fields.
+
+Adapt the certain answers criterion in
+[Fagin and colleagues, Data Exchange](https://www.cs.cornell.edu/~mshong/DDG_Fall05/DataExchange.pdf)
+to [file-set completeness](#completeness). Report a difference only if
+it holds for every completion of the unknown names. With
+`{extra: true, ...more}`, a complete README can lack `extra`. A README
+entry might occur in `more`, so withhold that reverse finding and report
+the incomplete check. This preserves actionable differences even when the
+full comparison can't pass.
+
 ## Synced values
 
 `omnicaliber/sync` keeps a constant in agreement with a declaration in another
@@ -4990,17 +5238,39 @@ losing a repeated entry fails. This follows [DeepDiff's repetition reporting](ht
 Its default when ignoring order can hide a duplicate. Keeping this choice
 on the link lets an ordered list in the same file keep its checks.
 
-On a mismatch, show each sequence in its own source order, whether the
-check starts at the directive or follows an incoming link from the target.
-For example, report `[30, 5, 15]` here and `[5, 20, 30]` in the target.
-Sort only for comparison. [Beyond Compare's sorted text conversion](https://www.scootersoftware.com/kb/externalconversion)
+Lead a mismatch with the difference. Name both declarations as `path#name`,
+starting from the same directive even when the check follows an incoming link.
+Neither file determines which one to edit. Show both complete sequences in
+source order after the summary.
+
+- With `unordered`, compare `["utm_source", "gclid", "ref"]` in `params.ts`
+  with `["ref", "utm_source"]` in `settings.py`. The message starts with
+  `` "gclid" appears in `params.ts#PARAMS` and is missing from `settings.py#PARAMS` ``.
+  For repeated values, give both counts, including zero. Show up to four
+  differing values and say how many more the summary omits.
+- With ordered lists, give the first differing zero-based index and the
+  value on each side. For `["a", "b"]` and `["b", "a"]`, report index 0,
+  `"a"` and `"b"`, and say the same values occur in a different order.
+  For `["a"]` and `["a", null]`, say the first list ends at index 1 and the
+  second has `null` there.
+
+We follow [pytest's sequence comparison](https://github.com/pytest-dev/pytest/blob/8.4.2/src/_pytest/assertion/util.py#L350-L395)
+because the first differing index tells the reader where to look. We mark
+the end of a shorter list at that index so readers can distinguish it from
+a literal `null`. For unordered lists we adapt
+[unittest's assertCountEqual](https://github.com/python/cpython/blob/main/Lib/unittest/case.py#L1140-L1175).
+Counts expose duplicate changes, and file names replace "first" and "second"
+so the message stands alone. We reject
+[pytest's set difference](https://github.com/pytest-dev/pytest/blob/8.4.2/src/_pytest/assertion/util.py#L440-L465)
+for lists because it would hide a change from two copies to one.
+
+[Beyond Compare's sorted text conversion](https://www.scootersoftware.com/kb/externalconversion)
 opens the sorted copy in the comparison pane. Showing that order here
 would make the message disagree with the source excerpt.
 
 [Van Deursen, Klint and Tip](https://www.sciencedirect.com/science/article/pii/S0747717106800040)
 trace rewritten terms back to the input for error reports. We keep that
-connection by retaining the original sequences. A map from sorted positions
-back to source positions would add work because we cite whole sequences.
+connection by retaining the original sequences.
 We found no user study comparing display orders for this diagnostic.
 
 Use `#MOCK_CONTROL_ROOM.url` or `#REST_FRAMEWORK.DEFAULT_VERSION` to

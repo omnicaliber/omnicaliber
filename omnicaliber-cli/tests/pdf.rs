@@ -629,7 +629,10 @@ async fn a_missing_ocr_service_keeps_the_pixel_route() -> Result<(), String> {
     };
     let rules = [
         common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
-        common::rule("omnicaliber/image-visual-jev", serde_json::json!({})),
+        common::rule(
+            "omnicaliber/image-visual-decision-model",
+            serde_json::json!({}),
+        ),
     ];
     let selection = omnicaliber_core::artifacts::structured::Selection::default().compile()?;
     let report = lint_file(
@@ -662,7 +665,7 @@ async fn a_missing_ocr_service_keeps_the_pixel_route() -> Result<(), String> {
     assert_eq!(
         pixels.selected(),
         &[omnicaliber_core::rule_id::RuleId::from_static(
-            "omnicaliber/image-visual-jev"
+            "omnicaliber/image-visual-decision-model"
         )]
     );
     assert!(

@@ -62,7 +62,7 @@ cargo run --locked -p omnicaliber-cli -- check \
 
 `bar-chart.svg` places long district names under narrow bars so the x-axis
 labels overlap, and positions the title above the top edge so it is clipped.
-`omnicaliber/svg-visual-jev` reports `overlapping_text` and `clipped_text` judgments with
+`omnicaliber/svg-visual-decision-model` reports `overlapping_text` and `clipped_text` judgments with
 their probabilities; the central confidence threshold decides which reach the
 gate. Overlapping and clipped labels are among the most common real chart
 defects.
@@ -79,7 +79,7 @@ cargo run --locked -p omnicaliber-cli -- check \
   examples/charts/pie-chart.svg
 ```
 
-`pie-chart.svg` is four wedges, so `omnicaliber/svg-visual-jev` returns a high `pie_chart`
+`pie-chart.svg` is four wedges, so `omnicaliber/svg-visual-decision-model` returns a high `pie_chart`
 probability with the message recommending a bar chart. The remaining
 chart-specific visual questions (3D distortion, an apparent truncated baseline,
 color-only series encoding, chartjunk density) are the natural next step and are

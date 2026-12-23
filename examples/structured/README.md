@@ -91,7 +91,7 @@ automatic-edit range. Baseline version 2 still uses source evidence and does not
 promise stability after reformatting.
 
 To check a JSON array of conversations, set `records` to `$[*]`. To add opt-in
-terminology judgments, configure `omnicaliber/ubiquitous-language-jev` with a glossary in
+terminology judgments, configure `omnicaliber/ubiquitous-language-decision-model` with a glossary in
 `language`, as in [the terminology example](../ubiquitous-language.json).
 Semantic checks receive each selected field independently and use the existing
 budget and cache settings.

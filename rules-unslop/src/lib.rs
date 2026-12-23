@@ -6,7 +6,7 @@ mod unslop;
 
 pub use em_dash::{em_dash_frequency, no_em_dash};
 pub use repeated_sentence::repeated_sentence;
-pub use unslop::build as unslop_jev;
+pub use unslop::build as unslop_decision_model;
 
 #[derive(Clone, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

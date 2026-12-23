@@ -111,7 +111,19 @@ async fn preview_agrees_with_saved_policy_and_preserves_edits() {
     let guide = root.join("README.md");
     fs::write(&guide, "[ADR 0001](docs/decisions/0002-next.md)").unwrap();
     assert!(run(root, INSPECT, 2).await.contains("input_error"));
-    run(root, TRY, 2).await;
+    let alternate = root.join("docs/adr");
+    fs::create_dir_all(&alternate).unwrap();
+    fs::write(alternate.join("0001-old.md"), HEADINGS).unwrap();
+    fs::write(&guide, "[ADR 0001](docs/adr/0001-old.md)").unwrap();
+    let (output, error) = invoke(root, TRY, 2).await;
+    assert!(output.is_empty(), "{output}");
+    assert!(
+        error.contains("--records") && error.contains("docs/decisions"),
+        "{error}"
+    );
+    run(root, &[TRY, &["--records", "docs/adr"]].concat(), 0).await;
+    fs::remove_dir_all(alternate).unwrap();
+    fs::write(&guide, "[ADR 0001](docs/decisions/0002-next.md)").unwrap();
     run(root, INIT, 2).await;
     let records = root.join("docs/decisions");
     fs::create_dir_all(&records).unwrap();
@@ -196,6 +208,27 @@ async fn mapped_records_and_existing_files() {
     assert!(!root.join("omnicaliber.json").exists());
     fs::remove_file(inventory).unwrap();
     run(root, &[INIT, &options].concat(), 0).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn preview_explains_skipped_links_when_no_record_is_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let records = root.join("docs/decisions");
+    fs::create_dir_all(&records).unwrap();
+    fs::write(root.join("README.md"), HEADINGS).unwrap();
+    std::os::unix::fs::symlink("../../README.md", records.join("0001-linked.md")).unwrap();
+    let (output, error) = invoke(root, TRY, 2).await;
+    assert!(output.is_empty(), "{output}");
+    for expected in [
+        "0001-linked.md",
+        "discovery does not follow symlinks",
+        "no lintable files matched pattern",
+        "--records",
+    ] {
+        assert!(error.contains(expected), "{error}");
+    }
 }
 
 #[cfg(unix)]

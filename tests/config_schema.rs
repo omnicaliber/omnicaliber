@@ -336,7 +336,7 @@ fn ubiquitous_language_example_tracks_the_adopted_glossary() {
     let config: Value =
         serde_json::from_str(include_str!("../examples/ubiquitous-language.json")).unwrap();
     assert_eq!(
-        config["rules"]["omnicaliber/ubiquitous-language-jev"]["options"]["language"]["glossary"],
+        config["rules"]["omnicaliber/ubiquitous-language-decision-model"]["options"]["language"]["glossary"],
         include_str!("../UBIQUITOUS_LANGUAGE.md")
     );
 }
@@ -517,7 +517,7 @@ fn system_one_requires_an_endpoint_in_schema_and_client() {
 fn language_reporting_threshold_agrees_with_schema_and_keeps_aggregate_rules_unsupported() {
     let validator = schema();
     for threshold in [json!(0.0), json!(0.99), json!(1.0)] {
-        let config = json!({"rules":{"omnicaliber/ubiquitous-language-jev":{ "confidence_threshold":threshold, "options": { "language":{"glossary":"Use precise terms.","threshold":0.9} } }},"overrides":[{"files":["*.md"],"rules":{"omnicaliber/ubiquitous-language-jev":{"confidence_threshold":null}}}]});
+        let config = json!({"rules":{"omnicaliber/ubiquitous-language-decision-model":{ "confidence_threshold":threshold, "options": { "language":{"glossary":"Use precise terms.","threshold":0.9} } }},"overrides":[{"files":["*.md"],"rules":{"omnicaliber/ubiquitous-language-decision-model":{"confidence_threshold":null}}}]});
         assert!(
             validator
                 .validate(&Document::parse_json(&config.to_string()).unwrap())
@@ -532,7 +532,7 @@ fn language_reporting_threshold_agrees_with_schema_and_keeps_aggregate_rules_uns
     }
     for (id, options) in [
         (
-            "omnicaliber/unslop-jev",
+            "omnicaliber/unslop-decision-model",
             json!({"confidence_threshold":0.9}),
         ),
         (
@@ -540,7 +540,7 @@ fn language_reporting_threshold_agrees_with_schema_and_keeps_aggregate_rules_uns
             json!({"confidence_threshold":0.9}),
         ),
         (
-            "omnicaliber/ubiquitous-language-jev",
+            "omnicaliber/ubiquitous-language-decision-model",
             json!({"options":{"language":{"glossary":"Use precise terms.","threshold":0.9}},"confidence_threshold":1.1}),
         ),
     ] {

@@ -288,10 +288,10 @@ async fn model_classifies_the_remainder_and_gates_on_the_calibrated_score() {
 #[tokio::test]
 async fn image_modality_classifies_a_chart_and_gates_the_visual_rule() {
     // The same pipeline over the image modality: the vision `Choice` classifies
-    // the image, and the gate runs `omnicaliber/image-visual-jev` (its pie-chart check) only
+    // the image, and the gate runs `omnicaliber/image-visual-decision-model` (its pie-chart check) only
     // when the image is a chart.
     let config: Config = serde_json::from_value(json!({
-        "rules": { "omnicaliber/image-visual-jev": { "requires": "chart/chart@1" } },
+        "rules": { "omnicaliber/image-visual-decision-model": { "requires": "chart/chart@1" } },
         "facets": {
             "chart": {
                 "question": "Is this image primarily a chart or graph?",
@@ -335,7 +335,7 @@ async fn image_modality_classifies_a_chart_and_gates_the_visual_rule() {
     assert!(
         gated
             .iter()
-            .any(|rule| rule.id() == "omnicaliber/image-visual-jev"),
+            .any(|rule| rule.id() == "omnicaliber/image-visual-decision-model"),
         "chart should activate the rule"
     );
 
@@ -362,7 +362,7 @@ async fn image_modality_classifies_a_chart_and_gates_the_visual_rule() {
     assert!(
         !gated
             .iter()
-            .any(|rule| rule.id() == "omnicaliber/image-visual-jev"),
+            .any(|rule| rule.id() == "omnicaliber/image-visual-decision-model"),
         "non-chart gates the rule off"
     );
 }
@@ -500,14 +500,14 @@ async fn extracted_images_gate_visual_checks_and_preserve_parent_and_partial_fai
         image_extraction::{Candidate, Coverage, Extraction, Location},
     };
     let config: Config = serde_json::from_value(json!({
-        "rules": {"omnicaliber/image-visual-jev": {"requires": "chart/chart@1"}},
+        "rules": {"omnicaliber/image-visual-decision-model": {"requires": "chart/chart@1"}},
         "facets": {"chart": {"question": "Is this image primarily a chart?", "threshold": 0.8}}
     }))
     .unwrap();
     let plan = config
         .facet_plan()
         .unwrap()
-        .for_rules(&["omnicaliber/image-visual-jev"]);
+        .for_rules(&["omnicaliber/image-visual-decision-model"]);
     let mut png = std::io::Cursor::new(Vec::new());
     image::DynamicImage::new_rgb8(2, 2)
         .write_to(&mut png, image::ImageFormat::Png)
@@ -543,7 +543,7 @@ async fn extracted_images_gate_visual_checks_and_preserve_parent_and_partial_fai
             errors: vec!["page 2 failed to extract".into()],
         },
         &[common::rule(
-            "omnicaliber/image-visual-jev",
+            "omnicaliber/image-visual-decision-model",
             serde_json::json!({}),
         )],
         None,

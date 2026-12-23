@@ -301,7 +301,7 @@ async fn builtins_and_workers_share_admission_and_source_attribution() {
     let policy_path = dir.path().join("proposal-policy.json");
     let mut policy: Value =
         serde_json::from_str(&fs::read_to_string(&policy_path).unwrap()).unwrap();
-    policy["overrides"] = json!([{"files":["*.md"], "rules":{"omnicaliber/json-schema":{"enabled":false},"proposal/capabilities":{"enabled":false},"omnicaliber/unslop-jev":{}}}]);
+    policy["overrides"] = json!([{"files":["*.md"], "rules":{"omnicaliber/json-schema":{"enabled":false},"proposal/capabilities":{"enabled":false},"omnicaliber/unslop-decision-model":{}}}]);
     fs::write(&policy_path, policy.to_string()).unwrap();
     fs::write(dir.path().join("note.md"), "A plain sentence.").unwrap();
     let (provider, account, fake) = provider("stall", 1.0);
@@ -314,7 +314,10 @@ async fn builtins_and_workers_share_admission_and_source_attribution() {
     let ledger = account.report().unwrap();
     assert_eq!(ledger.budget_skipped, 1);
     assert_eq!(ledger.entries.len(), 1);
-    assert_eq!(ledger.entries[0].context.rule_id, "omnicaliber/unslop-jev");
+    assert_eq!(
+        ledger.entries[0].context.rule_id,
+        "omnicaliber/unslop-decision-model"
+    );
     assert_eq!(ledger.entries[0].context.sources.len(), 1);
 }
 
@@ -423,7 +426,8 @@ async fn mismatched_or_missing_product_evidence_makes_no_paid_call() {
 #[tokio::test]
 async fn cancelled_builtin_model_preserves_completed_local_findings() {
     let dir = fixture();
-    let policy = json!({"rules":{"omnicaliber/no-em-dash":{}, "omnicaliber/unslop-jev":{}}});
+    let policy =
+        json!({"rules":{"omnicaliber/no-em-dash":{}, "omnicaliber/unslop-decision-model":{}}});
     fs::write(dir.path().join("proposal-policy.json"), policy.to_string()).unwrap();
     let path = dir.path().join("note.md");
     fs::write(&path, "A sentence — with a dash.").unwrap();

@@ -1,4 +1,4 @@
-//! Definition and configuration for `omnicaliber/documentation-jev`.
+//! Definition and configuration for `omnicaliber/documentation-decision-model`.
 use omnicaliber_core::execution::rule_executor::PreparedAsyncMarkdown;
 use omnicaliber_core::rule_definition::{Metadata, RuleDefinition};
 use std::sync::Arc;
@@ -20,7 +20,9 @@ impl RuleDefinition for Definition {
     type Prepared = PreparedAsyncMarkdown;
     fn metadata() -> Metadata {
         Metadata {
-            id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/documentation-jev"),
+            id: omnicaliber_core::rule_id::RuleId::from_static(
+                "omnicaliber/documentation-decision-model",
+            ),
             docs: omnicaliber_core::rules::catalog::RuleDoc {
                 summary: "Opt-in judgments of page purpose, required content, instruction voice, vocabulary usage, and uncertainty language.",
                 rationale: "Missing dictionaries, uncertain judgments, and provider failures remain incomplete checks.",

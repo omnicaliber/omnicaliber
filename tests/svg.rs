@@ -246,7 +246,10 @@ async fn visual_failure_preserves_local_findings_and_suppression_avoids_provider
         &Document::parse(&source).unwrap(),
         &[
             common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
-            common::rule("omnicaliber/svg-visual-jev", serde_json::json!({})),
+            common::rule(
+                "omnicaliber/svg-visual-decision-model",
+                serde_json::json!({}),
+            ),
         ],
         None,
     )
@@ -255,13 +258,13 @@ async fn visual_failure_preserves_local_findings_and_suppression_avoids_provider
     assert_eq!(report.findings().len(), 1);
     assert_eq!(report.execution_errors().len(), 1);
     let source = format!(
-        "<!-- omnicaliber-disable omnicaliber/svg-visual-jev -->\n{}",
+        "<!-- omnicaliber-disable omnicaliber/svg-visual-decision-model -->\n{}",
         svg("")
     );
     let report = lint_async(
         &Document::parse(&source).unwrap(),
         &[common::rule(
-            "omnicaliber/svg-visual-jev",
+            "omnicaliber/svg-visual-decision-model",
             serde_json::json!({}),
         )],
         None,

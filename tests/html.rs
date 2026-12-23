@@ -267,7 +267,7 @@ fn unsupported_rule_fails_alone_beside_valid_html_findings() {
         &document,
         &[
             common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
-            common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
+            common::rule("omnicaliber/unslop-decision-model", serde_json::json!({})),
         ],
     );
     let artifact = &report.artifacts()[0];
@@ -279,7 +279,7 @@ fn unsupported_rule_fails_alone_beside_valid_html_findings() {
             .iter()
             .map(|failure| failure.subject.as_str())
             .collect::<Vec<_>>(),
-        ["omnicaliber/unslop-jev"]
+        ["omnicaliber/unslop-decision-model"]
     );
     assert_eq!(artifact.completed(), ["omnicaliber/no-em-dash"]);
 }

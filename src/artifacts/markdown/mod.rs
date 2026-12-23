@@ -462,6 +462,16 @@ impl super::headings::HeadingArtifact for Document<'_> {
     fn section_body_offsets(&self) -> Result<Vec<usize>, super::headings::HeadingError> {
         let mut excluded = Vec::new();
         for node in self.nodes() {
+            if matches!(node.kind(), NodeKind::Item) {
+                let span = node.span();
+                let text = &self.source()[span.clone()];
+                let marker = text
+                    .trim_start()
+                    .trim_start_matches(|c: char| c.is_ascii_digit());
+                if let Some(rest) = marker.strip_prefix(['-', '+', '*', '.', ')']) {
+                    excluded.push(span.start..span.end - rest.len());
+                }
+            }
             if (node.parent() == Some(self.root()) && matches!(node.kind(), NodeKind::Heading(_)))
                 || matches!(node.kind(),
                     NodeKind::ExpressionBlock(code) | NodeKind::InlineExpression(code)

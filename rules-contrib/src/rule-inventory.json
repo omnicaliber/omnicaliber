@@ -6,7 +6,7 @@
   },
   {
     "definition": "Definition",
-    "module": "documentation_jev",
-    "source": "rules-contrib/src/documentation_jev.rs"
+    "module": "documentation_decision_model",
+    "source": "rules-contrib/src/documentation_decision_model.rs"
   }
 ]

@@ -406,7 +406,7 @@ fn whole_page_visual_planning_uses_rendered_pages_without_native_text_extraction
                 },
             }),
         ))
-        .args(["--rule", "omnicaliber/image-visual-jev"])
+        .args(["--rule", "omnicaliber/image-visual-decision-model"])
         .arg(example("mixed-pages.pdf"))
         .output()
         .unwrap();
@@ -423,6 +423,6 @@ fn whole_page_visual_planning_uses_rendered_pages_without_native_text_extraction
             .as_array()
             .unwrap()
             .iter()
-            .all(|entry| entry["context"]["rule_id"] == "omnicaliber/image-visual-jev")
+            .all(|entry| entry["context"]["rule_id"] == "omnicaliber/image-visual-decision-model")
     );
 }

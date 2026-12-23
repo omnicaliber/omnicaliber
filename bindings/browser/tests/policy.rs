@@ -52,7 +52,7 @@ fn browser_matches_native_baseline_and_gate() -> Result<(), String> {
 fn local_run_preserves_findings_and_missing_provider_coverage() -> Result<(), String> {
     let result = lint_json(
         "An example—aside.",
-        r#"{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/unslop-jev":{}}}"#,
+        r#"{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/unslop-decision-model":{}}}"#,
         &RunOptions {
             generate_baseline: true,
             ..RunOptions::default()
@@ -65,7 +65,7 @@ fn local_run_preserves_findings_and_missing_provider_coverage() -> Result<(), St
     assert!(
         result["report"]["artifacts"][0]["selected"]
             .as_array()
-            .is_some_and(|selected| selected.contains(&json!("omnicaliber/unslop-jev")))
+            .is_some_and(|selected| selected.contains(&json!("omnicaliber/unslop-decision-model")))
     );
     assert_eq!(
         result["report"]["artifacts"][0]["completed"],
@@ -119,7 +119,7 @@ impl omnicaliber_core::decisions::transport::DecisionTransport for Decisions {
 #[tokio::test]
 async fn remote_browser_and_native_share_low_confidence_error_gate() -> Result<(), String> {
     let source = "This sentence uses several clear words for the test.";
-    let config = r#"{"rules":{"omnicaliber/ubiquitous-language-jev":{"severity":"error", "confidence_threshold":0.99, "options": {"language":{"glossary":"Use precise terms.","threshold":0.9}}}}}"#;
+    let config = r#"{"rules":{"omnicaliber/ubiquitous-language-decision-model":{"severity":"error", "confidence_threshold":0.99, "options": {"language":{"glossary":"Use precise terms.","threshold":0.9}}}}}"#;
     let parsed: Config = serde_json::from_str(config).map_err(|error| error.to_string())?;
     let registry = omnicaliber_core::rule_definition::Registry::new(
         omnicaliber_core::rules::suite()
@@ -240,7 +240,7 @@ async fn invalid_baseline_options_fail_before_remote_work() -> Result<(), String
         assert!(
             omnicaliber_browser::lint_remote_json(
                 "A sentence with words.",
-                r#"{"rules":{"omnicaliber/unslop-jev":{}}}"#,
+                r#"{"rules":{"omnicaliber/unslop-decision-model":{}}}"#,
                 &provider,
                 &omnicaliber_core::cancellation::Cancellation::default(),
                 &options,
@@ -298,7 +298,7 @@ async fn remote_runs_on_source_code_check_only_comment_bodies() -> Result<(), St
 
 #[tokio::test]
 async fn a_record_check_names_the_service_it_does_not_offer() {
-    let config = r#"{"rules":{"omnicaliber/unslop-jev":{}}}"#;
+    let config = r#"{"rules":{"omnicaliber/unslop-decision-model":{}}}"#;
     let error = lint_records_json("{}", "json", config, &RunOptions::default())
         .await
         .err()

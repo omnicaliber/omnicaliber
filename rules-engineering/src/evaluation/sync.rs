@@ -402,24 +402,100 @@ enum Comparable<'a> {
 }
 
 impl Comparable<'_> {
-    fn matches(&self, other: &Self, unordered: bool) -> bool {
-        match (self, other) {
-            (Self::Sequence(a), Self::Sequence(b)) if !unordered => a == b,
-            (Self::Sequence(a) | Self::Set(a), Self::Sequence(b) | Self::Set(b)) => {
-                let mut left = a.clone();
-                let mut right = b.clone();
-                left.sort_unstable();
-                right.sort_unstable();
-                if matches!(self, Self::Set(_)) {
-                    left.dedup();
+    fn difference(
+        &self,
+        other: &Self,
+        unordered: bool,
+        file: &str,
+        local_name: &str,
+        path: &str,
+        name: &str,
+    ) -> Option<String> {
+        let left = format!("`{file}#{local_name}`");
+        let right = format!("`{path}#{name}`");
+        let summary = match (self, other) {
+            (Self::Sequence(a), Self::Sequence(b)) if !unordered => {
+                if a == b {
+                    return None;
                 }
-                if matches!(other, Self::Set(_)) {
-                    right.dedup();
-                }
-                left == right
+                let index = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+                let at = |items: &[&Value]| {
+                    items.get(index).map_or_else(
+                        || "ends here".into(),
+                        |v| format!("has {}", describe(v, false)),
+                    )
+                };
+                let order = if a.len() == b.len() && self.count_differences(other).is_empty() {
+                    " (same values in a different order)"
+                } else {
+                    ""
+                };
+                format!(
+                    "First difference at index {index}: {left} {}, {right} {}{order}",
+                    at(a),
+                    at(b)
+                )
             }
-            _ => self == other,
+            (Self::Sequence(_) | Self::Set(_), Self::Sequence(_) | Self::Set(_)) => {
+                const LIMIT: usize = 4;
+                let differences = self.count_differences(other);
+                if differences.is_empty() {
+                    return None;
+                }
+                let mut summary = Vec::new();
+                for (value, [a, b]) in differences.iter().take(LIMIT) {
+                    let value = describe(value, false);
+                    summary.push(match (*a, *b) {
+                        (1, 0) => format!("{value} appears in {left} and is missing from {right}"),
+                        (0, 1) => format!("{value} appears in {right} and is missing from {left}"),
+                        _ => format!("Count of {value}: {a} in {left}, {b} in {right}"),
+                    });
+                }
+                if differences.len() > LIMIT {
+                    let omitted = differences.len() - LIMIT;
+                    let noun = if omitted == 1 { "value" } else { "values" };
+                    summary.push(format!("{omitted} more differing {noun} omitted"));
+                }
+                summary.join(". ")
+            }
+            _ => {
+                if self == other {
+                    return None;
+                }
+                let typed = matches!((self, other), (Self::Scalar(a), Self::Scalar(b)) if std::mem::discriminant(*a) != std::mem::discriminant(*b));
+                return Some(format!(
+                    "`{local_name}` is {} here but {} in {right}",
+                    self.display(typed),
+                    other.display(typed)
+                ));
+            }
+        };
+        Some(format!(
+            "{summary}. {left} = {}, {right} = {}",
+            self.display(false),
+            other.display(false)
+        ))
+    }
+
+    fn count_differences<'a>(&'a self, other: &'a Self) -> BTreeMap<&'a Value, [usize; 2]> {
+        let mut counts = BTreeMap::new();
+        for (side, collection) in [self, other].into_iter().enumerate() {
+            match collection {
+                Self::Sequence(items) | Self::Set(items) => {
+                    for &value in items {
+                        let count = &mut counts.entry(value).or_insert([0, 0])[side];
+                        if matches!(collection, Self::Set(_)) {
+                            *count = 1;
+                        } else {
+                            *count += 1;
+                        }
+                    }
+                }
+                Self::Scalar(_) => unreachable!(),
+            }
         }
+        counts.retain(|_, [a, b]| a != b);
+        counts
     }
 
     fn display(&self, typed: bool) -> String {
@@ -696,29 +772,21 @@ fn check_value(
         report,
     )?;
     let remote = select_target(&linked, &path, name, directive.unordered, &span, report)?;
-    if local.value.matches(&remote.value, directive.unordered) {
-        return None;
-    }
+    let message = local.value.difference(
+        &remote.value,
+        directive.unordered,
+        file.path,
+        &local_name,
+        &path,
+        name,
+    )?;
     let related = vec![
         RelatedLocation::SameArtifact(local.span),
         linked.cited(remote.span),
     ];
-    let typed = match (&local.value, &remote.value) {
-        (Comparable::Scalar(a), Comparable::Scalar(b)) => {
-            std::mem::discriminant(*a) != std::mem::discriminant(*b)
-        }
-        _ => false,
-    };
-    report.findings.push(finding(
-        "value-mismatch",
-        format!(
-            "`{local_name}` is {} here but {} in `{path}#{name}`",
-            local.value.display(typed),
-            remote.value.display(typed),
-        ),
-        span,
-        related,
-    ));
+    report
+        .findings
+        .push(finding("value-mismatch", message, span, related));
     None
 }
 

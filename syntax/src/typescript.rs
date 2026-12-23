@@ -403,6 +403,7 @@ fn collect_parts(
     parts.push(LiteralPart {
         span: range(expr.span()),
         parent,
+        key_span: None,
         computed_key: None,
         key,
         kind,
@@ -413,6 +414,7 @@ fn collect_parts(
     let unknown = |span, kind| LiteralPart {
         span: range(span),
         parent: index,
+        key_span: None,
         computed_key: None,
         key: None,
         kind,
@@ -452,7 +454,11 @@ fn collect_parts(
                             range(property.key.span()),
                             property.key.as_expression().and_then(reference),
                         ));
+                    } else if parts[start].key.is_some() {
+                        parts[start].key_span = Some(range(property.key.span()));
                     }
+                } else if matches!(item, ast::ObjectPropertyKind::SpreadProperty(_)) {
+                    parts.push(unknown(item.span(), LiteralKind::Spread));
                 } else {
                     parts.push(unknown(
                         item.span(),

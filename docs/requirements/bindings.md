@@ -287,10 +287,12 @@ and original attribution. Its configuration shall therefore set
 switched off or that can't check the file. It shall find the default rules from
 `on_by_default` in the catalog.
 
-Local checks shall start enabled with example settings, with three exceptions.
-`omnicaliber/no-em-dash` overlaps `omnicaliber/em-dash-frequency`.
-`omnicaliber/front-matter-schema` and `omnicaliber/email-address-policy` need settings
-from the project, and any example settings would report most uploaded documents.
+The playground shall enable local checks with example settings by default.
+It shall use `omnicaliber/em-dash-frequency` in place of `omnicaliber/no-em-dash`.
+Checks that require a project's schema, email policy, section names or file pairs
+shall start disabled. For example, `omnicaliber/name-sets` needs two files to
+compare. `omnicaliber/version-pins` starts enabled because its default group
+checks only the root `.pre-commit-config.yaml`.
 
 A parser crash [can't be caught in WebAssembly](markdown.md#mdx). The page shall report
 the file as failed and use a new Worker for the next request. The Worker shall parse an
@@ -534,7 +536,8 @@ must not imply that the original file's layout or other omitted content was chec
 Configurable rules shall expose JSON editors and schema descriptions. Editors
 shall prefill valid example settings, using registry defaults where sufficient.
 The initial selection shall enable supported local checks, excluding overlapping
-alternatives. Em Dash Frequency shall use an example limit of one per 1,000 words;
+alternatives and checks that require project settings.
+Em Dash Frequency shall use an example limit of one per 1,000 words;
 No Em Dash shall stay off. The scoped-suppression example shall select No Em Dash
 instead to demonstrate per-occurrence suppression. Record examples shall include
 stable IDs for uniqueness checks without rounding numeric source values. Example

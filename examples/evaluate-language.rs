@@ -24,7 +24,7 @@ async fn evaluate(args: Args) -> Result<ExitCode, Box<dyn Error>> {
     let config: Config = serde_json::from_str(&std::fs::read_to_string(args.config)?)?;
     let rules = config.select(
         &support::registry()?,
-        &["omnicaliber/ubiquitous-language-jev".into()],
+        &["omnicaliber/ubiquitous-language-decision-model".into()],
     )?;
     dotenvy::dotenv().ok();
     let key = if let Some(variable) = config.decisions.credential_variable() {

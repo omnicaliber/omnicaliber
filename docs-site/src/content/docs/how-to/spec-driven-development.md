@@ -634,6 +634,12 @@ Add `"require_body": true` beside `"level": 2` to flag each empty Markdown
 or MDX section. A comment or a subheading alone leaves the section empty.
 Text under a subheading counts. Reviewers decide whether the text explains the decision.
 
+<!-- TODO(release:0.17.0): Verify that the empty list check shipped. -->
+
+**Unreleased.** To check empty list items, [build the CLI from `main`](/how-to/build-cli/).
+
+A list marker such as `-` alone leaves the section empty.
+
 For different headings in specifications, add the rule to the override for `docs/specs/**/*.md`.
 The [example configuration](https://github.com/omnicaliber/omnicaliber/blob/main/examples/required-sections.json) uses `Behavior` and `Out of scope`.
 

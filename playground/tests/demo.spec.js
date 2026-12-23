@@ -47,7 +47,7 @@ test('remote opt-in and key lifecycle', async ({page}) => {
   await page.locator('#key').fill('test-session-secret');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
   await page.locator('.check-picker > summary').click();
-  await page.locator('input[value="omnicaliber/unslop-jev"]').check();
+  await page.locator('input[value="omnicaliber/unslop-decision-model"]').check();
   expect(await page.evaluate(() => ({local: {...localStorage}, session: {...sessionStorage}, hash: location.hash}))).toEqual({local: {}, session: {}, hash: ''});
   await page.locator('#exports > summary').click();
   const downloadPromise = page.waitForEvent('download');
@@ -66,7 +66,7 @@ test('shared decisions preserve local coverage on failure, budgets, and plans', 
   await expect(page.locator('.finding')).toHaveCount(1);
   const results = await page.evaluate(async () => {
     const engine = await import('./engine/engine.js'); await engine.default();
-    const config = {rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/unslop-jev': {}}, decisions: {max_retries: 0}};
+    const config = {rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/unslop-decision-model': {}}, decisions: {max_retries: 0}};
     const model = 'typesafe/jev-1.14';
     const assumptions = budget => ({source: 'test', budget_usd: budget, models: {[model]: {per_request: 0.001, input_per_million: 0, output_per_million: 0, bytes_per_token: 4, output_tokens: 0}}});
     const run = new engine.BrowserRun(); let calls = 0;
@@ -79,9 +79,9 @@ test('shared decisions preserve local coverage on failure, budgets, and plans', 
   expect(results.calls).toBe(1);
   expect(results.failure.findings).toHaveLength(1);
   expect(results.failure.coverage.find(c => c.rule_id === 'omnicaliber/no-em-dash').status).toBe('completed');
-  expect(results.failure.coverage.find(c => c.rule_id === 'omnicaliber/unslop-jev').status).toBe('incomplete');
+  expect(results.failure.coverage.find(c => c.rule_id === 'omnicaliber/unslop-decision-model').status).toBe('incomplete');
   expect(results.budget.errors.join(' ')).toContain('budget');
-  expect(results.plan.coverage.find(c => c.rule_id === 'omnicaliber/unslop-jev').status).toBe('planned');
+  expect(results.plan.coverage.find(c => c.rule_id === 'omnicaliber/unslop-decision-model').status).toBe('planned');
 });
 test('remote retries, glossary, malformed answers, and cancellation preserve findings', async ({page}) => {
   await page.goto('./');
@@ -90,7 +90,7 @@ test('remote retries, glossary, malformed answers, and cancellation preserve fin
     const engine = await import('./engine/engine.js'); await engine.default();
     const model = 'typesafe/jev-1.14';
     const assumptions = {source: 'fixture', budget_usd: 1, models: {[model]: {per_request: 0.001, input_per_million: 0, output_per_million: 0, bytes_per_token: 4, output_tokens: 0}}};
-    const config = {rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/unslop-jev': {}}, decisions: {max_retries: 1, concurrency: 1}};
+    const config = {rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/unslop-decision-model': {}}, decisions: {max_retries: 1, concurrency: 1}};
     let attempts = 0;
     const run = new engine.BrowserRun();
     const partial = await run.execute('First sentence — with a finding. Second sentence has different words.', config, assumptions, false, fixtureTransport(async body => {
@@ -100,7 +100,7 @@ test('remote retries, glossary, malformed answers, and cancellation preserve fin
       return JSON.stringify({status: 200, body: JSON.stringify({answers: Object.fromEntries(Object.keys(questions).map(id => [id, {type: 'noul', noul: attempts === 2 ? 1 : 2}]))})});
     }));
     let glossarySent = false;
-    const glossary = await run.execute('A warning — appears here.', {rules: {'omnicaliber/ubiquitous-language-jev': {"options": {language: {glossary: 'Call reported problems findings.', threshold: 0.9}}}}}, assumptions, false, fixtureTransport(async body => {
+    const glossary = await run.execute('A warning — appears here.', {rules: {'omnicaliber/ubiquitous-language-decision-model': {"options": {language: {glossary: 'Call reported problems findings.', threshold: 0.9}}}}}, assumptions, false, fixtureTransport(async body => {
       glossarySent = JSON.stringify(body).includes('Call reported problems findings.');
       const {questions} = body;
       return JSON.stringify({status: 200, body: JSON.stringify({answers: Object.fromEntries(Object.keys(questions).map(id => [id, {type: 'noul', noul: 1}]))})});
@@ -116,7 +116,7 @@ test('remote retries, glossary, malformed answers, and cancellation preserve fin
   });
   expect(results.attempts).toBe(3);
   expect(results.partial.findings.some(f => f.rule_id === 'omnicaliber/no-em-dash')).toBe(true);
-  expect(results.partial.findings.some(f => f.rule_id === 'omnicaliber/unslop-jev')).toBe(true);
+  expect(results.partial.findings.some(f => f.rule_id === 'omnicaliber/unslop-decision-model')).toBe(true);
   expect(results.partial.errors.join(' ')).toContain('invalid');
   expect(results.glossarySent).toBe(true);
   expect(results.glossary.findings.length).toBeGreaterThan(0);
@@ -157,7 +157,7 @@ test('Worker sends decisions only on request and retains findings on authenticat
   await page.locator('#key').fill('fixture-session-key');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
   await page.locator('.check-picker > summary').click();
-  await page.locator('input[value="omnicaliber/unslop-jev"]').check();
+  await page.locator('input[value="omnicaliber/unslop-decision-model"]').check();
   expect(calls).toBe(0);
   await page.locator('#run-checks').click();
   await expect(page.locator('#errors')).toContainText('401');
@@ -174,7 +174,7 @@ test('deadlines abort each host attempt before admitting more work', async ({pag
   const result = await page.evaluate(async () => {
     const engine = await import('./engine/engine.js'); await engine.default();
     const assumptions = {source: 'fixture', budget_usd: 1, models: {'typesafe/jev-1.14': {per_request: 0.001, input_per_million: 0, output_per_million: 0, bytes_per_token: 4, output_tokens: 0}}};
-    const config = {rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/unslop-jev': {}}, decisions: {concurrency: 1, max_retries: 0, timeout_seconds: 1}};
+    const config = {rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/unslop-decision-model': {}}, decisions: {concurrency: 1, max_retries: 0, timeout_seconds: 1}};
     const source = Array.from({length: 17}, (_, i) => `Sentence number ${i} — has eligible words.`).join(' ');
     let outstanding = 0, peak = 0, calls = 0;
     const run = new engine.BrowserRun();
@@ -200,7 +200,7 @@ test('retry headers pause queued work even when the response body stalls', async
   const result = await page.evaluate(async () => {
     const engine = await import('./engine/engine.js'); await engine.default();
     const assumptions = {source: 'fixture', budget_usd: 1, models: {'typesafe/jev-1.14': {per_request: 0.001, input_per_million: 0, output_per_million: 0, bytes_per_token: 4, output_tokens: 0}}};
-    const config = {rules: {'omnicaliber/unslop-jev': {}}, decisions: {concurrency: 1, max_retries: 1, timeout_seconds: 1}};
+    const config = {rules: {'omnicaliber/unslop-decision-model': {}}, decisions: {concurrency: 1, max_retries: 1, timeout_seconds: 1}};
     const source = Array.from({length: 17}, (_, i) => `Sentence number ${i} has eligible words.`).join(' ');
     let calls = 0, aborted = 0, bodyStarted;
     const readingBody = new Promise(resolve => { bodyStarted = resolve; });
@@ -230,13 +230,13 @@ test('an already aborted signal prevents dispatch and preserves local findings',
     const run = new engine.BrowserRun();
     const assumptions = {source: 'fixture', budget_usd: 1, models: {'typesafe/jev-1.14': {per_request: 0.001, input_per_million: 0, output_per_million: 0, bytes_per_token: 4, output_tokens: 0}}};
     let calls = 0;
-    const report = await run.execute('A sentence — with local evidence.', {rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/unslop-jev': {}}}, assumptions, false, () => { calls++; throw new Error('unexpected dispatch'); }, {signal: AbortSignal.abort()});
+    const report = await run.execute('A sentence — with local evidence.', {rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/unslop-decision-model': {}}}, assumptions, false, () => { calls++; throw new Error('unexpected dispatch'); }, {signal: AbortSignal.abort()});
     run.free();
     return {calls, report};
   });
   expect(result.calls).toBe(0);
   expect(result.report.findings.some(f => f.rule_id === 'omnicaliber/no-em-dash')).toBe(true);
-  expect(result.report.coverage.find(c => c.rule_id === 'omnicaliber/unslop-jev').status).toBe('incomplete');
+  expect(result.report.coverage.find(c => c.rule_id === 'omnicaliber/unslop-decision-model').status).toBe('incomplete');
   expect(result.report.errors.join(' ')).toContain('cancelled');
 });
 test('completed executions detach their abort listener before the run is freed', async ({page}) => {
@@ -247,7 +247,7 @@ test('completed executions detach their abort listener before the run is freed',
     const run = new engine.BrowserRun();
     const controller = new AbortController();
     const assumptions = {source: 'fixture', budget_usd: 1, models: {'typesafe/jev-1.14': {per_request: 0.001, input_per_million: 0, output_per_million: 0, bytes_per_token: 4, output_tokens: 0}}};
-    const config = {rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/unslop-jev': {}}};
+    const config = {rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/unslop-decision-model': {}}};
     let calls = 0;
     const transport = fixtureTransport(async () => { calls++; return JSON.stringify({status: 401, body: '{}'}); });
     await run.execute('First sentence — with words.', config, assumptions, false, transport, {signal: controller.signal});
@@ -269,7 +269,7 @@ test('signal cancellation aborts a pending body read and retains its charge', as
     const assumptions = {source: 'fixture', budget_usd: 1, models: {'typesafe/jev-1.14': {per_request: 0.001, input_per_million: 0, output_per_million: 0, bytes_per_token: 4, output_tokens: 0}}};
     let started, aborted = 0;
     const reading = new Promise(resolve => { started = resolve; });
-    const pending = run.execute('A sentence — with local evidence.', {rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/unslop-jev': {}}}, assumptions, false, () => ({
+    const pending = run.execute('A sentence — with local evidence.', {rules: {'omnicaliber/no-em-dash': {}, 'omnicaliber/unslop-decision-model': {}}}, assumptions, false, () => ({
       cancel: () => { aborted++; },
       response: Promise.resolve({head: {status: 200, retry_after: null}, body: () => { started(); return new Promise(() => {}); }}),
     }), {signal: controller.signal});
@@ -298,7 +298,7 @@ test('Wasm shares baseline acceptance and confidence gating with core policy', a
     const assumptions = {source: 'fixture', budget_usd: 1, models: {[model]: {per_request: 0.001, input_per_million: 0, output_per_million: 0, bytes_per_token: 4, output_tokens: 0}}};
     const run = new engine.BrowserRun();
     try {
-      const uncertain = await run.execute('This sentence has several words for the glossary.', {rules: {'omnicaliber/ubiquitous-language-jev': {severity: 'error', confidence_threshold: 0.99, "options": {language: {glossary: 'Use precise terms.', threshold: 0.9}}}}}, assumptions, false, fixtureTransport(async body => JSON.stringify({status: 200, body: JSON.stringify({answers: Object.fromEntries(Object.keys(body.questions).map(id => [id, {type: 'noul', noul: 0.95}]))})})));
+      const uncertain = await run.execute('This sentence has several words for the glossary.', {rules: {'omnicaliber/ubiquitous-language-decision-model': {severity: 'error', confidence_threshold: 0.99, "options": {language: {glossary: 'Use precise terms.', threshold: 0.9}}}}}, assumptions, false, fixtureTransport(async body => JSON.stringify({status: 200, body: JSON.stringify({answers: Object.fromEntries(Object.keys(body.questions).map(id => [id, {type: 'noul', noul: 0.95}]))})})));
       return {initial, accepted, uncertain};
     } finally {
       run.free();

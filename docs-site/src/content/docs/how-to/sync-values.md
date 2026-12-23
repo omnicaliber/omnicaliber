@@ -115,7 +115,13 @@ REST_FRAMEWORK = {"DEFAULT_VERSION": "v1"}
 
 In the Python example, change `("b", "a")` to `("b", "a", "a")`.
 Run the check again. The extra `"a"` causes a finding.
-The message shows each list in its original order, so you can compare it with the source.
+
+<!-- TODO(release:0.17.0): Verify that the counts shipped. -->
+
+**Unreleased.** To see the counts, [build the CLI from `main`](/how-to/build-cli/).
+
+The message gives the count of `"a"` in each file before showing both lists.
+TypeScript has one copy and Python has two. Each list keeps its original order.
 
 ## Compare a list with a set
 
@@ -132,6 +138,18 @@ Adding another `408` to the list causes a mismatch.
 Use an earlier TypeScript `const` with a scalar literal in the same file.
 Another binding or assignment to that name or `Set` can prevent comparison.
 Python set literals also work. Calls such as `frozenset(...)` and imported names remain unknown.
+
+## Compare the names in two files
+
+<!-- TODO(release:0.17.0): Verify that the name comparison rule shipped. -->
+
+**Unreleased.** To compare names, [build the CLI from `main`](/how-to/build-cli/).
+
+Use `omnicaliber/name-sets` to compare a registry with its documentation.
+Try the [example with a quickstart and an option reference](https://github.com/omnicaliber/omnicaliber/blob/main/examples/name-sets/README.md).
+The quickstart uses `--quiet`, which the reference omits.
+Checking only the reference gives no finding because the option occurs only in the quickstart.
+Check both files to find differences on either side.
 
 ## Check only the changed setting
 

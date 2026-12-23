@@ -297,6 +297,36 @@ impl TryFrom<RawExpectation> for Expectation {
     }
 }
 
+/// Validate the logical path of a project fixture.
+///
+/// # Errors
+/// Rejects directories, absolute paths and traversal.
+pub fn validate_path(path: &Path) -> Result<(), String> {
+    if path.file_name().is_none()
+        || path.to_string_lossy().ends_with(std::path::is_separator)
+        || !path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err("expected a project-relative file path".into());
+    }
+    Ok(())
+}
+
+/// Check the source of a text fixture in either suite format.
+///
+/// # Errors
+/// Requires inline text or one suite-relative file.
+pub fn validate_fixture(text: Option<&str>, fixture: Option<&Path>) -> Result<(), String> {
+    match (text, fixture) {
+        (Some(_), None) => Ok(()),
+        (None, Some(path)) => {
+            validate_path(path).map_err(|_| "expected a suite-relative fixture path".into())
+        }
+        _ => Err("expected exactly one of text or fixture".into()),
+    }
+}
+
 /// One member of an inline file set.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -304,7 +334,11 @@ pub struct InlineFile {
     /// Name relative to the configuration directory.
     pub path: PathBuf,
     /// Complete source for this member.
-    pub text: String,
+    #[serde(default, deserialize_with = "present")]
+    pub text: Option<String>,
+    /// Suite-relative source file for this member.
+    #[serde(default, deserialize_with = "present")]
+    pub fixture: Option<PathBuf>,
 }
 
 /// One rule and the complete set of findings it must yield.
@@ -456,6 +490,9 @@ impl Case {
         }
         let mut paths = BTreeSet::new();
         for file in files {
+            validate_fixture(file.text.as_deref(), file.fixture.as_deref()).map_err(|error| {
+                format!("case {:?} ({}): {error}", self.name, file.path.display())
+            })?;
             if !is_below(&file.path) || !paths.insert(member_path(&file.path)) {
                 return Err(format!(
                     "case {:?} has an invalid or duplicate path {}",
@@ -773,12 +810,30 @@ impl Suite {
         let fixtures = match &case.files {
             Some(files) => files
                 .iter()
-                .map(|file| Materialized {
-                    path: member_path(&file.path).to_owned(),
-                    content: file.text.as_bytes().to_vec(),
-                    _temp: None,
+                .map(|file| {
+                    let content = match (&file.text, &file.fixture) {
+                        (Some(text), None) => text.as_bytes().to_vec(),
+                        (None, Some(relative)) => {
+                            let path = self.root.join(relative);
+                            fs::read_to_string(&path)
+                                .map_err(|error| {
+                                    format!(
+                                        "{}: cannot read fixture {}: {error}",
+                                        file.path.display(),
+                                        path.display()
+                                    )
+                                })?
+                                .into_bytes()
+                        }
+                        _ => return Err("expected exactly one of text or fixture".to_owned()),
+                    };
+                    Ok(Materialized {
+                        path: member_path(&file.path).to_owned(),
+                        content,
+                        _temp: None,
+                    })
                 })
-                .collect(),
+                .collect::<Result<Vec<_>, String>>()?,
             None => vec![self.materialize(root, case)?],
         };
         let run = prepare(&fixtures)?;

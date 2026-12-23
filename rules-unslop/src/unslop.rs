@@ -1,4 +1,4 @@
-//! Definition and configuration for `omnicaliber/unslop-jev`.
+//! Definition and configuration for `omnicaliber/unslop-decision-model`.
 use omnicaliber_core::execution::rule_executor::PreparedAsyncProse;
 use omnicaliber_core::rule_definition::{Metadata, RuleDefinition};
 
@@ -17,7 +17,7 @@ impl RuleDefinition for Definition {
     type Prepared = PreparedAsyncProse;
     fn metadata() -> Metadata {
         Metadata {
-            id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/unslop-jev"),
+            id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/unslop-decision-model"),
             docs: omnicaliber_core::rules::catalog::RuleDoc {
                 summary: "A decision model judges each sentence against the unslop checks, flagging AI-writing patterns such as stacked nouns and hollow phrasing.",
                 rationale: "These patterns leave prose vague and padded; catching them tightens writing in ways a deterministic rule cannot judge.",
@@ -51,7 +51,7 @@ impl RuleDefinition for Definition {
                         Some(provider) => unslop(document, provider, suppressions).await,
                         None => omnicaliber_core::rules::CheckResult {
                             errors: vec![
-                                "omnicaliber/unslop-jev requires a decision-model provider".into(),
+                                "omnicaliber/unslop-decision-model requires a decision-model provider".into(),
                             ],
                             ..Default::default()
                         },
@@ -177,7 +177,7 @@ pub(crate) async fn unslop(
             Ok(occurrence)
                 if !suppressions.suppressed(
                     document,
-                    "omnicaliber/unslop-jev",
+                    "omnicaliber/unslop-decision-model",
                     occurrence.spans[0].start,
                 ) =>
             {
@@ -193,7 +193,7 @@ pub(crate) async fn unslop(
         async move {
             let result = provider
                 .decide_with_context(
-                    &provider.request_context("omnicaliber/unslop-jev"),
+                    &provider.request_context("omnicaliber/unslop-decision-model"),
                     serde_json::json!({"sentence": &prose.text()[span.clone()]}),
                     questions,
                 )
@@ -234,7 +234,9 @@ pub(crate) async fn unslop(
 impl Detector {
     fn finding(&self, result: omnicaliber_core::artifacts::markdown::FrequencyResult) -> Finding {
         Finding {
-            rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/unslop-jev"),
+            rule_id: omnicaliber_core::rule_id::RuleId::from_static(
+                "omnicaliber/unslop-decision-model",
+            ),
             finding_code: Some(self.id.into()),
             reference_type: None,
             structured: None,

@@ -146,13 +146,13 @@
   },
   {
     "definition": "Definition",
-    "module": "image_alt_jev",
-    "source": "rules-standard/src/image_alt_jev.rs"
+    "module": "image_alt_decision_model",
+    "source": "rules-standard/src/image_alt_decision_model.rs"
   },
   {
     "definition": "Definition",
-    "module": "image_visual_jev",
-    "source": "rules-standard/src/image_visual_jev.rs"
+    "module": "image_visual_decision_model",
+    "source": "rules-standard/src/image_visual_decision_model.rs"
   },
   {
     "definition": "Definition",
@@ -231,13 +231,13 @@
   },
   {
     "definition": "Definition",
-    "module": "svg_visual_jev",
-    "source": "rules-standard/src/svg_visual_jev.rs"
+    "module": "svg_visual_decision_model",
+    "source": "rules-standard/src/svg_visual_decision_model.rs"
   },
   {
     "definition": "Definition",
-    "module": "ubiquitous_language_jev",
-    "source": "rules-standard/src/ubiquitous_language_jev.rs"
+    "module": "ubiquitous_language_decision_model",
+    "source": "rules-standard/src/ubiquitous_language_decision_model.rs"
   },
   {
     "definition": "Definition",

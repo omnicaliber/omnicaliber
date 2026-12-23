@@ -886,9 +886,12 @@ async fn changing_contents_options_and_sets_are_order_independent() {
     let mut files: serde_json::Value =
         serde_json::from_slice(&fs::read(sets.join("rules.cases.json")).unwrap()).unwrap();
     files["config"] = json!(sets.join("omnicaliber.json"));
-    for mut data in [phrases, files] {
+    for (mut data, fixture) in [(phrases, None), (files, Some("actions.ts"))] {
         for _ in 0..2 {
             let scratch = Scratch::new(&data);
+            if let Some(name) = fixture {
+                fs::copy(sets.join(name), scratch.dir.join(name)).unwrap();
+            }
             let outcome = bounded_suite(&scratch.path, &Cancellation::default()).await;
             assert!(outcome.passed(), "{:?}", outcome.cases);
             for case in outcome.cases {

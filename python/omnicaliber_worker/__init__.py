@@ -218,10 +218,12 @@ class LiteralPart:
     kind: str
     value: DeclaredValue | None
     reference: str | None
+    key_evidence: Field | Evidence | None
     computed_key_text: str | None
     computed_key_reference: str | None
     computed_key_evidence: Field | Evidence | None
     evidence: Field | Evidence
+    children: tuple[LiteralPart, ...]
 
 
 @dataclass(frozen=True)
@@ -324,7 +326,11 @@ class Invocation(_TargetCount):
                             identifier
                             for field in ("parts", "operand")
                             for part in item.get(field, ())
-                            for identifier in (part["id"], part.get("computed_key_id"))
+                            for identifier in (
+                                part["id"],
+                                part.get("key_id"),
+                                part.get("computed_key_id"),
+                            )
                         ),
                     )
                     if fact
@@ -429,23 +435,30 @@ class Invocation(_TargetCount):
             return DeclaredValue(value["kind"], value.get("value"), value.get("reason"))
 
         def parts(nodes: list[dict]) -> tuple[LiteralPart, ...]:
-            return tuple(
-                LiteralPart(
+            # Walk backward so each immutable child exists before its parent.
+            children: dict[str, list[LiteralPart]] = {}
+            result = []
+            for part in reversed(nodes):
+                node = LiteralPart(
                     part["id"],
                     part.get("parent"),
                     part.get("key"),
                     part["kind"],
                     scalar(part["value"]) if "value" in part else None,
                     part.get("reference"),
+                    self.evidence(name, part["key_id"]) if "key_id" in part else None,
                     part.get("computed_key_text"),
                     part.get("computed_key_reference"),
                     self.evidence(name, part["computed_key_id"])
                     if "computed_key_id" in part
                     else None,
                     self.evidence(name, part["id"]),
+                    tuple(reversed(children.pop(part["id"], []))),
                 )
-                for part in nodes
-            )
+                result.append(node)
+                if node.parent is not None:
+                    children.setdefault(node.parent, []).append(node)
+            return tuple(reversed(result))
 
         return DeclarationsView(
             projection["complete"],

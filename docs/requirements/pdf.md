@@ -28,7 +28,7 @@ well as indirect objects. Indirect references shall not be followed again during
 that scan, preventing cycles. The scan shall reject more than 100,000 visited
 objects or 64 levels of direct-object nesting.
 
-PDF rules shall be opt-in and use ordinary per-file configuration. PDF publishing rules and `omnicaliber/image-visual-jev` over
+PDF rules shall be opt-in and use ordinary per-file configuration. PDF publishing rules and `omnicaliber/image-visual-decision-model` over
 [embedded images](images.md#embedded-images-in-pdf-and-docx) shall accept PDF input.
 The native PDF runner remains restricted to publishing rules; the CLI composes
 it with native prose extraction and image extraction or page rendering.
@@ -176,7 +176,7 @@ This library capability does not change the CLI baseline flag restrictions. See 
 ## Rendered-page visual review
 
 The `pdf-rendered-pages` derivation shall use installed Poppler `pdftoppm`. A
-pixel rule such as `omnicaliber/image-visual-jev` runs over rendered pages when
+pixel rule such as `omnicaliber/image-visual-decision-model` runs over rendered pages when
 its [`derivations`](cli.md#rule-derivations) include `pdf-rendered-pages`;
 without that setting it reviews embedded images. Listing both derivations
 reviews figures and pages in one run, and each finding records which one it
@@ -193,7 +193,7 @@ page work. Temporary output shall not be reused across pages.
 Results shall declare `rendered_pages` coverage and `pdf_page` locations with
 one-based pages. Visual findings shall preserve both PDF and rendered-image
 identities and identify the complete page. They shall not claim localized defect
-rectangles or infer retained text beneath a cover. Existing Jev checks, provider
+rectangles or infer retained text beneath a cover. Existing decision model checks, provider
 planning, caching, confidence policy, and budget controls shall apply. Native
 publishing, prose, and visual checks shall compose independently over the same
 captured bytes, including binary stdin. They are the PDF structure view and the

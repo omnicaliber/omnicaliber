@@ -67,6 +67,28 @@ impl Host {
         Ok(self.extract_with_parts(path, source, cancellation).await?.0)
     }
 
+    /// Show the projection for a file-set member with its original byte ranges.
+    ///
+    /// # Errors
+    /// Returns the same provider and evidence errors as declaration collection.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn preview_declarations(
+        &self,
+        path: &Path,
+        source: &str,
+        cancel: &Cancellation,
+    ) -> Result<serde_json::Value, String> {
+        let (prepared, view) = self
+            .member_declarations(path, source, &mut super::FactCache::default(), cancel)
+            .await?;
+        let locations: BTreeMap<_, _> = prepared
+            .evidence()
+            .iter()
+            .map(|(id, evidence)| (id, span(&evidence.span)))
+            .collect();
+        Ok(json!({"facts": view, "locations": locations}))
+    }
+
     async fn extract_with_parts(
         &self,
         path: &Path,
@@ -319,9 +341,13 @@ fn add_expressions(
             }
             if let Some(key) = &node.key {
                 item["key"] = json!(key);
+                let range = node.key_span.as_ref().ok_or("missing static key span")?;
+                let key_id = format!("{field}-key-{index}-{n}");
+                add(key_id.clone(), super::comments::span(source, &span(range))?);
+                item["key_id"] = json!(key_id);
             }
             if let Some((range, reference)) = &node.computed_key {
-                let key_id = format!("key-{index}-{n}");
+                let key_id = format!("{field}-computed-key-{index}-{n}");
                 add(key_id.clone(), range.clone());
                 item["computed_key_id"] = json!(key_id);
                 item["computed_key_text"] = json!(&source[range.clone()]);

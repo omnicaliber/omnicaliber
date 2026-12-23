@@ -70,7 +70,7 @@ page with Poppler. Another Poppler version can produce different pixels.
 
 ## Whole-page visual review with Jev
 
-Rendering is local and free. The Jev call uses the configured model provider
+Rendering is local and free. The visual rule uses the configured model provider
 and can incur charges. First plan the work without making model calls:
 
 ```sh
@@ -80,7 +80,7 @@ cargo run -p omnicaliber-cli -- check --no-env-file --no-cache \
 ```
 
 To execute, supply `OPENROUTER_API_KEY` and remove `--plan`, keeping the budget.
-`omnicaliber/image-visual-jev` reviews one complete rendered image per page for its existing
+`omnicaliber/image-visual-decision-model` reviews one complete rendered image per page for its existing
 checks, including text overlap and clipping. The example has overlapping
 headings and a sentence that extends beyond the page boundary. Results are
 probabilistic and identify the page, not a fabricated box around the defect.
@@ -102,7 +102,7 @@ cargo run -p omnicaliber-cli -- check --no-env-file --no-cache \
 ```
 
 Both configs set `"derivations": ["pdf-rendered-pages"]` on
-`omnicaliber/image-visual-jev`, so it reviews whole pages, including surrounding
+`omnicaliber/image-visual-decision-model`, so it reviews whole pages, including surrounding
 text, vector charts, and page layout. Without that setting the rule reviews
 embedded images; list both derivations to review figures and pages in one run.
 Text checks read native text unless a rule lists `image-ocr`, as in

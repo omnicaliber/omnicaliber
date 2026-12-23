@@ -5,7 +5,9 @@ use omnicaliber_core::rules::CheckResult;
 
 fn finding(confidence: Option<f64>) -> Finding {
     Finding {
-        rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/image-visual-jev"),
+        rule_id: omnicaliber_core::rule_id::RuleId::from_static(
+            "omnicaliber/image-visual-decision-model",
+        ),
         finding_code: None,
         reference_type: None,
         structured: None,
@@ -21,7 +23,7 @@ fn finding(confidence: Option<f64>) -> Finding {
 fn captured(findings: Vec<Finding>, failed: bool, planned: bool) -> RunReport {
     capture::checks(
         "a—b",
-        &["omnicaliber/image-visual-jev"],
+        &["omnicaliber/image-visual-decision-model"],
         CheckResult {
             findings,
             errors: if failed {
@@ -45,7 +47,7 @@ struct Command {
 
 fn command(severity: &str) -> Result<Command, String> {
     let config: Config = serde_json::from_value(serde_json::json!({"rules": {
-        "omnicaliber/image-visual-jev": {"severity": severity, "confidence_threshold": 0.8}
+        "omnicaliber/image-visual-decision-model": {"severity": severity, "confidence_threshold": 0.8}
     }}))
     .map_err(|error| error.to_string())?;
     Ok(Command {

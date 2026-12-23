@@ -733,7 +733,7 @@ async fn semantic_planning_counts_only_selected_fields_and_stops_on_duplicate_id
             .unwrap();
     let rules = [
         common::rule(
-            "omnicaliber/ubiquitous-language-jev",
+            "omnicaliber/ubiquitous-language-decision-model",
             serde_json::json!({"language": LanguagePolicy {
                 glossary: "Call a saved input a snapshot.".into(),
                 threshold: 0.8,
@@ -760,7 +760,7 @@ async fn semantic_planning_counts_only_selected_fields_and_stops_on_duplicate_id
     assert_ne!(entries[0].context.request_id, entries[1].context.request_id);
     assert_eq!(
         entries[0].context.rule_id,
-        "omnicaliber/ubiquitous-language-jev"
+        "omnicaliber/ubiquitous-language-decision-model"
     );
 
     let duplicate = source.replace("\"b\"", "\"a\"");
@@ -788,7 +788,7 @@ async fn semantic_planning_counts_only_selected_fields_and_stops_on_duplicate_id
     assert_eq!(
         context.rule_ids,
         [
-            "omnicaliber/ubiquitous-language-jev",
+            "omnicaliber/ubiquitous-language-decision-model",
             "omnicaliber/no-em-dash"
         ]
     );
@@ -1093,7 +1093,7 @@ async fn execution_retains_partial_failures_and_grounded_evidence() {
     .unwrap();
     let rules = [
         common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
-        common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
+        common::rule("omnicaliber/unslop-decision-model", serde_json::json!({})),
     ];
     let report = lint_structured(&input, &selection, &rules, None).await;
     assert!(!report.planned());
@@ -1108,7 +1108,10 @@ async fn execution_retains_partial_failures_and_grounded_evidence() {
     );
     assert_eq!(
         parsing.rule_ids,
-        ["omnicaliber/no-em-dash", "omnicaliber/unslop-jev"]
+        [
+            "omnicaliber/no-em-dash",
+            "omnicaliber/unslop-decision-model"
+        ]
     );
     assert_eq!(
         report.execution_errors()[1].local.as_ref().unwrap().stage,
@@ -1120,7 +1123,7 @@ async fn execution_retains_partial_failures_and_grounded_evidence() {
             .as_ref()
             .unwrap()
             .rule_ids,
-        ["omnicaliber/unslop-jev"]
+        ["omnicaliber/unslop-decision-model"]
     );
     assert!(
         report
@@ -1172,7 +1175,7 @@ async fn empty_structured_plan_remains_planned() {
             &input,
             &selection,
             &[common::rule(
-                "omnicaliber/unslop-jev",
+                "omnicaliber/unslop-decision-model",
                 serde_json::json!({}),
             )],
             Some(&provider),

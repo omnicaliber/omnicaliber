@@ -108,6 +108,8 @@ the repair uncertain. If a rule reads an external input, declare its revision.
 
 ## Test the rules in one suite
 
+Use the CLI and Python worker from this checkout.
+CLI 0.16.0 cannot read the shared `fixture` entries in this suite.
 Run `omnicaliber plugin test-suite rules.cases.json` here. In [the suite](rules.cases.json),
 each case names its own `rule`. Each rule needs a case that completes with
 an empty `expect`. Use CLI 0.12.0 or later for `severity` and `stop`.
@@ -125,7 +127,50 @@ The case passes only if the worker reports the expected interruption for
 `workflows/b.yml`. Replace `broken` with `checkout@v5` and the case fails because
 the comparison now completes.
 
-Each `files` entry supplies a path relative to the configuration and its text.
+### Rerun one comparison
+
+From this directory, run
+
+```sh
+omnicaliber plugin test-suite --list rules.cases.json
+omnicaliber plugin test-suite rules.cases.json --case "missing action version"
+omnicaliber plugin test-suite rules.cases.json --case "changed label"
+omnicaliber plugin preview-declarations actions.ts
+```
+
+Listing the cases does not read `actions.ts`. If the file is missing,
+the list still appears, but the `changed label` case fails with exit code 1.
+
+The first focused run prints `expected stop`. The second checks the exact
+TypeScript spelling of the changed string. It shares
+`{"path": "actions.ts", "fixture": "actions.ts"}` with `decoded labels`.
+Both cases read the fixture beside the suite. Each supplies its own
+`actions.py` in memory. Move the source to `fixtures/menu.txt` and change
+only `fixture` to keep checking it as TypeScript.
+
+In the preview, find `ACTIONS` under `facts.declarations`. Look up each
+part's `id` in `locations` for its byte range. In Python, `root.children`
+gives the two strings in order. For an object such as `{"ads-hide": true}`,
+use the key's evidence to quote the flag in a finding. This collector
+reports uncertainty for entries whose names it can't determine.
+
+```python
+def collect_flags(member, options):
+    for declaration in member.declarations.declarations:
+        if declaration.name != "FLAGS":
+            continue
+        if not declaration.parts or declaration.parts[0].kind != "object":
+            yield Incomplete("expected a FLAGS object")
+            continue
+        for part in declaration.parts[0].children:
+            if part.key_evidence is None:
+                yield Incomplete("unknown flag name")
+            else:
+                yield member.declaration_fact(part.key_evidence, part.key)
+```
+
+Each `files` entry supplies a path relative to the configuration and either
+`text` or a suite-relative `fixture`.
 Only those files can join the sets. The workflows on disk stay out of the test.
 Read the member data the host sends you. Opening a path yourself reads the
 filesystem, where the file may have different content or be missing.

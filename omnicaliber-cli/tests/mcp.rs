@@ -294,7 +294,7 @@ fn unreachable_provider() -> Value {
 #[test]
 fn fix_checks_proposals_with_model_rules_whatever_the_budget() {
     let config = json!({
-        "rules": {"omnicaliber/repeated-sentence": {}, "omnicaliber/unslop-jev": {}},
+        "rules": {"omnicaliber/repeated-sentence": {}, "omnicaliber/unslop-decision-model": {}},
         "decisions": unreachable_provider()
     });
     for budgeted in [false, true] {
@@ -305,7 +305,10 @@ fn fix_checks_proposals_with_model_rules_whatever_the_budget() {
         assert_eq!(result["incomplete"], true);
         assert_eq!(result["skipped"], json!([]));
         let errors = result["errors"].to_string();
-        assert!(errors.contains("omnicaliber/unslop-jev"), "{errors}");
+        assert!(
+            errors.contains("omnicaliber/unslop-decision-model"),
+            "{errors}"
+        );
         if budgeted {
             assert!(result["budget"]["skipped_requests"].as_u64().unwrap() > 0);
             assert_eq!(result["budget"]["spent_usd"], 0.0);
@@ -532,7 +535,7 @@ fn a_server_without_a_budget_matches_the_command_line() {
         "omnicaliber/no-em-dash",
         "omnicaliber/references-exist",
         "omnicaliber/todo-date",
-        "omnicaliber/unslop-jev",
+        "omnicaliber/unslop-decision-model",
         "omnicaliber/url-reachability",
     ];
     let enabled: serde_json::Map<_, _> = rules.iter().map(|id| ((*id).into(), json!({}))).collect();
@@ -644,7 +647,7 @@ fn an_inventory_gap_keeps_unrelated_findings() {
 fn a_missing_credential_stops_a_call_as_it_stops_the_command() {
     let mut client = Client::new(
         "credential",
-        &json!({"rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/unslop-jev": {}}}),
+        &json!({"rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/unslop-decision-model": {}}}),
     );
     std::fs::write(client.root.join("draft.md"), "a \u{2014} b").unwrap();
     std::fs::write(client.root.join("data.json"), "{}").unwrap();
@@ -793,7 +796,7 @@ fn simultaneous_calls_share_the_concurrency_limit() {
         let mut client = Client::launch_with_options(
             &format!("concurrency-{budgeted}"),
             &json!({
-                "rules": {"omnicaliber/unslop-jev": {}}, "decisions": decisions.provider()
+                "rules": {"omnicaliber/unslop-decision-model": {}}, "decisions": decisions.provider()
             }),
             false,
             if budgeted { &options } else { &options[..1] },
@@ -1198,7 +1201,7 @@ fn a_cancelled_request_starts_no_more_workers() {
 fn docx_failures_retain_workspace_relative_identity() {
     let mut client = Client::launch(
         "docx-root",
-        &json!({"rules": {"omnicaliber/image-visual-jev": {}}}),
+        &json!({"rules": {"omnicaliber/image-visual-decision-model": {}}}),
         true,
     );
     std::fs::write(client.root.join("broken.docx"), b"invalid archive").unwrap();

@@ -219,7 +219,7 @@ export class Invocation {
             item.value_id,
             item.comment_id,
             ...[...(item.parts ?? []), ...(item.operand ?? [])].flatMap(
-              (part) => [part.id, part.computed_key_id],
+              (part) => [part.id, part.key_id, part.computed_key_id],
             ),
           ].filter((id): id is string => id !== undefined),
         );
@@ -396,6 +396,10 @@ export class Invocation {
                 ? undefined
                 : Object.freeze({ ...part.value }),
             evidence: this.evidence(name, part.id),
+            keyEvidence:
+              part.key_id === undefined
+                ? undefined
+                : this.evidence(name, part.key_id),
             computedKeyEvidence:
               part.computed_key_id === undefined
                 ? undefined

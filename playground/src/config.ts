@@ -41,6 +41,7 @@ export const initialSettings: Settings = {
     'omnicaliber/suppression-reason',
     'omnicaliber/unused-suppression',
     'omnicaliber/sync',
+    'omnicaliber/version-pins',
     'omnicaliber/todo-date',
     'omnicaliber/front-matter-truncated-value',
     'omnicaliber/heading-increment',

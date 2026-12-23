@@ -746,7 +746,7 @@
       "title": "Options",
       "type": "object"
     },
-    "options:omnicaliber/documentation-jev": {
+    "options:omnicaliber/documentation-decision-model": {
       "$defs": {
         "Dictionary": {
           "additionalProperties": false,
@@ -759,7 +759,7 @@
             "entries": {
               "description": "Explicit approved forms. Inflections are never inferred.",
               "items": {
-                "$ref": "#/$defs/options:omnicaliber~1documentation-jev/$defs/VocabularyEntry"
+                "$ref": "#/$defs/options:omnicaliber~1documentation-decision-model/$defs/VocabularyEntry"
               },
               "type": "array"
             },
@@ -830,7 +830,7 @@
             "dictionary": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/options:omnicaliber~1documentation-jev/$defs/Dictionary"
+                  "$ref": "#/$defs/options:omnicaliber~1documentation-decision-model/$defs/Dictionary"
                 },
                 {
                   "type": "null"
@@ -839,7 +839,7 @@
               "description": "Optional caller-supplied general vocabulary. No ASD dictionary is bundled."
             },
             "document_type": {
-              "$ref": "#/$defs/options:omnicaliber~1documentation-jev/$defs/DocumentType",
+              "$ref": "#/$defs/options:omnicaliber~1documentation-decision-model/$defs/DocumentType",
               "description": "Declared reader need, independent of file placement."
             },
             "edition": {
@@ -850,12 +850,12 @@
               "default": [],
               "description": "Narrow, exact quoted exceptions, with their reason and category.",
               "items": {
-                "$ref": "#/$defs/options:omnicaliber~1documentation-jev/$defs/Exception"
+                "$ref": "#/$defs/options:omnicaliber~1documentation-decision-model/$defs/Exception"
               },
               "type": "array"
             },
             "mode": {
-              "$ref": "#/$defs/options:omnicaliber~1documentation-jev/$defs/TextMode",
+              "$ref": "#/$defs/options:omnicaliber~1documentation-decision-model/$defs/TextMode",
               "description": "Default sentence mode. Override by exact section heading when necessary."
             },
             "roles": {
@@ -868,7 +868,7 @@
             },
             "section_modes": {
               "additionalProperties": {
-                "$ref": "#/$defs/options:omnicaliber~1documentation-jev/$defs/TextMode"
+                "$ref": "#/$defs/options:omnicaliber~1documentation-decision-model/$defs/TextMode"
               },
               "default": {},
               "description": "Exact heading text to sentence mode.",
@@ -883,7 +883,7 @@
               "default": [],
               "description": "Technical vocabulary, separate from general approved vocabulary.",
               "items": {
-                "$ref": "#/$defs/options:omnicaliber~1documentation-jev/$defs/VocabularyEntry"
+                "$ref": "#/$defs/options:omnicaliber~1documentation-decision-model/$defs/VocabularyEntry"
               },
               "type": "array"
             },
@@ -906,7 +906,7 @@
           "description": "A narrowly scoped exception. Only exact quoted text is exempted from lexical checks.",
           "properties": {
             "category": {
-              "$ref": "#/$defs/options:omnicaliber~1documentation-jev/$defs/ExceptionCategory",
+              "$ref": "#/$defs/options:omnicaliber~1documentation-decision-model/$defs/ExceptionCategory",
               "description": "Policy category: UI label, diagnostic, invalid example, or attributed evidence."
             },
             "reason": {
@@ -999,7 +999,7 @@
       "additionalProperties": false,
       "properties": {
         "documentation": {
-          "$ref": "#/$defs/options:omnicaliber~1documentation-jev/$defs/DocumentationPolicy"
+          "$ref": "#/$defs/options:omnicaliber~1documentation-decision-model/$defs/DocumentationPolicy"
         }
       },
       "required": [
@@ -1346,13 +1346,13 @@
       "title": "Options",
       "type": "object"
     },
-    "options:omnicaliber/image-alt-jev": {
+    "options:omnicaliber/image-alt-decision-model": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "Options",
       "type": "object"
     },
-    "options:omnicaliber/image-visual-jev": {
+    "options:omnicaliber/image-visual-decision-model": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "Options",
@@ -1438,6 +1438,112 @@
       },
       "required": [
         "max"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "options:omnicaliber/name-sets": {
+      "$defs": {
+        "Comparison": {
+          "additionalProperties": false,
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/options:omnicaliber~1name-sets/$defs/Side"
+            },
+            "relation": {
+              "$ref": "#/$defs/options:omnicaliber~1name-sets/$defs/Relation"
+            },
+            "right": {
+              "$ref": "#/$defs/options:omnicaliber~1name-sets/$defs/Side"
+            }
+          },
+          "required": [
+            "left",
+            "right",
+            "relation"
+          ],
+          "type": "object"
+        },
+        "Relation": {
+          "enum": [
+            "equal",
+            "subset",
+            "superset"
+          ],
+          "type": "string"
+        },
+        "Selector": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "pattern": {
+                  "type": "string"
+                },
+                "section": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "pattern"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "keys": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "keys"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Side": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_extra": {
+              "default": [],
+              "description": "Permit these names to occur only on this side.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "file": {
+              "description": "Slash-separated path from the checkout root.",
+              "type": "string"
+            },
+            "select": {
+              "$ref": "#/$defs/options:omnicaliber~1name-sets/$defs/Selector"
+            }
+          },
+          "required": [
+            "file",
+            "select"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "comparisons": {
+          "items": {
+            "$ref": "#/$defs/options:omnicaliber~1name-sets/$defs/Comparison"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "comparisons"
       ],
       "title": "Options",
       "type": "object"
@@ -1715,7 +1821,7 @@
       "title": "Options",
       "type": "object"
     },
-    "options:omnicaliber/svg-visual-jev": {
+    "options:omnicaliber/svg-visual-decision-model": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "Options",
@@ -1813,7 +1919,7 @@
       "title": "Options",
       "type": "object"
     },
-    "options:omnicaliber/ubiquitous-language-jev": {
+    "options:omnicaliber/ubiquitous-language-decision-model": {
       "$defs": {
         "LanguagePolicy": {
           "additionalProperties": false,
@@ -1840,7 +1946,7 @@
       "additionalProperties": false,
       "properties": {
         "language": {
-          "$ref": "#/$defs/options:omnicaliber~1ubiquitous-language-jev/$defs/LanguagePolicy"
+          "$ref": "#/$defs/options:omnicaliber~1ubiquitous-language-decision-model/$defs/LanguagePolicy"
         }
       },
       "required": [
@@ -1904,7 +2010,7 @@
       "title": "Options",
       "type": "object"
     },
-    "options:omnicaliber/unslop-jev": {
+    "options:omnicaliber/unslop-decision-model": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "Options",
@@ -2001,6 +2107,37 @@
     "options:omnicaliber/valid-adr-replacement": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "options:omnicaliber/version-pins": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "default": [
+            [
+              ".pre-commit-config.yaml"
+            ]
+          ],
+          "description": "Each group lists the checkout paths that share a release.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "revisions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Verified full installer commit hashes and their numeric releases.",
+          "type": "object"
+        }
+      },
       "title": "Options",
       "type": "object"
     },
@@ -2400,7 +2537,7 @@
           },
           "type": "object"
         },
-        "omnicaliber/documentation-jev": {
+        "omnicaliber/documentation-decision-model": {
           "additionalProperties": false,
           "properties": {
             "allow_inline_suppression": {
@@ -2431,7 +2568,7 @@
             "options": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/options:omnicaliber~1documentation-jev"
+                  "$ref": "#/$defs/options:omnicaliber~1documentation-decision-model"
                 },
                 {
                   "type": "null"
@@ -3858,7 +3995,7 @@
           },
           "type": "object"
         },
-        "omnicaliber/image-alt-jev": {
+        "omnicaliber/image-alt-decision-model": {
           "additionalProperties": false,
           "properties": {
             "allow_inline_suppression": {
@@ -3889,7 +4026,7 @@
             "options": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/options:omnicaliber~1image-alt-jev"
+                  "$ref": "#/$defs/options:omnicaliber~1image-alt-decision-model"
                 },
                 {
                   "type": "null"
@@ -3912,7 +4049,7 @@
           },
           "type": "object"
         },
-        "omnicaliber/image-visual-jev": {
+        "omnicaliber/image-visual-decision-model": {
           "additionalProperties": false,
           "properties": {
             "allow_inline_suppression": {
@@ -3943,7 +4080,7 @@
             "options": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/options:omnicaliber~1image-visual-jev"
+                  "$ref": "#/$defs/options:omnicaliber~1image-visual-decision-model"
                 },
                 {
                   "type": "null"
@@ -4106,6 +4243,60 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/options:omnicaliber~1max-lines"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/name-sets": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1name-sets"
                 },
                 {
                   "type": "null"
@@ -4992,7 +5183,7 @@
           },
           "type": "object"
         },
-        "omnicaliber/svg-visual-jev": {
+        "omnicaliber/svg-visual-decision-model": {
           "additionalProperties": false,
           "properties": {
             "allow_inline_suppression": {
@@ -5023,7 +5214,7 @@
             "options": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/options:omnicaliber~1svg-visual-jev"
+                  "$ref": "#/$defs/options:omnicaliber~1svg-visual-decision-model"
                 },
                 {
                   "type": "null"
@@ -5316,7 +5507,7 @@
           },
           "type": "object"
         },
-        "omnicaliber/ubiquitous-language-jev": {
+        "omnicaliber/ubiquitous-language-decision-model": {
           "additionalProperties": false,
           "properties": {
             "allow_inline_suppression": {
@@ -5347,7 +5538,7 @@
             "options": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/options:omnicaliber~1ubiquitous-language-jev"
+                  "$ref": "#/$defs/options:omnicaliber~1ubiquitous-language-decision-model"
                 },
                 {
                   "type": "null"
@@ -5424,7 +5615,7 @@
           },
           "type": "object"
         },
-        "omnicaliber/unslop-jev": {
+        "omnicaliber/unslop-decision-model": {
           "additionalProperties": false,
           "properties": {
             "allow_inline_suppression": {
@@ -5455,7 +5646,7 @@
             "options": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/options:omnicaliber~1unslop-jev"
+                  "$ref": "#/$defs/options:omnicaliber~1unslop-decision-model"
                 },
                 {
                   "type": "null"
@@ -5618,6 +5809,60 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/options:omnicaliber~1valid-adr-replacement"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/version-pins": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "options": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/options:omnicaliber~1version-pins"
                 },
                 {
                   "type": "null"
@@ -5872,7 +6117,7 @@
           ],
           "type": "object"
         },
-        "omnicaliber/documentation-jev": {
+        "omnicaliber/documentation-decision-model": {
           "additionalProperties": false,
           "properties": {
             "allow_inline_suppression": {
@@ -5897,7 +6142,7 @@
               "type": "boolean"
             },
             "options": {
-              "$ref": "#/$defs/options:omnicaliber~1documentation-jev"
+              "$ref": "#/$defs/options:omnicaliber~1documentation-decision-model"
             },
             "requires": {
               "anyOf": [
@@ -7051,7 +7296,7 @@
           },
           "type": "object"
         },
-        "omnicaliber/image-alt-jev": {
+        "omnicaliber/image-alt-decision-model": {
           "additionalProperties": false,
           "properties": {
             "allow_inline_suppression": {
@@ -7076,7 +7321,7 @@
               "type": "boolean"
             },
             "options": {
-              "$ref": "#/$defs/options:omnicaliber~1image-alt-jev"
+              "$ref": "#/$defs/options:omnicaliber~1image-alt-decision-model"
             },
             "requires": {
               "anyOf": [
@@ -7094,7 +7339,7 @@
           },
           "type": "object"
         },
-        "omnicaliber/image-visual-jev": {
+        "omnicaliber/image-visual-decision-model": {
           "additionalProperties": false,
           "properties": {
             "allow_inline_suppression": {
@@ -7119,7 +7364,7 @@
               "type": "boolean"
             },
             "options": {
-              "$ref": "#/$defs/options:omnicaliber~1image-visual-jev"
+              "$ref": "#/$defs/options:omnicaliber~1image-visual-decision-model"
             },
             "requires": {
               "anyOf": [
@@ -7255,6 +7500,52 @@
             },
             "options": {
               "$ref": "#/$defs/options:omnicaliber~1max-lines"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "required": [
+            "options"
+          ],
+          "type": "object"
+        },
+        "omnicaliber/name-sets": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "default": true,
+              "type": "boolean"
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1name-sets"
             },
             "requires": {
               "anyOf": [
@@ -7972,7 +8263,7 @@
           },
           "type": "object"
         },
-        "omnicaliber/svg-visual-jev": {
+        "omnicaliber/svg-visual-decision-model": {
           "additionalProperties": false,
           "properties": {
             "allow_inline_suppression": {
@@ -7997,7 +8288,7 @@
               "type": "boolean"
             },
             "options": {
-              "$ref": "#/$defs/options:omnicaliber~1svg-visual-jev"
+              "$ref": "#/$defs/options:omnicaliber~1svg-visual-decision-model"
             },
             "requires": {
               "anyOf": [
@@ -8230,7 +8521,7 @@
           },
           "type": "object"
         },
-        "omnicaliber/ubiquitous-language-jev": {
+        "omnicaliber/ubiquitous-language-decision-model": {
           "additionalProperties": false,
           "properties": {
             "allow_inline_suppression": {
@@ -8255,7 +8546,7 @@
               "type": "boolean"
             },
             "options": {
-              "$ref": "#/$defs/options:omnicaliber~1ubiquitous-language-jev"
+              "$ref": "#/$defs/options:omnicaliber~1ubiquitous-language-decision-model"
             },
             "requires": {
               "anyOf": [
@@ -8322,7 +8613,7 @@
           ],
           "type": "object"
         },
-        "omnicaliber/unslop-jev": {
+        "omnicaliber/unslop-decision-model": {
           "additionalProperties": false,
           "properties": {
             "allow_inline_suppression": {
@@ -8347,7 +8638,7 @@
               "type": "boolean"
             },
             "options": {
-              "$ref": "#/$defs/options:omnicaliber~1unslop-jev"
+              "$ref": "#/$defs/options:omnicaliber~1unslop-decision-model"
             },
             "requires": {
               "anyOf": [
@@ -8477,6 +8768,49 @@
             },
             "options": {
               "$ref": "#/$defs/options:omnicaliber~1valid-adr-replacement"
+            },
+            "requires": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/conceptualType"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "severity": {
+              "$ref": "#/$defs/severityPatch"
+            }
+          },
+          "type": "object"
+        },
+        "omnicaliber/version-pins": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_inline_suppression": {
+              "default": true,
+              "type": "boolean"
+            },
+            "confidence_threshold": {
+              "type": "null"
+            },
+            "derivations": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/derivations"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "default": true,
+              "type": "boolean"
+            },
+            "options": {
+              "$ref": "#/$defs/options:omnicaliber~1version-pins"
             },
             "requires": {
               "anyOf": [

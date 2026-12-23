@@ -98,7 +98,7 @@ Without `--lint`, the command shall only capture artifacts. `--lint PATH`
 requires `--config` naming a configuration. The host shall resolve that
 configuration before opening the browser, using `plugin browser-plan` against the
 future saved HTML path. Ordinary `--rule` selections use qualified identities,
-including `omnicaliber/no-em-dash`, `omnicaliber/image-alt-jev`, and `axe-core/image-alt`.
+including `omnicaliber/no-em-dash`, `omnicaliber/image-alt-decision-model`, and `axe-core/image-alt`.
 Omitting selections runs the enabled rules after ordered path overrides.
 The plan lists [unrequested defaults](rules.md#default-rules-that-cant-check-a-file)
 that cannot check the capture in `skipped`, with each rule ID and reason. It
@@ -544,7 +544,7 @@ checks with native prose and HTML rules on a locally served website.
 
 ## Semantic image-alt correspondence
 
-`omnicaliber/image-alt-jev` shall be an opt-in built-in rule, selected through ordinary
+`omnicaliber/image-alt-decision-model` shall be an opt-in built-in rule, selected through ordinary
 configuration and `--rule`, documented by `rule explain`, and exposed by `describe`.
 Its declared analysis is `image-alt`, supplied by captured website occurrences.
 The browser host shall resolve effective rule selections using the shared plugin plan and
@@ -553,7 +553,7 @@ rule-specific command or flag. Static mode cannot supply these inputs.
 
 The native input adapter `--format website` shall load `image-alt-contexts.json`
 and verify its neighboring manifest and pixels. The ordinary async runner shall
-execute `omnicaliber/image-alt-jev` with the same provider, configuration, budget,
+execute `omnicaliber/image-alt-decision-model` with the same provider, configuration, budget,
 accounting, and severity handling as other model rules. Callers can re-evaluate
 saved captures without navigation. Standalone HTML/images and synchronous SDKs
 shall reject this rule because they lack its required input or execution capability.
@@ -624,7 +624,7 @@ Planning shall remain unevaluated. A consistent result is not an accessibility
 conformance claim.
 
 See [capture](../../javascript/src/image-alt.mjs),
-[semantic comparison](../../rules-standard/src/image_alt_jev.rs),
+[semantic comparison](../../rules-standard/src/image_alt_decision_model.rs),
 [input loader](../../src/execution/run/website_inputs.rs),
 [rule runner](../../src/execution/website.rs), and
 [worked examples](../../examples/live-website/README.md).

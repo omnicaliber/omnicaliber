@@ -83,7 +83,7 @@ Suite: `contrib`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: Omni
 
 Default severity: `warning`. Required analysis: `markdown-structure`. Locality: `document`.
 
-## `omnicaliber/documentation-jev`
+## `omnicaliber/documentation-decision-model`
 
 Opt-in judgments of page purpose, required content, instruction voice, vocabulary usage, and uncertainty language.
 
@@ -434,7 +434,7 @@ Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: Omn
 
 Default severity: `warning`. Required analysis: `html`. Locality: `document`.
 
-## `omnicaliber/image-alt-jev`
+## `omnicaliber/image-alt-decision-model`
 
 A nonempty image alternative contradicts the displayed image or its page function.
 
@@ -446,7 +446,7 @@ Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: Omn
 
 Default severity: `error`. Required analysis: `image-alt`. Locality: `project`.
 
-## `omnicaliber/image-visual-jev`
+## `omnicaliber/image-visual-decision-model`
 
 A decision model reviews PNG pixels for overlapping text, clipped text, or malformed anatomy.
 
@@ -505,6 +505,24 @@ Limitations:
 Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `warning`. Required analysis: `source-text`. Locality: `document`.
+
+## `omnicaliber/name-sets`
+
+A name in one file is missing from the selected section or declaration in another.
+
+A registry and its documentation can drift even when they list names in different orders.
+
+Update either list or allow a deliberate extra on the side where it occurs.
+
+Limitations:
+
+- Check both checkout-relative files to see both directions. Each checked file reports its own occurrences. The linked file limits of \`omnicaliber/sync\` apply.
+- Use \`equal\`, \`subset\` or \`superset\` from left to right. Names match exactly. Each side may allow extra names with \`allow_extra\`.
+- Select one regex capture in raw text, optionally under a unique Markdown heading, or static top-level keys of a named TypeScript object or Python dictionary. Unresolved keys prevent claims of absence on that side.
+
+Suite: `engineering`. Maturity: `preview`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
+Default severity: `error`. Required analysis: `linked-source`. Locality: `project`.
 
 ## `omnicaliber/no-em-dash`
 
@@ -745,7 +763,7 @@ Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: Omn
 
 Default severity: `warning`. Required analysis: `svg`. Locality: `document`.
 
-## `omnicaliber/svg-visual-jev`
+## `omnicaliber/svg-visual-decision-model`
 
 A decision model reviews the rendered SVG and reports overlapping or clipped text.
 
@@ -855,7 +873,7 @@ Suite: `engineering`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: 
 
 Default severity: `info`. Required analysis: `linked-source`. Locality: `document`.
 
-## `omnicaliber/ubiquitous-language-jev`
+## `omnicaliber/ubiquitous-language-decision-model`
 
 A decision model judges prose against a configured glossary and flags misused project terminology.
 
@@ -883,7 +901,7 @@ Suite: `standard`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: Omn
 
 Default severity: `error`. Required analysis: `structured`. Locality: `document`.
 
-## `omnicaliber/unslop-jev`
+## `omnicaliber/unslop-decision-model`
 
 A decision model judges each sentence against the unslop checks, flagging AI-writing patterns such as stacked nouns and hollow phrasing.
 
@@ -940,3 +958,21 @@ Limitations:
 Suite: `engineering`. Maturity: `stable`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
 
 Default severity: `error`. Required analysis: `markdown-structure`. Locality: `project`.
+
+## `omnicaliber/version-pins`
+
+OmniCaliber release pins in one group disagree.
+
+An update to the hook can leave a Python rule on an older worker.
+
+Select one release for the installer and worker. Update the pins and refresh the affected lock files.
+
+Limitations:
+
+- By default, only the root \`.pre-commit-config.yaml\` participates. Set \`groups\` to compare hook files, Python project dependencies and inline script dependencies.
+- The check reads exact declarations. It cannot establish installed versions or runtime compatibility.
+- For commit pins, supply verified full hashes in \`revisions\`. Unknown revisions and ranges leave the check incomplete.
+
+Suite: `engineering`. Maturity: `preview`. Maintainer: OmniCaliber. Attribution: OmniCaliber.
+
+Default severity: `error`. Required analysis: `linked-source`. Locality: `project`.

@@ -82,6 +82,52 @@ Keep standard output free for the worker protocol. If the versions match,
 check which module Python imported and whether that release includes the
 method.
 
+## Check the hook and worker versions together
+
+<!-- TODO(release:0.17.0): Verify that the version pin rule shipped. -->
+
+**Unreleased.** To try this rule, [build the CLI from `main`](/how-to/build-cli/).
+
+Suppose the hook above uses `v0.16.0`. Your `pyproject.toml` still has this dependency.
+
+```toml
+[project]
+dependencies = ["omnicaliber-worker==0.13.0"]
+```
+
+Add this entry to `rules` in `omnicaliber.json5`.
+
+```json5
+"omnicaliber/version-pins": {
+  enabled: true,
+  options: { groups: [[".pre-commit-config.yaml", "pyproject.toml"]] },
+},
+```
+
+Check the changed file with the new CLI.
+
+```sh
+omnicaliber check .pre-commit-config.yaml
+```
+
+The finding shows both versions and the location in `pyproject.toml`.
+Change the dependency to `omnicaliber-worker==0.16.0` and update your lock file.
+Run `omnicaliber check pyproject.toml` to check the pair again.
+
+For an inline Python dependency, replace `pyproject.toml` with the script path.
+
+An exact pin can include extras, as in `omnicaliber-worker[msgpack]==0.16.0`.
+The rule compares the version. It skips the `project.optional-dependencies` table.
+A version range or a condition on the requirement makes the check incomplete.
+
+For a worker in `additional_dependencies` only, omit `options`.
+Use a separate group for each independent environment.
+
+If `rev` is a commit hash, keep the hash.
+Verify the release for that commit.
+In `options.revisions`, use the full lowercase hash as the key and `"0.16.0"` as the value for that release.
+Without this information, the check is incomplete.
+
 ## Update a custom hook
 
 Change a custom pre-commit entry from `entry: omnicaliber --no-env-file`

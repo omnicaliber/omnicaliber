@@ -139,7 +139,7 @@ See [ADR 0030](../decisions/0030-browser-hosted-decisions.md) and the
 
 ## Semantic rule
 
-`lint_async` shall run local rules and, when selected, `omnicaliber/unslop-jev`. A missing
+`lint_async` shall run local rules and, when selected, `omnicaliber/unslop-decision-model`. A missing
 provider for that rule shall produce an error. Local-only runs shall require no
 provider. Markdown `lint_async` and `execution::lint_document` accept
 `execution::Services`, which carries the optional model provider and host-owned
@@ -154,7 +154,7 @@ outcome handling and the regression tests for this distinction.
 Failed sentences shall preserve completed findings. Findings shall be sorted
 by source position regardless of response order.
 
-`omnicaliber/unslop-jev` shall split decoded prose after `.`, `!`, and `?`, trim surrounding
+`omnicaliber/unslop-decision-model` shall split decoded prose after `.`, `!`, and `?`, trim surrounding
 whitespace, and submit each nonempty eligible sentence with all ten questions.
 This also splits abbreviations and decimals. Empty prose shall make no request.
 [Suppressed sentences](finding-management.md) shall make no request.
@@ -216,7 +216,7 @@ completed local SVG findings.
 
 ## Ubiquitous language
 
-`omnicaliber/ubiquitous-language-jev` checks decoded prose against a project-supplied glossary.
+`omnicaliber/ubiquitous-language-decision-model` checks decoded prose against a project-supplied glossary.
 It is opt-in and has document locality. Its `language` option requires nonblank
 `glossary` text and a finite `threshold` in `(0, 1]`. Validation applies to disabled
 rules too. Other rules reject this option. Path overrides replace the complete
@@ -228,7 +228,7 @@ The rule uses the existing async provider client and one Noul question named
 including its abbreviation and decimal limitations. Each request includes the
 candidate, glossary, and all eligible unsuppressed candidate text as context.
 Code and other content excluded by the prose adapter stay excluded. Suppression
-uses the candidate's first source fragment, as with `omnicaliber/unslop-jev`; suppressed
+uses the candidate's first source fragment, as with `omnicaliber/unslop-decision-model`; suppressed
 candidates make no requests and do not appear in context. Empty eligible input
 makes no requests. Async invocation still requires a provider when selected.
 

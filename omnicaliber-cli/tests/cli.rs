@@ -582,7 +582,7 @@ fn dotenv_is_local_explicit_and_overridden_by_shell() {
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(
         directory.join("omnicaliber.json"),
-        r#"{"rules":{"omnicaliber/unslop-jev":{}}}"#,
+        r#"{"rules":{"omnicaliber/unslop-decision-model":{}}}"#,
     )
     .unwrap();
     std::fs::write(directory.join("input.md"), "A sentence.").unwrap();
@@ -692,7 +692,7 @@ fn media_finalization_preserves_coverage_and_text_baselines() {
     for (rules, path) in [
         ("{'omnicaliber/no-em-dash': {}}", "image.png"),
         (
-            "{'omnicaliber/no-em-dash': {enabled: false}, 'omnicaliber/image-visual-jev': {}}",
+            "{'omnicaliber/no-em-dash': {enabled: false}, 'omnicaliber/image-visual-decision-model': {}}",
             "image.png",
         ),
         (
@@ -1402,7 +1402,7 @@ fn unmatched_remote_override_does_not_load_credentials() {
         directory.join("omnicaliber.json5"),
         r"{
         rules: {},
-        overrides: [{files: ['remote/**/*.md'], rules: {'omnicaliber/unslop-jev': {}}}],
+        overrides: [{files: ['remote/**/*.md'], rules: {'omnicaliber/unslop-decision-model': {}}}],
     }",
     )
     .unwrap();
@@ -2072,7 +2072,7 @@ fn ubiquitous_language_is_listed_and_empty_input_needs_no_remote_request() {
     assert!(
         String::from_utf8(listed.stdout)
             .unwrap()
-            .contains("omnicaliber/ubiquitous-language-jev")
+            .contains("omnicaliber/ubiquitous-language-decision-model")
     );
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .arg("check")
@@ -2120,7 +2120,7 @@ fn budget_planning_counts_selected_candidates_without_credentials() {
         assert_eq!(entry["context"]["artifact"], "-");
         assert_eq!(
             entry["context"]["rule_id"],
-            "omnicaliber/ubiquitous-language-jev"
+            "omnicaliber/ubiquitous-language-decision-model"
         );
         assert!(entry["context"]["request_id"].as_u64().is_some());
     }
@@ -2387,7 +2387,7 @@ fn visual_png_planning_skips_ocr_and_unsupported_formats() {
     std::fs::write(
         &config,
         common::only_text(
-            r#"{"rules":{"omnicaliber/image-visual-jev":{}},"extractors":{"image-ocr":{"backend":"command","command":"/nonexistent-ocr"}}}"#,
+            r#"{"rules":{"omnicaliber/image-visual-decision-model":{}},"extractors":{"image-ocr":{"backend":"command","command":"/nonexistent-ocr"}}}"#,
         ),
     )
     .unwrap();
@@ -2425,7 +2425,8 @@ fn visual_png_planning_skips_ocr_and_unsupported_formats() {
     let output = invoke("html");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("skipped omnicaliber/image-visual-jev")
+        String::from_utf8_lossy(&output.stderr)
+            .contains("skipped omnicaliber/image-visual-decision-model")
     );
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["entries"], serde_json::json!([]));
@@ -2732,7 +2733,7 @@ async fn structured_cli_agrees_with_library_for_partial_input_and_empty_plan() {
 fn planning_names_the_service_that_a_dropped_rule_needs() {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("omnicaliber.json");
-    let rules = r#"{"rules":{"omnicaliber/unslop-jev":{},"omnicaliber/url-reachability":{},"omnicaliber/references-exist":{}}}"#;
+    let rules = r#"{"rules":{"omnicaliber/unslop-decision-model":{},"omnicaliber/url-reachability":{},"omnicaliber/references-exist":{}}}"#;
     std::fs::write(&config, rules).unwrap();
     let output = run(
         &[
@@ -2748,7 +2749,10 @@ fn planning_names_the_service_that_a_dropped_rule_needs() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let entries = plan["entries"].to_string();
-    assert!(entries.contains("omnicaliber/unslop-jev"), "{entries}");
+    assert!(
+        entries.contains("omnicaliber/unslop-decision-model"),
+        "{entries}"
+    );
     let notes = String::from_utf8(output.stderr).unwrap();
     for note in [
         "skipped omnicaliber/url-reachability: this run offers no URL retrieval",
@@ -2756,7 +2760,7 @@ fn planning_names_the_service_that_a_dropped_rule_needs() {
     ] {
         assert!(notes.contains(note), "{notes}");
     }
-    assert!(!notes.contains("unslop-jev"), "{notes}");
+    assert!(!notes.contains("unslop-decision-model"), "{notes}");
 }
 
 #[test]
@@ -4641,7 +4645,7 @@ fn local_decisions_need_no_dotenv_or_api_key_and_report_failures() {
     std::fs::write(
         &config,
         r#"{
-        "rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/unslop-jev": {}},
+        "rules": {"omnicaliber/no-em-dash": {}, "omnicaliber/unslop-decision-model": {}},
         "decisions": {
             "provider": "system-one",
             "endpoint": "http://127.0.0.1:1/v1/systemone",

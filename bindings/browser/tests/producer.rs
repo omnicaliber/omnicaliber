@@ -42,7 +42,7 @@ fn extracted_text_uses_selected_options_and_finding_policy() -> Result<(), Strin
     );
     let incomplete = omnicaliber_browser::lint_extracted_json(
         "A sentence — with words.",
-        r#"{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/unslop-jev":{}}}"#,
+        r#"{"rules":{"omnicaliber/no-em-dash":{},"omnicaliber/unslop-decision-model":{}}}"#,
         &options,
     )?;
     assert_eq!(incomplete["findings"].as_array().map(Vec::len), Some(1));

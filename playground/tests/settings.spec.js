@@ -14,8 +14,8 @@ test('shared catalog shows applicability and validates options before running',a
   await page.locator('.check-picker > summary').click();
   await expect(row(page,'em-dash-frequency')).toContainText('Active');
   await expect(row(page,'no-em-dash').locator('input[type=checkbox]')).not.toBeChecked();
-  await expect(row(page,'unslop-jev')).toContainText('Unavailable · set up local AI in AI settings');
-  await expect(row(page,'unslop-jev').locator('input[type=checkbox]')).toBeDisabled();
+  await expect(row(page,'unslop-decision-model')).toContainText('Unavailable · set up local AI in AI settings');
+  await expect(row(page,'unslop-decision-model').locator('input[type=checkbox]')).toBeDisabled();
   await page.getByLabel('Show non-applicable',{exact:true}).check();
   await expect(page.locator('.check-list')).toHaveCount(1);
   await expect(page.getByRole('heading',{name:/Not applicable/})).toHaveCount(0);
@@ -24,7 +24,7 @@ test('shared catalog shows applicability and validates options before running',a
   await expect(row(page,'numeric-bound')).toContainText('Requires JSON');
   await expect(row(page,'numeric-bound').locator('.rule-scope')).toHaveText('Applies to: JSON, JSONL, YAML, CSV · records');
   await expect(row(page,'no-em-dash').locator('.rule-scope')).toHaveText('Applies to: Markdown, MDX, text, extracted text, and code comments · prose');
-  await expect(row(page,'unslop-jev').locator('.rule-scope').first()).toHaveText('Applies to: Markdown, MDX, text, extracted text, and code comments · prose');
+  await expect(row(page,'unslop-decision-model').locator('.rule-scope').first()).toHaveText('Applies to: Markdown, MDX, text, extracted text, and code comments · prose');
   await expect(row(page,'numeric-bound').locator('input[type=checkbox]')).toBeChecked();
   const search=page.getByRole('searchbox',{name:'Find a check'});
   await search.fill('engineering');
@@ -89,7 +89,7 @@ test('clearing credentials reports AI checks as not run',async({page})=>{
   await page.locator('#key').fill('fixture-key');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
   await page.locator('.check-picker > summary').click();
-  await row(page,'unslop-jev').locator('input[type=checkbox]').check();
+  await row(page,'unslop-decision-model').locator('input[type=checkbox]').check();
   await page.locator('#openrouter-settings').click();
   await page.locator('#clear-key').click();
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
@@ -111,11 +111,11 @@ test('OpenRouter runs only on click and preserves low-confidence evidence',async
   await page.locator('#key').fill('fixture-key');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
   await page.locator('.check-picker > summary').click();
-  const rule=row(page,'ubiquitous-language-jev');
+  const rule=row(page,'ubiquitous-language-decision-model');
   await rule.locator('input[type=checkbox]').check();
   await rule.locator('.configure-check').click();
   await page.locator('.settings-drawer .rule-policy > summary').click();
-  await page.getByLabel('Minimum confidence for omnicaliber/ubiquitous-language-jev',{exact:true}).fill('0.99');
+  await page.getByLabel('Minimum confidence for omnicaliber/ubiquitous-language-decision-model',{exact:true}).fill('0.99');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
   expect(calls).toBe(0);
   await expect(page.locator('.run-toolbar')).toContainText('Uses OpenRouter');
@@ -135,7 +135,7 @@ test('cancelling a remote batch retains local findings and marks remaining files
   await page.locator('#key').fill('fixture-key');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
   await page.locator('.check-picker > summary').click();
-  await row(page,'unslop-jev').locator('input[type=checkbox]').check();
+  await row(page,'unslop-decision-model').locator('input[type=checkbox]').check();
   await page.locator('#run-checks').click();
   await started;
   await page.getByRole('button',{name:'Cancel',exact:true}).click();
@@ -171,7 +171,7 @@ for (const width of [1440,390]) {
     await configure.click();
     await expect(options).toHaveValue('{"terms":{"legacy":"current"}}');
     await page.getByRole('button',{name:'Close settings',exact:true}).click();
-    await expect(row(page,'unslop-jev')).toContainText('Unavailable · set up local AI in AI settings');
+    await expect(row(page,'unslop-decision-model')).toContainText('Unavailable · set up local AI in AI settings');
     await expect(page.getByRole('button',{name:'Set up OpenRouter'})).toHaveCount(0);
     const connect=page.getByRole('button',{name:'AI settings',exact:true});
     await expect(connect).toHaveCount(1);
@@ -199,7 +199,7 @@ test('check filters change visibility without changing enabled checks',async({pa
   await expect(show).not.toBeChecked();
   await expect(row(page,'numeric-bound')).toHaveCount(0);
   await expect(row(page,'em-dash-frequency').locator('input[type=checkbox]')).toBeChecked();
-  await expect(row(page,'unslop-jev')).toContainText('set up local AI in AI settings');
+  await expect(row(page,'unslop-decision-model')).toContainText('set up local AI in AI settings');
   await search.fill('JSONL');
   await expect(page.getByText('No checks match these filters.',{exact:true})).toBeVisible();
   await show.check();
@@ -222,8 +222,8 @@ test('example settings enable complementary local rules and preselect unavailabl
     await expect(row(page,id).locator('input[type=checkbox]')).toBeChecked();
   }
   await expect(row(page,'no-em-dash').locator('input[type=checkbox]')).not.toBeChecked();
-  await expect(row(page,'unslop-jev').locator('input[type=checkbox]')).toBeChecked();
-  await expect(row(page,'unslop-jev').locator('input[type=checkbox]')).toBeDisabled();
+  await expect(row(page,'unslop-decision-model').locator('input[type=checkbox]')).toBeChecked();
+  await expect(row(page,'unslop-decision-model').locator('input[type=checkbox]')).toBeDisabled();
   await row(page,'em-dash-frequency').locator('.configure-check').click();
   await expect(page.getByLabel('Options for omnicaliber/em-dash-frequency')).toHaveValue(/"max_per_1000_words": 1/);
   await expect(page.getByRole('dialog')).toContainText('example settings');

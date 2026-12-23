@@ -209,7 +209,7 @@ Prose rules shall require explicit field selectors. A host
 [skips them](rules.md#rules-that-cant-check-a-file) for a file that has none. Each selected string shall
 have an independent prose view and measurement denominator. The supported rules
 are `omnicaliber/no-em-dash`, `omnicaliber/em-dash-frequency`, `omnicaliber/repeated-sentence`, `omnicaliber/preferred-terms`,
-`omnicaliber/unslop-jev`, and `omnicaliber/ubiquitous-language-jev`. Preferred-term findings on structured
+`omnicaliber/unslop-decision-model`, and `omnicaliber/ubiquitous-language-decision-model`. Preferred-term findings on structured
 fields do not offer edits. The record checks below are also supported. Runners
 shall reject other rules and reference checks.
 The strings are decoded plain text; embedded Markdown/HTML is not parsed.

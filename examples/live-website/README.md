@@ -117,15 +117,15 @@ node javascript/src/website-cli.mjs http://127.0.0.1:8000/unrelated-alt.html \
 
 The budget file has illustrative prices and a $0.10 ceiling per native invocation; replace its model
 and prices with your provider's assumptions. `website-semantic.json` enables
-`omnicaliber/image-alt-jev` alongside the prose/HTML and axe rules. The browser plan
+`omnicaliber/image-alt-decision-model` alongside the prose/HTML and axe rules. The browser plan
 passes resolved native rule options to the CLI; provider credentials come from
 the environment and the shared CLI defaults. The browser host reads normal rule
-requirements to select its captures. Add `--rule omnicaliber/image-alt-jev` to check only
+requirements to select its captures. Add `--rule omnicaliber/image-alt-decision-model` to check only
 that rule; there is no dedicated semantic-check flag or subcommand.
 The shared decision client provides caching, deadlines, retries, and accounting.
 The text-only System One provider cannot perform this comparison.
 
-The `omnicaliber/image-alt-jev` rule should flag the lighthouse description. The correct
+The `omnicaliber/image-alt-decision-model` rule should flag the lighthouse description. The correct
 and functional descriptions are acceptable examples. Model judgments are not
 fixed test expectations: the provisional thresholds have not been calibrated.
 Missing or empty alternatives are omitted from this comparison and recorded;
@@ -143,7 +143,7 @@ the example's error severity. Consistent alternatives produce no finding.
 Re-evaluate saved pairs with the same ordinary rule selection and reporting:
 
 ```sh
-./target/debug/omnicaliber check --format website --rule omnicaliber/image-alt-jev \
+./target/debug/omnicaliber check --format website --rule omnicaliber/image-alt-decision-model \
   --config examples/live-website/semantic.json --budget examples/budget.json5 \
   --accounting-report website-unrelated-alt/model-accounting.json \
   --output-format json website-unrelated-alt/image-alt-contexts.json \

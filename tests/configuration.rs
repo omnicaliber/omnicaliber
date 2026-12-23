@@ -178,7 +178,7 @@ fn language_policy_validation_and_override_replacement() {
         json!({"language":policy,"schema":true}),
     ] {
         let config: Config = serde_json::from_value(
-            json!({"rules":{"omnicaliber/ubiquitous-language-jev":{"options":settings}}}),
+            json!({"rules":{"omnicaliber/ubiquitous-language-decision-model":{"options":settings}}}),
         )
         .unwrap();
         assert!(config.select(common::registry(), &[]).is_err());
@@ -189,8 +189,8 @@ fn language_policy_validation_and_override_replacement() {
     .unwrap();
     assert!(invalid.select(common::registry(), &[]).is_err());
     let config: Config = serde_json::from_value(json!({
-        "rules":{"omnicaliber/ubiquitous-language-jev":{ "options": { "language":policy } }},
-        "overrides":[{"files":["docs/**"],"rules":{"omnicaliber/ubiquitous-language-jev":{ "options": { "language":{"glossary":"Check means execution.","threshold":0.8} } }}}]
+        "rules":{"omnicaliber/ubiquitous-language-decision-model":{ "options": { "language":policy } }},
+        "overrides":[{"files":["docs/**"],"rules":{"omnicaliber/ubiquitous-language-decision-model":{ "options": { "language":{"glossary":"Check means execution.","threshold":0.8} } }}}]
     })).unwrap();
     let root = std::env::current_dir().unwrap();
     let compiled = config.compile(common::opt_in_registry(), &root).unwrap();
@@ -212,16 +212,16 @@ fn toggle_selection_preserves_identity_and_rejects_frequency_options() {
     for id in [
         "omnicaliber/heading-increment",
         "omnicaliber/no-em-dash",
-        "omnicaliber/unslop-jev",
+        "omnicaliber/unslop-decision-model",
         "omnicaliber/svg-viewbox",
         "omnicaliber/svg-aspect-ratio",
         "omnicaliber/svg-unique-ids",
-        "omnicaliber/svg-visual-jev",
+        "omnicaliber/svg-visual-decision-model",
         "omnicaliber/repeated-sentence",
         "omnicaliber/prose-placeholder",
         "omnicaliber/unused-suppression",
-        "omnicaliber/image-visual-jev",
-        "omnicaliber/image-alt-jev",
+        "omnicaliber/image-visual-decision-model",
+        "omnicaliber/image-alt-decision-model",
     ] {
         let config: Config =
             serde_json::from_value(serde_json::json!({"rules": {id: {}}})).unwrap();

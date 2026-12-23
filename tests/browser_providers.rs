@@ -53,7 +53,7 @@ async fn browser_policy_shares_options_overrides_and_selection_but_not_file_exec
     let policy_path = dir.path().join("policy.json");
     let mut policy = json!({"plugins":[{"manifest":"manifest.json","version":"1.0.0"}],
         "rules":{"scanner/check":{},"omnicaliber/no-em-dash":{"enabled":true,"severity":"error"},
-            "omnicaliber/image-alt-jev":{"enabled":true}},
+            "omnicaliber/image-alt-decision-model":{"enabled":true}},
         "overrides":[{"files":["**/rendered.html"],"rules":{"scanner/check":{"severity":"warning","options":{"exclude":["#widget"]}}}}]});
     fs::write(&policy_path, policy.to_string()).unwrap();
     let host = common::Checker::load(common::registry(), &policy_path).unwrap();
@@ -67,7 +67,10 @@ async fn browser_policy_shares_options_overrides_and_selection_but_not_file_exec
         plan["providers"][0]["severities"],
         json!({"scanner/check": "warning"})
     );
-    assert_eq!(plan["analyses"]["omnicaliber/image-alt-jev"], "image-alt");
+    assert_eq!(
+        plan["analyses"]["omnicaliber/image-alt-decision-model"],
+        "image-alt"
+    );
     assert_eq!(
         plan["native"]["rules"]["omnicaliber/no-em-dash"]["severity"],
         "error"

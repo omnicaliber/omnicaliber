@@ -32,13 +32,13 @@ fn every_provider_gated_prose_rule_fails_loud_without_its_capability() {
             ),
         ),
         (
-            "omnicaliber/unslop-jev",
-            common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
+            "omnicaliber/unslop-decision-model",
+            common::rule("omnicaliber/unslop-decision-model", serde_json::json!({})),
         ),
         (
-            "omnicaliber/ubiquitous-language-jev",
+            "omnicaliber/ubiquitous-language-decision-model",
             common::rule(
-                "omnicaliber/ubiquitous-language-jev",
+                "omnicaliber/ubiquitous-language-decision-model",
                 serde_json::json!({"language": LanguagePolicy {
                     glossary: "Use customer for a buyer.".into(),
                     threshold: 0.5,

@@ -48,9 +48,14 @@ twice? That is a question for the reviewer.
 
 Multimodal rules can ask a decision model whether text agrees with an image
 in context. For example, the
-[alt text rule](/reference/rules/#omnicaliberimage-alt-jev)
+[alt text rule](/reference/rules/#omnicaliberimage-alt-decision-model)
 can flag a description of expenses when the chart on a captured web page
 shows revenue.
+
+<!-- TODO(release:0.17.0): Verify that the rule IDs shipped. -->
+
+**Unreleased.** To use rule IDs ending in `-decision-model`,
+[build the CLI from `main`](/how-to/build-cli/).
 
 For prose, the Rust library can ask a large language model (LLM)
 to suggest a correction for you to review.

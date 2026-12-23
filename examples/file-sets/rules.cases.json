@@ -69,10 +69,7 @@
       "rule": "project/action-parity",
       "name": "decoded labels",
       "files": [
-        {
-          "path": "actions.ts",
-          "text": "export const ACTIONS = [\n  \"Café\", /* label */ \"S\\u0061ve\",\n] as const;\n"
-        },
+        { "path": "actions.ts", "fixture": "actions.ts" },
         { "path": "actions.py", "text": "ACTIONS = (\"Café\", \"Save\")\n" }
       ],
       "expect": []
@@ -81,10 +78,7 @@
       "rule": "project/action-parity",
       "name": "changed label",
       "files": [
-        {
-          "path": "actions.ts",
-          "text": "export const ACTIONS = [\n  \"Café\", /* label */ \"S\\u0061ve\",\n] as const;\n"
-        },
+        { "path": "actions.ts", "fixture": "actions.ts" },
         { "path": "actions.py", "text": "ACTIONS = (\"Café\", \"Open\")\n" }
       ],
       "expect": [

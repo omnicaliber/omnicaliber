@@ -251,7 +251,7 @@ export const walkthroughs = {
     requirement:
       'OCR uses a local Tesseract installation by default. Visual review sends PNG pixels to the configured provider. The command below plans the checks without making model calls.',
     command:
-      'cargo run -p omnicaliber-cli -- check --config examples/conceptual-type-facet.json --rule omnicaliber/image-visual-jev --plan --budget examples/budget.json5 examples/embedded-images/pie-chart.docx',
+      'cargo run -p omnicaliber-cli -- check --config examples/conceptual-type-facet.json --rule omnicaliber/image-visual-decision-model --plan --budget examples/budget.json5 examples/embedded-images/pie-chart.docx',
     path: 'examples/embedded-images/README.md',
   },
   audio: {

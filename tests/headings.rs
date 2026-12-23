@@ -505,3 +505,21 @@ fn required_bodies_distinguish_mdx_comments_from_expressions() {
         ["## A", "## B"]
     );
 }
+
+#[test]
+fn required_bodies_ignore_empty_mdx_list_items() {
+    let rule = common::rule(
+        "omnicaliber/required-sections",
+        serde_json::json!({"level":2,"names":["A","B","C"],"require_body":true}),
+    );
+    let source = "## A\n\n1.\n\n## B\n\n- {/* instructions */}\n\n## C\n\n- Content\n";
+    let mdx = Document::parse_mdx(source).unwrap();
+    let findings = common::lint(&mdx, &[rule]).unwrap();
+    assert_eq!(
+        findings
+            .iter()
+            .map(|f| source[f.span()].trim())
+            .collect::<Vec<_>>(),
+        ["## A", "## B"]
+    );
+}

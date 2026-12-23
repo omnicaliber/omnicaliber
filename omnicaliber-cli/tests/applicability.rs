@@ -21,13 +21,18 @@ fn configured(id: &str) -> Rule {
         "omnicaliber/fact-check-with-approved-sources" => {
             json!({"references":["contract.md"],"scope":"Enterprise"})
         }
-        "omnicaliber/documentation" | "omnicaliber/documentation-jev" => {
+        "omnicaliber/documentation" | "omnicaliber/documentation-decision-model" => {
             json!({"documentation":{"edition":"ASD-STE100 Issue 9","document_type":"technical","mode":"descriptive"}})
         }
         "omnicaliber/preferred-terms" => json!({"terms":{"utilize":"use"}}),
         "omnicaliber/link-text-matches-destination" => json!({
             "patterns": [{"name":"record","label":"(?<id>.+)","destination":"(?<id>.+)"}]
         }),
+        "omnicaliber/name-sets" => json!({"comparisons":[{
+            "left":{"file":"rules.ts","select":{"keys":"RULES"}},
+            "relation":"equal",
+            "right":{"file":"rules.py","select":{"keys":"INDEX"}}
+        }]}),
         "omnicaliber/unique-values" => json!({"unique":{"key":"$.key"}}),
         "omnicaliber/numeric-bound" | "omnicaliber/date-interval" => {
             json!({"bounds":{"lower":"$.lower","upper":"$.upper"}})
@@ -40,7 +45,7 @@ fn configured(id: &str) -> Rule {
         }
         "omnicaliber/required-sections" => json!({"names":["Behavior"],"level":2}),
         "omnicaliber/max-lines" => json!({"max": 100}),
-        "omnicaliber/ubiquitous-language-jev" => {
+        "omnicaliber/ubiquitous-language-decision-model" => {
             json!({"language": {"glossary": "Use customer for a buyer.", "threshold": 0.9}})
         }
         _ => json!({}),
@@ -136,12 +141,12 @@ fn expected_services(id: &str) -> &'static [RuleService] {
         "omnicaliber/fact-check-with-approved-sources" => {
             &[RuleService::DecisionModel, RuleService::DocumentReview]
         }
-        "omnicaliber/documentation-jev"
-        | "omnicaliber/unslop-jev"
-        | "omnicaliber/ubiquitous-language-jev"
-        | "omnicaliber/image-visual-jev"
-        | "omnicaliber/image-alt-jev"
-        | "omnicaliber/svg-visual-jev"
+        "omnicaliber/documentation-decision-model"
+        | "omnicaliber/unslop-decision-model"
+        | "omnicaliber/ubiquitous-language-decision-model"
+        | "omnicaliber/image-visual-decision-model"
+        | "omnicaliber/image-alt-decision-model"
+        | "omnicaliber/svg-visual-decision-model"
         | "omnicaliber/fact-check"
         | "omnicaliber/ai-generated-image"
         | "omnicaliber/ai-generated-prose"
@@ -179,18 +184,20 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
             &[Html]
         } else if id.starts_with("omnicaliber/svg-") {
             &[Svg]
-        } else if id == "omnicaliber/image-alt-jev" {
+        } else if id == "omnicaliber/image-alt-decision-model" {
             &[Website]
         } else if matches!(
             id,
-            "omnicaliber/image-visual-jev" | "omnicaliber/ai-generated-image"
+            "omnicaliber/image-visual-decision-model" | "omnicaliber/ai-generated-image"
         ) {
             &[Image]
         } else if matches!(
             id,
             "omnicaliber/fact-check-with-approved-sources"
+                | "omnicaliber/name-sets"
                 | "omnicaliber/sync"
                 | "omnicaliber/sync-consistency"
+                | "omnicaliber/version-pins"
                 | "omnicaliber/todo-issue"
                 | "omnicaliber/todo-date"
                 | "omnicaliber/todo-world-claim"
@@ -208,7 +215,7 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
             "omnicaliber/front-matter-schema"
                 | "omnicaliber/front-matter-truncated-value"
                 | "omnicaliber/documentation"
-                | "omnicaliber/documentation-jev"
+                | "omnicaliber/documentation-decision-model"
                 | "omnicaliber/url-reachability"
                 | "omnicaliber/link-text-matches-destination"
                 | "omnicaliber/stale-adr-reference"
@@ -224,12 +231,13 @@ fn every_builtin_has_the_expected_input_and_execution_contract() {
                 | "omnicaliber/unique-values"
         ) {
             &[Structured]
-        } else if id.ends_with("-jev")
-            || matches!(
-                id,
-                "omnicaliber/fact-check" | "omnicaliber/ai-generated-prose"
-            )
-        {
+        } else if matches!(
+            id,
+            "omnicaliber/unslop-decision-model"
+                | "omnicaliber/ubiquitous-language-decision-model"
+                | "omnicaliber/fact-check"
+                | "omnicaliber/ai-generated-prose"
+        ) {
             &[Markdown, Prose, Structured, Html, Svg, Image]
         } else {
             &[Markdown, Prose, Structured, Html, Email, Svg, Image]
@@ -325,7 +333,7 @@ async fn entry_points_reject_before_remote_work_or_ocr() {
     let schema = configured("omnicaliber/json-schema");
     let invalid = [
         schema,
-        common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
+        common::rule("omnicaliber/unslop-decision-model", serde_json::json!({})),
     ];
     let report = omnicaliber_core::semantic::lint_async(
         &Document::parse("A sentence."),
@@ -355,7 +363,7 @@ async fn entry_points_reject_before_remote_work_or_ocr() {
         common::lint_html(
             &html::Document::parse("<p>Hi</p>").unwrap(),
             &[common::rule(
-                "omnicaliber/unslop-jev",
+                "omnicaliber/unslop-decision-model",
                 serde_json::json!({})
             )]
         )
@@ -375,7 +383,7 @@ async fn structured_prose_requires_fields_even_without_records() {
         &input,
         &selection,
         &[common::rule(
-            "omnicaliber/unslop-jev",
+            "omnicaliber/unslop-decision-model",
             serde_json::json!({}),
         )],
         None,
@@ -406,7 +414,11 @@ fn cli_skips_rules_without_fields_before_credentials() {
     let dir = std::env::temp_dir().join(format!("lint-contract-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let config = dir.join("config.json");
-    std::fs::write(&config, r#"{"rules":{"omnicaliber/unslop-jev":{}}}"#).unwrap();
+    std::fs::write(
+        &config,
+        r#"{"rules":{"omnicaliber/unslop-decision-model":{}}}"#,
+    )
+    .unwrap();
     std::fs::write(dir.join("data.json"), "{}").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnicaliber"))
         .args(["check", "--verbose"])

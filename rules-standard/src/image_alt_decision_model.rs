@@ -1,5 +1,5 @@
-//! Definition and configuration for `omnicaliber/svg-visual-jev`.
-use omnicaliber_core::execution::rule_executor::PreparedAsyncSvg;
+//! Definition and configuration for `omnicaliber/image-alt-decision-model`.
+use omnicaliber_core::execution::rule_executor::PreparedWebsite;
 use omnicaliber_core::rule_definition::{Metadata, RuleDefinition};
 
 #[derive(Clone, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
@@ -11,28 +11,30 @@ omnicaliber_core::rule_definition!(Definition);
 impl RuleDefinition for Definition {
     const STABLE: bool = true;
     const GUIDANCE: Option<&'static str> = Some(
-        "Render the SVG at its intended size and leave enough space for every label inside the viewport.",
+        "Describe what the image conveys in context. For a linked image, explain the destination or action.",
     );
     type Options = Options;
-    type Prepared = PreparedAsyncSvg;
+    type Prepared = PreparedWebsite;
     fn metadata() -> Metadata {
         Metadata {
-            id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/svg-visual-jev"),
+            id: omnicaliber_core::rule_id::RuleId::from_static(
+                "omnicaliber/image-alt-decision-model",
+            ),
             docs: omnicaliber_core::rules::catalog::RuleDoc {
-                summary: "A decision model reviews the rendered SVG and reports overlapping or clipped text.",
-                rationale: "Overlapping or cut-off labels are legibility defects that markup-only checks cannot see.",
-                fix: "Adjust layout, sizing, or the viewport so text is neither overlapped nor clipped. This is an experimental review threshold.",
+                summary: "A nonempty image alternative contradicts the displayed image or its page function.",
+                rationale: "Presence checks cannot detect an alternative that describes an unrelated image. Captured pixels and local page context supply the required evidence.",
+                fix: "Review the captured image and its purpose, then correct the alternative. Uncertain comparisons require human review; no automatic rewrite is supplied.",
                 limitations: &[],
             },
-            analysis: omnicaliber_core::rules::catalog::Analysis::SvgPixels,
+            analysis: omnicaliber_core::rules::catalog::Analysis::ImageAlt,
             services: omnicaliber_core::rule_services::RuleServices::of(&[
                 omnicaliber_core::rule_services::RuleService::DecisionModel,
             ]),
             fix_safety: None,
-            severity: omnicaliber_core::severity::Severity::Warning,
-            locality: omnicaliber_core::rules::Locality::Document,
-            confidence_threshold: Some(0.8),
-            supports_confidence_threshold: true,
+            severity: omnicaliber_core::severity::Severity::Error,
+            locality: omnicaliber_core::rules::Locality::Project,
+            confidence_threshold: None,
+            supports_confidence_threshold: false,
             available_in_browser: false,
             supports_comment_bodies: false,
             on_by_default: false,
@@ -44,7 +46,7 @@ impl RuleDefinition for Definition {
         Ok(())
     }
     fn prepare(_options: Self::Options) -> Result<Self::Prepared, String> {
-        Ok(crate::evaluation::visual::svg_visual())
+        Ok(crate::evaluation::visual::image_alternatives())
     }
 }
 

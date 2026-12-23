@@ -15,7 +15,7 @@ Preview classification and visual checks without API credentials or model calls:
 ```sh
 cargo run --locked -p omnicaliber-cli -- check \
   --config examples/conceptual-type-facet.json \
-  --rule omnicaliber/image-visual-jev \
+  --rule omnicaliber/image-visual-decision-model \
   --plan --budget examples/budget.json5 \
   examples/embedded-images/pie-chart.pdf \
   examples/embedded-images/pie-chart.docx
@@ -32,7 +32,7 @@ remove the planning flags:
 ```sh
 cargo run --locked -p omnicaliber-cli -- check \
   --config examples/conceptual-type-facet.json \
-  --rule omnicaliber/image-visual-jev \
+  --rule omnicaliber/image-visual-decision-model \
   examples/embedded-images/pie-chart.pdf \
   examples/embedded-images/pie-chart.docx
 ```

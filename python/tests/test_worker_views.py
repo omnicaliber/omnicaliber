@@ -29,11 +29,32 @@ class WorkerViewTests(unittest.TestCase):
                 "computed_key_reference": "Reasons.IDLE",
                 "reference": "Flags.X",
             },
+            {
+                "id": "nested",
+                "parent": "mapping",
+                "kind": "object",
+                "key": "ads-hide",
+                "key_id": "static",
+            },
+            {"id": "child", "parent": "nested", "kind": "spread"},
+            {
+                "id": "other",
+                "parent": "mapping",
+                "kind": "leaf",
+                "key": "ads-hide",
+                "key_id": "again",
+            },
         ]
         update = Invocation(supplied).declarations("declarations").declarations[0]
         self.assertEqual(update.operator, "+=")
         self.assertFalse(update.parts)
-        part = update.operand[1]
+        root, part, nested, child, other = update.operand
+        self.assertEqual(root.children, (part, nested, other))
+        self.assertEqual(nested.children, (child,))
+        self.assertIsNone(part.key_evidence)
+        if nested.key_evidence is None:
+            self.fail("missing static key")
+        self.assertEqual(nested.key_evidence.alias, "static")
         self.assertEqual(part.reference, "Flags.X")
         self.assertEqual(part.computed_key_reference, "Reasons.IDLE")
         if part.computed_key_evidence is None:

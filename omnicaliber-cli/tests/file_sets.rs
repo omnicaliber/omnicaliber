@@ -442,6 +442,18 @@ Worker("project", "1.0.0", {{name: FileSetRule(collect, compare) for name in ["c
     assert!(declaration.stderr.contains("Member.declaration_fact"));
     assert!(declaration.stderr.contains("Worker version unknown"));
 
+    let missing_view = run(
+        "from omnicaliber_worker import Member\ndel Member.declarations",
+        "return member.declarations",
+        "return []",
+    );
+    assert_eq!(missing_view.code, Some(2), "{}", missing_view.stderr);
+    assert_eq!(
+        missing_view.stderr.matches("Member.declarations").count(),
+        1
+    );
+    assert!(missing_view.stderr.contains("Worker version unknown"));
+
     let subjects = run(
         "from omnicaliber_worker import CollectedSets\ndel CollectedSets.report_subjects",
         "return []",
@@ -2971,7 +2983,11 @@ if r['operation'] == 'collect':
             continue
         if not menu.get('parts'):
             result['errors'].append('unreadable ' + menu['name'])
-            assert menu['operator'] == '+=' and menu['value']['kind'] == 'not-evaluable'
+            assert menu['value']['kind'] == 'not-evaluable'
+            if menu['value'].get('reason') == 'possible mutating call':
+                assert not menu.get('operator') and not menu.get('operand')
+                continue
+            assert menu['operator'] == '+='
         for part in menu.get('parts') or menu['operand']:
             if part.get('value', {}).get('value') == '/pages/gone.html':
                 location = {'kind': 'declaration', 'identity': projection['identity'], 'fact': part['id']}
@@ -3019,7 +3035,9 @@ else:
             .join(" ")
             .contains("unreadable FEATURED_ARTIFACT")
     );
-    for run in [&appended, &grouped, &unknown, &conditional] {
+    let mutated = check("[('P', '/pages/p.html')]\nMENUITEMS.append(('Gone', '/pages/gone.html'))");
+    assert_eq!(mutated.findings(), Vec::<String>::new());
+    for run in [&appended, &grouped, &unknown, &conditional, &mutated] {
         assert_eq!(run.code, Some(2), "{}", run.stdout);
         assert!(
             run.failures().join(" ").contains("unreadable MENUITEMS"),
@@ -3367,4 +3385,189 @@ fn check_unattributed_finding(project: &Project) {
                 .contains("finding conflicts with subject coverage")
         );
     }
+}
+
+#[test]
+fn focus_across_suites_preserves_expected_stops_and_isolated_inputs() {
+    let project = Project::example();
+    let suite = |name: &str| {
+        json!({"config":"../omnicaliber.json","cases":[
+            {"rule":ACTIONS,"name":"clean","files":[{"path":"ci/a.yml","fixture":"good.txt"}]},
+            {"rule":ACTIONS,"name":name,"files":[{"path":"ci/a.yml","fixture":"good.txt"},{"path":"ci/b.yml","text":workflow("broken")}],
+             "stop":{"rule":ACTIONS,"status":"incomplete","set":"workflows","member":"ci/b.yml","reason_contains":"has no version"}}
+        ]})
+    };
+    project.write("tests/a.json", suite("stop [1]").to_string());
+    project.write("tests/b.json", suite("second").to_string());
+    let run = |args: &[&str]| {
+        project.invoke_with_timeout(
+            &[
+                &["plugin", "test-suite", "tests/a.json", "tests/b.json"][..],
+                args,
+            ]
+            .concat(),
+        )
+    };
+    let list = run(&["--list"]);
+    assert_eq!(list.code, Some(0), "{}", list.stderr);
+    assert!(
+        list.stdout
+            .contains("tests/b.json :: project/one-action-version :: second")
+    );
+    for (name, reason) in [("clean", "ambiguous"), ("Stop [1]", "no case named")] {
+        let bad = run(&["--case", name]);
+        assert_eq!(bad.code, Some(2));
+        assert!(bad.stderr.contains(reason), "{}", bad.stderr);
+    }
+    for bytes in [None, Some(&[0xff][..])] {
+        if let Some(content) = bytes {
+            project.write("tests/good.txt", content);
+        }
+        let missing = run(&["--case", "stop [1]"]);
+        assert_eq!(missing.code, Some(1));
+        assert!(
+            missing.stdout.contains("tests/good.txt"),
+            "{}",
+            missing.stdout
+        );
+    }
+    project.write("tests/good.txt", workflow("checkout@v5"));
+    let full = run(&[]);
+    assert_eq!(full.code, Some(0), "{} {}", full.stderr, full.stdout);
+    let focused = run(&["--case", "stop [1]"]);
+    assert_eq!(focused.code, Some(0));
+    assert!(focused.stdout.contains("expected stop"));
+    assert!(!focused.stdout.contains("clean"));
+    assert!(full.stdout.contains(&focused.stdout));
+    let mut invalid = suite("second");
+    for entry in [
+        json!({"path":"ci/a.yml","fixture":"../bad"}),
+        json!({"path":"ci/a.yml","fixture":"good.txt","text":""}),
+        json!({"path":"ci/a.yml"}),
+    ] {
+        invalid["cases"][0]["files"][0] = entry;
+        project.write("tests/b.json", invalid.to_string());
+        assert_eq!(run(&["--case", "stop [1]"]).code, Some(2));
+    }
+    project.configure(&json!({ACTIONS:{"sets":{"workflows":{"files":["ci/*.yml","ci/c.yml"]}}}}));
+    let gap =
+        project.invoke_with_timeout(&["plugin", "test-suite", "tests/a.json", "--case", "clean"]);
+    assert_eq!(gap.code, Some(1), "{} {}", gap.stdout, gap.stderr);
+    assert!(gap.stdout.contains("ci/c.yml"), "{}", gap.stdout);
+}
+
+#[test]
+fn preview_and_findings_distinguish_static_keys_values_and_computed_keys() {
+    let project = Project::with_worker(
+        &["declarations"],
+        &["flags.ts"],
+        r"
+if r['operation'] == 'collect':
+    view = r['declarations']
+    part = view['declarations'][0]['parts'][1]
+    result = {'facts':[{'value':part['key'], 'location':{'kind':'declaration','identity':view['identity'],'fact':part['key_id']}}]}
+else:
+    result = {'findings':[{'message':'missing from docs','requires_complete':[],
+        'primary':{'kind':'fact','set':'all','path':'flags.ts','index':0}}]}
+",
+    );
+    for (path, source) in [
+        (
+            "flags.ts",
+            r#"const FLAGS = {"ads-hide": true, [key]: load(), ...other, nested: [...items]}"#,
+        ),
+        (
+            "flags.py",
+            r#"FLAGS = {"ads-hide": True, key: load(), **other, "nested": [*items]}"#,
+        ),
+    ] {
+        project.write(path, source);
+        let preview = project.invoke_with_timeout(&["plugin", "preview-declarations", path]);
+        assert_eq!(
+            preview.code,
+            Some(0),
+            "{} {}",
+            preview.stderr,
+            preview.stdout
+        );
+        let view = preview.report();
+        let parts = &view["facts"]["declarations"][0]["parts"];
+        let quote = |id: &Value| {
+            let span = &view["locations"][id.as_str().unwrap()];
+            let offset = |key: &str| usize::try_from(span[key].as_u64().unwrap()).unwrap();
+            &source[offset("start")..offset("end")]
+        };
+        assert_eq!(quote(&parts[1]["key_id"]), r#""ads-hide""#);
+        assert_eq!(quote(&parts[1]["id"]).to_lowercase(), "true");
+        assert_eq!(quote(&parts[2]["computed_key_id"]), "key");
+        assert_eq!(parts[2]["value"]["kind"], "not-evaluable");
+        assert_eq!(parts[3]["kind"], "spread");
+        assert_eq!(parts[5]["kind"], "spread");
+    }
+    let check = project.invoke_with_timeout(&["check", "--output-format", "json", "flags.ts"]);
+    assert_eq!(check.code, Some(1), "{} {}", check.stderr, check.stdout);
+    assert_eq!(
+        check.report()["artifacts"][0]["findings"][0]["fragments"][0]["excerpt"],
+        r#""ads-hide""#
+    );
+    project.write("flags.ts", "const GOOD = [1]; const BAD = ;");
+    let partial = project.invoke_with_timeout(&["plugin", "preview-declarations", "flags.ts"]);
+    assert_eq!(partial.code, Some(2));
+    assert_eq!(partial.report()["facts"]["complete"], false);
+}
+
+#[test]
+fn missing_executable_names_each_affected_set_once() {
+    let project = Project::example();
+    project.flags();
+    project.configure(&json!({
+        ACTIONS: {"sets": {"workflows": {"files": ["ci/*.yml"]}}},
+        "project/flag-has-entry": {"sets": {
+            "usages": {"files": ["src/*.ts"]},
+            "registry": {"files": ["flags.json"]}
+        }}
+    }));
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(project.0.path().join("project.json")).unwrap()).unwrap();
+    manifest["command"][0] = json!("absent-1175");
+    project.write("project.json", manifest.to_string());
+    let check = project.invoke_with_timeout(&["check", "flags.json", "ci/a.yml"]);
+    assert_eq!(check.code, Some(2));
+    for text in [
+        "absent-1175",
+        "set registry: flags.json",
+        "set usages: src/a.ts (1 other file failed)",
+        "set workflows: ci/a.yml (2 other files failed)",
+    ] {
+        assert_eq!(check.stderr.matches(text).count(), 1, "{}", check.stderr);
+    }
+}
+
+#[test]
+fn worker_reasons_resembling_launch_errors_keep_withheld_findings() {
+    let project = Project::with_worker(
+        &["source"],
+        &["*.md"],
+        r"
+if r['operation'] == 'collect':
+    result = {'facts': [], 'errors': ['cannot start comparison'] if r['path'] == 'b.md' else []}
+else:
+    result = {'findings': [{'message': 'uncertain', 'requires_complete': ['all'],
+        'primary': {'kind': 'file', 'path': 'a.md'}}]}
+",
+    );
+    project.write("a.md", "One");
+    project.write("b.md", "Two");
+    let check = project.invoke_with_timeout(&["check", "a.md"]);
+    assert_eq!(check.code, Some(2));
+    assert!(
+        check.stderr.contains("b.md: cannot start comparison"),
+        "{}",
+        check.stderr
+    );
+    assert!(
+        check.stderr.contains("1 finding withheld"),
+        "{}",
+        check.stderr
+    );
 }

@@ -22,6 +22,27 @@ Put options after the command. Use `omnicaliber check -- -draft.md` for a path t
 Use [`baseline-diff`](#check-a-baseline-after-an-upgrade) to compare accepted findings.
 Use [`run-diff`](#save-and-compare-runs) to compare the results of two checks.
 
+## Upgrade from 0.16.0
+
+<!-- TODO(release:0.17.0): Verify that the new rule IDs shipped. -->
+
+**Unreleased.** To use the new IDs, [build the CLI from `main`](/how-to/build-cli/).
+
+Replace these rule IDs in configuration files, `--rule` arguments and suppression comments.
+Keep the `omnicaliber/` prefix. The CLI rejects an old ID in a configuration file with exit code 2.
+
+| Old ID                                | New ID                                           |
+| ------------------------------------- | ------------------------------------------------ |
+| `omnicaliber/documentation-jev`       | `omnicaliber/documentation-decision-model`       |
+| `omnicaliber/image-alt-jev`           | `omnicaliber/image-alt-decision-model`           |
+| `omnicaliber/image-visual-jev`        | `omnicaliber/image-visual-decision-model`        |
+| `omnicaliber/svg-visual-jev`          | `omnicaliber/svg-visual-decision-model`          |
+| `omnicaliber/ubiquitous-language-jev` | `omnicaliber/ubiquitous-language-decision-model` |
+| `omnicaliber/unslop-jev`              | `omnicaliber/unslop-decision-model`              |
+
+[Compare the baselines](#check-a-baseline-after-an-upgrade) before you accept findings under the new IDs.
+A change of ID can make a previous finding appear new.
+
 ## Upgrade from 0.9.0 to 0.10.0
 
 - Review [rule tests](/how-to/python-rule/#assert-the-location-and-reason) that match text across comment lines.
@@ -472,6 +493,33 @@ To save the files and check them, follow the [ticket example](/how-to/remote-con
 To inspect a collection, add `--enumerate` and supply the collection URL.
 The plugin must list the fetcher in `enumerators`.
 This command prints the inventory and leaves deferred resources for the batch command.
+
+## Find a case and inspect declarations
+
+<!-- TODO(release:0.17.0): Verify that the command shipped. -->
+
+**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+
+Run these commands in `examples/file-sets` with the Python worker from the same checkout.
+
+```sh
+omnicaliber plugin test-suite --list rules.cases.json
+omnicaliber plugin test-suite --case "changed label" rules.cases.json
+omnicaliber plugin preview-declarations actions.ts
+```
+
+`--list` checks the suite structure without reading fixtures or starting workers.
+A missing fixture can still cause a case to fail with exit code 1.
+Copy the exact case name from the list.
+If several suites use that name, pass only the suite you need.
+A missing or ambiguous name gives exit code 2. Use `--list` and `--case` in separate commands.
+
+The preview reads the named file directly, even when directory checks exclude it.
+Use `--config FILE` to select the configuration that supplies the declaration provider.
+
+The JSON contains `facts` and `locations`. A complete result gives exit code 0 even with no declarations.
+A parse error gives exit code 2. Check `facts.errors` and any declarations the parser recovered.
+Use a part's `id` or `key_id` in `locations` to find the byte range of its value or key.
 
 ## Reuse workers between test cases
 

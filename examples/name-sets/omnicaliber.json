@@ -1,0 +1,60 @@
+{
+  "rules": {
+    "omnicaliber/name-sets": {
+      "options": {
+        "comparisons": [
+          {
+            "left": {
+              "file": "examples/name-sets/rules.ts",
+              "select": {
+                "keys": "RULES"
+              }
+            },
+            "relation": "equal",
+            "right": {
+              "file": "examples/name-sets/README.md",
+              "select": {
+                "section": "Supported rules",
+                "pattern": "`([^`]+)`"
+              }
+            }
+          },
+          {
+            "left": {
+              "file": "examples/name-sets/quick.md",
+              "select": {
+                "section": "Options",
+                "pattern": "(--[a-z-]+)"
+              },
+              "allow_extra": [
+                "--demo"
+              ]
+            },
+            "relation": "subset",
+            "right": {
+              "file": "examples/name-sets/reference.md",
+              "select": {
+                "pattern": "(--[a-z-]+)"
+              }
+            }
+          },
+          {
+            "left": {
+              "file": "examples/name-sets/rules.ts",
+              "select": {
+                "keys": "RULES"
+              }
+            },
+            "relation": "equal",
+            "right": {
+              "file": "examples/name-sets/rules.py",
+              "select": {
+                "keys": "INDEX"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

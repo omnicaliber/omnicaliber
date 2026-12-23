@@ -3,6 +3,12 @@ import titlePolicy from '../../examples/docs/frontmatter/omnicaliber.json';
 import titleSuite from '../../examples/docs/frontmatter/suite.json';
 import docxSample from '../../examples/docx/sample.docx?url&no-inline';
 import chartSample from '../../examples/embedded-images/pie-chart.png?no-inline';
+import namePolicy from '../../examples/name-sets/omnicaliber.json';
+import quickstart from '../../examples/name-sets/quick.md?raw';
+import ruleList from '../../examples/name-sets/README.md?raw';
+import optionReference from '../../examples/name-sets/reference.md?raw';
+import pythonRules from '../../examples/name-sets/rules.py?raw';
+import typescriptRules from '../../examples/name-sets/rules.ts?raw';
 import worldTodos from '../../examples/todo-conditions/compat-notes.md?raw';
 import {
   acronymOptions,
@@ -34,6 +40,9 @@ export const samples = {
   relationships: 'Two passages · Conflicting refund terms',
   code: 'Rust · Comment prose with source evidence',
   references: 'Markdown · Broken page and stale heading',
+  'names-registry': 'TypeScript and Markdown · Supported rules',
+  'names-options': 'Two Markdown files · Quickstart options',
+  'names-code': 'TypeScript and Python · Registered names',
   'sync-code': 'Rust and TypeScript · Out-of-sync limit',
   'sync-config': 'YAML and JSON · Out-of-sync limit',
   'sync-python': 'Python and TOML · Out-of-sync timeout',
@@ -85,6 +94,14 @@ export const message = 'TODO(golang/go#43651) in a string is not a TODO';
 // TODO(2026-03-01): remove the v1 endpoint after the deprecation window.
 `,
   },
+};
+const nameSamples: Record<
+  string,
+  { index: number; sources: [string, string] }
+> = {
+  'names-registry': { index: 0, sources: [typescriptRules, ruleList] },
+  'names-options': { index: 1, sources: [quickstart, optionReference] },
+  'names-code': { index: 2, sources: [typescriptRules, pythonRules] },
 };
 const syncExamples: Record<string, Omit<SourceFile, 'id'>[]> = {
   'sync-code': [
@@ -442,6 +459,21 @@ export async function loadExample(
           project,
         },
         { name: 'docs/install.md', kind: 'text', source: '# Setup\n', project },
+      ],
+      settings,
+    };
+  }
+  if (Object.hasOwn(nameSamples, id)) {
+    const rule = 'omnicaliber/name-sets';
+    const { comparisons } = namePolicy.rules[rule].options;
+    const { index, sources } = nameSamples[id];
+    const pair = comparisons[index];
+    settings.enabled = [rule];
+    settings.options[rule] = JSON.stringify({ comparisons: [pair] }, null, 2);
+    return {
+      files: [
+        { name: pair.left.file, kind: 'text', source: sources[0] },
+        { name: pair.right.file, kind: 'text', source: sources[1] },
       ],
       settings,
     };

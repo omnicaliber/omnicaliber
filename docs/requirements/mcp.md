@@ -203,7 +203,7 @@ both ([ADR 0060](../decisions/0060-mcp-matches-cli-without-a-budget.md)):
 | Rule                                                             | Without `--budget`                                                            |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | Calls no model, such as `url-reachability` or `references-exist` | Runs. It may use the network or read other project files.                     |
-| Built-in and calls a model, such as `unslop-jev`                 | Runs with no spending limit. It needs the provider's credential.              |
+| Built-in and calls a model, such as `unslop-decision-model`      | Runs with no spending limit. It needs the provider's credential.              |
 | [Worker rule](rules.md#worker-plugins) that calls models         | The call fails, because nothing else bounds the requests that a worker makes. |
 
 - A missing credential shall fail the call with the CLI's message, but only when a

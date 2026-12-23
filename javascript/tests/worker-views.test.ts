@@ -198,6 +198,13 @@ test('right operands and computed keys retain their own evidence', () => {
       computed_key_id: 'key',
       computed_key_reference: 'Reasons.IDLE',
     },
+    {
+      id: 'static',
+      parent: 'mapping',
+      kind: 'leaf',
+      key: 'ads-hide',
+      key_id: 'token',
+    },
   ];
   const invocation = new Invocation(facts);
   const [view] = invocation.declarations('declarations').declarations;
@@ -207,5 +214,6 @@ test('right operands and computed keys retain their own evidence', () => {
   assert.equal(part.reference, 'Flags.X');
   assert.equal(part.computed_key_reference, 'Reasons.IDLE');
   assert.equal(part.computedKeyEvidence?.alias, 'key');
+  assert.equal(view.operand[2].keyEvidence?.alias, 'token');
   assert.equal(part.evidence.alias, 'value');
 });

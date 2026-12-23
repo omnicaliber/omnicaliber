@@ -1,6 +1,8 @@
+import namePolicy from '../../examples/name-sets/omnicaliber.json' with {
+  type: 'json',
+};
 import type { CatalogRule, RuleService, Settings, SourceFile } from './types';
 
-// Node's unit tests load this module directly, so it keeps no runtime imports.
 // Extensions the engine parses as source code, checking only comment bodies.
 const codeExtension = /\.(rs|js|jsx|mjs|cjs|ts|mts|cts|tsx|py|pyi)$/i;
 // Files with a first-party provider, which sync directives read.
@@ -155,6 +157,7 @@ export function applicableFiles(rule: CatalogRule, files: SourceFile[]) {
 
 export function defaultOptions(rule: CatalogRule): string {
   const known: Record<string, unknown> = {
+    'omnicaliber/name-sets': namePolicy.rules['omnicaliber/name-sets'].options,
     'omnicaliber/required-sections': {
       names: ['Behavior', 'Out of scope'],
       level: 2,
@@ -206,7 +209,7 @@ export function defaultOptions(rule: CatalogRule): string {
         mode: 'procedural',
       },
     },
-    'omnicaliber/documentation-jev': {
+    'omnicaliber/documentation-decision-model': {
       documentation: {
         edition: 'ASD-STE100 Issue 9',
         document_type: 'how-to',
@@ -216,7 +219,7 @@ export function defaultOptions(rule: CatalogRule): string {
     'omnicaliber/preferred-terms': {
       terms: { blacklist: 'denylist', whitelist: 'allowlist' },
     },
-    'omnicaliber/ubiquitous-language-jev': {
+    'omnicaliber/ubiquitous-language-decision-model': {
       language: {
         glossary:
           'Use “finding” for a reported problem and “rule” for the check that reports it.',

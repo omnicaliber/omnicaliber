@@ -7079,6 +7079,9 @@ impl ::std::convert::From<&ListedResource> for ListedResource {
 #[doc = "    \"key\": {"]
 #[doc = "      \"type\": \"string\""]
 #[doc = "    },"]
+#[doc = "    \"key_id\": {"]
+#[doc = "      \"type\": \"string\""]
+#[doc = "    },"]
 #[doc = "    \"kind\": {"]
 #[doc = "      \"anyOf\": ["]
 #[doc = "        {"]
@@ -7129,6 +7132,8 @@ pub struct LiteralPart {
     pub id: ::std::string::String,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub key: ::std::option::Option<::std::string::String>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub key_id: ::std::option::Option<::std::string::String>,
     pub kind: LiteralPartKind,
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub parent: ::std::option::Option<::std::string::String>,

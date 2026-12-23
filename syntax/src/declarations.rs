@@ -42,6 +42,8 @@ pub struct LiteralPart {
     pub parent: Option<usize>,
     /// Static object property name.
     pub key: Option<String>,
+    /// Original static key token, including string delimiters.
+    pub key_span: Option<Range<usize>>,
     /// Computed property expression and its name when it is a simple path.
     pub computed_key: Option<(Range<usize>, Option<String>)>,
     /// Container or scalar syntax.
@@ -109,9 +111,9 @@ pub struct Declarations {
 /// Extract declarations from one immutable snapshot.
 ///
 /// Rust `const` and `static` items are read at any depth. JavaScript and
-/// TypeScript `const`, `let`, and `var` declarations and Python assignments are
-/// read at module scope, one occurrence per binding. Destructuring patterns
-/// are skipped. Parse errors keep the declarations the parser recovered.
+/// TypeScript `const`, `let`, and `var` declarations and Python writes are
+/// read at module scope. Common collection mutators count as possible writes.
+/// Skip destructuring patterns. Keep recovered declarations after parse errors.
 #[must_use]
 pub fn extract_declarations(source: &str, language: Language) -> Declarations {
     if matches!(
@@ -191,6 +193,13 @@ fn named_children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
         .filter(|child| !child.is_extra())
         .collect();
     children.into_iter()
+}
+
+fn python_ungroup(mut node: Node<'_>) -> Option<Node<'_>> {
+    while node.kind() == "parenthesized_expression" {
+        node = named_children(node).next()?;
+    }
+    Some(node)
 }
 
 fn python_assignment_target(mut target: Node<'_>) -> Option<(Node<'_>, bool)> {
@@ -309,12 +318,51 @@ impl Reader<'_> {
                 }
                 _ => continue,
             }
-            let Some(assignment) = statement
-                .named_child(0)
-                .filter(|child| matches!(child.kind(), "assignment" | "augmented_assignment"))
-            else {
+            let Some(assignment) = statement.named_child(0) else {
                 continue;
             };
+            if let Some(call) = python_ungroup(assignment)
+                && call.kind() == "call"
+                && !statement
+                    .children(&mut statement.walk())
+                    .any(|child| child.kind() == ",")
+                && let Some(method) = call
+                    .child_by_field_name("function")
+                    .and_then(python_ungroup)
+                && method.kind() == "attribute"
+                && let Some(attr) = method.child_by_field_name("attribute")
+                && matches!(
+                    self.text(attr),
+                    "append"
+                        | "extend"
+                        | "insert"
+                        | "remove"
+                        | "pop"
+                        | "clear"
+                        | "reverse"
+                        | "sort"
+                        | "update"
+                        | "setdefault"
+                        | "popitem"
+                        | "add"
+                        | "discard"
+                        | "difference_update"
+                        | "intersection_update"
+                        | "symmetric_difference_update"
+                )
+                && let Some((name, _)) = method
+                    .child_by_field_name("object")
+                    .and_then(python_assignment_target)
+            {
+                declarations.push(Declaration {
+                    value: Value::not_evaluable("possible mutating call"),
+                    ..self.declaration(statement, name, None, Kind::Variable)
+                });
+                continue;
+            }
+            if !matches!(assignment.kind(), "assignment" | "augmented_assignment") {
+                continue;
+            }
             let Some((name, item)) = assignment
                 .child_by_field_name("left")
                 .and_then(python_assignment_target)
@@ -429,7 +477,7 @@ impl Reader<'_> {
             "list" | "tuple" | "expression_list" => LiteralKind::Array,
             "dictionary" => LiteralKind::Object,
             "set" => LiteralKind::Set,
-            "list_splat" | "parenthesized_list_splat" => LiteralKind::Spread,
+            "list_splat" | "parenthesized_list_splat" | "dictionary_splat" => LiteralKind::Spread,
             "identifier" | "attribute" => self.python_reference(node).map_or_else(
                 || LiteralKind::Leaf(self.evaluate(node)),
                 |name| LiteralKind::Reference {
@@ -447,6 +495,7 @@ impl Reader<'_> {
         parts.push(LiteralPart {
             span,
             parent,
+            key_span: None,
             computed_key: None,
             key,
             kind,
@@ -461,22 +510,25 @@ impl Reader<'_> {
                 && let Some(value) = child.child_by_field_name("value")
             {
                 if let Value::String(name) = self.evaluate(key) {
+                    let start = parts.len();
                     self.collect_python(value, index, Some(name), depth - 1, parts);
+                    parts[start].key_span = Some(key.byte_range());
                 } else {
                     let start = parts.len();
                     self.collect_python(value, index, None, depth - 1, parts);
                     parts[start].computed_key =
                         Some((key.byte_range(), self.python_reference(key)));
                 }
+            } else if child.kind() == "dictionary_splat" {
+                self.collect_python(child, index, None, depth - 1, parts);
             } else {
                 parts.push(LiteralPart {
                     span: child.byte_range(),
                     parent: index,
+                    key_span: None,
                     computed_key: None,
                     key: None,
-                    kind: LiteralKind::Leaf(Value::not_evaluable(
-                        "dynamic dictionary key or unpacking",
-                    )),
+                    kind: LiteralKind::Leaf(Value::not_evaluable("dynamic dictionary key")),
                 });
             }
         }
@@ -779,6 +831,55 @@ mod tests {
         for decl in &declarations[2..] {
             assert!(matches!(decl.value, Value::NotEvaluable(_)));
         }
+    }
+
+    #[test]
+    fn python_mutators_invalidate_the_receiver_without_guessing_its_value() {
+        let source = r#"MENU = [("P", "/p")]
+MENU.append(("Gone", "/gone"))
+if enabled:
+    (DATA)["links"].extend(MENU)
+TABLE.update(other)
+IDS.add(1)
+TABLE.get("key")
+print(MENU)
+def local():
+    MENU.clear()
+"#;
+        let result = extract_declarations(source, Language::Python);
+        assert!(result.errors.is_empty(), "{result:?}");
+        let [initial, updates @ ..] = result.declarations.as_slice() else {
+            panic!("{result:?}");
+        };
+        assert_ne!(initial.parts, []);
+        assert_eq!(updates.len(), 4);
+        for (update, name) in updates.iter().zip(["MENU", "DATA", "TABLE", "IDS"]) {
+            assert_eq!(&source[update.name_span.clone()], name);
+            assert_eq!(update.value, Value::not_evaluable("possible mutating call"));
+            assert!(update.parts.is_empty() && update.operand.is_empty());
+            assert!(update.operator.is_none() && update.value_span.is_none());
+        }
+    }
+
+    #[test]
+    fn python_mutations_allow_grouping_but_exclude_tuple_expressions() {
+        let source = r"(A.append(link))
+((B.append))(link)
+C.append(link), other()
+other(), D.append(link)
+E.append(link),
+(F.append(link),)
+";
+        let result = extract_declarations(source, Language::Python);
+        assert!(result.errors.is_empty(), "{result:?}");
+        assert_eq!(
+            result
+                .declarations
+                .iter()
+                .map(|write| write.name.as_str())
+                .collect::<Vec<_>>(),
+            ["A", "B"]
+        );
     }
 
     #[test]

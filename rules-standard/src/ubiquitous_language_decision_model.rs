@@ -1,4 +1,4 @@
-//! Definition and configuration for `omnicaliber/ubiquitous-language-jev`.
+//! Definition and configuration for `omnicaliber/ubiquitous-language-decision-model`.
 use omnicaliber_core::execution::rule_executor::PreparedAsyncProse;
 use omnicaliber_core::rule_definition::{Metadata, RuleDefinition};
 use std::sync::Arc;
@@ -21,7 +21,7 @@ impl RuleDefinition for Definition {
     fn metadata() -> Metadata {
         Metadata {
             id: omnicaliber_core::rule_id::RuleId::from_static(
-                "omnicaliber/ubiquitous-language-jev",
+                "omnicaliber/ubiquitous-language-decision-model",
             ),
             docs: omnicaliber_core::rules::catalog::RuleDoc {
                 summary: "A decision model judges prose against a configured glossary and flags misused project terminology.",

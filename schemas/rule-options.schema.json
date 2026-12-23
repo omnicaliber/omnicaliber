@@ -378,7 +378,7 @@
       "title": "Options",
       "type": "object"
     },
-    "omnicaliber/documentation-jev": {
+    "omnicaliber/documentation-decision-model": {
       "$defs": {
         "Dictionary": {
           "additionalProperties": false,
@@ -391,7 +391,7 @@
             "entries": {
               "description": "Explicit approved forms. Inflections are never inferred.",
               "items": {
-                "$ref": "#/properties/omnicaliber~1documentation-jev/$defs/VocabularyEntry"
+                "$ref": "#/properties/omnicaliber~1documentation-decision-model/$defs/VocabularyEntry"
               },
               "type": "array"
             },
@@ -462,7 +462,7 @@
             "dictionary": {
               "anyOf": [
                 {
-                  "$ref": "#/properties/omnicaliber~1documentation-jev/$defs/Dictionary"
+                  "$ref": "#/properties/omnicaliber~1documentation-decision-model/$defs/Dictionary"
                 },
                 {
                   "type": "null"
@@ -471,7 +471,7 @@
               "description": "Optional caller-supplied general vocabulary. No ASD dictionary is bundled."
             },
             "document_type": {
-              "$ref": "#/properties/omnicaliber~1documentation-jev/$defs/DocumentType",
+              "$ref": "#/properties/omnicaliber~1documentation-decision-model/$defs/DocumentType",
               "description": "Declared reader need, independent of file placement."
             },
             "edition": {
@@ -482,12 +482,12 @@
               "default": [],
               "description": "Narrow, exact quoted exceptions, with their reason and category.",
               "items": {
-                "$ref": "#/properties/omnicaliber~1documentation-jev/$defs/Exception"
+                "$ref": "#/properties/omnicaliber~1documentation-decision-model/$defs/Exception"
               },
               "type": "array"
             },
             "mode": {
-              "$ref": "#/properties/omnicaliber~1documentation-jev/$defs/TextMode",
+              "$ref": "#/properties/omnicaliber~1documentation-decision-model/$defs/TextMode",
               "description": "Default sentence mode. Override by exact section heading when necessary."
             },
             "roles": {
@@ -500,7 +500,7 @@
             },
             "section_modes": {
               "additionalProperties": {
-                "$ref": "#/properties/omnicaliber~1documentation-jev/$defs/TextMode"
+                "$ref": "#/properties/omnicaliber~1documentation-decision-model/$defs/TextMode"
               },
               "default": {},
               "description": "Exact heading text to sentence mode.",
@@ -515,7 +515,7 @@
               "default": [],
               "description": "Technical vocabulary, separate from general approved vocabulary.",
               "items": {
-                "$ref": "#/properties/omnicaliber~1documentation-jev/$defs/VocabularyEntry"
+                "$ref": "#/properties/omnicaliber~1documentation-decision-model/$defs/VocabularyEntry"
               },
               "type": "array"
             },
@@ -538,7 +538,7 @@
           "description": "A narrowly scoped exception. Only exact quoted text is exempted from lexical checks.",
           "properties": {
             "category": {
-              "$ref": "#/properties/omnicaliber~1documentation-jev/$defs/ExceptionCategory",
+              "$ref": "#/properties/omnicaliber~1documentation-decision-model/$defs/ExceptionCategory",
               "description": "Policy category: UI label, diagnostic, invalid example, or attributed evidence."
             },
             "reason": {
@@ -631,7 +631,7 @@
       "additionalProperties": false,
       "properties": {
         "documentation": {
-          "$ref": "#/properties/omnicaliber~1documentation-jev/$defs/DocumentationPolicy"
+          "$ref": "#/properties/omnicaliber~1documentation-decision-model/$defs/DocumentationPolicy"
         }
       },
       "required": [
@@ -978,13 +978,13 @@
       "title": "Options",
       "type": "object"
     },
-    "omnicaliber/image-alt-jev": {
+    "omnicaliber/image-alt-decision-model": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "Options",
       "type": "object"
     },
-    "omnicaliber/image-visual-jev": {
+    "omnicaliber/image-visual-decision-model": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "Options",
@@ -1070,6 +1070,112 @@
       },
       "required": [
         "max"
+      ],
+      "title": "Options",
+      "type": "object"
+    },
+    "omnicaliber/name-sets": {
+      "$defs": {
+        "Comparison": {
+          "additionalProperties": false,
+          "properties": {
+            "left": {
+              "$ref": "#/properties/omnicaliber~1name-sets/$defs/Side"
+            },
+            "relation": {
+              "$ref": "#/properties/omnicaliber~1name-sets/$defs/Relation"
+            },
+            "right": {
+              "$ref": "#/properties/omnicaliber~1name-sets/$defs/Side"
+            }
+          },
+          "required": [
+            "left",
+            "right",
+            "relation"
+          ],
+          "type": "object"
+        },
+        "Relation": {
+          "enum": [
+            "equal",
+            "subset",
+            "superset"
+          ],
+          "type": "string"
+        },
+        "Selector": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "pattern": {
+                  "type": "string"
+                },
+                "section": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "pattern"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "keys": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "keys"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "Side": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_extra": {
+              "default": [],
+              "description": "Permit these names to occur only on this side.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "file": {
+              "description": "Slash-separated path from the checkout root.",
+              "type": "string"
+            },
+            "select": {
+              "$ref": "#/properties/omnicaliber~1name-sets/$defs/Selector"
+            }
+          },
+          "required": [
+            "file",
+            "select"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "comparisons": {
+          "items": {
+            "$ref": "#/properties/omnicaliber~1name-sets/$defs/Comparison"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "comparisons"
       ],
       "title": "Options",
       "type": "object"
@@ -1347,7 +1453,7 @@
       "title": "Options",
       "type": "object"
     },
-    "omnicaliber/svg-visual-jev": {
+    "omnicaliber/svg-visual-decision-model": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "Options",
@@ -1445,7 +1551,7 @@
       "title": "Options",
       "type": "object"
     },
-    "omnicaliber/ubiquitous-language-jev": {
+    "omnicaliber/ubiquitous-language-decision-model": {
       "$defs": {
         "LanguagePolicy": {
           "additionalProperties": false,
@@ -1472,7 +1578,7 @@
       "additionalProperties": false,
       "properties": {
         "language": {
-          "$ref": "#/properties/omnicaliber~1ubiquitous-language-jev/$defs/LanguagePolicy"
+          "$ref": "#/properties/omnicaliber~1ubiquitous-language-decision-model/$defs/LanguagePolicy"
         }
       },
       "required": [
@@ -1536,7 +1642,7 @@
       "title": "Options",
       "type": "object"
     },
-    "omnicaliber/unslop-jev": {
+    "omnicaliber/unslop-decision-model": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "title": "Options",
@@ -1633,6 +1739,37 @@
     "omnicaliber/valid-adr-replacement": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "title": "Options",
+      "type": "object"
+    },
+    "omnicaliber/version-pins": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "default": [
+            [
+              ".pre-commit-config.yaml"
+            ]
+          ],
+          "description": "Each group lists the checkout paths that share a release.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "revisions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Verified full installer commit hashes and their numeric releases.",
+          "type": "object"
+        }
+      },
       "title": "Options",
       "type": "object"
     }

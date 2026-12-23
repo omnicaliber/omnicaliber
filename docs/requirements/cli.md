@@ -1660,7 +1660,7 @@ in order of first citation. Within each group retain input order.
 ## Credentials
 
 Only a rule selected for at least one input after path overrides shall trigger
-credential loading. An unmatched override enabling `omnicaliber/unslop-jev` shall not load
+credential loading. An unmatched override enabling `omnicaliber/unslop-decision-model` shall not load
 credentials. A rule that only
 [requires a conceptual type](rules.md#when-classification-needs-a-model) shall
 load them when the first file has a type that no signal decides.
@@ -1972,7 +1972,7 @@ baseline formats. Rules that SVG doesn't support shall be
 ## Website capture inputs
 
 `--format website` shall load captured image-occurrence JSON and verify its
-neighboring manifest and PNG artifacts without fetching URLs. `omnicaliber/image-alt-jev`
+neighboring manifest and PNG artifacts without fetching URLs. `omnicaliber/image-alt-decision-model`
 shall use ordinary rule configuration, `--rule`, discovery, model settings,
 accounting, and native text/JSON/SARIF reporting. `rule explain` and `describe` shall
 expose its requirements. Captured website input supplies the image-alt analysis;
@@ -2706,6 +2706,14 @@ Exit 1 means preview found errors. Missing records, incomplete evaluation,
 invalid options and initialization conflicts exit 2. Success exits 0.
 Initialization does not require a clean preview.
 
+Before evaluating bundled `adr@1`, require at least one discovered record.
+Otherwise exit 2 with the expected pattern and suggest `--records DIR`.
+Emit no preview on that setup failure. Once a record matches, keep findings
+alongside any independent discovery errors. The [pack comparison](#why-bundle-a-snapshot)
+explains why we separate setup from review. None of those sources tests
+this directory choice. A link outside the default directory can be correct
+under the intended mapping, so asking for the directory comes first.
+
 `adr@1` checks local Markdown links labeled `ADR 0001` or `ADR-0001`
 against resolved decision filenames. In numbered records it checks
 `superseded_by` frontmatter for invalid identifiers and cycles, and requires
@@ -3190,7 +3198,7 @@ PDF-only list leaves DOCX and image files unchanged:
 ```json
 {
   "rules": {
-    "omnicaliber/image-visual-jev": {
+    "omnicaliber/image-visual-decision-model": {
       "derivations": ["pdf-embedded-images", "pdf-rendered-pages"]
     }
   }
@@ -3633,10 +3641,36 @@ Architecture: [ADR 0058](../decisions/0058-worker-plugins-in-the-main-run.md).
 
 Use one `plugin` group for component management and author commands.
 
-- `plugin test-suite SUITE...` shall run
+When the same missing executable or launch error alone blocks several
+file sets, the CLI shall print the cause once and name each affected rule
+and set. Preserve individual member errors in JSON and keep exit 2.
+[Pytest's short traceback modes](https://docs.pytest.org/en/stable/how-to/output.html)
+reduce the detail per failure. We group identical setup failures instead.
+One missing program needs one repair, and each affected set still matters.
+
+- `plugin test-suite [--list | --case NAME] SUITE...` shall load
   [rule-test suites](rules.md#rule-testing-harness-for-plugin-authors).
+  With no selector, run all cases. List the suite path, rule and case name
+  in input order with `--list`. Validate suite structure without reading
+  fixture contents or starting workers. Match `--case`
+  exactly, including case, across all supplied files. Exit 2 before running
+  any case if the name is missing or ambiguous. Suggest listing the names
+  or identify the matches so the author can narrow the file list.
+  We follow [pytest's file and test IDs](https://docs.pytest.org/en/stable/how-to/usage.html)
+  and adapt [Jest's test collection](https://jestjs.io/docs/cli#--collecttests)
+  to data files. We reject [Jest's regular expression selector](https://jestjs.io/docs/cli#--testnamepatternregex).
+  A name such as `stop [1]` must select itself even when copied literally.
   The sandbox-only policy shall reject suites and browser plans. It shall
   allow `plugin test-component` on named fixtures.
+- `plugin preview-declarations FILE [--config FILE]` shall print JSON
+  with the member's `facts` and a `locations` map from evidence ID to
+  half-open UTF-8 byte ranges (`start`, `end`). Use the configured provider
+  without running comparison rules. Read the named file directly, even if
+  directory discovery would exclude it. Exit 0 for complete extraction, including
+  no declarations. Exit 2 for failures and keep recovered facts with parse errors.
+  We follow [ESLint's opt-in debugging](https://eslint.org/docs/latest/use/command-line-interface#--debug)
+  but choose a separate command like `reference preview`. Authors can inspect
+  a passing input without adding source values to normal logs.
 - `plugin read-source --config FILE PLUGIN/FETCHER URL` shall invoke the
   selected [source worker](rules.md#source-workers) and print its result
   as JSON. Exit 0 for complete coverage. Exit 2 for a partial result or a

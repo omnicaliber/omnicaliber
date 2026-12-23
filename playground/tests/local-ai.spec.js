@@ -124,7 +124,7 @@ test('cancelling local AI releases sessions and permits a later local run',async
   await page.getByRole('button',{name:'Cancel',exact:true}).click();
   await expect(page.locator('.run-toolbar')).toContainText('Cancelled');
   expect(await page.evaluate(()=>chromeCalls.destroyed)).toBeGreaterThan(0);
-  for (const id of ['fact-check','unslop-jev','ubiquitous-language-jev']) {
+  for (const id of ['fact-check','unslop-decision-model','ubiquitous-language-decision-model']) {
     const checkbox=page.locator(`input[value="omnicaliber/${id}"]`);
     if(await checkbox.count()) await checkbox.uncheck();
   }
@@ -214,8 +214,8 @@ test('unavailable AI configuration cannot block local checks and is revalidated 
   await mockChrome(page);
   await page.goto('./');
   await page.locator('.check-picker > summary').click();
-  await page.locator('[data-rule="omnicaliber/ubiquitous-language-jev"] .configure-check').click();
-  await page.getByLabel('Options for omnicaliber/ubiquitous-language-jev').fill('{');
+  await page.locator('[data-rule="omnicaliber/ubiquitous-language-decision-model"] .configure-check').click();
+  await page.getByLabel('Options for omnicaliber/ubiquitous-language-decision-model').fill('{');
   await page.getByRole('button',{name:'Close settings',exact:true}).click();
   await expect(page.locator('#run-checks')).toBeDisabled();
   await page.getByRole('combobox',{name:'AI provider',exact:true}).selectOption('openrouter');

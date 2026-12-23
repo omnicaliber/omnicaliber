@@ -46,6 +46,41 @@
   },
   "overrides": [
     {
+      // Keep the linked-file samples and their Playwright cases in sync.
+      "files": ["playground/src/samples.ts", "playground/tests/sync.spec.js"],
+      "rules": {
+        "omnicaliber/name-sets": {
+          "severity": "error",
+          "options": {
+            "comparisons": [
+              {
+                "left": {
+                  "file": "playground/src/samples.ts",
+                  "select": {"keys": "syncExamples"}
+                },
+                "relation": "equal",
+                "right": {
+                  "file": "playground/tests/sync.spec.js",
+                  "select": {"pattern": "selectOption\\(\\s*['\"](sync-[^'\"]+)['\"]"}
+                }
+              },
+              {
+                "left": {
+                  "file": "playground/src/samples.ts",
+                  "select": {"keys": "nameSamples"}
+                },
+                "relation": "equal",
+                "right": {
+                  "file": "playground/tests/sync.spec.js",
+                  "select": {"pattern": "\\[\\s*['\"](names-[^'\"]+)['\"]"}
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
       "files": [
         ".agents/skills/**/SKILL.md",
         "skills/**/SKILL.md"

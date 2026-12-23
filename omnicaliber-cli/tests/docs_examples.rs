@@ -385,6 +385,32 @@ async fn required_sections_exempt_only_the_moved_records() {
     let (code, findings, errors) = check_records().await;
     assert_eq!(code, Some(1), "{errors}");
     assert_eq!(findings.matches("Empty required").count(), 3, "{findings}");
+    for marker in [
+        "-",
+        "*",
+        "+",
+        "1.",
+        "12)",
+        "  -",
+        "- <!-- instructions -->",
+        "-\n-",
+    ] {
+        fs::write(
+            &record,
+            format!(
+                "## Context\n\n{marker}\n\n## Decision\n- Cache.\n## Consequences\n```\n-\n```\n"
+            ),
+        )
+        .unwrap();
+        let (code, findings, errors) = check_records().await;
+        assert_eq!(code, Some(1), "{marker}: {errors}");
+        assert_eq!(
+            findings.matches("Empty required").count(),
+            1,
+            "{marker}: {findings}"
+        );
+        assert!(findings.contains("Context"), "{findings}");
+    }
     fs::write(
         &record,
         "# Storage\n## Context\nSlow reads.\n## Decision\nCache.\n## Consequences\nMore memory.\n",

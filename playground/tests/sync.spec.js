@@ -151,8 +151,10 @@ test('list sync preserves source order and counts repeated coupons', async ({pag
   await page.locator('#run-checks').click();
   const findings = page.locator('.finding');
   await expect(findings).toHaveCount(2);
-  await expect(findings.filter({hasText: 'STEPS'})).toContainText('["cart", "payment", "shipping"] here but ["cart", "shipping", "payment"]');
-  await expect(findings.filter({hasText: 'COUPONS'})).toContainText('["SAVE5", "SHIP", "SAVE5"] here but ["SHIP", "SAVE5"]');
+  await expect(findings.filter({hasText: 'STEPS'})).toContainText('First difference at index 1');
+  await expect(findings.filter({hasText: 'COUPONS'})).toContainText('Count of "SAVE5": 2 in `checkout.ts#coupons`, 1 in `checkout.py#COUPONS`');
+  await expect(findings.filter({hasText: 'STEPS'})).toContainText('["cart", "payment", "shipping"], `checkout.py#STEPS` = ["cart", "shipping", "payment"]');
+  await expect(findings.filter({hasText: 'COUPONS'})).toContainText('["SAVE5", "SHIP", "SAVE5"], `checkout.py#COUPONS` = ["SHIP", "SAVE5"]');
 
   await page.getByRole('tab', {name: 'Edit source', exact: true}).click();
   const editor = page.locator('#editor');
@@ -180,3 +182,25 @@ test('nested sync compares only the linked retry delay', async ({page}) => {
   await expect(page.locator('#errors')).toBeEmpty();
   await expect(page.locator('.finding')).toHaveCount(0);
 });
+
+for (const [sample, missing, peer, reverse] of [
+  ['names-registry', 'tracking-pixel', 'README.md', 'popup-block'],
+  ['names-options', '--quiet', 'reference.md', null],
+  ['names-code', 'tracking-pixel', 'rules.py', null],
+]) {
+  test(`compare name sets in ${sample}`, async ({page}) => {
+    await page.goto('./');
+    await page.locator('#examples').selectOption(sample);
+    const files = page.getByRole('navigation', {name: 'Loaded files'});
+    await expect(files.getByRole('button')).toHaveCount(2, {timeout: 15000});
+    await page.locator('#run-checks').click();
+    const finding = page.locator('.finding');
+    await expect(finding).toHaveCount(1);
+    await expect(finding).toContainText(missing);
+    await expect(finding).toContainText(peer);
+    await files.getByRole('button', {name: peer}).click();
+    await expect(page.locator('#errors')).toBeEmpty();
+    await expect(finding).toHaveCount(reverse ? 1 : 0);
+    if (reverse) await expect(finding).toContainText(reverse);
+  });
+}

@@ -4,7 +4,7 @@
     {files: ['**/*.html'], rules: {'omnicaliber/html-placeholder-link': {}}},
     {files: ['**/*.png'], rules: {
       'omnicaliber/repeated-sentence': {enabled: false},
-      'omnicaliber/image-visual-jev': {},
+      'omnicaliber/image-visual-decision-model': {},
     }},
   ],
 }

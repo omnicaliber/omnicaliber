@@ -196,7 +196,7 @@ fn rules_that_need_a_service_are_named_once_and_add_no_diagnostics() {
         let config = json!({"rules": rules}).to_string();
         std::fs::write(root.join("omnicaliber.json"), config).unwrap();
     };
-    configure(&json!({"omnicaliber/no-em-dash": {}, "omnicaliber/unslop-jev": {}}));
+    configure(&json!({"omnicaliber/no-em-dash": {}, "omnicaliber/unslop-decision-model": {}}));
     let mut client = Client::launch(&root, &[], &root);
     // The rule can't check this file anyway.
     client.open("data.json", "{}");
@@ -211,7 +211,8 @@ fn rules_that_need_a_service_are_named_once_and_add_no_diagnostics() {
     assert_eq!(client.codes("a.md"), [""; 0]);
     assert_eq!(client.warnings.len(), 1, "{:?}", client.warnings);
     assert!(
-        client.warnings[0].contains("didn't run omnicaliber/unslop-jev (needs a decision model),")
+        client.warnings[0]
+            .contains("didn't run omnicaliber/unslop-decision-model (needs a decision model),")
     );
 
     configure(&json!({"omnicaliber/url-reachability": {}}));

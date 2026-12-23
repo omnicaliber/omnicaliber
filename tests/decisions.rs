@@ -162,9 +162,9 @@ async fn unslop_maps_entities_and_keeps_local_findings_on_failure() {
     let report = lint_async(
         &doc,
         &[
-            common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
+            common::rule("omnicaliber/unslop-decision-model", serde_json::json!({})),
             common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
-            common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
+            common::rule("omnicaliber/unslop-decision-model", serde_json::json!({})),
         ],
         Services::new(Some(&client)),
         &Cancellation::default(),
@@ -201,7 +201,7 @@ async fn missing_provider_is_not_a_clean_scan() {
     let report = lint_async(
         &doc,
         &[
-            common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
+            common::rule("omnicaliber/unslop-decision-model", serde_json::json!({})),
             common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
         ],
         Services::new(None),
@@ -215,7 +215,7 @@ async fn missing_provider_is_not_a_clean_scan() {
         common::lint(
             &doc,
             &[common::rule(
-                "omnicaliber/unslop-jev",
+                "omnicaliber/unslop-decision-model",
                 serde_json::json!({})
             )]
         )
@@ -352,7 +352,7 @@ async fn empty_prose_does_not_contact_provider() {
     let report = lint_async(
         &Document::parse("```\ncode only\n```"),
         &[common::rule(
-            "omnicaliber/unslop-jev",
+            "omnicaliber/unslop-decision-model",
             serde_json::json!({}),
         )],
         Services::new(Some(&client)),
@@ -368,11 +368,11 @@ async fn empty_prose_does_not_contact_provider() {
 async fn suppressed_sentences_are_not_sent_to_provider() {
     let (url, requests, worker) = server(vec![(200, "", json!("echo"))]);
     let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
-    let source = "<!-- omnicaliber-disable-next-line omnicaliber/unslop-jev -->\nHidden sentence.\nVisible sentence.";
+    let source = "<!-- omnicaliber-disable-next-line omnicaliber/unslop-decision-model -->\nHidden sentence.\nVisible sentence.";
     let report = lint_async(
         &Document::parse(source),
         &[common::rule(
-            "omnicaliber/unslop-jev",
+            "omnicaliber/unslop-decision-model",
             serde_json::json!({}),
         )],
         Services::new(Some(&client)),
@@ -434,7 +434,10 @@ async fn svg_vision_sends_png_and_keeps_local_findings() {
         &document,
         &[
             common::rule("omnicaliber/svg-viewbox", serde_json::json!({})),
-            common::rule("omnicaliber/svg-visual-jev", serde_json::json!({})),
+            common::rule(
+                "omnicaliber/svg-visual-decision-model",
+                serde_json::json!({}),
+            ),
         ],
         Some(&client),
     )
@@ -490,7 +493,7 @@ async fn svg_semantic_checks_receive_extracted_text_with_source_evidence() {
     let report = omnicaliber_core::execution::lint_svg(
         &svg::Document::parse(source).unwrap(),
         &[common::rule(
-            "omnicaliber/unslop-jev",
+            "omnicaliber/unslop-decision-model",
             serde_json::json!({}),
         )],
         Some(&client),
@@ -512,7 +515,7 @@ async fn svg_semantic_checks_receive_extracted_text_with_source_evidence() {
 
 fn language_rule(threshold: f64) -> Rule {
     common::rule(
-        "omnicaliber/ubiquitous-language-jev",
+        "omnicaliber/ubiquitous-language-decision-model",
         serde_json::json!({"language": rules_standard::evaluation::language::LanguagePolicy {
             glossary: "A rule is a reusable definition. A check is one execution of a rule.".into(),
             threshold,
@@ -547,7 +550,10 @@ async fn language_threshold_mapping_context_and_duplicate_selection() {
         assert_eq!(report.findings().len(), expected);
         if let Some(finding) = report.findings().first() {
             assert_eq!(&source[finding.primary().span.clone()], "Café ");
-            assert_eq!(finding.rule_id, "omnicaliber/ubiquitous-language-jev");
+            assert_eq!(
+                finding.rule_id,
+                "omnicaliber/ubiquitous-language-decision-model"
+            );
             assert!(
                 finding
                     .message
@@ -577,7 +583,7 @@ async fn language_threshold_mapping_context_and_duplicate_selection() {
 async fn language_omits_suppressed_and_code_content_from_requests() {
     let (url, requests, worker) = server(vec![(200, "", json!("echo"))]);
     let client = OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
-    let source = "<!-- omnicaliber-disable-next-line omnicaliber/ubiquitous-language-jev -->\nHidden sentence.\n\nVisible sentence.\n\n```\nSecret code.\n```";
+    let source = "<!-- omnicaliber-disable-next-line omnicaliber/ubiquitous-language-decision-model -->\nHidden sentence.\n\nVisible sentence.\n\n```\nSecret code.\n```";
     let report = lint_async(
         &Document::parse(source),
         &[language_rule(0.9)],
@@ -606,7 +612,7 @@ async fn language_empty_or_fully_suppressed_prose_makes_no_requests() {
     for source in [
         "",
         "```\nCode only.\n```",
-        "<!-- omnicaliber-disable omnicaliber/ubiquitous-language-jev -->\nHidden.",
+        "<!-- omnicaliber-disable omnicaliber/ubiquitous-language-decision-model -->\nHidden.",
     ] {
         let report = lint_async(
             &Document::parse(source),
@@ -656,7 +662,7 @@ async fn language_retains_findings_on_provider_failure() {
     assert_eq!(report.findings().len(), 2);
     assert_eq!(
         report.findings()[0].rule_id,
-        "omnicaliber/ubiquitous-language-jev"
+        "omnicaliber/ubiquitous-language-decision-model"
     );
     assert_eq!(report.findings()[1].rule_id, "omnicaliber/no-em-dash");
 }
@@ -679,7 +685,7 @@ async fn language_requires_async_provider_and_valid_policy() {
     for threshold in [f64::NAN, f64::INFINITY, 0.0, -0.1, 1.1] {
         let error = common::registry()
             .configure(
-                "omnicaliber/ubiquitous-language-jev",
+                "omnicaliber/ubiquitous-language-decision-model",
                 json!({"language":{"glossary":"Rule means definition.","threshold":threshold}}),
             )
             .unwrap_err();
@@ -1295,7 +1301,7 @@ async fn cached_sentence_judgments_survive_edits_with_current_locations() {
             lint_async(
                 &before,
                 &[common::rule(
-                    "omnicaliber/unslop-jev",
+                    "omnicaliber/unslop-decision-model",
                     serde_json::json!({})
                 )],
                 Services::new(Some(&client)),
@@ -1309,7 +1315,7 @@ async fn cached_sentence_judgments_survive_edits_with_current_locations() {
     let incremental = lint_async(
         &after,
         &[common::rule(
-            "omnicaliber/unslop-jev",
+            "omnicaliber/unslop-decision-model",
             serde_json::json!({}),
         )],
         Services::new(Some(&client)),
@@ -1326,7 +1332,7 @@ async fn cached_sentence_judgments_survive_edits_with_current_locations() {
     let fresh = lint_async(
         &after,
         &[common::rule(
-            "omnicaliber/unslop-jev",
+            "omnicaliber/unslop-decision-model",
             serde_json::json!({}),
         )],
         Services::new(Some(&fresh_client)),
@@ -1553,7 +1559,7 @@ async fn planned_prose_is_never_an_evaluated_clean_report() {
     let outcome = lint_document(
         &document,
         &[
-            common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
+            common::rule("omnicaliber/unslop-decision-model", serde_json::json!({})),
             language_rule(0.9),
             common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
         ],
@@ -1570,12 +1576,12 @@ async fn planned_prose_is_never_an_evaluated_clean_report() {
     assert_eq!(ledger.report().unwrap().entries.len(), 4);
     for source in [
         "",
-        "<!-- omnicaliber-disable omnicaliber/unslop-jev omnicaliber/ubiquitous-language-jev -->\nHidden.",
+        "<!-- omnicaliber-disable omnicaliber/unslop-decision-model omnicaliber/ubiquitous-language-decision-model -->\nHidden.",
     ] {
         let outcome = lint_async(
             &Document::parse(source),
             &[
-                common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
+                common::rule("omnicaliber/unslop-decision-model", serde_json::json!({})),
                 language_rule(0.9),
             ],
             Services::new(Some(&client)),
@@ -1593,7 +1599,7 @@ async fn planned_prose_is_never_an_evaluated_clean_report() {
     assert!(
         common::registry()
             .configure(
-                "omnicaliber/ubiquitous-language-jev",
+                "omnicaliber/ubiquitous-language-decision-model",
                 json!({"language":{"glossary":"Rule means definition.","threshold":0.0}}),
             )
             .is_err()
@@ -1629,7 +1635,10 @@ async fn planned_visual_checks_have_no_judgments() {
     let outcome = omnicaliber_core::execution::lint_svg(
         &document,
         &[
-            common::rule("omnicaliber/svg-visual-jev", serde_json::json!({})),
+            common::rule(
+                "omnicaliber/svg-visual-decision-model",
+                serde_json::json!({}),
+            ),
             common::rule("omnicaliber/svg-viewbox", serde_json::json!({})),
         ],
         Some(&client),
@@ -1681,9 +1690,9 @@ async fn accounting_attributes_concurrent_rules_retries_and_reuse() {
     let b = client.clone().with_artifact("b.md");
     let document = Document::parse("Private sentence.");
     let rules = [
-        common::rule("omnicaliber/unslop-jev", serde_json::json!({})),
+        common::rule("omnicaliber/unslop-decision-model", serde_json::json!({})),
         common::rule(
-            "omnicaliber/ubiquitous-language-jev",
+            "omnicaliber/ubiquitous-language-decision-model",
             serde_json::json!({"language": rules_standard::evaluation::language::LanguagePolicy {
                 glossary: "Private glossary.".into(),
                 threshold: 0.9,
@@ -1722,8 +1731,8 @@ async fn accounting_attributes_concurrent_rules_retries_and_reuse() {
             .any(|entry| entry.attempt == 0 && entry.context == retry.context)
     );
     for rule in [
-        "omnicaliber/unslop-jev",
-        "omnicaliber/ubiquitous-language-jev",
+        "omnicaliber/unslop-decision-model",
+        "omnicaliber/ubiquitous-language-decision-model",
     ] {
         let owner = &report
             .entries
@@ -1818,7 +1827,7 @@ async fn coalesced_failures_keep_each_caller_and_the_paid_origin() {
     let b = client.with_artifact("b.md");
     let document = Document::parse("Shared sentence.");
     let rules = [common::rule(
-        "omnicaliber/unslop-jev",
+        "omnicaliber/unslop-decision-model",
         serde_json::json!({}),
     )];
     let cancel = Cancellation::default();
@@ -1844,7 +1853,7 @@ async fn coalesced_failures_keep_each_caller_and_the_paid_origin() {
         assert_eq!(error.context.as_ref().unwrap().artifact, artifact);
         assert_eq!(
             error.context.as_ref().unwrap().rule_id,
-            "omnicaliber/unslop-jev"
+            "omnicaliber/unslop-decision-model"
         );
         assert_eq!(error.origin.as_deref(), Some(&report.entries[0].context));
         assert!(error.message.contains("500"));
@@ -1963,7 +1972,10 @@ async fn mixed_image_library_preserves_text_on_visual_failure() {
             image_bytes(),
             &[
                 common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
-                common::rule("omnicaliber/image-visual-jev", serde_json::json!({})),
+                common::rule(
+                    "omnicaliber/image-visual-decision-model",
+                    serde_json::json!({}),
+                ),
             ],
             Some((&ImageBackend, "eng")),
             Some(&client),
@@ -1977,7 +1989,7 @@ async fn mixed_image_library_preserves_text_on_visual_failure() {
     assert_eq!(report.findings()[0].primary().span, 1..4);
     let context = report.execution_errors()[0].context.as_deref().unwrap();
     assert_eq!(context.artifact, "image.png");
-    assert_eq!(context.rule_id, "omnicaliber/image-visual-jev");
+    assert_eq!(context.rule_id, "omnicaliber/image-visual-decision-model");
     assert_eq!(&ledger.report().unwrap().entries[0].context, context);
     let evidence = &report.findings()[0].primary().evidence;
     let omnicaliber_core::artifacts::evidence::Location::Pixels { bounds, confidence } =
@@ -1991,7 +2003,7 @@ async fn mixed_image_library_preserves_text_on_visual_failure() {
         report
             .findings()
             .iter()
-            .all(|finding| finding.rule_id != "omnicaliber/image-visual-jev")
+            .all(|finding| finding.rule_id != "omnicaliber/image-visual-decision-model")
     );
 }
 
@@ -2013,7 +2025,10 @@ async fn mixed_image_library_retains_visuals_and_reuses_cache_after_ocr_failure(
                 image_bytes(),
                 &[
                     common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
-                    common::rule("omnicaliber/image-visual-jev", serde_json::json!({})),
+                    common::rule(
+                        "omnicaliber/image-visual-decision-model",
+                        serde_json::json!({}),
+                    ),
                 ],
                 Some((&ImageBackend, language)),
                 Some(&client),
@@ -2023,7 +2038,7 @@ async fn mixed_image_library_retains_visuals_and_reuses_cache_after_ocr_failure(
         let visual: Vec<_> = report
             .findings()
             .iter()
-            .filter(|finding| finding.rule_id == "omnicaliber/image-visual-jev")
+            .filter(|finding| finding.rule_id == "omnicaliber/image-visual-decision-model")
             .collect();
         assert_eq!(visual.len(), 4);
         let omnicaliber_core::artifacts::evidence::Location::Pixels { bounds, .. } =
@@ -2035,7 +2050,10 @@ async fn mixed_image_library_retains_visuals_and_reuses_cache_after_ocr_failure(
         if language == "fail" {
             assert_eq!(report.execution_errors().len(), 1);
             assert_eq!(report.execution_errors()[0].message, "OCR failed");
-            assert_eq!(report.completed(), ["omnicaliber/image-visual-jev"]);
+            assert_eq!(
+                report.completed(),
+                ["omnicaliber/image-visual-decision-model"]
+            );
             assert_eq!(report.findings().len(), 4);
         } else {
             assert!(report.execution_errors().is_empty());
@@ -2064,7 +2082,7 @@ async fn mixed_image_library_planning_and_rule_selection() {
     for (rules, language, count) in [
         (
             vec![common::rule(
-                "omnicaliber/image-visual-jev",
+                "omnicaliber/image-visual-decision-model",
                 serde_json::json!({}),
             )],
             "skip",
@@ -2072,7 +2090,10 @@ async fn mixed_image_library_planning_and_rule_selection() {
         ),
         (
             vec![
-                common::rule("omnicaliber/image-visual-jev", serde_json::json!({})),
+                common::rule(
+                    "omnicaliber/image-visual-decision-model",
+                    serde_json::json!({}),
+                ),
                 common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
             ],
             "eng",
@@ -2094,7 +2115,7 @@ async fn mixed_image_library_planning_and_rule_selection() {
             report
                 .findings()
                 .iter()
-                .all(|finding| finding.rule_id != "omnicaliber/image-visual-jev")
+                .all(|finding| finding.rule_id != "omnicaliber/image-visual-decision-model")
         );
         assert_eq!(report.findings().len(), count);
     }
@@ -2117,7 +2138,7 @@ async fn mixed_image_library_planning_and_rule_selection() {
         lint_image(
             image_bytes(),
             &[common::rule(
-                "omnicaliber/image-visual-jev",
+                "omnicaliber/image-visual-decision-model",
                 serde_json::json!({}),
             )],
             Some((&ImageBackend, "skip")),
@@ -2127,7 +2148,7 @@ async fn mixed_image_library_planning_and_rule_selection() {
     );
     assert_eq!(
         report.execution_errors()[0].message,
-        "omnicaliber/image-visual-jev requires a decision-model provider"
+        "omnicaliber/image-visual-decision-model requires a decision-model provider"
     );
 }
 
@@ -2157,7 +2178,7 @@ async fn structured_execution_keeps_findings_and_remote_failure_attribution() {
     let rules = [
         common::rule("omnicaliber/no-em-dash", serde_json::json!({})),
         common::rule(
-            "omnicaliber/ubiquitous-language-jev",
+            "omnicaliber/ubiquitous-language-decision-model",
             serde_json::json!({"language": LanguagePolicy {
                 glossary: "Use snapshot.".into(),
                 threshold: 0.8,
@@ -2186,7 +2207,7 @@ async fn structured_execution_keeps_findings_and_remote_failure_attribution() {
     assert_eq!(error.context.as_ref().unwrap().artifact, "records.jsonl");
     assert_eq!(
         error.context.as_ref().unwrap().rule_id,
-        "omnicaliber/ubiquitous-language-jev"
+        "omnicaliber/ubiquitous-language-decision-model"
     );
     assert_eq!(error.context, error.origin);
     assert!(error.local.is_none());
@@ -2286,7 +2307,7 @@ async fn documentation_retains_findings_uncertainty_and_provider_failures() {
     let outcome = lint_async(
         &Document::parse(source),
         &[common::rule(
-            "omnicaliber/documentation-jev",
+            "omnicaliber/documentation-decision-model",
             serde_json::json!({"documentation": policy}),
         )],
         Services::new(Some(&provider)),
@@ -2331,7 +2352,7 @@ async fn documentation_semantics_require_a_provider_without_losing_local_finding
                 serde_json::json!({"documentation": policy.clone()}),
             ),
             common::rule(
-                "omnicaliber/documentation-jev",
+                "omnicaliber/documentation-decision-model",
                 serde_json::json!({"documentation": policy}),
             ),
         ],
@@ -2359,7 +2380,7 @@ async fn documentation_planning_and_budget_refusal_do_not_claim_completed_checks
     .unwrap();
     let planned = client.clone().with_account(account(0.0, true)).unwrap();
     let rules = [common::rule(
-        "omnicaliber/documentation-jev",
+        "omnicaliber/documentation-decision-model",
         serde_json::json!({"documentation": policy}),
     )];
     let outcome = lint_async(
@@ -2405,10 +2426,10 @@ async fn documentation_usage_receives_meanings_and_suppressed_content_is_not_sen
     let provider =
         OpenRouter::with_endpoint("test-key", OpenRouterConfig::default(), &url).unwrap();
     let rules = [common::rule(
-        "omnicaliber/documentation-jev",
+        "omnicaliber/documentation-decision-model",
         serde_json::json!({"documentation": policy}),
     )];
-    let source = "---\ntitle: Build artifacts\n---\nBuild the file.\n\n<!-- omnicaliber-disable omnicaliber/documentation-jev -->\n## Secret plan\n\nSecret text.\n<!-- omnicaliber-enable omnicaliber/documentation-jev -->\n\nBuild output.\n";
+    let source = "---\ntitle: Build artifacts\n---\nBuild the file.\n\n<!-- omnicaliber-disable omnicaliber/documentation-decision-model -->\n## Secret plan\n\nSecret text.\n<!-- omnicaliber-enable omnicaliber/documentation-decision-model -->\n\nBuild output.\n";
     let outcome = lint_async(
         &Document::parse(source),
         &rules,
@@ -2445,7 +2466,7 @@ async fn documentation_usage_receives_meanings_and_suppressed_content_is_not_sen
     }
     let outcome = lint_async(
         &Document::parse(
-            "<!-- omnicaliber-disable omnicaliber/documentation-jev -->\nHidden text.",
+            "<!-- omnicaliber-disable omnicaliber/documentation-decision-model -->\nHidden text.",
         ),
         &rules,
         Services::new(Some(&provider)),
@@ -2468,7 +2489,7 @@ async fn documentation_usage_receives_meanings_and_suppressed_content_is_not_sen
 async fn documentation_omissions_prevent_absence_claims_even_with_confident_model_answers() {
     for (source, suppressed, literals) in [
         (
-            "Learn the example.\n\n<!-- omnicaliber-disable omnicaliber/documentation-jev -->\nPrerequisites: private repository access.\n",
+            "Learn the example.\n\n<!-- omnicaliber-disable omnicaliber/documentation-decision-model -->\nPrerequisites: private repository access.\n",
             1,
             0,
         ),
@@ -2482,7 +2503,7 @@ async fn documentation_omissions_prevent_absence_claims_even_with_confident_mode
         let outcome = lint_async(
             &Document::parse(source),
             &[common::rule(
-                "omnicaliber/documentation-jev",
+                "omnicaliber/documentation-decision-model",
                 serde_json::json!({"documentation": policy}),
             )],
             Services::new(Some(&provider)),
@@ -2524,7 +2545,7 @@ async fn documentation_comments_do_not_hide_required_content_checks() {
         let outcome = lint_async(
             &Document::parse(&source),
             &[common::rule(
-                "omnicaliber/documentation-jev",
+                "omnicaliber/documentation-decision-model",
                 serde_json::json!({"documentation": policy}),
             )],
             Services::new(Some(&provider)),
@@ -2839,7 +2860,7 @@ async fn image_alt_rule_retains_findings_beside_uncertainty_and_missing_pixels()
     let report = lint(
         &document,
         &[common::rule(
-            "omnicaliber/image-alt-jev",
+            "omnicaliber/image-alt-decision-model",
             serde_json::json!({}),
         )],
         Some(&provider),
@@ -2848,7 +2869,10 @@ async fn image_alt_rule_retains_findings_beside_uncertainty_and_missing_pixels()
     assert!(!report.planned());
     let report = report.into_artifacts().remove(0);
     assert_eq!(report.findings().len(), 1);
-    assert_eq!(report.findings()[0].rule_id, "omnicaliber/image-alt-jev");
+    assert_eq!(
+        report.findings()[0].rule_id,
+        "omnicaliber/image-alt-decision-model"
+    );
     assert_eq!(report.findings()[0].related.len(), 1);
     assert_eq!(report.execution_errors().len(), 2);
     assert!(

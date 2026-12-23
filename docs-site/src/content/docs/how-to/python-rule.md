@@ -540,6 +540,15 @@ A write inside an `if` block gives the reason `conditional assignment`.
 A write to `POST["url"]` gives a declaration for `POST` with the reason `subscript assignment`.
 Both values are `not-evaluable`. Both leave `parts` empty.
 
+<!-- TODO(release:0.17.0): Verify that Python collection updates shipped. -->
+
+**Unreleased.** To check method calls, [build the CLI from `main`](/how-to/build-cli/).
+
+A separate statement such as `MENU.append(link)` gives another declaration for `MENU`.
+Its value is `not-evaluable` with reason `possible mutating call`.
+Extraction can finish successfully even when the final value is unknown.
+If your rule needs that value, report an incomplete check.
+
 ### Read an operand or a computed key
 
 For `MENU += ("News",)`, check that `declaration.operator` is `"+="`.
@@ -643,7 +652,7 @@ The suite runner does not load `.env`. Use `--no-cache` to bypass its network ca
 
 For a rule that compares files, supply a `files` array of objects with `path` and `text`.
 Include the primary file's `path` in each expected finding.
-See the [example with two rules](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/rules.cases.json).
+See the [file-set suite for CLI 0.16.0](https://github.com/omnicaliber/omnicaliber/blob/v0.16.0/examples/file-sets/rules.cases.json).
 
 The [test reference](https://github.com/omnicaliber/omnicaliber/blob/main/examples/plugins/README.md#test-a-rule)
 shows how to use files as examples and how to test fixes.
@@ -670,9 +679,10 @@ match the same finding. An unknown field in `expect` gives exit code 2.
 
 ### Test an incomplete comparison
 
-Use CLI 0.12.0 or later.
+Use CLI 0.16.0 with the [v0.16.0 checkout](https://github.com/omnicaliber/omnicaliber/tree/v0.16.0).
+The suite on `main` uses [shared files](#share-a-file-between-cases) that CLI 0.16.0 cannot read.
 
-Find this case in the [example suite](https://github.com/omnicaliber/omnicaliber/blob/main/examples/file-sets/rules.cases.json).
+Find this case in `examples/file-sets/rules.cases.json`.
 Keep the case that expects no findings for the same rule.
 
 ```json
@@ -702,6 +712,23 @@ A warning at the same location then fails the test.
 If the comparison withholds findings, the command shows the count.
 For one document, use the [worker failure assertion](/reference/command-line/#test-a-worker-failure).
 Omit `fixed` when you use `stop`.
+
+### Share a file between cases
+
+<!-- TODO(release:0.17.0): Verify that the command shipped. -->
+
+**Unreleased.** To try this command, [build the CLI from `main`](/how-to/build-cli/).
+
+Use the matching Python worker from the checkout.
+In `files`, replace an entry's `text` with `"fixture": "actions.ts"`.
+The suite reads that file from its own directory.
+Keep `path` relative to the configuration.
+[Run one case and preview its input](/reference/command-line/#find-a-case-and-inspect-declarations).
+
+For an object, iterate over `declaration.parts[0].children` after you check the root kind.
+Use `member.declaration_fact(part.key_evidence, part.key)` for a static key.
+For a computed key, use `part.computed_key_evidence`.
+Report `Incomplete` if a spread or unknown name prevents the comparison.
 
 ## Read large documents faster
 

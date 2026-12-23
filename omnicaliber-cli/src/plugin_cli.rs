@@ -100,9 +100,26 @@ pub(crate) enum PluginCommand {
     TestSuite {
         #[command(flatten)]
         network: crate::NetworkArguments,
+        /// List suite paths, rules and case names without reading fixtures or starting workers.
+        #[arg(long, conflicts_with = "case")]
+        list: bool,
+        /// Run the single case with this exact, case-sensitive name across all suites.
+        #[arg(long, value_name = "NAME")]
+        case: Option<String>,
         /// JSON case files.
         #[arg(required = true, value_name = "SUITE")]
         suites: Vec<PathBuf>,
+    },
+    /// Print declaration facts and UTF-8 byte ranges as JSON without running rules.
+    ///
+    /// Exit 0 for complete extraction, even with no declarations. Exit 2 on failure.
+    /// Parse errors keep any recovered facts.
+    PreviewDeclarations {
+        /// Read this file directly, even if discovery excludes it.
+        file: PathBuf,
+        /// Select the declaration provider with this configuration file.
+        #[arg(long)]
+        config: Option<PathBuf>,
     },
     /// Read one URL with a trusted command worker and print its result as JSON.
     ReadSource {
@@ -135,9 +152,35 @@ pub(crate) enum PluginCommand {
 pub(crate) async fn run(command: PluginCommand) -> Result<u8, String> {
     match command {
         PluginCommand::Component(command) => crate::sandbox::run(command).await,
-        PluginCommand::TestSuite { suites, network } => {
+        PluginCommand::PreviewDeclarations { file, config } => {
+            let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+            let loaded = crate::read_config_from(config.as_deref(), &cwd)?;
+            if let Some(notice) = loaded.notice {
+                eprintln!("{notice}");
+            }
+            let (host, _) = crate::compile_policy(loaded.config, &loaded.root)?;
+            let source =
+                std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let preview = host
+                .preview_declarations(&cwd.join(file), &source, &Cancellation::default())
+                .await?;
+            println!("{preview}");
+            Ok(if preview["facts"]["complete"] == true {
+                0
+            } else {
+                2
+            })
+        }
+        PluginCommand::TestSuite {
+            suites,
+            network,
+            list,
+            case,
+        } => {
             run_tests(
                 &suites,
+                list,
+                case.as_deref(),
                 crate::network_at(&network, std::path::Path::new("."))?,
             )
             .await
@@ -183,12 +226,60 @@ pub(crate) async fn run(command: PluginCommand) -> Result<u8, String> {
 }
 
 /// Run each case suite and print per-case results; exits 1 when any case fails.
-async fn run_tests(files: &[PathBuf], network: Network) -> Result<u8, String> {
+async fn run_tests(
+    files: &[PathBuf],
+    list: bool,
+    name: Option<&str>,
+    network: Network,
+) -> Result<u8, String> {
     let cancellation = Cancellation::default();
     let mut output = std::io::stdout().lock();
     let mut failed = false;
-    for file in files {
-        let suite = Suite::load(file)?;
+    let mut suites = files
+        .iter()
+        .map(|file| Suite::load(file))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut matches = Vec::new();
+    for (file, suite) in files.iter().zip(&mut suites) {
+        if let Some(name) = name {
+            suite.cases.retain(|case| case.name == name);
+        }
+        if list || name.is_some() {
+            for case in &suite.cases {
+                let label = omnicaliber_core::reporting::escape_line(&format!(
+                    "{} :: {} :: {}",
+                    file.display(),
+                    case.rule,
+                    case.name
+                ));
+                if list {
+                    writeln!(output, "{label}").map_err(|e| e.to_string())?;
+                } else {
+                    matches.push(label);
+                }
+            }
+        }
+    }
+    if list {
+        return Ok(0);
+    }
+    if let Some(name) = name {
+        match matches.len() {
+            0 => {
+                return Err(format!(
+                    "no case named {name:?}. Use --list to see exact names."
+                ));
+            }
+            1 => (),
+            _ => {
+                return Err(format!(
+                    "ambiguous case {name:?} matches {}. Pass one suite or rename duplicate cases.",
+                    matches.join(", ")
+                ));
+            }
+        }
+    }
+    for suite in suites.into_iter().filter(|suite| !suite.cases.is_empty()) {
         let outcome = suite
             .run(
                 &crate::composition::registry()?,
@@ -198,8 +289,13 @@ async fn run_tests(files: &[PathBuf], network: Network) -> Result<u8, String> {
             .await?;
         for case in &outcome.cases {
             let status = if case.failure.is_none() { "ok" } else { "FAIL" };
-            writeln!(output, "{status} {} :: {}", case.rule, case.name)
-                .map_err(|e| e.to_string())?;
+            writeln!(
+                output,
+                "{status} {} :: {}",
+                omnicaliber_core::reporting::escape_line(&case.rule),
+                omnicaliber_core::reporting::escape_line(&case.name)
+            )
+            .map_err(|e| e.to_string())?;
             if let Some(detail) = &case.evaluation {
                 writeln!(
                     output,

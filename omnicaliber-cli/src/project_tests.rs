@@ -7,11 +7,14 @@ use super::{
 use clap::Parser;
 use omnicaliber_core::{
     Severity,
-    execution::harness::{ExpectedStop, RuleScope, SuiteWorkers, reuse_workers, rule_scope},
+    execution::harness::{
+        ExpectedStop, RuleScope, SuiteWorkers, reuse_workers, rule_scope, validate_fixture,
+        validate_path,
+    },
 };
 use omnicaliber_core::{execution::run_results::Completion, reporting::escape_line};
 use serde::Deserialize;
-use std::path::{Component, Path};
+use std::path::Path;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     path::PathBuf,
@@ -96,28 +99,10 @@ fn levels(items: &[Level]) -> String {
 
 type Scopes = HashMap<String, Result<RuleScope, String>>;
 
-fn validate_path(path: &Path) -> Result<(), String> {
-    if path.file_name().is_none()
-        || path.to_string_lossy().ends_with(std::path::is_separator)
-        || !path
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
-    {
-        return Err("expected a project-relative file path".into());
-    }
-    Ok(())
-}
-
 impl Case {
     fn validate(&mut self) -> Result<(), String> {
         validate_path(&self.path)?;
-        match (&self.text, &self.fixture) {
-            (Some(_), None) => {}
-            (None, Some(path)) => {
-                validate_path(path).map_err(|_| "expected a suite-relative fixture path")?;
-            }
-            _ => return Err("expected exactly one of text or fixture".into()),
-        }
+        validate_fixture(self.text.as_deref(), self.fixture.as_deref())?;
         if self.expect.is_empty() && self.stop.is_none() {
             return Err("expected at least one assertion".into());
         }

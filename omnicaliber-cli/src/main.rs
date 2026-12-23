@@ -530,7 +530,15 @@ async fn check(mut args: Arguments, test: Option<PathBuf>) -> Result<u8, String>
 
 async fn lint(mut args: Arguments) -> Result<u8, String> {
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    let mut selected = prepare_check(&mut args, &cwd)?;
+    let selected = prepare_check(&mut args, &cwd)?;
+    Box::pin(lint_prepared(args, selected, cwd)).await
+}
+
+async fn lint_prepared(
+    mut args: Arguments,
+    mut selected: PreparedInputs,
+    cwd: PathBuf,
+) -> Result<u8, String> {
     validate_fix(&args, &selected.inputs)?;
     if args.watch.enabled {
         let network = network(&args)?;
@@ -1377,6 +1385,9 @@ fn streaming_errors(report: &RunReport, citations: &mut CitationErrors) -> Vec<S
                     "AttributeError: 'Member' object has no attribute 'declare_dependencies'" => {
                         missing.insert("Member.declare_dependencies");
                     }
+                    "AttributeError: 'Member' object has no attribute 'declarations'" => {
+                        missing.insert("Member.declarations");
+                    }
                     "AttributeError: 'Member' object has no attribute 'declaration_fact'" => {
                         missing.insert("Member.declaration_fact");
                     }
@@ -1495,17 +1506,67 @@ fn report_errors_except(
     })
 }
 
+// A worker can use the same words in an incomplete result. Only group
+// failures before collection, with no comparison or withheld findings.
+fn launch_failure(
+    record: &omnicaliber_core::execution::run_results::FileSetRecord,
+) -> Option<(&str, Vec<String>)> {
+    if record.failures.len() != 1 || record.comparison.is_some() || record.withheld != 0 {
+        return None;
+    }
+    let mut cause = None;
+    let mut sets = Vec::new();
+    for (name, set) in &record.sets {
+        if !set.unlisted.is_empty() {
+            return None;
+        }
+        let Some(first) = set.members.first() else {
+            continue;
+        };
+        let error = first.error.as_deref()?;
+        if !(error.starts_with("cannot start ")
+            || (error.starts_with("executable ") && error.ends_with(" not found on PATH")))
+            || cause.is_some_and(|prior| prior != error)
+            || set
+                .members
+                .iter()
+                .any(|m| m.collection.is_some() || m.error.as_deref() != Some(error))
+        {
+            return None;
+        }
+        cause = Some(error);
+        let mut label = format!("{} set {name}: {}", record.rule, first.path);
+        let others = set.members.len() - 1;
+        if others > 0 {
+            let files = if others == 1 { "file" } else { "files" };
+            label = format!("{label} ({others} other {files} failed)");
+        }
+        sets.push(label);
+    }
+    Some((cause?, sets))
+}
+
 fn located_errors(
     report: &RunReport,
     mut omit: impl FnMut(&ArtifactReport, &Failure) -> bool,
 ) -> Vec<server_context::LocatedError> {
     use server_context::LocatedError;
-    let file_sets = report.file_sets().iter().flat_map(|record| {
-        record.failures.iter().map(|failure| LocatedError {
-            message: format!("{}: {failure}", record.rule),
-            span: None,
-        })
-    });
+    let mut file_sets = Vec::new();
+    let mut startup = std::collections::BTreeMap::<&str, Vec<String>>::new();
+    for record in report.file_sets() {
+        if let Some((cause, sets)) = launch_failure(record) {
+            startup.entry(cause).or_default().extend(sets);
+        } else {
+            file_sets.extend(record.failures.iter().map(|failure| LocatedError {
+                message: format!("{}: {failure}", record.rule),
+                span: None,
+            }));
+        }
+    }
+    file_sets.extend(startup.into_iter().map(|(cause, sets)| LocatedError {
+        message: format!("{cause}. Affected sets: {}", sets.join(", ")),
+        span: None,
+    }));
     report
         .artifacts()
         .iter()
@@ -2397,9 +2458,10 @@ omnicaliber plugin add <repository> approve export tag
 omnicaliber plugin browser-plan <capture> config rule
 omnicaliber plugin fetch from locked
 omnicaliber plugin inspect
+omnicaliber plugin preview-declarations <file> config
 omnicaliber plugin read-source <fetcher> <url> config enumerate
 omnicaliber plugin test-component <manifest> <files> output-format=text|json|sarif
-omnicaliber plugin test-suite <suites> cache-dir no-cache
+omnicaliber plugin test-suite <suites> cache-dir case list no-cache
 omnicaliber plugin update <repository> approve export tag
 omnicaliber reference
 omnicaliber reference preview <file> config project
@@ -2600,7 +2662,7 @@ omnicaliber test <suite> budget case"
             &ocr,
             omnicaliber_core::extractors::ConfiguredPrograms::Allowed,
             serde_json::json!({
-                "omnicaliber/no-em-dash": {}, "omnicaliber/image-visual-jev": {}
+                "omnicaliber/no-em-dash": {}, "omnicaliber/image-visual-decision-model": {}
             }),
         )
         .await?;
@@ -2627,7 +2689,9 @@ omnicaliber test <suite> budget case"
         )?;
         let digest = Snapshot::new(b"captured pixels").digest().to_owned();
         let finding = Finding {
-            rule_id: omnicaliber_core::rule_id::RuleId::from_static("omnicaliber/image-alt-jev"),
+            rule_id: omnicaliber_core::rule_id::RuleId::from_static(
+                "omnicaliber/image-alt-decision-model",
+            ),
             finding_code: Some("unrelated-alt".into()),
             reference_type: None,
             structured: None,

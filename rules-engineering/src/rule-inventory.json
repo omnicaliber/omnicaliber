@@ -1,6 +1,11 @@
 [
   {
     "definition": "Definition",
+    "module": "name_sets",
+    "source": "rules-engineering/src/name_sets.rs"
+  },
+  {
+    "definition": "Definition",
     "module": "stale_adr_reference",
     "source": "rules-engineering/src/stale_adr_reference.rs"
   },
@@ -33,5 +38,10 @@
     "definition": "Definition",
     "module": "valid_adr_replacement",
     "source": "rules-engineering/src/valid_adr_replacement.rs"
+  },
+  {
+    "definition": "Definition",
+    "module": "version_pins",
+    "source": "rules-engineering/src/version_pins.rs"
   }
 ]

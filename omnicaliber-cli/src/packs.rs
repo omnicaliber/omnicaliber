@@ -140,6 +140,33 @@ fn bundled(mapping: &Mapping) -> Result<Snapshot, String> {
     )
 }
 
+fn prepare_adr_preview(
+    args: &mut crate::Arguments,
+    cwd: &Path,
+    pattern: &str,
+) -> Result<crate::PreparedInputs, String> {
+    let records = omnicaliber_core::config::compile_pattern(pattern)?.compile_matcher();
+    let hint = format!(
+        "Expected records matching {pattern}. Use --records DIR to select the decision directory."
+    );
+    let selected = crate::prepare_check(args, cwd).map_err(|error| format!("{error}\n{hint}"))?;
+    if !selected
+        .inputs
+        .iter()
+        .filter_map(|input| input.path())
+        .filter_map(|path| path.strip_prefix(cwd).ok())
+        .any(|path| records.is_match(path))
+    {
+        for note in &selected.discovery_notes.notifications {
+            if matches!(note.condition, crate::Condition::SkippedSymlink { .. }) {
+                eprintln!("{}", note.message);
+            }
+        }
+        return Err(hint);
+    }
+    Ok(selected)
+}
+
 pub(crate) async fn run(command: Command) -> Result<u8, String> {
     let (Command::Inspect(mapping) | Command::Try(mapping) | Command::Init(mapping)) = &command
     else {
@@ -194,6 +221,10 @@ pub(crate) async fn run(command: Command) -> Result<u8, String> {
         let mut file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
         serde_json::to_writer(&mut file, &project).map_err(|e| e.to_string())?;
         args.project = Some(file.path().to_owned());
+        if mapping.id == ID {
+            let selected = prepare_adr_preview(&mut args, &cwd, &snapshot.files[1])?;
+            return Box::pin(crate::lint_prepared(args, selected, cwd)).await;
+        }
         return Box::pin(crate::lint(args)).await;
     }
     let missing = match crate::prepare_check(&mut args, &cwd) {

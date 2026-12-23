@@ -37,12 +37,12 @@ fn locality_is_a_dependency_contract() {
         Locality::Document
     );
     assert_eq!(
-        common::rule("omnicaliber/unslop-jev", serde_json::json!({})).locality(),
+        common::rule("omnicaliber/unslop-decision-model", serde_json::json!({})).locality(),
         Locality::Document
     );
     assert!(
         IncrementalLint::new(vec![common::rule(
-            "omnicaliber/unslop-jev",
+            "omnicaliber/unslop-decision-model",
             serde_json::json!({})
         )])
         .is_err()
@@ -63,14 +63,16 @@ fn rules_that_depend_on_other_files_declare_project() {
         project,
         [
             "omnicaliber/fact-check-with-approved-sources",
-            "omnicaliber/image-alt-jev",
+            "omnicaliber/image-alt-decision-model",
             "omnicaliber/link-text-matches-destination",
+            "omnicaliber/name-sets",
             "omnicaliber/references-exist",
             "omnicaliber/stale-adr-reference",
             "omnicaliber/sync",
             "omnicaliber/sync-consistency",
             "omnicaliber/unused-suppression",
             "omnicaliber/valid-adr-replacement",
+            "omnicaliber/version-pins",
         ]
     );
 }
@@ -85,12 +87,13 @@ fn rules_that_need_other_files_never_enter_the_incremental_runner() {
     );
     assert!(IncrementalLint::new(vec![links]).is_err());
     for id in [
-        "omnicaliber/image-alt-jev",
+        "omnicaliber/image-alt-decision-model",
         "omnicaliber/references-exist",
         "omnicaliber/stale-adr-reference",
         "omnicaliber/sync",
         "omnicaliber/sync-consistency",
         "omnicaliber/valid-adr-replacement",
+        "omnicaliber/version-pins",
     ] {
         let rule = common::rule(id, serde_json::json!({}));
         assert!(IncrementalLint::new(vec![rule]).is_err(), "{id}");

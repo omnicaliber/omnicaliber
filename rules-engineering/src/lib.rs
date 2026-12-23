@@ -1,6 +1,7 @@
 //! Software engineering rules for decisions, tasks and synchronized source.
 pub mod evaluation;
 mod generated_registry;
+mod name_sets;
 mod stale_adr_reference;
 mod sync;
 mod sync_consistency;
@@ -8,6 +9,7 @@ mod todo_date;
 mod todo_issue;
 mod todo_world_claim;
 mod valid_adr_replacement;
+mod version_pins;
 pub use stale_adr_reference::build as stale_adr_reference;
 pub use sync::build as sync;
 pub use sync_consistency::build as sync_consistency;

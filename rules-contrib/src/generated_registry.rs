@@ -8,6 +8,6 @@ fn registered<D: RuleDefinition>() -> Descriptor {
 pub(super) fn suite() -> Vec<Descriptor> {
     vec![
         registered::<super::documentation::Definition>(),
-        registered::<super::documentation_jev::Definition>(),
+        registered::<super::documentation_decision_model::Definition>(),
     ]
 }
